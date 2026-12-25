@@ -26,6 +26,11 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
     :type n_modes: int
     """
 
+    # Clear the previous solution type. Member methods change their behavior based on it (for
+    # example, a 'Pushover' solution reads member forces from the pushover's step-by-step
+    # history). A new analysis starts with no solution until its solver sets one.
+    model.solution = None
+
     # Reset any nodal displacements
     model._D = {}
     for node in model.nodes.values():
@@ -69,6 +74,12 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
     for spring in model.springs.values():
         for combo_name in model.load_combos.keys():
             spring.active[combo_name] = True
+
+    # Activate all support springs for all load combinations
+    for node in model.nodes.values():
+        for spring in (node.spring_DX, node.spring_DY, node.spring_DZ, node.spring_RX, node.spring_RY, node.spring_RZ):
+            if spring[0] is not None:
+                spring[2] = {combo_name: True for combo_name in model.load_combos}
 
     # Activate all physical members for all load combinations
     for phys_member in model.members.values():
@@ -173,7 +184,39 @@ _SINGULAR_MSG = ('The stiffness matrix is singular, which implies rigid body mot
                  'is unstable. Aborting analysis.')
 
 
-def _solve_unknown_disp(K11, rhs, sparse: bool = True, check_stability: bool = True, tol: float = 1e-6):
+def _factorize_K11(K11):
+    """Factorizes the sparse partitioned stiffness matrix ``K11`` once, so it can be reused.
+
+    In a linear analysis the stiffness matrix is the same for every load combination; only the
+    right-hand side changes. ``spsolve`` factorizes the matrix again on every call, which is the most
+    expensive part of each solution. An LU factorization (``scipy.sparse.linalg.splu``) can be
+    computed once and then applied to any number of right-hand sides at the cost of a forward and a
+    back substitution.
+
+    If the factorization fails (``splu`` raises ``RuntimeError`` when the matrix is exactly
+    singular), ``None`` is returned. The caller then falls back to ``spsolve`` for each load
+    combination, so an unstable model is reported exactly as it was before.
+
+    :param K11: The partitioned stiffness matrix for the unknown displacements (SciPy sparse).
+    :return: A function that takes a right-hand side and returns the solved displacements, or
+             ``None`` if the matrix could not be factorized.
+    """
+
+    from scipy.sparse.linalg import splu
+
+    try:
+        # `splu` requires the compressed sparse column (csc) format
+        lu = splu(K11.tocsc())
+    except RuntimeError:
+        # Exactly singular matrix: let the per-combination `spsolve` path handle and report it
+        return None
+
+    # The `solve` method of the factorization solves K11 @ x = rhs for a given rhs
+    return lu.solve
+
+
+def _solve_unknown_disp(K11, rhs, sparse: bool = True, check_stability: bool = True, tol: float = 1e-6,
+                        solver=None):
     """Solves ``K11 @ x = rhs`` for the unknown displacements, raising on a singular stiffness matrix.
 
     The nodal stability check (:func:`_check_stability`) only catches degrees of freedom with a zero
@@ -201,6 +244,10 @@ def _solve_unknown_disp(K11, rhs, sparse: bool = True, check_stability: bool = T
     :param sparse: Whether ``K11`` is a SciPy sparse matrix. Defaults to ``True``.
     :param check_stability: Whether to check for global instability after solving. Defaults to ``True``.
     :param tol: Relative residual above which the matrix is treated as singular. Defaults to ``1e-6``.
+    :param solver: Optional function returned by :func:`_factorize_K11` for this ``K11``. When given
+                   (sparse case only), it is used instead of ``spsolve``, so the matrix is not
+                   factorized again. The stability check below is applied the same way. Defaults to
+                   ``None``.
     :raises Exception: If the stiffness matrix is singular (the structure is unstable).
     :return: The solved displacement vector, shape ``(n, 1)``.
     """
@@ -210,12 +257,18 @@ def _solve_unknown_disp(K11, rhs, sparse: bool = True, check_stability: bool = T
         from scipy.sparse.linalg import MatrixRankWarning, spsolve
 
         K = K11.tocsr()
-        # A singular matrix makes `spsolve` emit a `MatrixRankWarning`; we detect that case below via
-        # the residual/finiteness check and raise a descriptive error, so suppress the bare warning.
-        with warnings.catch_warnings(record=True) as caught_warnings:
-            warnings.simplefilter('always', MatrixRankWarning)
-            x = spsolve(K, rhs)
-        singular_warning = any(warning.category is MatrixRankWarning for warning in caught_warnings)
+        if solver is not None:
+            # Reuse the factorization computed once by `_factorize_K11` (forward and back
+            # substitution only). A nearly singular matrix is still caught by the residual check below.
+            x = solver(asarray(rhs, dtype=float))
+        else:
+            # A singular matrix makes `spsolve` emit a `MatrixRankWarning`; we detect that case below
+            # via the residual/finiteness check and raise a descriptive error, so suppress the bare
+            # warning.
+            with warnings.catch_warnings(record=True) as caught_warnings:
+                warnings.simplefilter('always', MatrixRankWarning)
+                x = spsolve(K, rhs)
+            singular_warning = any(warning.category is MatrixRankWarning for warning in caught_warnings)
     else:
         K = asarray(K11, dtype=float)
         try:
@@ -623,7 +676,7 @@ def _check_pushover_stiffness(model: FEModel3D, combo_name: str, Delta_P: NDArra
             stiffness_ratio=ratio)
 
 
-def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], Delta_FER2: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
+def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
     """Apply one trial pushover increment and retry it until the step is valid.
 
     This follows the plastic hinge method of Chapters 10 and 12 of `Matrix Structural Analysis,
@@ -646,7 +699,6 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
     :param step_num: The current pushover step number.
     :param Delta_P1: Partitioned unknown-DOF nodal force increment.
     :param Delta_FER1: Partitioned unknown-DOF fixed-end reaction increment.
-    :param Delta_FER2: Partitioned known-DOF fixed-end reaction increment.
     :param D1_indices: Global indices of the unknown degrees of freedom.
     :param D2_indices: Global indices of the known degrees of freedom.
     :param D2: Known/enforced displacement vector. Enforced displacements are applied in full by
@@ -662,7 +714,7 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
                           along the pushover load pattern falls below this fraction of its
                           initial value.
     :param push_scale: The fraction of one full pushover increment (one application of
-                       `push_combo`) that `Delta_P1`, `Delta_FER1` and `Delta_FER2` represent.
+                       `push_combo`) that `Delta_P1` and `Delta_FER1` represent.
                        Used to scale each member's own fixed end reactions.
     :return: Fraction of the requested increment accepted after cutbacks.
     :raises PushoverLimitReached: If the structure can resist no further load.
@@ -735,7 +787,15 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
             if not isfinite(Delta_D1).all():
                 raise PushoverLimitReached('unstable', 'the stiffness matrix became singular')
 
-        # Stop if the structure has no stiffness left to resist the pushover load
+        # Stop if the structure has no stiffness left to resist the pushover load.
+        #
+        # This check must come before the trial checks below, not after them. Past a stability
+        # limit point, the solved displacement increment runs backward, which makes `lambda`
+        # negative at the existing hinges. The unloading check would then flag those hinges as
+        # elastic and re-solve with the structure stiffer, so the analysis would keep carrying
+        # load past its true limit. Checking here catches the loss of stiffness first. Moving this
+        # check to after the trial is validated lets every second-order example in
+        # `Testing/test_pushover.py` run to the full load instead of stopping at its limit point.
         _check_pushover_stiffness(model, combo_name, Delta_P, Delta_D1, P_Delta, mechanism_tol)
 
         # Tentatively add the displacement increment to the model's displacements, so the checks
@@ -1152,8 +1212,8 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
                 ) or (spring[1] == "+" and displacement >= spring_tolerance)
 
                 # Check if there's a need to switch the active state of the spring
-                if spring[2] != should_be_active:
-                    spring[2] = should_be_active
+                if spring[2][combo_name] != should_be_active:
+                    spring[2][combo_name] = should_be_active
                     convergence = False
 
     # Check tension/compression-only springs
@@ -1485,27 +1545,27 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                                 node.RxnMZ[combo.name] -= load[1]*factor
 
             # Calculate any reactions due to active spring supports at the node
-            if node.spring_DX[0] is not None and node.spring_DX[2] == True:
+            if node.spring_DX[0] is not None and node.spring_DX[2][combo.name] == True:
                 k = float(node.spring_DX[0])
                 DX = node.DX[combo.name]
                 node.RxnFX[combo.name] -= k*DX
-            if node.spring_DY[0] is not None and node.spring_DY[2] == True:
+            if node.spring_DY[0] is not None and node.spring_DY[2][combo.name] == True:
                 k = float(node.spring_DY[0])
                 DY = node.DY[combo.name]
                 node.RxnFY[combo.name] -= k*DY
-            if node.spring_DZ[0] is not None and node.spring_DZ[2] == True:
+            if node.spring_DZ[0] is not None and node.spring_DZ[2][combo.name] == True:
                 k = float(node.spring_DZ[0])
                 DZ = node.DZ[combo.name]
                 node.RxnFZ[combo.name] -= k*DZ
-            if node.spring_RX[0] is not None and node.spring_RX[2] == True:
+            if node.spring_RX[0] is not None and node.spring_RX[2][combo.name] == True:
                 k = float(node.spring_RX[0])
                 RX = node.RX[combo.name]
                 node.RxnMX[combo.name] -= k*RX
-            if node.spring_RY[0] is not None and node.spring_RY[2] == True:
+            if node.spring_RY[0] is not None and node.spring_RY[2][combo.name] == True:
                 k = float(node.spring_RY[0])
                 RY = node.RY[combo.name]
                 node.RxnMY[combo.name] -= k*RY
-            if node.spring_RZ[0] is not None and node.spring_RZ[2] == True:
+            if node.spring_RZ[0] is not None and node.spring_RZ[2][combo.name] == True:
                 k = float(node.spring_RZ[0])
                 RZ = node.RZ[combo.name]
                 node.RxnMZ[combo.name] -= k*RZ

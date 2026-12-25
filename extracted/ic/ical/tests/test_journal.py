@@ -11,8 +11,7 @@ import pytest
 from ical.exceptions import CalendarParseError
 from ical.journal import Journal, JournalStatus
 from ical.timeline import generic_timeline
-from ical.timespan import Timespan
-from ical.types import Period, Uri, Image
+from ical.types import Period, Uri
 from ical.recur_adapter import merge_and_expand_items
 from ical.calendar_stream import IcsCalendarStream
 from pathlib import Path
@@ -43,7 +42,7 @@ def test_status() -> None:
 
     with pytest.raises(
         CalendarParseError,
-        match="^The calendar is not valid: Failed to parse JOURNAL component: Input should be 'DRAFT', 'FINAL' or 'CANCELLED'$",
+        match=r"^The calendar is not valid: Failed to parse JOURNAL component: Input should be 'DRAFT', 'FINAL' or 'CANCELLED'$",
     ):
         Journal.model_validate({"status": "invalid-status"})
 
@@ -108,9 +107,7 @@ def test_journal_recurrence_expansion_period() -> None:
         ],
     )
 
-    journals = [
-        item.item for item in merge_and_expand_items([journal], datetime.timezone.utc)
-    ]
+    journals = [item.item for item in merge_and_expand_items([journal], datetime.UTC)]
     assert len(journals) == 2
 
     assert journals[0].dtstart == datetime.datetime(2022, 8, 7, 9, 0, 0)
@@ -141,7 +138,26 @@ def test_journal_without_dtstart_timespan() -> None:
     """Test that a Journal without dtstart does not crash timespan or generic_timeline."""
     journal = Journal(summary="Note without start")
     assert journal.dtstart is None
-    ts = journal.timespan_of(datetime.timezone.utc)
+    ts = journal.timespan_of(datetime.UTC)
     assert ts.duration == datetime.timedelta(days=1)
-    timeline = generic_timeline([journal], datetime.timezone.utc)
+    timeline = generic_timeline([journal], datetime.UTC)
     assert list(timeline) == [journal]
+
+
+def test_journal_start_without_dtstart_raises() -> None:
+    """Test that Journal.start raises AttributeError when dtstart is not set."""
+    journal = Journal(summary="Note without start")
+    with pytest.raises(AttributeError, match="dtstart is not set"):
+        _ = journal.start
+
+
+def test_journal_timespan_of_honors_dst_elapsed_duration() -> None:
+    """Journal.timespan_of preserves 1 elapsed hour across spring-forward."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    journal = Journal(
+        summary="DST note",
+        dtstart=datetime.datetime(2025, 3, 9, 1, 30, tzinfo=ny),
+    )
+    span = journal.timespan_of(ny)
+    assert span.duration == datetime.timedelta(hours=1)
+    assert span.end == datetime.datetime(2025, 3, 9, 3, 30, tzinfo=ny)

@@ -15,13 +15,12 @@ def param_value_is_set(param: Parameter, value: Any) -> bool:
     - (common rule) if the value is ``None``, the parameter is unset;
     - a parameter that takes multiple values is set if at least one argument is provided;
     - a boolean **flag** is set only if True;
-    - a boolean option is set if not None, even if it's False.
+    - a boolean option is set if not None, even if it's False;
+    - an option with ``count=True`` is set only if its value is > 0.
     """
     if value is None:
         return False
-    # checking for param.is_flag is redundant but necessary to work around
-    # Click 8.0.1 issue: https://github.com/pallets/click/issues/1925
-    elif isinstance(param, Option) and param.is_flag and param.is_bool_flag:
+    elif isinstance(param, Option) and (param.is_bool_flag or param.count):
         return bool(value)
     elif param.nargs != 1 or param.multiple:
         return len(value) > 0

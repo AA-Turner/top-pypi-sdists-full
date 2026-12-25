@@ -1,21 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Visitor class for reading and parsing dictionary objects in a PDF byte stream.
-
-`DictVisitor` is specialized to locate and interpret PDF dictionary objects,
-defined by `<< >>` delimiters. Using the visitor pattern, `DictVisitor` traverses
-nodes in a PDF document, extracting key-value pairs within dictionaries and
-converting them to Python dictionaries for structured processing.
-
-This class:
-- Identifies dictionary delimiters (`<<` and `>>`) in the PDF byte stream.
-- Parses and decodes each key-value pair according to PDF encoding rules.
-- Supports nested dictionaries, allowing for recursive parsing of complex objects.
-
-`DictVisitor` is intended to facilitate structured handling of metadata, resources,
-and other dictionary-based elements in the PDF.
-"""
+"""Read PDF dictionaries and convert recognized object types."""
 
 import typing
 
@@ -24,22 +9,7 @@ from borb.pdf.visitor.read.read_visitor import ReadVisitor
 
 
 class DictVisitor(ReadVisitor):
-    """
-    Visitor class for reading and parsing dictionary objects in a PDF byte stream.
-
-    `DictVisitor` is specialized to locate and interpret PDF dictionary objects,
-    defined by `<< >>` delimiters. Using the visitor pattern, `DictVisitor` traverses
-    nodes in a PDF document, extracting key-value pairs within dictionaries and
-    converting them to Python dictionaries for structured processing.
-
-    This class:
-    - Identifies dictionary delimiters (`<<` and `>>`) in the PDF byte stream.
-    - Parses and decodes each key-value pair according to PDF encoding rules.
-    - Supports nested dictionaries, allowing for recursive parsing of complex objects.
-
-    `DictVisitor` is intended to facilitate structured handling of metadata, resources,
-    and other dictionary-based elements in the PDF.
-    """
+    """Read PDF dictionaries and convert recognized object types."""
 
     __DICT_CLOSE_BRACKETS = b">>"
     __DICT_OPEN_BRACKETS = b"<<"
@@ -389,19 +359,32 @@ class DictVisitor(ReadVisitor):
             return retval
         return d
 
-    @staticmethod
-    def __convert_to_unicode_to_cmap_in_font(f: "Font") -> "Font":  # type: ignore[name-defined]
+    def __convert_to_unicode_to_cmap_in_font(self, f: "Font") -> "Font":  # type: ignore[name-defined]
+        from borb.pdf.font.cmap import CMap
         from borb.pdf.font.font import Font
+        from borb.pdf.primitives import stream
+        from borb.pdf.visitor.read.facade.document_level_facade_visitor import (
+            DocumentLevelFacadeVisitor,
+        )
 
         if not isinstance(f, Font):
             return f
-        if "ToUnicode" in f:
-            try:
-                from borb.pdf.font.cmap import CMap
+        original = f.get("ToUnicode")
+        if not isinstance(original, stream) or isinstance(original, CMap):
+            # Leave deferred references for the document reader to resolve.
+            return f
+        try:
+            cmap = CMap(original)
+        except Exception:
+            return f
 
-                f["ToUnicode"] = CMap(f["ToUnicode"])
-            except:
-                pass
+        # CMap is a new object. Keep the existing xref entry pointing to it so
+        # other fonts sharing the stream resolve to the same CMap and the
+        # writer can emit an indirect reference instead of an inline stream.
+        root = self.get_root()
+        if isinstance(root, DocumentLevelFacadeVisitor):
+            root.replace_xref_target(original=original, replacement=cmap)
+        f["ToUnicode"] = cmap
         return f
 
     #
@@ -411,17 +394,9 @@ class DictVisitor(ReadVisitor):
     def visit(
         self, node: typing.Union[int, bytes]
     ) -> typing.Optional[typing.Tuple[PDFType, int]]:
-        """
-        Traverse the PDF document tree using the visitor pattern.
+        """Read a PDF dictionary and construct a specialized object when recognized.
 
-        This method is called when a node does not have a specialized handler.
-        Subclasses can override this method to provide default behavior or logging
-        for unsupported nodes. If any operation is performed on the node (e.g.,
-        writing or persisting), the method returns `True`. Otherwise, it returns
-        `False` to indicate that the visitor did not process the node.
-
-        :param node:    the node (PDFType) to be processed
-        :return:        True if the visitor processed the node False otherwise
+        Return the parsed value and next byte offset, or None if not recognized.
         """
         if not isinstance(node, int):
             return None
@@ -463,7 +438,7 @@ class DictVisitor(ReadVisitor):
 
             # read a key
             if expect_key:
-                previous_key_and_i = self.root_generic_visit(i)
+                previous_key_and_i = self.go_to_root_visitor_and_visit(i)
                 assert previous_key_and_i is not None
                 assert isinstance(previous_key_and_i[0], name)
                 previous_key, i = previous_key_and_i  # type: ignore[assignment]
@@ -472,7 +447,7 @@ class DictVisitor(ReadVisitor):
 
             # read a value (could be anything)
             if not expect_key:
-                previous_value_and_i = self.root_generic_visit(i)
+                previous_value_and_i = self.go_to_root_visitor_and_visit(i)
                 assert previous_value_and_i is not None
                 assert previous_key is not None
                 previous_value, i = previous_value_and_i
@@ -511,7 +486,7 @@ class DictVisitor(ReadVisitor):
 
         # Type1Font
         retval = DictVisitor.__convert_to_type_1_font(retval)
-        retval = DictVisitor.__convert_to_unicode_to_cmap_in_font(retval)
+        retval = self.__convert_to_unicode_to_cmap_in_font(retval)
 
         # page
         retval = DictVisitor.__convert_to_page(retval)

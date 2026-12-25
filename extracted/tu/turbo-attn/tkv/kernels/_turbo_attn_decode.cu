@@ -554,14 +554,20 @@ __device__ __forceinline__ void tq_load_gmem_q_tail(
 // have a HIGHER row_lo than row 0.
 // ════════════════════════════════════════════════════════════════════
 struct RangePolicy_FullAttention {
-    // Compile-time guard so the kernel body can branch on policy without
-    // an `if constexpr (std::is_same_v<...>)` import. FullAttention's
-    // scan range is `[0, seq_len)`, and the per-iter SWA mask is
-    // applied conditionally on the runtime `has_sliding` (zero cost
-    // when sliding_window==0).
-    static constexpr bool needs_window_mask = true;
+    // Unified scan_lo for single-token decode: when sliding_window == 0,
+    // scan_lo returns 0; when sliding_window > 0, it hoists the window start
+    // before the K-loop with zero per-iter mask.
+    // row_lo_for stays compile-time 0 so full-attention MTP verify decode
+    // pays zero register/spill overhead; SWA MTP verify dispatches to the
+    // sibling RangePolicy_SWA entry point in the same .so (meta ABI 10).
+    static constexpr bool needs_window_mask = false;
 
     __device__ __forceinline__ static int scan_lo(
+        int /*seq_len*/, int sw, int base_causal)
+    {
+        return (sw > 0) ? max(0, base_causal - sw) : 0;
+    }
+    __device__ __forceinline__ static int scan_lo_mtp(
         int /*seq_len*/, int /*sw*/, int /*base_causal*/)
     {
         return 0;
@@ -569,8 +575,6 @@ struct RangePolicy_FullAttention {
     __device__ __forceinline__ static int scan_hi(int seq_len, int /*sw*/) {
         return seq_len;
     }
-    // Per-row lower bound for OutputPolicy_MTP. FullAttention has no
-    // window so every row's lower bound is 0.
     __device__ __forceinline__ static int row_lo_for(
         int /*causal_r*/, int /*sw*/)
     {
@@ -590,6 +594,11 @@ struct RangePolicy_SWA {
         int /*seq_len*/, int sw, int base_causal)
     {
         return (sw > 0) ? max(0, base_causal - sw) : 0;
+    }
+    __device__ __forceinline__ static int scan_lo_mtp(
+        int seq_len, int sw, int base_causal)
+    {
+        return scan_lo(seq_len, sw, base_causal);
     }
     __device__ __forceinline__ static int scan_hi(int seq_len, int /*sw*/) {
         return seq_len;
@@ -1149,7 +1158,7 @@ tq_decode_unified_splitk_kernel(
     int split_align = 1;
     if constexpr (tq_decode_mma_on<Loader>()) {
         constexpr int kSubTokens = tq_decode_mma_step_tokens<Loader>();
-        if constexpr (!RangePolicy::needs_window_mask) {
+        if (sliding_window > 0) {
             constexpr int kMinTokens = kSubTokens * tq_mma::kMinSubTilesWindow;
             eff_splits = max(1, min(split_cap, (scan_len + kMinTokens - 1) / kMinTokens));
         } else {
@@ -2104,10 +2113,10 @@ tq_decode_unified_splitk_mtp_kernel(
     const TqWindowSpan wspan = tq_window_span(loader_tensors.window_span, batch_idx, seq_len);
 #endif
 
-    // RangePolicy::scan_lo composes with MTP via the third arg
-    // (base_causal). FullAttention ignores it; SWA returns
-    // max(0, base_causal - sw) — the leftmost row's window start.
-    const int scan_lo = RangePolicy::scan_lo(seq_len, sliding_window, block_causal);
+    // RangePolicy::scan_lo_mtp composes with MTP via the third arg
+    // (block_causal). FullAttention returns 0 (SWA dispatches to the sibling
+    // RangePolicy_SWA entry point); SWA returns max(0, block_causal - sw).
+    const int scan_lo = RangePolicy::scan_lo_mtp(seq_len, sliding_window, block_causal);
     const int scan_hi = RangePolicy::scan_hi(seq_len, sliding_window);
     const int scan_len = scan_hi - scan_lo;
 
@@ -3687,7 +3696,8 @@ torch::Tensor tq_decode_splitk_mtp(
     c10::optional<torch::Tensor> ring_tag_opt = c10::nullopt,
     int ring_w = 0,
     int ring_entries = 0,
-    int norm_stride = 0
+    int norm_stride = 0,
+    int reduce_nwarps = 1
 #if TQ_ALIBI
     , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
 #endif
@@ -3705,7 +3715,7 @@ torch::Tensor tq_decode_splitk_mtp(
         v_packed_off, v_norm_off, k_packed_dim, v_packed_dim, num_splits, out_opt,
         sliding_window, aging_scores_out_opt, aging_window_start, w_track, lse_out_opt,
         attn_sink_opt, q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, ring_q_opt,
-        ring_s_opt, ring_tag_opt, ring_w, ring_entries, norm_stride,
+        ring_s_opt, ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps,
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
@@ -3745,7 +3755,8 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
     c10::optional<torch::Tensor> q_prescale_opt,
-    float q_scale = 1.0f
+    float q_scale = 1.0f,
+    int reduce_nwarps = 1
 #if TQ_ALIBI
     , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
 #endif
@@ -3760,7 +3771,7 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     return tq_host::decode_mtp_bypass(
         tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
         num_kv_heads, page_size, k_off, v_off, num_splits, out_opt, sliding_window, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, q_scale,
+        attn_sink_opt, q_prescale_opt, q_scale, reduce_nwarps,
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS

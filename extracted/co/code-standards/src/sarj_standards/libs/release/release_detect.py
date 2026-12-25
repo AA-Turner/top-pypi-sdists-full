@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from sarj_standards.libs.release.changes import pending_release_targets
+from sarj_standards.libs.release.changes import RecentPublication, pending_release_targets
 
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-__run_by__ = ".github/workflows/release.yml"
+__run_by__ = ".github/scripts/release-detect.sh"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -25,8 +25,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         before: Annotated[str, typer.Option("--before")],
         after: Annotated[str, typer.Option("--after")],
         github_output: Annotated[Path, typer.Option("--github-output")],
+        published: Annotated[list[str] | None, typer.Option("--published", metavar="TARGET=COMMIT")] = None,
     ) -> None:
-        pending = pending_release_targets(root.resolve(), before=before, after=after)
+        recent = tuple(RecentPublication(*item.split("=", 1)) for item in published or ())
+        pending = pending_release_targets(root.resolve(), before=before, after=after, recent=recent)
         with github_output.open("a", encoding="utf-8") as stream:
             for target, value in pending.items():
                 stream.write(f"{target}={str(value).lower()}\n")

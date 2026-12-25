@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from tkv._config_parsers import (
     FlagSpec,
-    _parse_bool,
     _parse_int,
     _parse_str_stripped,
     _spec,
@@ -122,31 +121,6 @@ MMA_FLAG_SPECS: dict[str, FlagSpec] = {
         "layer geometry logs the route it takes and why, once.",
         _parse_str_stripped,
         choices=("auto", "mma", "prefill"),
-    ),
-    "mma_layout_strict": _spec(
-        "TKV_MMA_LAYOUT_STRICT",
-        True,
-        "bool",
-        "Refuse (MmaCacheLayoutError) a call whose KV cache the tensor-core "
-        "decode / verify body cannot copy in 16-byte chunks. Default on. "
-        "'0' runs such a call on the SIMT body with a warning and the "
-        "*_mma_layout_fallback counter (tkv.kernels.mma_stats) instead; "
-        "deprecated (#1904), as the SIMT body is being retired. A cache "
-        "built with fused_cs_layout always qualifies.",
-        _parse_bool,
-    ),
-    "verify_tile_strict": _spec(
-        "TKV_VERIFY_TILE_STRICT",
-        True,
-        "bool",
-        "Refuse (VerifyMmaTileError) a verify the tensor-core body is routed to "
-        "but cannot run at its tile_tokens. Default on: an unexpected decline "
-        "fails loud at its first verify instead of quietly taking the SIMT body. "
-        "'0' is the opt-in that runs the SIMT verify with a warning and the "
-        "verify_mma_tile_fallback counter (tkv.kernels.mma_stats); deprecated "
-        "(#1904), as the SIMT body is being retired. TKV_VERIFY_ROUTE=mma "
-        "refuses regardless.",
-        _parse_bool,
     ),
     "latent_mma_dev": _spec(
         "TKV_LATENT_MMA_DEV",

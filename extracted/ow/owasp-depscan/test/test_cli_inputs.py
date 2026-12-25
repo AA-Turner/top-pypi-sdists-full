@@ -15,9 +15,11 @@ from typing import Any, Dict
 
 import pytest
 
-from depscan import cli
+from depscan import api
 from depscan.cli_options import build_parser
+from depscan.lib import pipeline, vdb_setup
 from depscan.lib.bom import BomResult
+from depscan.lib import html_report
 
 
 def _args(argv):
@@ -52,42 +54,42 @@ def _write_bom(path, components=None):
 
 
 def test_validate_scan_inputs_accepts_no_input_args():
-    assert cli.validate_scan_inputs(_args([])) == []
+    assert pipeline.validate_scan_inputs(_args([])) == []
 
 
 def test_validate_scan_inputs_accepts_existing_bom(tmp_path):
     bom = _write_bom(str(tmp_path / "sbom.cdx.json"))
-    assert cli.validate_scan_inputs(_args(["--bom", bom])) == []
+    assert pipeline.validate_scan_inputs(_args(["--bom", bom])) == []
 
 
 def test_validate_scan_inputs_accepts_existing_bom_dir(tmp_path):
-    assert cli.validate_scan_inputs(_args(["--bom-dir", str(tmp_path)])) == []
+    assert pipeline.validate_scan_inputs(_args(["--bom-dir", str(tmp_path)])) == []
 
 
 def test_validate_scan_inputs_rejects_missing_bom(tmp_path):
     missing = str(tmp_path / "nope.cdx.json")
-    errors = cli.validate_scan_inputs(_args(["--bom", missing]))
+    errors = pipeline.validate_scan_inputs(_args(["--bom", missing]))
     assert len(errors) == 1
     assert missing in errors[0]
     assert "does not exist" in errors[0]
 
 
 def test_validate_scan_inputs_rejects_bom_that_is_a_directory(tmp_path):
-    errors = cli.validate_scan_inputs(_args(["--bom", str(tmp_path)]))
+    errors = pipeline.validate_scan_inputs(_args(["--bom", str(tmp_path)]))
     assert len(errors) == 1
     assert "is not a file" in errors[0]
 
 
 def test_validate_scan_inputs_rejects_missing_bom_dir(tmp_path):
     missing = str(tmp_path / "nope")
-    errors = cli.validate_scan_inputs(_args(["--bom-dir", missing]))
+    errors = pipeline.validate_scan_inputs(_args(["--bom-dir", missing]))
     assert len(errors) == 1
     assert "does not exist" in errors[0]
 
 
 def test_validate_scan_inputs_rejects_bom_dir_that_is_a_file(tmp_path):
     bom = _write_bom(str(tmp_path / "sbom.cdx.json"))
-    errors = cli.validate_scan_inputs(_args(["--bom-dir", bom]))
+    errors = pipeline.validate_scan_inputs(_args(["--bom-dir", bom]))
     assert len(errors) == 1
     assert "is not a directory" in errors[0]
 
@@ -98,7 +100,7 @@ def test_validate_scan_inputs_rejects_conflicting_inputs(tmp_path):
     bom = _write_bom(str(tmp_path / "sbom.cdx.json"))
     args = _args(["--bom", bom])
     args.bom_dir = str(tmp_path)
-    errors = cli.validate_scan_inputs(args)
+    errors = pipeline.validate_scan_inputs(args)
     assert any("mutually exclusive" in e for e in errors)
     assert any("--bom-dir" in e and "--bom" in e for e in errors)
 
@@ -107,16 +109,82 @@ def test_validate_scan_inputs_rejects_purl_with_bom(tmp_path):
     bom = _write_bom(str(tmp_path / "sbom.cdx.json"))
     args = _args(["--bom", bom])
     args.search_purl = "pkg:cargo/time@0.1.45"
-    errors = cli.validate_scan_inputs(args)
+    errors = pipeline.validate_scan_inputs(args)
     assert any("mutually exclusive" in e for e in errors)
 
 
+@pytest.mark.parametrize("version", ["2.0", "2.1"])
+def test_validate_scan_inputs_refuses_a_cyclonedx_2_bom(tmp_path, version):
+    """dep-scan reads CycloneDX 1.x BOMs; a 2.0 BOM relabelled 1.7 would
+    keep its 2.0 fields, so it is refused with cdx-convert named, through
+    --bom and through --bom-dir alike."""
+    bom = _write_bom(str(tmp_path / "sbom.cdx.json"))
+    data = json.loads(open(bom).read())
+    data["specVersion"] = version
+    with open(bom, "w") as fh:
+        json.dump(data, fh)
+    for argv in (["--bom", bom], ["--bom-dir", str(tmp_path)]):
+        errors = pipeline.validate_scan_inputs(_args(argv))
+        assert len(errors) == 1, argv
+        assert f"CycloneDX {version}" in errors[0]
+        assert "cdx-convert" in errors[0]
+        assert "1.x" in errors[0]
+
+
+def test_validate_scan_inputs_accepts_cyclonedx_1_boms(tmp_path):
+    for version in ("1.4", "1.6", "1.7"):
+        bom = _write_bom(str(tmp_path / f"sbom-{version}.cdx.json"))
+        data = json.loads(open(bom).read())
+        data["specVersion"] = version
+        with open(bom, "w") as fh:
+            json.dump(data, fh)
+        assert pipeline.validate_scan_inputs(_args(["--bom", bom])) == []
+    assert pipeline.validate_scan_inputs(_args(["--bom-dir", str(tmp_path)])) == []
+
+
+def test_the_vdr_stage_refuses_a_cyclonedx_2_source_and_stamps_1x(tmp_path):
+    """A BOM a generator wrote at 2.0 is refused at the VDR stage rather
+    than relabelled; a 1.x source is written at 1.7."""
+    from types import SimpleNamespace
+
+    bom = _write_bom(str(tmp_path / "sbom-python.cdx.json"))
+    ctx = SimpleNamespace(reports_dir=str(tmp_path), bom_dir_mode=False)
+
+    def scan_of():
+        return SimpleNamespace(
+            vdr_result=SimpleNamespace(
+                success=True,
+                pkg_vulnerabilities=[],
+                findings=[],
+                prioritized_pkg_vuln_trees={},
+                reached_purls={},
+            ),
+            bom_file=bom,
+            bom_dir=None,
+            project_type="python",
+            pkg_list=[],
+        )
+
+    pipeline.stage_analysis_vdr(ctx, scan_of())
+    written = json.loads((tmp_path / "sbom-python.vdr.json").read_text())
+    assert written["specVersion"] == "1.7"
+    data = json.loads(open(bom).read())
+    data["specVersion"] = "2.0"
+    with open(bom, "w") as fh:
+        json.dump(data, fh)
+    with pytest.raises(pipeline.ScanStageError, match="cdx-convert"):
+        pipeline.stage_analysis_vdr(ctx, scan_of())
+
+
 # ---------------------------------------------------------------------------
-# run_depscan integration
+# Scans through depscan.api
 # ---------------------------------------------------------------------------
 
 
 class _FakeVdrResult:
+    # Shaped like analysis_lib.VDRResult, which the API result builder reads
+    # after the (faked) summary stage ran.
+    success = True
     pkg_vulnerabilities = []
     prioritized_pkg_vuln_trees = {}
     reached_purls = {}
@@ -124,8 +192,10 @@ class _FakeVdrResult:
 
 @pytest.fixture
 def harness(monkeypatch, tmp_path):
-    """Stub every expensive/external call in run_depscan and record what the
-    BOM-resolution logic decided."""
+    """Stub every expensive/external call in a scan and record what the
+    BOM-resolution logic decided. The tests drive the scan through
+    ``depscan.api.scan``; the failure tests at the end of this file assert
+    the :class:`depscan.api.ScanError` a stopped scan raises."""
     calls: Dict[str, Any] = {
         "create_bom": [],
         "vdr": [],
@@ -134,26 +204,27 @@ def harness(monkeypatch, tmp_path):
         "template": [],
     }
 
-    monkeypatch.setattr(cli, "resolve_scan_vdb_image", lambda args: ("oras://vdb", False))
-    monkeypatch.setattr(cli, "_warn_large_appos_for_source_scan", lambda url, args: None)
-    monkeypatch.setattr(cli, "vdb_download_needed", lambda url, d: (False, ""))
-    monkeypatch.setattr(cli, "configure_vdb_readonly", lambda: None)
-    monkeypatch.setattr(cli.search, "load_custom_data", lambda d: None)
-    monkeypatch.setattr(cli, "get_pkgs_by_scope", lambda pkg_list: {})
-    monkeypatch.setattr(cli, "annotate_vdr", lambda v, t: None)
     monkeypatch.setattr(
-        cli.ReportGenerator, "parse_and_generate_report", lambda self: None, raising=False
+        vdb_setup, "resolve_scan_vdb_image", lambda args: ("oras://vdb", False, "full")
     )
-    monkeypatch.setattr(cli.console, "save_html", lambda *a, **k: None)
-    monkeypatch.setattr(cli.console, "save_text", lambda *a, **k: None)
+    monkeypatch.setattr(vdb_setup, "vdb_download_needed", lambda url, d: (False, ""))
+    monkeypatch.setattr(vdb_setup, "configure_vdb_readonly", lambda: None)
+    # The harness runs no searches, so no database is needed; the guard that
+    # stops a scan on an empty database is tested in test_cli.py.
+    monkeypatch.setattr(vdb_setup, "ensure_vdb_usable", lambda: None)
+    monkeypatch.setattr(pipeline.search, "load_custom_data", lambda d: None)
+    monkeypatch.setattr(pipeline, "get_pkgs_by_scope", lambda pkg_list: {})
+    monkeypatch.setattr(pipeline, "annotate_vdr", lambda v, t: None)
+    monkeypatch.setattr(html_report, "render_documents", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(pipeline.console, "save_text", lambda *a, **k: None)
 
     def fake_get_all_pkg_list(from_dir):
         calls["get_all_pkg_list"].append(from_dir)
         return [{"purl": "pkg:cargo/time@0.1.45", "name": "time", "version": "0.1.45"}]
 
-    monkeypatch.setattr(cli, "get_all_pkg_list", fake_get_all_pkg_list)
+    monkeypatch.setattr(pipeline, "get_all_pkg_list", fake_get_all_pkg_list)
     monkeypatch.setattr(
-        cli,
+        pipeline,
         "get_pkg_list",
         lambda f: ([{"purl": "pkg:cargo/time@0.1.45", "name": "time", "version": "0.1.45"}], []),
     )
@@ -168,26 +239,45 @@ def harness(monkeypatch, tmp_path):
                 written.append(_write_bom(options[key]))
         return BomResult(success=True, bom_files=written, primary=None)
 
-    monkeypatch.setattr(cli, "create_bom", fake_create_bom)
+    monkeypatch.setattr(pipeline, "create_bom", fake_create_bom)
 
     vdr_holder = {"file": None}
 
-    def fake_vdr_analyze_summarize(project_type, results, **kwargs):
-        calls["vdr"].append({"project_type": project_type, **kwargs})
-        return {}, vdr_holder["file"], _FakeVdrResult()
+    # The matching stage is stubbed at the analyzer seam: constructing the
+    # options stays real, so the recorded options show exactly what the
+    # BOM-resolution logic decided (project type, bom file, bom dir, ...).
+    class FakeVDRAnalyzer:
+        def __init__(self, vdr_options):
+            calls["vdr"].append(dict(vars(vdr_options)))
+            self.vdr_options = vdr_options
 
-    monkeypatch.setattr(cli, "vdr_analyze_summarize", fake_vdr_analyze_summarize)
+        def process(self):
+            return _FakeVdrResult()
+
+    monkeypatch.setattr(pipeline, "VDRAnalyzer", FakeVDRAnalyzer)
+
+    # The summarize step decides which VDR file the scan produced; the tests
+    # control it through the holder so CSAF and template rendering see the
+    # same value the real summary stage would return.
+    def fake_stage_analysis_vdr(ctx, scan):
+        scan.summary = {}
+        scan.vdr_file = vdr_holder["file"]
+        ctx.summary = scan.summary
+        ctx.vdr_file = scan.vdr_file
+        ctx.bom_file = scan.bom_file
+
+    monkeypatch.setattr(pipeline, "stage_analysis_vdr", fake_stage_analysis_vdr)
 
     def fake_export_csaf(vdr_result, src_dir, reports_dir, bom_file, csaf_version="2.1"):
         calls["csaf"].append(bom_file)
         return os.path.join(reports_dir, "out.csaf.json"), []
 
-    monkeypatch.setattr(cli, "export_csaf", fake_export_csaf)
+    monkeypatch.setattr(pipeline, "export_csaf", fake_export_csaf)
 
     def fake_render(**kwargs):
         calls["template"].append(kwargs)
 
-    monkeypatch.setattr(cli.utils, "render_template_report", fake_render)
+    monkeypatch.setattr(pipeline.utils, "render_template_report", fake_render)
 
     calls["_vdr_holder"] = vdr_holder
     return calls
@@ -224,7 +314,7 @@ def test_csaf_falls_back_to_vdr_when_lifecycle_wrote_no_bom(harness, tmp_path):
     args = _args(
         _base_argv(tmp_path, ["--csaf", "--reachability-analyzer", "SemanticReachability"])
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["csaf"] == [vdr_file]
 
@@ -241,10 +331,10 @@ def test_csaf_prefers_the_reported_bom_file(harness, tmp_path, monkeypatch):
         _write_bom(bom_file)
         return BomResult(success=True, bom_files=[bom_file], primary=bom_file)
 
-    monkeypatch.setattr(cli, "create_bom", create_and_report)
+    monkeypatch.setattr(pipeline, "create_bom", create_and_report)
 
     args = _args(_base_argv(tmp_path, ["--csaf"]))
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["csaf"] == [str(reports / "sbom-rust.cdx.json")]
 
@@ -263,7 +353,7 @@ def test_unreported_bom_on_disk_is_not_used(harness, tmp_path):
     args = _args(
         _base_argv(tmp_path, ["--csaf", "--reachability-analyzer", "SemanticReachability"])
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert stale not in harness["csaf"]
     assert harness["csaf"] == [vdr_file]
@@ -275,7 +365,7 @@ def test_csaf_skipped_when_neither_bom_nor_vdr_exists(harness, tmp_path, caplog)
     args = _args(
         _base_argv(tmp_path, ["--csaf", "--reachability-analyzer", "SemanticReachability"])
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["csaf"] == []
 
@@ -285,13 +375,13 @@ def test_csaf_failure_is_reported(harness, tmp_path, monkeypatch, caplog):
     reports.mkdir(exist_ok=True)
     vdr_file = _write_bom(str(reports / "depscan-universal.vdr.json"))
     harness["_vdr_holder"]["file"] = vdr_file
-    monkeypatch.setattr(cli, "export_csaf", lambda *a, **k: (None, ["boom"]))
+    monkeypatch.setattr(pipeline, "export_csaf", lambda *a, **k: (None, ["boom"]))
 
     args = _args(
         _base_argv(tmp_path, ["--csaf", "--reachability-analyzer", "SemanticReachability"])
     )
-    with caplog.at_level("WARNING", logger=cli.LOG.name):
-        cli.run_depscan(args)
+    with caplog.at_level("WARNING", logger=pipeline.LOG.name):
+        api.scan(args)
 
     assert any("CSAF export failed" in r.message for r in caplog.records)
 
@@ -300,7 +390,7 @@ def test_bom_file_is_dropped_when_not_written(harness, tmp_path):
     """A generator that reports success without producing the file must not
     leave a phantom path behind for the VDR analyzer."""
     args = _args(_base_argv(tmp_path, ["--reachability-analyzer", "SemanticReachability"]))
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["vdr"], "vdr_analyze_summarize was never reached"
     assert harness["vdr"][0]["bom_file"] is None
@@ -314,10 +404,10 @@ def test_bom_file_is_used_when_written(harness, tmp_path, monkeypatch):
         _write_bom(bom_file)
         return BomResult(success=True, bom_files=[bom_file], primary=bom_file)
 
-    monkeypatch.setattr(cli, "create_bom", create_and_write)
+    monkeypatch.setattr(pipeline, "create_bom", create_and_write)
 
     args = _args(_base_argv(tmp_path))
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["vdr"][0]["bom_file"] == str(reports / "sbom-rust.cdx.json")
 
@@ -337,7 +427,7 @@ def test_template_report_not_given_a_phantom_bom_path(harness, tmp_path):
             ],
         )
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["template"], "render_template_report was never called"
     assert harness["template"][0]["bom_file"] is None
@@ -345,17 +435,15 @@ def test_template_report_not_given_a_phantom_bom_path(harness, tmp_path):
 
 def test_missing_bom_argument_exits(tmp_path, harness):
     args = _args(_base_argv(tmp_path, ["--bom", str(tmp_path / "nope.json")]))
-    with pytest.raises(SystemExit) as excinfo:
-        cli.run_depscan(args)
-    assert excinfo.value.code == 1
+    with pytest.raises(api.ScanError):
+        api.scan(args)
     assert harness["vdr"] == [], "the scan must not proceed with an unusable input"
 
 
 def test_missing_bom_dir_argument_exits(tmp_path, harness):
     args = _args(_base_argv(tmp_path, ["--bom-dir", str(tmp_path / "nope")]))
-    with pytest.raises(SystemExit) as excinfo:
-        cli.run_depscan(args)
-    assert excinfo.value.code == 1
+    with pytest.raises(api.ScanError):
+        api.scan(args)
     assert harness["vdr"] == []
 
 
@@ -364,7 +452,7 @@ def test_lifecycle_bom_dir_does_not_leak_across_project_types(harness, tmp_path,
     type then re-derived its state from the first type's output directory."""
     args = _args(_base_argv(tmp_path, ["--reachability-analyzer", "SemanticReachability"]))
     args.project_type = ["rust", "python"]
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert args.bom_dir is None, "args must not be mutated by lifecycle analysis"
     assert [c["project_type"] for c in harness["vdr"]] == ["rust", "python"]
@@ -379,7 +467,7 @@ def test_bom_dir_mode_is_honoured(harness, tmp_path):
     _write_bom(str(bom_dir / "sbom-rust.cdx.json"))
 
     args = _args(["--bom-dir", str(bom_dir), "--no-banner"])
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["create_bom"] == [], "BOM generation must be skipped in bom-dir mode"
     assert harness["get_all_pkg_list"] == [str(bom_dir)]
@@ -396,7 +484,7 @@ def test_purl_mode_does_not_touch_bom_paths(harness, tmp_path):
             "--no-banner",
         ]
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["create_bom"] == []
     assert harness["get_all_pkg_list"] == []
@@ -414,7 +502,7 @@ def test_lone_file_in_bom_dir_is_the_project_bom(harness, tmp_path):
     harness["_vdr_holder"]["file"] = vdr_file
 
     args = _args(["--bom-dir", str(bom_dir), "--csaf", "--no-banner"])
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["vdr"][0]["bom_file"] == only_bom
     assert harness["csaf"] == [only_bom]
@@ -432,13 +520,13 @@ def test_lone_lifecycle_document_is_the_project_bom(harness, tmp_path, monkeypat
             success=True, bom_files=[_write_bom(options["build_bom_file"])], primary=None
         )
 
-    monkeypatch.setattr(cli, "create_bom", only_build_stage_succeeds)
+    monkeypatch.setattr(pipeline, "create_bom", only_build_stage_succeeds)
     harness["_vdr_holder"]["file"] = _write_bom(str(reports / "depscan-universal.vdr.json"))
 
     args = _args(
         _base_argv(tmp_path, ["--csaf", "--reachability-analyzer", "SemanticReachability"])
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     build_bom = str(reports / "sbom-build-rust.cdx.json")
     assert harness["vdr"][0]["bom_file"] == build_bom
@@ -452,7 +540,7 @@ def test_explicit_bom_is_the_project_bom(harness, tmp_path):
     args = _args(
         ["--bom", bom, "--reports-dir", str(tmp_path / "reports"), "--no-banner", "--csaf"]
     )
-    cli.run_depscan(args)
+    api.scan(args)
 
     assert harness["vdr"][0]["bom_file"] == bom
     assert harness["csaf"] == [bom]
@@ -464,18 +552,17 @@ def test_explicit_bom_is_the_project_bom(harness, tmp_path):
 
 
 def test_fail_on_error_exits_when_bom_creation_fails(harness, tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "create_bom", lambda *a, **k: BomResult(success=False))
+    monkeypatch.setattr(pipeline, "create_bom", lambda *a, **k: BomResult(success=False))
     args = _args(_base_argv(tmp_path, ["--fail-on-error"]))
-    with pytest.raises(SystemExit) as excinfo:
-        cli.run_depscan(args)
-    assert excinfo.value.code == 1
+    with pytest.raises(api.ScanError):
+        api.scan(args)
     assert harness["vdr"] == [], "the scan must not proceed without a BOM"
 
 
 def test_bom_creation_failure_continues_without_flag(harness, tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "create_bom", lambda *a, **k: BomResult(success=False))
+    monkeypatch.setattr(pipeline, "create_bom", lambda *a, **k: BomResult(success=False))
     args = _args(_base_argv(tmp_path))
-    cli.run_depscan(args)
+    api.scan(args)
     assert harness["vdr"] == [], "no BOM means nothing to analyze, but no exit either"
 
 
@@ -485,16 +572,15 @@ def test_fail_on_error_exits_on_scan_failure_error(harness, tmp_path, monkeypatc
     def raising_create_bom(*a, **k):
         raise ScanFailureError("dosai produced no usable slices")
 
-    monkeypatch.setattr(cli, "create_bom", raising_create_bom)
+    monkeypatch.setattr(pipeline, "create_bom", raising_create_bom)
     args = _args(_base_argv(tmp_path, ["--fail-on-error"]))
-    with pytest.raises(SystemExit) as excinfo:
-        cli.run_depscan(args)
-    assert excinfo.value.code == 1
+    with pytest.raises(api.ScanError):
+        api.scan(args)
     assert harness["vdr"] == []
 
 
 def test_fail_on_error_exits_when_no_packages_found(harness, tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "get_pkg_list", lambda f: ([], []))
+    monkeypatch.setattr(pipeline, "get_pkg_list", lambda f: ([], []))
     bom = _write_bom(str(tmp_path / "given.cdx.json"))
     args = _args(
         [
@@ -506,15 +592,14 @@ def test_fail_on_error_exits_when_no_packages_found(harness, tmp_path, monkeypat
             "--fail-on-error",
         ]
     )
-    with pytest.raises(SystemExit) as excinfo:
-        cli.run_depscan(args)
-    assert excinfo.value.code == 1
+    with pytest.raises(api.ScanError):
+        api.scan(args)
     assert harness["vdr"] == [], "an empty package list is a failed scan under the flag"
 
 
 def test_empty_package_list_continues_without_flag(harness, tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "get_pkg_list", lambda f: ([], []))
+    monkeypatch.setattr(pipeline, "get_pkg_list", lambda f: ([], []))
     bom = _write_bom(str(tmp_path / "given.cdx.json"))
     args = _args(["--bom", bom, "--reports-dir", str(tmp_path / "reports"), "--no-banner"])
-    cli.run_depscan(args)
+    api.scan(args)
     assert harness["vdr"] == []

@@ -266,7 +266,7 @@ class _StartTags(HTMLParser):
         self.tags: list[str] = []
         self.data: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-argument]  # the callback signature is fixed by the protocol; this argument is unused
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-parameter]  # the callback signature is fixed by the protocol; this argument is unused
         self.tags.append(tag)
 
     def handle_data(self, data: str) -> None:
@@ -1157,16 +1157,16 @@ def test_positions_match_html_parser() -> None:
             super().__init__(convert_charrefs=True)
             self.positions: list[tuple[int, int]] = []
 
-        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-argument]  # the callback signature is fixed by the protocol; this argument is unused
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-parameter]  # the callback signature is fixed by the protocol; this argument is unused
             self.positions.append(self.getpos())
 
-        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-argument]  # the callback signature is fixed by the protocol; this argument is unused
+        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # ruff:ignore[unused-method-parameter]  # the callback signature is fixed by the protocol; this argument is unused
             self.positions.append(self.getpos())
 
-        def handle_data(self, data: str) -> None:  # ruff:ignore[unused-method-argument]  # the callback signature is fixed by the protocol; this argument is unused
+        def handle_data(self, data: str) -> None:  # ruff:ignore[unused-method-parameter]  # the callback signature is fixed by the protocol; this argument is unused
             self.positions.append(self.getpos())
 
-        def handle_comment(self, data: str) -> None:  # ruff:ignore[unused-method-argument]  # the callback signature is fixed by the protocol; this argument is unused
+        def handle_comment(self, data: str) -> None:  # ruff:ignore[unused-method-parameter]  # the callback signature is fixed by the protocol; this argument is unused
             self.positions.append(self.getpos())
 
     recorder = Recorder()
@@ -1591,3 +1591,12 @@ def test_tokenize_cdata_section_text_in_each_storage_width(width_prefix: str, so
     # the prefix sets the input's storage width, so each width's copy of the tokenizer reads the section
     texts = [token.data for token in tokenize(width_prefix + source) if token.type is TokenType.TEXT]
     assert texts == [text for text in (width_prefix, data) if text]
+
+
+def test_cdata_source_excludes_adjacent_text(width_prefix: str) -> None:
+    tokens = tokenize(f"<svg>{width_prefix}y<![CDATA[z]]>w</svg>", capture_source=True)
+    assert [(token.data, token.source) for token in tokens if token.type is TokenType.TEXT] == [
+        (f"{width_prefix}y", None),
+        ("z", "<![CDATA[z]]>"),
+        ("w", None),
+    ]

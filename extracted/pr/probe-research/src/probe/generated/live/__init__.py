@@ -2,6 +2,14 @@
 # Do not edit: change it there and rerun.
 """Live events: one push channel for Probe's data (rl-next Part E). Notices, scopes, cursors, the SSE and poll wire."""
 
+from .changes import (
+    MAX_NAMED_CHANGES,
+    LiveChanges,
+    LiveChangesQuery,
+    MovedItem,
+    PageSection,
+    SectionChangedData,
+)
 from .data import (
     MAX_SUMMARY_BYTES,
     AccessChangedData,
@@ -85,6 +93,7 @@ __all__ = [
     "MAX_KIND_CHARS",
     "MAX_KIND_PATTERNS",
     "MAX_METRIC_KEYS",
+    "MAX_NAMED_CHANGES",
     "MAX_NOTICE_TEXT",
     "MAX_POLL_EVENTS",
     "MAX_STREAMS_PER_PRINCIPAL",
@@ -107,6 +116,8 @@ __all__ = [
     "FailingData",
     "KindFilter",
     "LaggedData",
+    "LiveChanges",
+    "LiveChangesQuery",
     "LiveEvent",
     "LiveEventKind",
     "LiveFamily",
@@ -118,6 +129,8 @@ __all__ = [
     "LiveSampleData",
     "LiveScope",
     "LiveTarget",
+    "MovedItem",
+    "PageSection",
     "ResyncData",
     "ResyncReason",
     "RunAlertData",
@@ -126,6 +139,7 @@ __all__ = [
     "RunFindingData",
     "RunMetricsData",
     "RunStatusData",
+    "SectionChangedData",
     "StepSealedData",
     "TurnData",
     "WeightsData",

@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import re
 
-_MARKUP_TAG = re.compile(r"</?[A-Za-z][\w:.-]*(?:\s[^<>]*)?/?>")
+_TAG_NAME = r"[A-Za-z][\w:.-]*"
+_TAG_ATTRIBUTE = r"""\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>/=]+)"""
+_BARE_TAGS = "speak|emphasis|prosody|say-as|sub|phoneme|p|s|lang|voice|spell|w"
+_MARKUP_TAG = re.compile(
+    rf"</{_TAG_NAME}\s*>"
+    rf"|<{_TAG_NAME}(?:{_TAG_ATTRIBUTE})+\s*/?>"
+    rf"|<{_TAG_NAME}\s*/>"
+    rf"|<(?i:{_BARE_TAGS})\s*>"
+)
 _SPACES = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCTUATION = re.compile(r" +([,.!?;:])")
 

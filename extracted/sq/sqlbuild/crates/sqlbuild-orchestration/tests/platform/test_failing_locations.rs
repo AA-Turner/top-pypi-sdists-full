@@ -7,13 +7,12 @@ use crate::authorization::tests::location_helpers::create_location;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::platform::_helpers::location::liveness::observe_failing_locations;
-use crate::platform::constants::RECENT_HEALTH_LIMIT;
 use crate::platform::main::health::report_location_health::report_location_health;
-use crate::platform::main::person_reads::read_person_problems::read_person_problems;
 use crate::platform::models::{LocationHealth, LocationHealthReport, LocationState};
 use crate::platform::tests::failing_locations_helpers::{
     failing_events, failing_locations, installation,
 };
+use crate::platform::tests::helpers::read_person_problems;
 use crate::platform::tests::test_types::{FailingLocationPagesTestCase, FailingLocationTestCase};
 use crate::runs::tests::helpers::snapshot;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
@@ -21,6 +20,7 @@ use crate::store_migrations::main::migrate_store::migrate_store;
 use dagnet_auth::access::main::people::bootstrap_user::bootstrap_user;
 use dagnet_auth::credentials::models::AuditContext;
 use dagnet_server::api::models::DefaultRole;
+use dagnet_server::location_health::constants::RECENT_HEALTH_LIMIT;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
 use dagnet_store::store::main::query::query;
@@ -65,6 +65,8 @@ fn given_a_location_whose_latest_load_failed_when_problems_are_read_then_it_is_a
                 .expect("publish");
             let session_id = Uuid::now_v7();
             let delivery_passes = std::iter::repeat_with(|| LocationHealth::RecallDelivery {
+                run_log_days: None,
+                since: None,
                 missing: 0,
                 oldest_missing_at: None,
                 delivered: 1,

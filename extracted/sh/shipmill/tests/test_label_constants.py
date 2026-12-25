@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import github, moves, revert
+from shipmill import github, revert
 from shipmill.label_registry import REGISTRY, Prefix, description, look
 
 from . import source_tree
@@ -22,7 +22,7 @@ ELSEWHERE = {
     ("question_family.py", "QUESTION_KIND"): "spec 160's needs-decision marker kind, which shares the label's word",
     ("question_family.py", "DECIDED_KIND"): "spec 160's decided marker kind, which shares the label's word",
     ("release_marks.py", "INCIDENT_KIND"): "spec 160's incident marker kind, which shares the label's word",
-    ("pool_marks.py", "RULE_KIND"): "spec 160's rule-proposal marker kind, which shares the label's word",
+    ("rule_proposal.py", "KIND"): "spec 160's rule-proposal marker kind, which shares the label's word",
 }
 PREFIXES = tuple(label.identity.value for label in REGISTRY if isinstance(label.identity, Prefix))
 NAMES = frozenset(name for label in REGISTRY for name in label.names)
@@ -172,7 +172,7 @@ def test_github_creates_each_label_with_the_description_it_gave_before(name: str
 
 
 def test_moves_create_their_labels_as_before() -> None:
-    assert moves.LOOKS == {
+    assert {name: look(name) for name in ("project", "focus", "held", "planned")} == {
         "project": ("5319e7", "A project head the maintainer added (spec 106)"),
         "focus": ("fbca04", "A project head the maintainer put in focus (spec 108)"),
         "held": ("d93f0b", "A project head the maintainer put on hold (spec 108)"),

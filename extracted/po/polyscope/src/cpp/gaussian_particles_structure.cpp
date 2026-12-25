@@ -85,7 +85,11 @@ void GaussianParticles::setExtents(glm::vec3 bbox_min, glm::vec3 bbox_max) {
 void GaussianParticles::setNumParticles(int32_t numParticles_) { numParticles = numParticles_; }
 
 std::string GaussianParticles::typeName() { return structureTypeName; }
-void GaussianParticles::refresh() {}
+void GaussianParticles::refresh() {
+  imageToScreenProgram.reset();
+  requestRedraw();
+  Structure::refresh();
+}
 
 std::tuple<int32_t, int32_t> GaussianParticles::getRenderDims() {
   ensureImagebuffersAllocated();
@@ -109,19 +113,25 @@ void GaussianParticles::ensureImagebuffersAllocated() {
   colors = std::make_unique<render::ManagedBuffer<glm::vec4>>(this, uniquePrefix() + "colors", colorsData);
 
   // re-allocate buffers
+  depths->setAsType(DeviceBufferType::Texture2d);
   depths->setTextureSize(currImageWidth, currImageHeight);
-  depths->ensureHostBufferAllocated();
-  depths->data = std::vector<float>(currImageWidth * currImageHeight, 0.0f);
-  depths->markHostBufferUpdated();
+  {
+    std::vector<float> depthZeros(currImageWidth * currImageHeight, 0.0f);
+    depths->setDataHost(depthZeros);
+    depths->markHostBufferUpdated();
+  }
 
+  colors->setAsType(DeviceBufferType::Texture2d);
   colors->setTextureSize(currImageWidth, currImageHeight);
-  colors->ensureHostBufferAllocated();
-  colors->data = std::vector<glm::vec4>(currImageWidth * currImageHeight, glm::vec4(0.0f));
-  colors->markHostBufferUpdated();
+  {
+    std::vector<glm::vec4> colorZeros(currImageWidth * currImageHeight, glm::vec4(0.0f));
+    colors->setDataHost(colorZeros);
+    colors->markHostBufferUpdated();
+  }
 
   if (imageToScreenProgram) {
-    imageToScreenProgram->setTextureFromBuffer("t_depth", depths->getRenderTextureBuffer().get());
-    imageToScreenProgram->setTextureFromBuffer("t_color", colors->getRenderTextureBuffer().get());
+    imageToScreenProgram->setTextureFromBuffer("t_depth", *depths);
+    imageToScreenProgram->setTextureFromBuffer("t_color", *colors);
   }
 
 
@@ -162,8 +172,9 @@ void GaussianParticles::prepareImageToScreenProgram() {
   // clang-format on
 
   imageToScreenProgram->setAttribute("a_position", render::engine->screenTrianglesCoords());
-  imageToScreenProgram->setTextureFromBuffer("t_depth", depths->getRenderTextureBuffer().get());
-  imageToScreenProgram->setTextureFromBuffer("t_color", colors->getRenderTextureBuffer().get());
+  imageToScreenProgram->setDrawCount(render::engine->screenTrianglesCoords().size());
+  imageToScreenProgram->setTextureFromBuffer("t_depth", *depths);
+  imageToScreenProgram->setTextureFromBuffer("t_color", *colors);
 }
 
 } // namespace polyscope

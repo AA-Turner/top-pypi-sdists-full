@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: apswutils
-Version: 0.1.4
+Version: 0.1.7
 Summary: A fork of sqlite-minutils for apsw
 Author-email: "Daniel and Audrey Roy Greenfeld, and Jeremy Howard" <info@fast.ai>
 License-Expression: Apache-2.0
@@ -17,17 +17,14 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: fastcore
 Requires-Dist: apsw
+Requires-Dist: sqlite-minutils>=4.0.7
 Dynamic: license-file
 
 # apswutils
 
-> [!TIP]
->
-> ### Where to find the complete documentation for this library
->
-> If you want to learn about everything this project can do, we recommend reading the Python library section of the sqlite-utils project [here](https://sqlite-utils.datasette.io/en/stable/python-api.html).
->
-> This project wouldn’t exist without Simon Willison and his excellent [sqlite-utils](https://github.com/simonw/sqlite-utils) project. Most of this project is his code, with some minor changes made to it.
+APSWUtils runs the [sqlite-minutils database, table and view API](https://AnswerDotAI.github.io/sqlite-minutils/api/db.html) on APSW. You can pass an existing `apsw.Connection` to `Database`. `execute` accepts multiple SQL statements and returns an `apsw.Cursor`.
+
+Both libraries derive from Simon Willison’s [sqlite-utils](https://github.com/simonw/sqlite-utils). See its [Python guide](https://sqlite-utils.datasette.io/en/stable/python-api.html) for more examples.
 
 ## Install
 

@@ -116,15 +116,18 @@ def audit_band(decision: Any, risk_score: Any, error_message: Any, metadata: Opt
 
 
 def risk_review_gate(decision: Any, risk_score: Any, justification: Any, error_message: Any,
-                     metadata: Optional[Dict[str, Any]], approver: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                     metadata: Optional[Dict[str, Any]], approver: Optional[Dict[str, Any]] = None,
+                     rules: str = "") -> Dict[str, Any]:
     """The RISK_REVIEW gate item: who clears it (a staged RISK_REVIEW gateway's approver, else a tenant admin) and
-    the evidence its card shows."""
+    the evidence its card shows. `rules`: the fixed rules the plan met (plan_risk.describe)."""
     t = thresholds(metadata)
     failed = audit_failed(error_message)
     risk = _num(risk_score, 1.0)
     why = (f"the safety audit could not run ({str(error_message)[len('LLM_AUDIT_FAILURE: '):][:200]})" if failed
            else f"the safety audit scored the plan's risk {risk:.2f} (hold at {t['hold_at']:.2f}, "
                 f"halt at {t['halt_at']:.2f})")
+    if rules:
+        why = f"a person must approve this kind of step ({rules})"
     approver = approver or {}
     return {
         "gateway": RISK_GATE,
@@ -142,6 +145,7 @@ def risk_review_gate(decision: Any, risk_score: Any, justification: Any, error_m
             "decision": str(decision or ""),
             "audit_failed": failed,
             "justification": str(justification or "")[:1500],
+            **({"rules": rules} if rules else {}),
             "review_hours": t["review_hours"],
         },
     }

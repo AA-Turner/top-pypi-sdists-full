@@ -37,13 +37,15 @@ def _mla_rope(
     INTERLEAVED: tl.constexpr,
     ROT_BLOCK: tl.constexpr,
     PREFIX_BLOCK: tl.constexpr,
+    DEBUG: tl.constexpr = False,
 ):
     token = tl.program_id(0).to(tl.int64)
     head = tl.program_id(1)
     lane = tl.arange(0, ROT_BLOCK)
     pos = tl.load(POS + token * POS_ROW).to(tl.int64)
     pos = tl.where(pos < 0, pos + TABLE_ROWS, pos)
-    tl.device_assert((pos >= 0) & (pos < TABLE_ROWS), "invalid MLA rotary position")
+    if DEBUG:
+        tl.device_assert((pos >= 0) & (pos < TABLE_ROWS), "invalid MLA rotary position")
     valid = (lane < R) & (pos >= 0) & (pos < TABLE_ROWS)
     cos = tl.load(COS + pos * COS_ROW + lane, valid, 0).to(tl.float32)
     sin = tl.load(SIN + pos * SIN_ROW + lane, valid, 0).to(tl.float32)
@@ -94,7 +96,7 @@ def try_mla_rope(q, k, positions, cos, sin, *, interleaved):
         or k.shape != (n, rotary)
         or not heads
         or not rows
-        or not 0 < rotary <= width <= 512
+        or not 0 < rotary <= width <= 1024
         or rotary % 2
         or (torch.is_grad_enabled() and any(t.requires_grad for t in tensors))
     ):
@@ -124,6 +126,7 @@ def try_mla_rope(q, k, positions, cos, sin, *, interleaved):
                 interleaved,
                 triton.next_power_of_2(rotary),
                 triton.next_power_of_2(max(width - rotary, 1)),
+                num_warps=1 if rotary <= 64 else 4,
                 enable_fp_fusion=False,
             )
     return out_q, out_k

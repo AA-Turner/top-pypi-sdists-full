@@ -11,29 +11,31 @@ from __future__ import annotations
 import datetime
 import logging
 from collections.abc import Iterable
-from typing import Annotated, Union, Self
+from typing import TYPE_CHECKING, Self
 
-from dateutil import rrule
-from pydantic import BeforeValidator, ConfigDict, Field, field_serializer
+from pydantic import ConfigDict, Field, model_validator
 
-from .parsing.property import (
-    parse_contentlines,
-)
+from .parsing.property import parse_contentlines
 from .parsing.component import ParsedComponent
 
-from .types.data_types import serialize_field
-from .types.date import DateEncoder
-from .types.recur import Recur
-from .types.date_time import DateTimeEncoder
-from .component import ComponentModel
-from .exceptions import CalendarParseError
-from .iter import RulesetIterable
-from .util import (
-    parse_date_and_datetime,
-    parse_date_and_datetime_list,
-    parse_rdate_list,
+from .types.recur import Frequency, Recur, RecurrenceId
+from .component import (
+    ComponentModel,
+    DateOrDateTime,
+    ExDateList,
+    RDateList,
+    add_rdate_period_value_param,
+    adjust_rule_until,
+    align_recurrence_dates,
+    validate_recurrence_dates,
+    validate_until_dtstart,
 )
-from .types.period import Period
+from .exceptions import CalendarParseError, RecurrenceError
+from ._iter_rrule import RulesetIterable, build_rrule, has_occurrence
+from .util import resolve_dst_gap
+
+if TYPE_CHECKING:
+    from .event import Event
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,25 +46,16 @@ __all__ = ["Recurrences"]
 class Recurrences(ComponentModel):
     """A common set of recurrence related properties for calendar components."""
 
-    dtstart: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = None
+    dtstart: DateOrDateTime | None = None
     """The start date for the event."""
 
     rrule: list[Recur] = Field(default_factory=list)
     """The recurrence rule for the event."""
 
-    rdate: Annotated[
-        list[Union[datetime.date, datetime.datetime, Period]],
-        BeforeValidator(parse_rdate_list),
-    ] = Field(default_factory=list)
+    rdate: RDateList = Field(default_factory=list)
     """Dates for the event."""
 
-    exdate: Annotated[
-        list[Union[datetime.date, datetime.datetime]],
-        BeforeValidator(parse_date_and_datetime_list),
-    ] = Field(default_factory=list)
+    exdate: ExDateList = Field(default_factory=list)
     """Excluded dates for the event."""
 
     @classmethod
@@ -90,22 +83,149 @@ class Recurrences(ComponentModel):
     ) -> Iterable[datetime.date | datetime.datetime]:
         """Return the set of recurrences as a rrule that emits start times."""
         if dtstart is None:
+            if self.dtstart is None:
+                raise ValueError("dtstart is required to generate recurrences")
             dtstart = self.dtstart
-        if dtstart is None:
-            raise ValueError("dtstart is required to generate recurrences")
+            rrule = self.rrule
+            rdate = self.rdate
+            exdate = self.exdate
+        else:
+            rrule = [adjust_rule_until(rule, dtstart) for rule in self.rrule]
+            rdate = align_recurrence_dates(self.rdate, dtstart)
+            exdate = align_recurrence_dates(self.exdate, dtstart)
         return RulesetIterable(
             dtstart,
-            [rule.as_rrule(dtstart) for rule in self.rrule],
-            self.rdate,
-            self.exdate,
+            [build_rrule(rule, dtstart) for rule in rrule],
+            rdate,
+            exdate,
+        )
+
+    def __encode_component__(self, name: str) -> ParsedComponent:
+        """Encode recurrences component with VALUE=PERIOD on Period RDATE entries."""
+        return add_rdate_period_value_param(
+            super().__encode_component__(name), self.rdate
         )
 
     def ics(self) -> list[str]:
         """Serialize the recurrence rules as strings."""
         return [prop.ics() for prop in self.__encode_component_root__().properties]
 
+    _validate_until_dtstart = model_validator(mode="after")(validate_until_dtstart)
+    _validate_recurrence_dates = model_validator(mode="after")(
+        validate_recurrence_dates
+    )
+
     model_config = ConfigDict(
         validate_assignment=True,
         populate_by_name=True,
     )
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]
+
+
+_SUBDAILY_FREQUENCIES = frozenset(
+    {Frequency.HOURLY, Frequency.MINUTELY, Frequency.SECONDLY}
+)
+
+
+def _same_timezone(
+    first: datetime.tzinfo | None, second: datetime.tzinfo | None
+) -> bool:
+    """Compare two tzinfo objects, matching custom VTIMEZONE wrappers by TZID."""
+    if first == second:
+        return True
+    if first is None or second is None:
+        return False
+    return str(first) == str(second)
+
+
+def _is_eligible_master(event: Event) -> bool:
+    """Return True if a recurring master can unambiguously supply a wall time.
+
+    Restrict inference to a timed master that occurs at most once per day (no
+    sub-daily frequency, no BYHOUR/BYMINUTE/BYSECOND, no RDATEs) and whose own
+    start time is not already midnight.
+    """
+    return (
+        isinstance(event.dtstart, datetime.datetime)
+        and event.dtstart.time() != datetime.time()
+        and event.rrule is not None
+        and event.rrule.freq not in _SUBDAILY_FREQUENCIES
+        and not event.rrule.by_hour
+        and not event.rrule.by_minute
+        and not event.rrule.by_second
+        and not event.rdate
+    )
+
+
+def _has_occurrence(master: Event, candidate: datetime.datetime) -> bool:
+    """Return True if candidate matches an occurrence of the master series."""
+    try:
+        ruleset = master.as_rrule()
+        return ruleset is not None and has_occurrence(ruleset, candidate)
+    except RecurrenceError:
+        return False
+
+
+def normalize_recurrence_ids(events: list[Event]) -> None:
+    """Match midnight exceptions to an unambiguous timed occurrence that day.
+
+    Exchange published feeds can emit midnight rather than the original start
+    time in RECURRENCE-ID. Limit inference to a single daily-or-less-frequent
+    master with no extra recurrence dates. Never infer from the exception's
+    DTSTART: the exception may have moved to a different day or time.
+    """
+    # Scan events once to index recurring masters by UID and collect midnight
+    # exception candidates. Record every master (setting None for ineligible or
+    # duplicate masters) so UIDs with multiple masters are skipped as ambiguous.
+    masters: dict[str, Event | None] = {}
+    exceptions: list[tuple[Event, RecurrenceId]] = []
+    for event in events:
+        if event.rrule and not event.recurrence_id:
+            if event.uid in masters:
+                masters[event.uid] = None
+            else:
+                masters[event.uid] = event if _is_eligible_master(event) else None
+        elif (
+            event.recurrence_id is not None
+            and not event.rrule
+            and ":" not in event.recurrence_id
+            and event.recurrence_id.endswith(("T000000", "T000000Z"))
+        ):
+            exceptions.append((event, event.recurrence_id))
+
+    if not exceptions:
+        return
+
+    # Rewrite midnight RECURRENCE-ID values on exception VEVENTs to the master's
+    # wall-clock time on that day when the series actually occurs then.
+    for event, recurrence_id in exceptions:
+        master = masters.get(event.uid)
+        if (
+            master is None
+            or not isinstance(master.dtstart, datetime.datetime)
+            or master.rrule is None
+        ):
+            continue
+        try:
+            original = RecurrenceId.to_value(recurrence_id)
+        except ValueError:
+            continue
+        if not isinstance(original, datetime.datetime) or not _same_timezone(
+            original.tzinfo, master.dtstart.tzinfo
+        ):
+            continue
+        candidate = resolve_dst_gap(
+            original.replace(
+                hour=master.dtstart.hour,
+                minute=master.dtstart.minute,
+                second=master.dtstart.second,
+            )
+        )
+        # Verify this day is actually part of the series, including its bounds.
+        if not _has_occurrence(master, candidate):
+            continue
+        suffix = "Z" if recurrence_id.endswith("Z") else ""
+        event.recurrence_id = RecurrenceId(
+            f"{candidate.strftime('%Y%m%dT%H%M%S')}{suffix}",
+            tzinfo=recurrence_id.tzinfo,
+            range=recurrence_id.range,
+        )

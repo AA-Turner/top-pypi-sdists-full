@@ -444,11 +444,9 @@ def attention_score_mods(model_path: str) -> tuple[float, bool]:
 
 
 def attention_output_gated(model_path: str) -> bool:
-    """Check whether the model's attention output is gated.
+    """Honor an explicit attention output gate setting and otherwise infer gating from the model family.
 
-    An explicit ``attn_output_gate`` wins wherever it appears. Else the Qwen4
-    family is gated by construction: its config omits the flag, but the
-    checkpoint binds a 2x-wide ``q_proj`` and the o_proj fold must stay off.
+    Qwen4 defaults to gated output when the flag is absent.
     """
     try:
         with open(os.path.join(model_path, "config.json")) as f:

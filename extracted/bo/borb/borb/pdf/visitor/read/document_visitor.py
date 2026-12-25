@@ -1,19 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Visitor class for converting PDF byte streams into a Document object.
-
-The `DocumentVisitor` class implements the visitor pattern to traverse and process
-the nodes of a PDF structure represented as a tree. This class is specifically designed
-to handle the conversion of PDF bytes into a structured `Document` object, which can
-facilitate further manipulation, rendering, or analysis of the PDF content.
-
-By utilizing the visitor pattern, this class separates the algorithm for processing
-PDF data from the structure of the PDF itself, promoting cleaner code and enhanced
-maintainability. The `DocumentVisitor` class defines methods to visit various types
-of nodes (such as pages, objects, or metadata) in the PDF tree, extracting relevant
-information and assembling it into the `Document` object.
-"""
+"""Build a Document from source bytes and a parsed trailer."""
 
 import typing
 
@@ -23,20 +10,7 @@ from borb.pdf.visitor.read.read_visitor import ReadVisitor
 
 
 class DocumentVisitor(ReadVisitor):
-    """
-    Visitor class for converting PDF byte streams into a Document object.
-
-    The `DocumentVisitor` class implements the visitor pattern to traverse and process
-    the nodes of a PDF structure represented as a tree. This class is specifically designed
-    to handle the conversion of PDF bytes into a structured `Document` object, which can
-    facilitate further manipulation, rendering, or analysis of the PDF content.
-
-    By utilizing the visitor pattern, this class separates the algorithm for processing
-    PDF data from the structure of the PDF itself, promoting cleaner code and enhanced
-    maintainability. The `DocumentVisitor` class defines methods to visit various types
-    of nodes (such as pages, objects, or metadata) in the PDF tree, extracting relevant
-    information and assembling it into the `Document` object.
-    """
+    """Build a Document from source bytes and a parsed trailer."""
 
     #
     # CONSTRUCTOR
@@ -53,17 +27,10 @@ class DocumentVisitor(ReadVisitor):
     def visit(
         self, node: typing.Union[int, bytes]
     ) -> typing.Optional[typing.Tuple[PDFType, int]]:
-        """
-        Traverse the PDF document tree using the visitor pattern.
+        """Read a document, including its cross-references and trailer.
 
-        This method is called when a node does not have a specialized handler.
-        Subclasses can override this method to provide default behavior or logging
-        for unsupported nodes. If any operation is performed on the node (e.g.,
-        writing or persisting), the method returns `True`. Otherwise, it returns
-        `False` to indicate that the visitor did not process the node.
-
-        :param node:    the node (PDFType) to be processed
-        :return:        True if the visitor processed the node False otherwise
+        Only byte offset zero is handled. Return the document and the byte length,
+        or None when the input is not recognized.
         """
         if not isinstance(node, int):
             return None
@@ -82,7 +49,7 @@ class DocumentVisitor(ReadVisitor):
         # IF the first bytes of the file do not start with '%PDF-'
         # THEN (left) trim the source until it starts as such
         if pdf_start_byte_pos != 0:
-            self._ReadVisitor__parent._FacadeVisitor__source = self._ReadVisitor__parent._FacadeVisitor__source[pdf_start_byte_pos:]    # type: ignore[attr-defined]
+            self.get_root()._DocumentLevelFacadeVisitor__source = self.get_root()._DocumentLevelFacadeVisitor__source[pdf_start_byte_pos:]    # type: ignore[attr-defined]
         # fmt: on
 
         # go to end of file to find 'EOF'
@@ -111,7 +78,7 @@ class DocumentVisitor(ReadVisitor):
         # fmt: on
 
         # process (first) xref
-        xref_and_j = self.root_generic_visit(start_of_xref)
+        xref_and_j = self.go_to_root_visitor_and_visit(start_of_xref)
         assert xref_and_j is not None
         xref, j = xref_and_j
 
@@ -123,44 +90,31 @@ class DocumentVisitor(ReadVisitor):
                 pdf_bytes=self.get_bytes(), start=start_of_xref
             )
 
-            # avoid using root_generic_visit
-            # as this would only trigger another compressed_xref_visitor
-            from borb.pdf.visitor.read.dict_visitor import DictVisitor
-
-            dict_visitor: DictVisitor = next(
-                iter(
-                    [
-                        x
-                        for x in self._ReadVisitor__parent._FacadeVisitor__visitors  # type: ignore[attr-defined]
-                        if isinstance(x, DictVisitor)
-                    ]
-                )
-            )
-            trailer_dictionary_and_j = dict_visitor.visit(start_of_trailer_dict_pos)
         else:
             start_of_trailer_dict_pos = PDFBytes.next_start_of_dictionary(
                 pdf_bytes=self.get_bytes(), start=j
             )
-            trailer_dictionary_and_j = self.root_generic_visit(
-                start_of_trailer_dict_pos
-            )
 
-        # process trailer dictionary
-        # fmt: off
-        assert trailer_dictionary_and_j is not None
-        trailer_dictionary, j = trailer_dictionary_and_j
+        from borb.pdf.document import Document
+        from borb.pdf.visitor.read.facade.document_level_facade_visitor import (
+            DocumentLevelFacadeVisitor,
+        )
+
+        facade = self.get_root()
+        assert isinstance(facade, DocumentLevelFacadeVisitor)
+        trailer_result = facade.visit_trailer(start_of_trailer_dict_pos)
+        assert trailer_result is not None
+        trailer_dictionary, j = trailer_result
         assert isinstance(trailer_dictionary, dict)
-        # fmt: on
 
         # populate a (proper) Document
-        from borb.pdf.document import Document
-
         retval: Document = Document()
-        retval["XRef"] = self._ReadVisitor__parent._FacadeVisitor__xref  # type: ignore[attr-defined]
+        retval._was_read_encrypted = facade.is_encrypted()
+        retval["XRef"] = self.get_root()._DocumentLevelFacadeVisitor__xref  # type: ignore[attr-defined]
         retval["Trailer"] = trailer_dictionary
 
         # handle recursive references
-        from borb.pdf.visitor.read.reference_visitor.deferred_reference_visitor import (
+        from borb.pdf.visitor.read.reference.deferred_reference_visitor import (
             DeferredReferenceVisitor,
         )
 

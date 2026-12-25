@@ -1,17 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Visitor class for reading and processing PDF nodes.
-
-`ReadVisitor` is a subclass of `NodeVisitor` that provides functionality
-for visiting and processing PDF nodes. It works within the visitor pattern
-and is designed to interact with the root visitor (`FacadeVisitor`) to
-traverse and process different parts of a PDF document.
-
-This class serves as a generic visitor that can be used to handle reading
-operations on PDF nodes, delegating the actual logic to the root visitor
-and simplifying the management of PDF traversal.
-"""
+"""Provide shared context and dispatch for PDF read visitors."""
 
 import typing
 
@@ -20,38 +9,19 @@ from borb.pdf.visitor.node_visitor import NodeVisitor
 
 
 class ReadVisitor(NodeVisitor):
-    """
-    Visitor class for reading and processing PDF nodes.
-
-    `ReadVisitor` is a subclass of `NodeVisitor` that provides functionality
-    for visiting and processing PDF nodes. It works within the visitor pattern
-    and is designed to interact with the root visitor (`FacadeVisitor`) to
-    traverse and process different parts of a PDF document.
-
-    This class serves as a generic visitor that can be used to handle reading
-    operations on PDF nodes, delegating the actual logic to the root visitor
-    and simplifying the management of PDF traversal.
-    """
+    """Share a parent link and parsing context between read visitors."""
 
     #
     # CONSTRUCTOR
     #
 
-    def __init__(self, root: typing.Optional[NodeVisitor] = None) -> None:
-        """
-        Initialize a ReadVisitor instance.
+    def __init__(self, root: typing.Optional["ReadVisitor"] = None) -> None:
+        """Initialize the visitor with an optional parent.
 
-        This constructor initializes the `ReadVisitor` class, which is a visitor
-        for processing PDF nodes. The visitor may optionally be given a reference
-        to a root visitor (`FacadeVisitor`) to delegate the processing of PDF nodes.
-        The root visitor serves as the main controller for node traversal, and this
-        class allows for interaction with that root instance.
-
-        :param root: An optional reference to the root visitor (`FacadeVisitor`)
-                     which will be used to delegate the visiting of PDF nodes.
+        :param root: The immediate parent visitor, if any.
         """
         super().__init__()
-        self.__parent: typing.Optional[NodeVisitor] = root
+        self.__parent: typing.Optional["ReadVisitor"] = root
 
     #
     # PRIVATE
@@ -62,21 +32,12 @@ class ReadVisitor(NodeVisitor):
     #
 
     def get_bytes(self) -> bytes:
-        """
-        Retrieve the raw PDF byte data being processed.
-
-        This method returns the PDF byte data that the root visitor (`FacadeVisitor`)
-        is currently processing. The byte data is stored and managed by the root visitor
-        and can be accessed through this method. It allows subclasses of `ReadVisitor`
-        to access the PDF content for further processing or analysis.
-
-        :return: The raw PDF byte data as a `bytes` object.
-        """
+        """Return the bytes from the nearest enclosing read facade."""
         # go to FIRST root visitor
         # this is to ensure that when we are working with an object stream
         # we process the bytes from the stream, rather than the bytes from the
         # underlying PDF document
-        from borb.pdf.visitor.read.facade_visitor import FacadeVisitor
+        from borb.pdf.visitor.read.facade.facade_visitor import FacadeVisitor
 
         root_visitor: ReadVisitor = self
         while root_visitor._ReadVisitor__parent is not None:  # type: ignore[attr-defined]
@@ -86,26 +47,27 @@ class ReadVisitor(NodeVisitor):
 
         # return its source
         assert isinstance(root_visitor, FacadeVisitor)
-        return root_visitor._FacadeVisitor__source  # type: ignore[attr-defined]
+        return root_visitor.get_bytes()
 
-    def root_generic_visit(
+    def get_parent(self) -> typing.Optional[NodeVisitor]:
+        """Return this visitor's immediate parent, or None if it has no parent."""
+        return self.__parent
+
+    def get_root(self) -> NodeVisitor:
+        """Return the topmost visitor in the parent chain.
+
+        Return this visitor itself if it has no parent.
+        """
+        p: ReadVisitor = self
+        while p.__parent is not None:
+            p = p.__parent
+        return p
+
+    def go_to_root_visitor_and_visit(
         self, node: typing.Union[bytes, int]
     ) -> typing.Optional[typing.Tuple[PDFType, int]]:
-        """
-        Delegate the visiting of a PDF node to the root visitor.
-
-        This method checks if a root visitor instance is set and whether it is of
-        the type `FacadeVisitor`. If so, it invokes the `generic_visit` method of
-        the root visitor, passing the specified node for processing. This allows
-        for a centralized approach to handling PDF node traversal through the
-        root visitor.
-
-        :param node:    The PDF node to be visited, represented as a `PDFType`.
-        :return:        True if the node was processed by the root visitor, False otherwise.
-        """
-        r: typing.Optional[NodeVisitor] = self.__parent
-        from borb.pdf.visitor.read.facade_visitor import FacadeVisitor
-
-        if r is not None and isinstance(r, FacadeVisitor):
-            return r.visit(node=node)
-        return None
+        """Forward the input to visit() on the topmost visitor and return its result."""
+        r: typing.Optional[NodeVisitor] = self.get_root()
+        if r is None:
+            return None
+        return r.visit(node=node)

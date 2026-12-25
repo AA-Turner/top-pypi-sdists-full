@@ -1,6 +1,6 @@
 [project]
 name = "polyscope"
-version = "2.6.1"
+version = "2.7.0"
 description = "Polyscope: A viewer and user interface for 3D data."
 readme = "README.md"
 license.file = "LICENSE"
@@ -15,7 +15,7 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 
 dependencies = [
   "numpy",
@@ -43,6 +43,24 @@ logging.level = "INFO"
 cmake.args = ["-DCMAKE_OSX_DEPLOYMENT_TARGET=10.13"]
 
 
+## Local development with uv (see README)
+
+[dependency-groups]
+dev = [
+  "ruff<0.16", # 0.16 enables many more rules by default
+  "ty",
+  # used by test/scripts/polyscope_demo.py
+  "libigl",
+  "potpourri3d",
+]
+
+[tool.uv]
+# `uv sync` and `uv run` install only the dependencies, not polyscope itself. During development
+# the bindings are built with CMake, and an installed copy would shadow the local build.
+# Another uv project depending on a local checkout of this repo must add `package = true` to
+# that source in its [tool.uv.sources], or polyscope itself will not be installed.
+package = false
+
 ## Misc tools and extensions
 
 [tool.ty.src]
@@ -50,7 +68,7 @@ include = ["src", "test"]
 exclude = ["test/scripts/*.py"] # ignore helper scripts for type checking
 
 [tool.ty.analysis]
-allowed-unresolved-imports = ["cupy", "cuda", "cuda.bindings.runtime"] # optional dependencies
+allowed-unresolved-imports = ["torch", "gsplat"] # optional dependencies
 
 [tool.ruff]
 include = ["pyproject.toml", "src/**/*.py", "test/**/*.py"]

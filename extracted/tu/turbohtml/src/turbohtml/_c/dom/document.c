@@ -555,14 +555,13 @@ static PyObject *url_join_encoded_dot_segments(PyObject *base, PyObject *target,
                            PyUnicode_FindChar(target, '#', 0, encoded_dot, 1) < 0;
     Py_ssize_t colon = path_encoded_dot ? url_same_scheme_colon(base, target) : -1;
     if (colon >= 0 && th_url_web_authority(target) == TH_URL_WEB_AUTHORITY_NONE) {
-        /* The remainder is a relative reference, so no scheme scan may read it again; "./" keeps a first segment that
-           holds a colon a path (RFC 3986 section 4.2). */
+        /* A second parse must not strip leading controls or treat a colon in the first segment as a scheme. */
         PyObject *relative = PyUnicode_Substring(target, colon + 1, target_len);
         if (relative == NULL) {          /* GCOVR_EXCL_BR_LINE: only allocation can fail */
             Py_XDECREF(normalized_base); /* GCOVR_EXCL_LINE: allocation-failure path */
             return NULL;                 /* GCOVR_EXCL_LINE: allocation-failure path */
         }
-        if (url_first_segment_colon(relative)) {
+        if (PyUnicode_READ_CHAR(relative, 0) <= ' ' || url_first_segment_colon(relative)) {
             Py_SETREF(relative, th_str_format("./%U", relative));
             if (relative == NULL) {          /* GCOVR_EXCL_BR_LINE: only allocation can fail */
                 Py_XDECREF(normalized_base); /* GCOVR_EXCL_LINE: allocation-failure path */
@@ -1698,12 +1697,14 @@ static void handle_dealloc(PyObject *self) {
     if (handle->binding_overflow != NULL) {
         PyMem_Free(handle->binding_overflow);
     }
+    handle_drop_radios(handle);
     path_id_map_free(handle->path_ids);
     path_positions_free(handle->path_positions);
     path_positions_free(handle->path_child_positions);
     th_copy_memo_free(&handle->copies);
     handle_drop_slots(handle);
     th_markdown_ordinals_free(handle->md_ordinals);
+    Py_XDECREF(handle->article_meta);
     th_tree_free(handle->tree);
     Py_XDECREF(handle->source);
     Py_XDECREF(handle->encoding);
@@ -1730,6 +1731,7 @@ PyObject *handle_new(module_state *state, th_tree *tree, PyObject *source, PyObj
         return NULL;    /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     self->tree = tree;
+    th_tree_mark_handed(tree);
 #ifndef Py_GIL_DISABLED
     self->state = state;
 #endif
@@ -2071,35 +2073,46 @@ static int detect_name_listed(PyObject *names, PyObject *name) {
     return listed; /* GCOVR_EXCL_BR_LINE: membership cannot fail for a str in a set */
 }
 
-/* The case-folded members of `names` as a set, or NULL when there are none to match against. */
-static PyObject *detect_folded_set(PyObject *names) {
+/* The case-folded members of `names` as a set, or NULL when there are none to match against. NULL with a TypeError set
+   when `names` is a str or bytes, whose characters would filter, or holds a non-str: an instance rebuilt by pickle
+   skips the checks in Detection's __post_init__. */
+static PyObject *detect_folded_set(PyObject *names, const char *field) {
     if (names == Py_None) {
         return NULL;
     }
-    PyObject *folded = PySet_New(NULL);
-    /* GCOVR_EXCL_BR_START: allocation and iteration over a validated tuple cannot fail */
-    if (folded == NULL) {
-        return NULL; /* GCOVR_EXCL_LINE */
+    if (PyUnicode_Check(names) || PyBytes_Check(names) || PyByteArray_Check(names)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a collection of str, not %.100s", field, Py_TYPE(names)->tp_name);
+        return NULL;
     }
     PyObject *iterator = PyObject_GetIter(names);
     if (iterator == NULL) {
-        Py_DECREF(folded); /* GCOVR_EXCL_LINE */
-        return NULL;       /* GCOVR_EXCL_LINE */
+        return NULL;
+    }
+    PyObject *folded = PySet_New(NULL);
+    if (folded == NULL) {    /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
+        Py_DECREF(iterator); /* GCOVR_EXCL_LINE: allocation-failure path */
+        return NULL;         /* GCOVR_EXCL_LINE */
     }
     PyObject *name;
     while ((name = PyIter_Next(iterator)) != NULL) {
-        PyObject *lower = PyObject_CallMethod(name, "casefold", NULL);
-        int added = lower == NULL ? -1 : PySet_Add(folded, lower);
-        Py_XDECREF(lower);
+        if (!PyUnicode_Check(name)) {
+            PyErr_Format(PyExc_TypeError, "%s must hold only str, not %.100s", field, Py_TYPE(name)->tp_name);
+            Py_DECREF(name);
+            break;
+        }
+        PyObject *lower = th_str_method(name, "casefold");
         Py_DECREF(name);
-        if (added < 0) {
-            Py_DECREF(iterator); /* GCOVR_EXCL_LINE */
-            Py_DECREF(folded);   /* GCOVR_EXCL_LINE */
-            return NULL;         /* GCOVR_EXCL_LINE */
+        int added = lower == NULL ? -1 : PySet_Add(folded, lower); /* GCOVR_EXCL_BR_LINE: allocation */
+        Py_XDECREF(lower);
+        if (added < 0) { /* GCOVR_EXCL_BR_LINE: casefold and a str insert fail only on allocation failure */
+            break;       /* GCOVR_EXCL_LINE: allocation-failure path */
         }
     }
     Py_DECREF(iterator);
-    /* GCOVR_EXCL_BR_STOP */
+    if (PyErr_Occurred()) {
+        Py_DECREF(folded);
+        return NULL;
+    }
     if (PySet_GET_SIZE(folded) == 0) { /* an empty option list filters nothing, so skip the lookups entirely */
         Py_DECREF(folded);
         return NULL;
@@ -2218,6 +2231,16 @@ PyObject *turbohtml_detect_rank(PyObject *Py_UNUSED(module), PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "_detect_rank() result must be a tuple or None");
         return NULL;
     }
+    if (language != Py_None && !PyUnicode_Check(language)) {
+        PyErr_Format(PyExc_TypeError, "language must be a str or None, not %.100s", Py_TYPE(language)->tp_name);
+        return NULL;
+    }
+    PyObject *permitted = detect_folded_set(allowed, "allowed");
+    PyObject *blocked = PyErr_Occurred() ? NULL : detect_folded_set(excluded, "excluded");
+    if (PyErr_Occurred()) {
+        Py_XDECREF(permitted);
+        return NULL;
+    }
     PyObject *winner = PyTuple_GET_ITEM(result, 0);
     int certain = PyObject_IsTrue(PyTuple_GET_ITEM(result, 1));
     PyObject *scored = PyTuple_GET_ITEM(result, 2);
@@ -2225,20 +2248,13 @@ PyObject *turbohtml_detect_rank(PyObject *Py_UNUSED(module), PyObject *args) {
     Py_ssize_t room = PyList_GET_SIZE(scored) + 1;
     detect_candidate *shaped = PyMem_Malloc((size_t)room * sizeof(*shaped));
     PyObject *out = PyList_New(0);
-    PyObject *permitted = detect_folded_set(allowed);
-    PyObject *blocked = detect_folded_set(excluded);
-    /* GCOVR_EXCL_BR_START: allocation cannot be forced to fail */
-    if (shaped == NULL || out == NULL || PyErr_Occurred() != NULL) {
-        PyMem_Free(shaped);                        /* GCOVR_EXCL_LINE */
-        Py_XDECREF(out);                           /* GCOVR_EXCL_LINE */
-        Py_XDECREF(permitted);                     /* GCOVR_EXCL_LINE */
-        Py_XDECREF(blocked);                       /* GCOVR_EXCL_LINE */
-        if (shaped == NULL && !PyErr_Occurred()) { /* GCOVR_EXCL_LINE: allocation-failure path */
-            return PyErr_NoMemory();               /* GCOVR_EXCL_LINE: allocation-failure path */
-        }
-        return NULL; /* GCOVR_EXCL_LINE */
+    if (shaped == NULL || out == NULL) { /* GCOVR_EXCL_BR_LINE: allocation cannot be forced to fail */
+        PyMem_Free(shaped);              /* GCOVR_EXCL_LINE: allocation-failure path */
+        Py_XDECREF(out);                 /* GCOVR_EXCL_LINE */
+        Py_XDECREF(permitted);           /* GCOVR_EXCL_LINE */
+        Py_XDECREF(blocked);             /* GCOVR_EXCL_LINE */
+        return PyErr_NoMemory();         /* GCOVR_EXCL_LINE */
     }
-    /* GCOVR_EXCL_BR_STOP */
     PyObject *fallback = PyUnicode_FromString("windows-1252");
     if (fallback == NULL) {    /* GCOVR_EXCL_BR_LINE: string allocation cannot be forced to fail */
         PyMem_Free(shaped);    /* GCOVR_EXCL_LINE */
@@ -2262,8 +2278,13 @@ PyObject *turbohtml_detect_rank(PyObject *Py_UNUSED(module), PyObject *args) {
                 PyObject *folded = PyObject_CallMethod(name, "casefold", NULL);
                 /* borrowed; NULL when the encoding names no language, which can never be the hinted one */
                 PyObject *named = PyDict_GetItem(languages, folded);
-                int preferred = confidence > 0.0 && named != NULL && PyObject_RichCompareBool(named, language, Py_EQ);
+                int preferred =
+                    confidence > 0.0 && named != NULL ? PyObject_RichCompareBool(named, language, Py_EQ) : 0;
                 Py_DECREF(folded);
+                if (preferred < 0) { /* a language hint whose comparison raises */
+                    status = -1;
+                    break;
+                }
                 if (preferred != (pass == 0)) {
                     continue;
                 }
@@ -2275,17 +2296,17 @@ PyObject *turbohtml_detect_rank(PyObject *Py_UNUSED(module), PyObject *args) {
                 break;        /* GCOVR_EXCL_LINE */
             }
         }
-        if (status < 0) { /* GCOVR_EXCL_BR_LINE: only an allocation failure sets it */
-            break;        /* GCOVR_EXCL_LINE */
+        if (status < 0) {
+            break;
         }
     }
     PyMem_Free(shaped);
     Py_DECREF(fallback);
     Py_XDECREF(permitted);
     Py_XDECREF(blocked);
-    if (status < 0) {   /* GCOVR_EXCL_BR_LINE: every failure above is an allocation failure */
-        Py_DECREF(out); /* GCOVR_EXCL_LINE */
-        return NULL;    /* GCOVR_EXCL_LINE */
+    if (status < 0) {
+        Py_DECREF(out);
+        return NULL;
     }
     if (PyList_GET_SIZE(out) == 0) {
         Py_DECREF(out);
@@ -2318,6 +2339,22 @@ static th_tld tld_argument(const char *label) {
     return label == NULL ? TH_TLD_GENERIC : th_tld_classify(label, (Py_ssize_t)strlen(label));
 }
 
+/* Read a Detection's tld into `label`, NULL for no hint. Detection checks the label on construction, but an instance
+   rebuilt by pickle skips that, and PyUnicode_AsUTF8's own TypeError would not name the field. Returns -1 with an
+   error set. */
+static int tld_label(PyObject *value, const char **label) {
+    *label = NULL;
+    if (value == Py_None) {
+        return 0;
+    }
+    if (!PyUnicode_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "tld must be a str or None, not %.100s", Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    *label = PyUnicode_AsUTF8(value);
+    return *label == NULL ? -1 : 0;
+}
+
 PyObject *turbohtml_detect_encoding(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
     (void)module;
     /* fast-call by hand: detect() runs once per document, often on a few bytes, where tuple parsing is a visible share
@@ -2327,8 +2364,8 @@ PyObject *turbohtml_detect_encoding(PyObject *module, PyObject *const *args, Py_
         return NULL;
     }
     PyObject *data = args[0];
-    const char *label = NULL;
-    if (args[1] != Py_None && (label = PyUnicode_AsUTF8(args[1])) == NULL) {
+    const char *label;
+    if (tld_label(args[1], &label) < 0) {
         return NULL;
     }
     PyObject *cache = nargs == 4 ? args[2] : Py_None;
@@ -2440,13 +2477,15 @@ static PyObject *detect_stream_new(PyTypeObject *type, PyObject *args, PyObject 
         if (label == NULL) {
             return NULL;
         }
-        const char *text = label == Py_None ? NULL : PyUnicode_AsUTF8(label);
-        if (text == NULL && label != Py_None) {
-            Py_DECREF(label);
+        const char *text;
+        int read = tld_label(label, &text);
+        if (read == 0) {
+            tld = tld_argument(text);
+        }
+        Py_DECREF(label);
+        if (read < 0) {
             return NULL;
         }
-        tld = tld_argument(text);
-        Py_DECREF(label);
     }
     DetectStreamObject *self = (DetectStreamObject *)type->tp_alloc(type, 0);
     if (self == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
@@ -2645,7 +2684,7 @@ PyType_Spec detect_stream_spec = {
 };
 
 /* Resolve the caller's language constraints (frozensets of ISO 639-3 codes, or None for allowed)
-   into a per-language allow flag. The shim always passes sets, so membership never raises. */
+   into a per-language allow flag. The caller checked both are sets. */
 static int th_lang_build_allow(PyObject *allowed, PyObject *excluded, uint8_t *allow) {
     for (int lang = 0; lang < (int)(sizeof(th_lang_meta_table) / sizeof(th_lang_meta_table[0])); lang++) {
         PyObject *code = PyUnicode_FromString(th_lang_meta_table[lang].code);
@@ -2672,11 +2711,20 @@ PyObject *turbohtml_detect_language(PyObject *module, PyObject *args) {
     if (!PyArg_ParseTuple(args, "UOOd", &text, &allowed, &excluded, &threshold)) {
         return NULL;
     }
+    if (allowed != Py_None && !PyAnySet_Check(allowed)) {
+        PyErr_Format(PyExc_TypeError, "allowed must be a frozenset of str or None, not %.100s",
+                     Py_TYPE(allowed)->tp_name);
+        return NULL;
+    }
+    if (!PyAnySet_Check(excluded)) {
+        PyErr_Format(PyExc_TypeError, "excluded must be a frozenset of str, not %.100s", Py_TYPE(excluded)->tp_name);
+        return NULL;
+    }
     uint8_t allow[sizeof(th_lang_meta_table) / sizeof(th_lang_meta_table[0])];
     if (th_lang_build_allow(allowed, excluded, allow) < 0) { /* GCOVR_EXCL_BR_LINE: allocation-failure path */
         return NULL;                                         /* GCOVR_EXCL_LINE: allocation-failure path */
     }
-    PyObject *lowered = PyObject_CallMethod(text, "lower", NULL);
+    PyObject *lowered = th_str_method(text, "lower");
     if (lowered == NULL) { /* GCOVR_EXCL_BR_LINE: str.lower on a valid str never fails */
         return NULL;       /* GCOVR_EXCL_LINE: unreachable lowercase error */
     }
@@ -3438,8 +3486,12 @@ TH_NODE_API(, PyObject *, node_reduce, (PyObject * self, PyObject *ignored), (se
         Py_DECREF(reconstruct); /* GCOVR_EXCL_LINE: allocation-failure path */
         return NULL;            /* GCOVR_EXCL_LINE: allocation-failure path */
     }
-    /* the xml flag rebuilds a document, fragment, or element under XML naming rules */
-    PyObject *result = Py_BuildValue("(O(Ni))", reconstruct, records, th_tree_is_xml(tree_of(self)));
+    /* the xml flag rebuilds a document, fragment, or element under XML naming rules; the scripting flag keeps noscript
+       content raw text, and is left out when off so such a pickle still loads on a release without it */
+    int xml = th_tree_is_xml(tree_of(self));
+    int scripting = th_tree_scripting(tree_of(self));
+    PyObject *result = scripting ? Py_BuildValue("(O(Nii))", reconstruct, records, xml, scripting)
+                                 : Py_BuildValue("(O(Ni))", reconstruct, records, xml);
     Py_DECREF(reconstruct);
     return result;
 }
@@ -3453,8 +3505,14 @@ static PyObject *reconstruct_doctype(module_state *state, PyObject *data) {
     PyObject *name;
     PyObject *public_id;
     PyObject *system_id;
-    if (!PyArg_ParseTuple(data, "OOO", &name, &public_id, &system_id)) { /* GCOVR_EXCL_BR_LINE: we build this tuple */
-        return NULL;                                                     /* GCOVR_EXCL_LINE: unreachable */
+    if (!PyTuple_Check(data) || !PyArg_ParseTuple(data, "UOO", &name, &public_id, &system_id)) {
+        PyErr_SetString(PyExc_TypeError, "a pickled doctype must be a (name, public_id, system_id) tuple");
+        return NULL;
+    }
+    if ((public_id != Py_None && !PyUnicode_Check(public_id)) ||
+        (system_id != Py_None && !PyUnicode_Check(system_id))) {
+        PyErr_SetString(PyExc_TypeError, "a pickled doctype identifier must be a str or None");
+        return NULL;
     }
     int has_public = public_id != Py_None;
     int has_system = system_id != Py_None;
@@ -3589,6 +3647,10 @@ static PyObject *reconstruct_node(PyObject *module, module_state *state, int kin
     case TH_NODE_TEXT:
     case TH_NODE_COMMENT:
     case TH_NODE_CDATA:
+        if (!PyUnicode_Check(data)) {
+            PyErr_Format(PyExc_TypeError, "pickled node data must be a str, not %.100s", Py_TYPE(data)->tp_name);
+            return NULL;
+        }
         node = data_node_in_fresh_tree(state, kind, data);
         break;
     case TH_NODE_PI:
@@ -3600,11 +3662,14 @@ static PyObject *reconstruct_node(PyObject *module, module_state *state, int kin
         PyObject *tag;
         PyObject *element_attrs;
         int ns = TH_NS_HTML; /* an HTML element omits the namespace; a foreign one appends it */
-        /* GCOVR_EXCL_START: node_reduce builds this (tag, attrs[, ns]) tuple, so the parse never fails */
+        if (!PyTuple_Check(data)) {
+            PyErr_Format(PyExc_TypeError, "a pickled element must be a (tag, attrs[, ns]) tuple, not %.100s",
+                         Py_TYPE(data)->tp_name);
+            return NULL;
+        }
         if (!PyArg_ParseTuple(data, "UO|i", &tag, &element_attrs, &ns)) {
             return NULL;
         }
-        /* GCOVR_EXCL_STOP */
         if (ns < TH_NS_HTML || ns > TH_NS_MATHML) { /* guard the namespaces[] index against a crafted payload */
             PyErr_SetString(PyExc_ValueError, "namespace out of range");
             return NULL;
@@ -3612,6 +3677,9 @@ static PyObject *reconstruct_node(PyObject *module, module_state *state, int kin
         node = make_element((PyTypeObject *)state->element_type, tag, element_attrs, xml, ns != TH_NS_HTML);
         if (node != NULL) {
             ((NodeObject *)node)->node->ns = (uint8_t)ns;
+            if (ns != TH_NS_HTML) {
+                th_tree_note_foreign(tree_of(node));
+            }
         }
         break;
     }
@@ -3619,18 +3687,47 @@ static PyObject *reconstruct_node(PyObject *module, module_state *state, int kin
         node = reconstruct_doctype(state, data);
         break;
     case TH_NODE_CONTENT:
-        node = PyTuple_Check(data) ? reconstruct_shadow_root(state, data)
-                                   : reconstruct_root(module, state, kind, data, xml);
+        if (PyTuple_Check(data)) {
+            node = reconstruct_shadow_root(state, data);
+        } else if (data == Py_None || PyUnicode_Check(data)) {
+            node = reconstruct_root(module, state, kind, data, xml);
+        } else {
+            PyErr_Format(PyExc_TypeError, "pickled fragment data must be None, a str or a tuple, not %.100s",
+                         Py_TYPE(data)->tp_name);
+            return NULL;
+        }
         break;
-    default: /* TH_NODE_DOCUMENT */
+    case TH_NODE_DOCUMENT:
         node = reconstruct_root(module, state, kind, data, xml);
         break;
+    default:
+        PyErr_Format(PyExc_ValueError, "unknown pickled node kind %d", kind);
+        return NULL;
     }
     return node;
 }
 
+/* Why child cannot go last under parent in a rebuilt tree (the DOM hierarchy rules: a doctype only in a Document,
+   which holds no text, one element, and its doctype first), or NULL when it can or is not a node, which adopt_child
+   rejects. A pickle of a real tree keeps these rules, so a crafted one that breaks them is refused rather than
+   rebuilt into a tree no edit could make. */
+static const char *reconstruct_misplaced(module_state *state, th_node *parent, PyObject *child) {
+    if (!PyObject_TypeCheck(child, (PyTypeObject *)state->node_type)) {
+        return NULL;
+    }
+    th_node *node = ((NodeObject *)child)->node;
+    return th_pre_insert_error(parent, &node, 1, NULL, NULL, NULL);
+}
+
 /* Link the rebuilt children into node, stealing the reference to node. Returns node, or NULL with an exception. */
 static PyObject *reconstruct_attach(module_state *state, PyObject *node, PyObject *children) {
+    th_node *raw = ((NodeObject *)node)->node;
+    int container = raw->type == TH_NODE_ELEMENT || raw->type == TH_NODE_DOCUMENT || raw->type == TH_NODE_CONTENT;
+    if (!container && PyList_GET_SIZE(children) > 0) {
+        PyErr_SetString(PyExc_ValueError, "only a pickled element, document or fragment can have children");
+        Py_DECREF(node);
+        return NULL;
+    }
     if (join_largest_child(state, children, &node) < 0) { /* GCOVR_EXCL_BR_LINE: OOM only */
         Py_DECREF(node);                                  /* GCOVR_EXCL_LINE: allocation-failure path */
         return NULL;                                      /* GCOVR_EXCL_LINE: allocation-failure path */
@@ -3640,8 +3737,13 @@ static PyObject *reconstruct_attach(module_state *state, PyObject *node, PyObjec
     th_node *parent = ((NodeObject *)node)->node;
     th_tree_note_deepened(tree_of(node));
     for (Py_ssize_t index = 0; index < PyList_GET_SIZE(children); index++) {
-        th_node *child = adopt_child((NodeObject *)node, parent, PyList_GET_ITEM(children, index));
+        PyObject *item = PyList_GET_ITEM(children, index);
+        const char *misplaced = reconstruct_misplaced(state, parent, item);
+        th_node *child = misplaced == NULL ? adopt_child((NodeObject *)node, parent, item) : NULL;
         if (child == NULL) {
+            if (misplaced != NULL) {
+                PyErr_SetString(PyExc_ValueError, misplaced);
+            }
             Py_DECREF(node);
             return NULL;
         }
@@ -3673,16 +3775,23 @@ typedef struct {
    ancestors, so a deep tree costs heap rather than C stack. A node is linked to its children once the last of them is
    rebuilt, bottom-up, as nested _reconstruct calls did. */
 PyObject *turbohtml_reconstruct_tree(PyObject *module, PyObject *args) {
-    PyObject *records;
+    PyObject *listed;
     int xml;
-    if (!PyArg_ParseTuple(args, "O!i", &PyList_Type, &records, &xml)) {
+    int scripting = 0; /* absent from a pickle of a tree without it, and from one made before it was recorded */
+    if (!PyArg_ParseTuple(args, "O!i|p", &PyList_Type, &listed, &xml, &scripting)) {
         return NULL;
     }
     module_state *state = PyModule_GetState(module);
-    Py_ssize_t total = PyList_GET_SIZE(records);
+    /* a record's kind and child count convert through __index__, which can edit the caller's list */
+    PyObject *records = PyList_AsTuple(listed);
+    if (records == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced */
+        return NULL;       /* GCOVR_EXCL_LINE: allocation-failure path */
+    }
+    Py_ssize_t total = PyTuple_GET_SIZE(records);
     reconstruct_frame *frames = PyMem_Malloc((size_t)(total > 0 ? total : 1) * sizeof(reconstruct_frame));
     PyObject *leaf_children = PyList_New(0);
     if (frames == NULL || leaf_children == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced */
+        Py_DECREF(records);                        /* GCOVR_EXCL_LINE: allocation-failure path */
         PyMem_Free(frames);                        /* GCOVR_EXCL_LINE: allocation-failure path */
         Py_XDECREF(leaf_children);                 /* GCOVR_EXCL_LINE: allocation-failure path */
         return PyErr_NoMemory();                   /* GCOVR_EXCL_LINE: allocation-failure path */
@@ -3694,11 +3803,18 @@ PyObject *turbohtml_reconstruct_tree(PyObject *module, PyObject *args) {
         int kind;
         PyObject *data;
         Py_ssize_t count = 0;
-        PyObject *record = PyList_GET_ITEM(records, index);
+        PyObject *record = PyTuple_GET_ITEM(records, index);
         PyObject *node = NULL;
         if (PyObject_TypeCheck(record, (PyTypeObject *)state->node_type)) {
+            if (index == 0) { /* the pickled node itself is always a record, never a shared wrapper */
+                break;
+            }
             node =
                 Py_NewRef(record); /* a node the pickle shares with another object, already rebuilt with its subtree */
+        } else if (!PyTuple_CheckExact(record)) {
+            /* parsing reads another sequence's items through __getitem__ and lends out ones it may have dropped */
+            PyErr_Format(PyExc_TypeError, "a pickled record must be a tuple, not %.100s", Py_TYPE(record)->tp_name);
+            break;
         } else if (!PyArg_Parse(record, "(iOn)", &kind, &data, &count)) {
             break;
         } else if (count < 0) {
@@ -3739,6 +3855,8 @@ PyObject *turbohtml_reconstruct_tree(PyObject *module, PyObject *args) {
     if (!PyErr_Occurred() && (root == NULL || index != total)) {
         PyErr_SetString(PyExc_ValueError, "pickled records do not form one tree");
         Py_CLEAR(root);
+    } else if (root != NULL) {
+        th_tree_set_scripting(tree_of(root), scripting);
     }
     for (Py_ssize_t level = 0; level < open; level++) {
         Py_DECREF(frames[level].node);
@@ -3746,6 +3864,7 @@ PyObject *turbohtml_reconstruct_tree(PyObject *module, PyObject *args) {
     }
     PyMem_Free(frames);
     Py_DECREF(leaf_children);
+    Py_DECREF(records);
     return root;
 }
 
@@ -3911,6 +4030,18 @@ static int cache_mapping_abc(module_state *state) {
     return 0;
 }
 
+static int cache_dict_items_type(module_state *state) {
+    PyObject *empty = PyDict_New();
+    PyObject *view = empty == NULL ? NULL : PyObject_CallMethod(empty, "items", NULL); /* GCOVR_EXCL_BR_LINE: alloc */
+    Py_XDECREF(empty);
+    if (view == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
+        return -1;      /* GCOVR_EXCL_LINE: allocation-failure path */
+    }
+    state->dict_items_type = Py_NewRef((PyObject *)Py_TYPE(view));
+    Py_DECREF(view);
+    return 0;
+}
+
 /* Register type as a collections.abc.MutableMapping: the attrs view implements the whole interface, so
    isinstance(element.attrs, MutableMapping) holds. collections.abc always imports and provides the class, so the
    failure paths are unreachable. */
@@ -3949,6 +4080,9 @@ int tree_register(PyObject *module, module_state *state) {
     }
     if (cache_mapping_abc(state) < 0) { /* GCOVR_EXCL_BR_LINE: collections.abc always imports */
         return -1;                      /* GCOVR_EXCL_LINE: import-failure path */
+    }
+    if (cache_dict_items_type(state) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced */
+        return -1;                          /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     state->minify_type = PyType_FromModuleAndSpec(module, &minify_spec, NULL);
     /* allocation failure cannot be forced from a test */

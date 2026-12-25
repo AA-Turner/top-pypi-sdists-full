@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "NeuralFoil"
-version = "0.4.0"
+version = "0.4.1"
 description = "NeuralFoil is an airfoil aerodynamics analysis tool using physics-informed machine learning, in pure Python/NumPy."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,7 +45,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "numpy>=1.26",
+    "numpy>=2.0",
     # The first AeroSandbox that accepts NeuralFoil 0.4. Do not add an upper limit here, or on
     # NeuralFoil in AeroSandbox: each project could then release only together with the other.
     "aerosandbox>=4.3.0",
@@ -82,27 +82,6 @@ dev = [
     "ipython>=9.15.0",
     "pytest>=7.0",
 ]
-
-# Until AeroSandbox 4.3.0 is on PyPI, develop with 4.2.12, without its requirement neuralfoil<0.4.
-# Then delete both of these, and run `uv lock --upgrade-package aerosandbox`.
-[tool.uv]
-override-dependencies = ["aerosandbox==4.2.12"]
-
-[[tool.uv.dependency-metadata]]
-name = "aerosandbox"
-version = "4.2.12"
-requires-dist = [
-    "casadi>=3.7.2",
-    "dill>=0.4.0",
-    "matplotlib>=3.10.7",
-    "numpy>=2.2.6",
-    "pandas>=2.3.3",
-    "scipy>=1.15.3",
-    "seaborn>=0.13.2",
-    "sortedcontainers>=2.4.0",
-    "tqdm>=4.67.1",
-]
-requires-python = ">=3.11"
 
 [tool.hatch.build.targets.wheel]
 packages = ["neuralfoil"]

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lintro
-Version: 0.192.0
+Version: 0.193.0
 Summary: Unified CLI for linting, formatting and code-quality tools, with optional provider-agnostic AI code review and an MCP server
 Author-email: lgtm-hq <turbocoder13@gmail.com>
 License-Expression: MIT

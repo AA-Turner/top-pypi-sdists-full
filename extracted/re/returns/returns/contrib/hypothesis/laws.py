@@ -37,8 +37,8 @@ class Settings:
     settings_kwargs: dict[str, Any]
     """Settings directly passed on to ``hypothesis``.
 
-    We support all kwargs from ``@settings``, see ``@settings docs
-    <https://hypothesis.readthedocs.io/en/latest/settings.html>``_.
+    We support all kwargs from ``@settings``, see the `settings documentation
+    <https://hypothesis.readthedocs.io/en/latest/settings.html>`_.
     """
 
     use_init: bool
@@ -177,7 +177,7 @@ def check_all_laws(
             )
 
 
-def pure_functions_factory(thing) -> st.SearchStrategy:
+def pure_functions_factory(thing: Any) -> st.SearchStrategy:
     """Factory to create pure functions."""
     like = (
         (lambda: None)

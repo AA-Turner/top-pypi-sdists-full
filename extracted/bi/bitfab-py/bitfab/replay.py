@@ -61,6 +61,7 @@ from bitfab.replay_invocation import (
     flags_for_invocation,
     safe_replay_invocation,
 )
+from bitfab.running_trace import while_function_runs
 from bitfab.sandbox import (
     POSTGRES_SANDBOX_NAME,
     SANDBOX_FIXTURE_PREFIX,
@@ -76,6 +77,7 @@ from bitfab.sandbox_modes import (
     SandboxModeSetting,
     SandboxSetting,
     postgres_sandbox_request,
+    recorded_modes_of,
     refuse_unrecorded_modes,
     replay_sandbox_settings,
     resolve_sandboxes,
@@ -1073,6 +1075,11 @@ def _draining_streams(fn: Callable) -> Callable:
     return drain_stream
 
 
+def nothing_to_replay_reason(fn: Any) -> str | None:
+    reason = inspect.getattr_static(fn, "_bitfab_nothing_to_replay", None)
+    return reason if isinstance(reason, str) else None
+
+
 def _resolve_replay_fn(
     client: Bitfab, fn: Callable, trace_function_key: str | None
 ) -> tuple[Callable, str, bool]:
@@ -1573,6 +1580,7 @@ def replay(
         logger.warning(
             "limit is ignored when scenario_ids is passed: the explicit scenario ID list already determines how many scenarios replay."
         )
+    nothing_to_replay = nothing_to_replay_reason(fn)
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
         client, fn, trace_function_key
     )
@@ -1725,6 +1733,17 @@ def replay(
     server_items = replay_data["items"]
     skipped_scenarios = _skipped_scenarios(replay_data)
     _warn_skipped_scenarios(skipped_scenarios)
+    if (
+        nothing_to_replay is not None
+        and resume is None
+        and not server_items
+        and not skipped_scenarios
+    ):
+        logger.warning(
+            'Bitfab: no traces matched "%s", so this replay ran nothing. %s',
+            trace_function_key,
+            nothing_to_replay,
+        )
     carried_over_items: list[ReplayItem] = []
     if resume is not None:
         resolved_attempts = int(replay_data.get("attempts") or resolved_attempts)
@@ -3490,6 +3509,7 @@ def _sandbox_session(
         [str | Callable[[str], bool] | None], list[RecordedSpan]
     ],
     store: SandboxStoreBinding | None = None,
+    sandbox_recording: dict[str, Any] | None = None,
 ) -> SandboxSession:
     def make_start_ctx(sandbox: Sandbox) -> SandboxStartCtx:
         return SandboxStartCtx(
@@ -3499,6 +3519,7 @@ def _sandbox_session(
             attempt=attempt,
             recorded_state=fixtures.get(f"{SANDBOX_FIXTURE_PREFIX}{sandbox.name}"),
             load_recorded_spans=load_recorded_spans,
+            recorded_modes=recorded_modes_of(sandbox_recording, sandbox),
         )
 
     return SandboxSession(
@@ -3759,6 +3780,7 @@ async def _execute_item_async(
             _sandbox_store_binding(
                 client, source_bitfab_trace_id, replay_scenario_id, replayed_trace_id
             ),
+            item.get("sandboxRecording"),
         )
     token = _replay_context.set(replay_ctx)
     running = contextlib.ExitStack()
@@ -3791,10 +3813,11 @@ async def _execute_item_async(
         elif replay_error is None:
             try:
                 replay_started = time.perf_counter()
-                if inspect.iscoroutinefunction(fn):
-                    fn_result = await fn(*args, **kwargs)
-                else:
-                    fn_result = await asyncio.to_thread(fn, *args, **kwargs)
+                with while_function_runs(replay_ctx):
+                    if inspect.iscoroutinefunction(fn):
+                        fn_result = await fn(*args, **kwargs)
+                    else:
+                        fn_result = await asyncio.to_thread(fn, *args, **kwargs)
                 kept_failure = kept_replay_failure()
                 if isinstance(kept_failure, Exception):
                     fn_result = None

@@ -10,6 +10,7 @@ from pathlib import Path
 import threading
 from typing import Any, Iterator
 
+from probe.foundation.durable.durable import now_iso
 from probe.sdk import errors
 from probe.sdk.delivery.outbox.held import HeldCause, is_never_all_sent, is_waiting_for_outputs, is_waiting_for_run
 from probe.sdk.session_marker import SIGN_IN_HINT
@@ -130,8 +131,17 @@ class DrainSendersMixin:
         # Credentials the API refused (#2041 review): fingerprint -> when. Earlier passes' come
         # from status.json, so a refused credential is re-tried once per cooldown, not per pass;
         # this pass's refusals apply to every later op of that credential, the writer's own too.
-        self.cooling = _cooling_refusals(self.journal)
+        # `probe outbox drain` asks once more at once (its caller may have just given the key its access back), then no
+        # more: `DrainLimits.refused_keys`.
+        self.cooling = {} if self.options.should_use_kept_keys else _cooling_refusals(self.journal)
+        self.scope_cooling = (
+            set() if self.options.should_use_kept_keys else _load_cooling_scope_refusals(self.journal, self.cooling)
+        )
         self.refused_now: dict[str, str] = {}
+        self.scope_refused_now: dict[str, str] = {}
+        self.credential_refused_now: set[str] = set()
+        self.scope_held_count: int = 0
+        self.scope_lanes: set = set()
         # Fingerprint -> the account it was adopted for (`probe outbox adopt`) or None, read once per pass: the route
         # checks and the credential choice use this one answer.
         self.adoptions: dict[str, tuple[str, str] | None] = {}
@@ -149,6 +159,25 @@ class DrainSendersMixin:
         self.kept_env = get_kept_env(self.journal) if self.options.should_use_kept_keys else None
 
     # -- senders --------------------------------------------------------------------------------
+    def _note_refusal_fingerprint(self, refused_fp: str, *, is_scope_only: bool) -> None:
+        """Record a refused credential (and any adopting login) for cooldown and scope tracking."""
+        stamp = now_iso()
+        self.refused_now[refused_fp] = stamp
+        self.delivered_fps.discard(refused_fp)
+        if is_scope_only:
+            if refused_fp not in self.credential_refused_now:
+                self.scope_refused_now[refused_fp] = stamp
+            self.scope_held_count += 1
+        else:
+            self.credential_refused_now.add(refused_fp)
+            self.scope_refused_now.pop(refused_fp, None)
+        login_fp = self.adopted_login.get(refused_fp)
+        if login_fp:
+            self.refused_now[login_fp] = stamp
+            self.delivered_fps.discard(login_fp)
+            self.credential_refused_now.add(login_fp)
+            self.scope_refused_now.pop(login_fp, None)
+
     def is_adopted(self, fingerprint: str) -> bool:
         return self._get_adoption(fingerprint) is not None
 
@@ -224,7 +253,8 @@ class DrainSendersMixin:
     def _refuse_refused_credential(self, stamped_fp, ingest: bool, asked) -> None:
         """Raise `CredentialNotHere` for a credential the API refused, this pass or (cooling) before."""
         client_factory = self.options.client_factory
-        refused_at = self.refused_now.get(stamped_fp) if stamped_fp else None
+        refused_before = self.options.limits.refused_keys if self.options.limits else {}
+        refused_at = (self.refused_now.get(stamped_fp) or refused_before.get(stamped_fp)) if stamped_fp else None
         if (
             refused_at is None
             and stamped_fp in self.cooling
@@ -239,9 +269,18 @@ class DrainSendersMixin:
         if refused_at is not None:
             # Set aside with every other write of that credential: no re-asking the API, no
             # holding anyone else's writes up.
+            if is_own_key(self.journal.outbox_root, stamped_fp):
+                next_step = OWN_KEY_REFUSED if self.options.should_use_kept_keys else OWN_KEY_HINT
+            else:
+                next_step = f"it waits for a new sign-in ({SIGN_IN_HINT}), or for the process that holds that credential"
+            is_scope_only = bool(
+                stamped_fp
+                and stamped_fp not in self.credential_refused_now
+                and (stamped_fp in self.scope_refused_now or stamped_fp in self.scope_cooling)
+            )
             raise CredentialUnconfirmed(
-                f"its credential was refused by the API at {refused_at}; it waits for a "
-                f"new sign-in ({SIGN_IN_HINT}), or for the process that holds that credential"
+                f"its credential was refused by the API at {refused_at}; {next_step}",
+                is_scope_refused=is_scope_only,
             )
 
     def _refuse_adopted_route(self, op: dict | None, stamped_fp, ingest: bool, asked) -> None:
@@ -479,7 +518,7 @@ class DrainSendersMixin:
                     else nullcontext()
                 )
                 with sending:
-                    result = _execute(journal, sender, path, op, self.run_ids)
+                    result = deliver_op(_execute, journal, sender, path, op, self.run_ids)
             journal._save_delivery_receipt(op, result)
         delivered_fp = _stamp_fingerprint(op)
         if delivered_fp is not None:
@@ -488,15 +527,17 @@ class DrainSendersMixin:
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotRead, CredentialUnconfirmed  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.credentials import NO_LOGIN_HINT, CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import NO_LOGIN_HINT, OWN_KEY_HINT, OWN_KEY_REFUSED, CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.kept_key import is_own_key  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA, RUN_TOKEN_ENDED_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpInProgress  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.lock import _LockNotBack  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.credentials import _cooling_refusals  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import _cooling_refusals, _load_cooling_scope_refusals  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _deliver_items, _send_merged, _send_samples, _send_steps, steps_batch_supported  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_ops import deliver_op  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _execute  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _identity_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import _login_base_of  # noqa: E402 -- pieces need each other; the front door loads this one first

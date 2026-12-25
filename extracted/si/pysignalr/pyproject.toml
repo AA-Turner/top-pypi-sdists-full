@@ -1,9 +1,9 @@
 [project]
 name = "pysignalr"
-version = "1.3.4"
+version = "1.4.0"
 description = "Modern, reliable and async-ready client for SignalR protocol"
 readme = "README.md"
-requires-python = ">=3.10,<4"
+requires-python = ">=3.11,<4"
 keywords = ["signalr", "asp", "client", "asyncio", "json", "messagepack", "websockets"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -12,7 +12,6 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -34,6 +33,8 @@ dependencies = [
     "websockets>=15.0.1,<18",
     "aiohttp",
     "msgpack",
+    "multidict",
+    "yarl",
 ]
 
 [dependency-groups]
@@ -55,7 +56,7 @@ Homepage = "https://github.com/baking-bad/pysignalr"
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.format]
 quote-style = "single"

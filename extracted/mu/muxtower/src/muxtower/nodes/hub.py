@@ -25,6 +25,7 @@ from pydantic import ValidationError
 from muxtower import __version__
 from muxtower.errors import Conflict, NotFound
 from muxtower.infra.bus import EventBus
+from muxtower.nodes.by_hand import InstallFacts, by_hand
 from muxtower.nodes.link import NodeLink
 from muxtower.nodes.models import NodeInfo
 from muxtower.nodes.protocol import CLOSE_REVOKED, OLDEST, Hello, agree
@@ -64,6 +65,9 @@ class Node:
     usage_at: float = 0.0  # monotonic
     home_folder: str | None = None
     default_folder: str | None = None  # where a session given no folder starts there, as it last said
+    install: InstallFacts | None = (
+        None  # how muxtower was installed there; None: not said (older), or not since we started
+    )
 
     @property
     def online(self) -> bool:
@@ -182,11 +186,13 @@ class Nodes:
     def _info(name: str, node: Node) -> NodeInfo:
         # Archived sessions are counted apart: a machine keeps them by the hundred, and they run nothing.
         archived = sum(1 for s in node.sessions.values() if s.listing is Listing.ARCHIVED)
+        update = __version__ if newer(__version__, node.record.version) else None
         return NodeInfo(
             name=name,
             online=node.online,
             version=node.record.version,
-            update=__version__ if newer(__version__, node.record.version) else None,
+            update=update,
+            update_how=by_hand(node.install, update, "there") if update else None,
             joined_at=node.record.joined_at,
             last_seen=None if node.online else node.record.last_seen,
             sessions=len(node.sessions) - archived,
@@ -261,9 +267,11 @@ class Nodes:
             node.record.reported_url = hello.url
             node.default_folder = hello.default_folder
             node.home_folder = hello.home_folder
+            node.install = hello.install
             link.accounts = hello.accounts
             link.offers = None  # not known until it says (`offers`): an older node never does
             link.launch_prefs = hello.launch_prefs
+            link.create_cwd = hello.create_cwd
             link.protocol_version = agree(hello.protocol, hello.oldest) or OLDEST
             if self.icons is not None:  # checked here, few and small: on the loop with the rest of the hello
                 checked = [checked_icon(frame.svg.encode(), f"from node {name}") for frame in hello.icons]
@@ -443,7 +451,8 @@ class Nodes:
             self.screen_feed.publish(self.bus, listed, str(data.get("ansi", "")))  # patches worked out here
             return
         try:
-            items = [ConversationItem.model_validate(i) for i in data.get("items") or []]
+            told = [*(data.get("items") or []), *(data.get("thoughts") or [])]
+            items = [ConversationItem.model_validate(i) for i in told]
         except ValidationError:
             return
         thread = data.get("thread")  # an older node tells none

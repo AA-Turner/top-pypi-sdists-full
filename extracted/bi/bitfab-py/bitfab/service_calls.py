@@ -158,19 +158,30 @@ def sandboxing() -> bool:
     return replaying() or seeding_session() is not None
 
 
+def left_to_the_service(integration: str) -> bool:
+    if not sandboxing():
+        return False
+    session = active_session()
+    return session is not None and session.leaves_to_the_service(integration)
+
+
 def holds_back(integration: str) -> bool:
-    return replaying() or seeding_with(integration)
+    return (replaying() or seeding_with(integration)) and not left_to_the_service(
+        integration
+    )
 
 
 def held_back_in_context(integration: str) -> bool:
-    return _replay_context.get() is not None or seeding_with(integration)
+    return (
+        _replay_context.get() is not None or seeding_with(integration)
+    ) and not left_to_the_service(integration)
 
 
 def sandbox_on(name: str) -> bool:
     if not sandboxing():
         return False
     session = active_session()
-    return session is not None and session.find_named(name) is not None
+    return session is not None and session.answers_now(name)
 
 
 def normal_host(host: str | None) -> str:
@@ -278,6 +289,8 @@ def _traced_call(client: Any, method: str) -> Any:
 
 
 def recording_client(integration: str) -> Any:
+    if left_to_the_service(integration):
+        return None
     client = next((c for c in _alive_clients() if _records(c, integration)), None)
     if client is not None and _inside_trace():
         return client
@@ -350,8 +363,12 @@ def run(call: ServiceCall) -> Any:
     recorded output; outside a trace, by the item's sandbox without a span;
     and when it lost the replay's context, by a sandbox shared by every such
     call, with a warning. A call nothing answers raises
-    ``ServiceCallHeldBackError``.
+    ``ServiceCallHeldBackError``. A call outside the traced function, to a
+    service whose sandbox is set ``inside_trace_only``, is sent and not
+    recorded.
     """
+    if left_to_the_service(call.integration):
+        return call.send()
     if lost_replay_context():
         _warn_lost_replay_context(call.method)
         return _answer_without_span(lost_context_session(), call)

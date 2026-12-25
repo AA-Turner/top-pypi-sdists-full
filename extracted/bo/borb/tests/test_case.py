@@ -3,7 +3,7 @@ import typing
 import unittest
 
 from borb.pdf import Document, PDF
-from tests.pdf_tests.visual_assert import VisualAssert
+from tests.visual_assert import VisualAssert
 
 
 class TestCase(unittest.TestCase):
@@ -22,7 +22,9 @@ class TestCase(unittest.TestCase):
 
     @staticmethod
     def get_assets_dir() -> pathlib.Path:
-        return TestCase.get_project_dir() / "tests" / "assets"
+        assets_dir: pathlib.Path = TestCase.get_project_dir() / "tests" / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        return assets_dir
 
     @staticmethod
     def get_ground_truth_dir() -> pathlib.Path:
@@ -59,6 +61,7 @@ class TestCase(unittest.TestCase):
     def write(
         what: Document,
         where_to: typing.Union[pathlib.Path, str, typing.BinaryIO],
+        subset_fonts: bool = False,
     ) -> None:
 
         # canonize
@@ -67,7 +70,7 @@ class TestCase(unittest.TestCase):
         where_to = TestCase.get_assets_dir() / where_to.name
 
         # write
-        PDF.write(what=what, where_to=where_to)
+        PDF.write(what=what, where_to=where_to, subset_fonts=subset_fonts)
 
         # IF we are writing to a stream
         # THEN we can't really compare to the ground truth

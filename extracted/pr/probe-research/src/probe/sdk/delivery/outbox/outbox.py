@@ -548,11 +548,17 @@ class _WorkerEpisode:
         if report.auth_stopped:
             # A refusal of an unstamped op (an older release queued it) stops
             # the queue: nothing tells its credential apart from the rest.
+            from ...settings.key_refusal import credential_refused
+
+            is_only_scope = bool(report.auth_refusals) and all(
+                r.get("status") == 403 and not credential_refused(403, str(r.get("message") or ""))
+                for r in report.auth_refusals
+            )
             print(
                 f"auth-blocked; {report.remaining} op(s) kept queued ({journal_module.now_iso()})",
                 flush=True,
             )
-            self.send_report(OutboxOutcome.AUTH_BLOCKED)
+            self.send_report(OutboxOutcome.STALLED if is_only_scope else OutboxOutcome.AUTH_BLOCKED)
             return 3
         if report.remaining == 0:
             return self.handle_empty_queue()

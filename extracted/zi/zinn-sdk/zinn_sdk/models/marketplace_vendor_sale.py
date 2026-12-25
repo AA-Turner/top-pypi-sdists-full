@@ -44,6 +44,8 @@ class MarketplaceVendorSale:
             revision_count (int | Unset):
             link_guarantee (MarketplaceLinkGuarantee | None | Unset): The watched page of a guaranteed link sale ([A283]);
                 null before delivery or when not watched.
+            link_monitored (bool | Unset): The delivered link is monitored (guaranteed or not), so delivery asks for the
+                published page.
             billing_mode (MarketplaceBillingMode | Unset): How an offer is charged. A property of the OFFER, chosen by the
                 seller from what the listing type permits — a $200 one-off audit and $150/month of link building sit side by
                 side on one Zinn®. Some types genuinely cannot recur (a domain sale), which is why the type holds the permitted
@@ -79,6 +81,7 @@ class MarketplaceVendorSale:
     guarantee: MarketplaceVendorSaleGuaranteeType0 | None | Unset = UNSET
     revision_count: int | Unset = UNSET
     link_guarantee: MarketplaceLinkGuarantee | None | Unset = UNSET
+    link_monitored: bool | Unset = UNSET
     billing_mode: MarketplaceBillingMode | Unset = UNSET
     billing_interval: None | str | Unset = UNSET
     period_index: int | Unset = UNSET
@@ -135,6 +138,8 @@ class MarketplaceVendorSale:
             link_guarantee = self.link_guarantee.to_dict()
         else:
             link_guarantee = self.link_guarantee
+
+        link_monitored = self.link_monitored
 
         billing_mode: str | Unset = UNSET
         if not isinstance(self.billing_mode, Unset):
@@ -223,6 +228,8 @@ class MarketplaceVendorSale:
             field_dict["revision_count"] = revision_count
         if link_guarantee is not UNSET:
             field_dict["link_guarantee"] = link_guarantee
+        if link_monitored is not UNSET:
+            field_dict["link_monitored"] = link_monitored
         if billing_mode is not UNSET:
             field_dict["billing_mode"] = billing_mode
         if billing_interval is not UNSET:
@@ -315,6 +322,8 @@ class MarketplaceVendorSale:
             return cast(MarketplaceLinkGuarantee | None | Unset, data)
 
         link_guarantee = _parse_link_guarantee(d.pop("link_guarantee", UNSET))
+
+        link_monitored = d.pop("link_monitored", UNSET)
 
         _billing_mode = d.pop("billing_mode", UNSET)
         billing_mode: MarketplaceBillingMode | Unset
@@ -441,6 +450,7 @@ class MarketplaceVendorSale:
             guarantee=guarantee,
             revision_count=revision_count,
             link_guarantee=link_guarantee,
+            link_monitored=link_monitored,
             billing_mode=billing_mode,
             billing_interval=billing_interval,
             period_index=period_index,

@@ -244,7 +244,6 @@ def decode_hpw_override() -> int:
 
 
 _LAYOUT_DECLINE = "cache layout not 16-byte chunked"
-_LAYOUT_WARNED: set = set()
 
 
 class MmaCacheLayoutError(TkvKernelError, ValueError):
@@ -352,23 +351,7 @@ def _mma_layout_gate(which: str, loader, vec_size: int, head_dim, would_mma: boo
         f"tkv mma {which}: {loader.loader_name} cache layout not 16-byte chunked ({'; '.join(bad)})"
     )
     fix = "Build the cache with tkv.kernels.cuda_compress_store.fused_cs_layout."
-    if tkv_flags().mma_layout_strict:
-        raise MmaCacheLayoutError(
-            f"{head} -- the tensor-core {which} body cannot copy it. {fix} "
-            "(TKV_MMA_LAYOUT_STRICT, the default; =0 runs the SIMT body instead.)"
-        )
-    mma_stats.record(f"{which}_mma_layout_fallback")
-    key = (which, loader.loader_name, tuple(bad))
-    if key not in _LAYOUT_WARNED:
-        _LAYOUT_WARNED.add(key)
-        logger.warning(
-            f"{head} -- {which} will run the SIMT body, not mma. {fix} "
-            "(TKV_MMA_LAYOUT_STRICT=0 is deprecated: the SIMT body is being retired, #1904.)"
-        )
-    return False
-
-
-_TILE_WARNED: set = set()
+    raise MmaCacheLayoutError(f"{head} -- the tensor-core {which} body cannot copy it. {fix}")
 
 
 class VerifyMmaTileError(TkvKernelError, RuntimeError):
@@ -402,22 +385,10 @@ def _verify_mma_tile_gate(
         # is not held to zero there (arbi_serve.engine.tkv_mma_truth).
         mma_stats.record("verify_mma_tile_fallback")
         return False
-    if f.verify_tile_strict:
-        raise VerifyMmaTileError(
-            f"{head} -- the tensor-core verify cannot run at tile_tokens "
-            f"{tile_tokens}. Use a narrower tile_tokens, or set "
-            "TKV_VERIFY_TILE_STRICT=0 to run the SIMT body instead (counted: "
-            "verify_mma_tile_fallback)."
-        )
-    mma_stats.record("verify_mma_tile_fallback")
-    key = (int(gqa_ratio), int(vec_size), int(tile_tokens), int(k_bit_width), int(v_bit_width))
-    if key not in _TILE_WARNED:
-        _TILE_WARNED.add(key)
-        logger.warning(
-            f"{head} -- this verify runs the SIMT body, not mma "
-            "(TKV_VERIFY_TILE_STRICT=0 is deprecated: the SIMT body is being retired, #1904)"
-        )
-    return False
+    raise VerifyMmaTileError(
+        f"{head} -- the tensor-core verify cannot run at tile_tokens "
+        f"{tile_tokens}. Use a narrower tile_tokens."
+    )
 
 
 def verify_mma_wide_on(
@@ -447,7 +418,6 @@ _WIDE_MAX_GQA = 16
 
 
 def wide_head_groups(gqa_ratio: int) -> int:
-
     return (int(gqa_ratio) + 7) // 8
 
 
@@ -662,23 +632,33 @@ _VERIFY_STREAMK_INT8_CARDS: dict[str, frozenset[int]] = {
 _VERIFY_STREAMK_INT8: bool | None = None
 
 
-def verify_streamk_int8_on(vec_size: int, device_name: str | None) -> bool:
-    """Whether a stream-K GQA verify build for the card ``device_name`` takes the int8 arithmetic:
-    the card has it timed for the head dim (:data:`_VERIFY_STREAMK_INT8_CARDS`). Only at the int8
-    prefill route's head dims, for builds on sm_80 and up."""
+def verify_streamk_int8_on(
+    vec_size: int, device_name: str | None, *, capability: tuple[int, int] | None = None
+) -> bool:
+    """Whether a stream-K GQA verify build for ``(capability, device_name)`` takes the int8
+    arithmetic. On sm_90+ (Hopper, Blackwell sm_100/103/120/121) both D=128 and D=256 use int8
+    arithmetic regardless of card marketing name; on sm_8x only explicitly timed cards in
+    :data:`_VERIFY_STREAMK_INT8_CARDS` take it."""
     head_dim = 32 * int(vec_size)
     caps = build_capabilities()
     if head_dim not in (128, 256) or not caps or min(caps) < (8, 0):
         return False
     if _VERIFY_STREAMK_INT8 is not None:
         return bool(_VERIFY_STREAMK_INT8)
-    return head_dim in _VERIFY_STREAMK_INT8_CARDS.get(device_name, ())
+    if device_name in _VERIFY_STREAMK_INT8_CARDS:
+        return head_dim in _VERIFY_STREAMK_INT8_CARDS[device_name]
+    eff_cap = capability if capability is not None else min(caps)
+    if eff_cap >= (9, 0):
+        return True
+    return False
 
 
 def verify_streamk_int8(vec_size: int, device=None) -> bool:
     """:func:`verify_streamk_int8_on` for ``device`` (default: the current CUDA device)."""
     card = device_card(device)
-    return verify_streamk_int8_on(vec_size, card[1] if card is not None else None)
+    if card is None:
+        return verify_streamk_int8_on(vec_size, None)
+    return verify_streamk_int8_on(vec_size, card[1], capability=card[0])
 
 
 def verify_streamk_wins(
@@ -780,7 +760,11 @@ def verify_streamk_arith_builds(
         if not _VERIFY_STREAMK_GQA:
             return ((False, False),)
         names = timed_devices(capability) if capability is not None else (None,)
-        return tuple(sorted({(True, verify_streamk_int8_on(vec_size, n)) for n in names}))
+        return tuple(
+            sorted(
+                {(True, verify_streamk_int8_on(vec_size, n, capability=capability)) for n in names}
+            )
+        )
     if capability is None or not _streamk_shape_ok(vec_size, block_m):
         return ((False, False),)
     choices = set()
@@ -788,7 +772,7 @@ def verify_streamk_arith_builds(
         on = verify_streamk_on(
             vec_size, block_m, gqa=gqa, ring=ring, capability=capability, device_name=name
         )
-        choices.add((on, on and verify_streamk_int8_on(vec_size, name)))
+        choices.add((on, on and verify_streamk_int8_on(vec_size, name, capability=capability)))
         # A win at some batch widths only: the other widths keep the split body.
         if (
             on
@@ -864,12 +848,27 @@ _VERIFY_MMA_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
     # sm_120 strong-win band (D=128 k<=3 geomean 0.77-0.81, D=512 k=1 geomean 0.98).
     (9, 0): {64: 0, 128: 3, 256: 0, 512: 1},
     (10, 0): {64: 0, 128: 3, 256: 0, 512: 1},
+    (10, 3): {64: 0, 128: 3, 256: 0, 512: 1},
     # RTX 5090 (sm_120, gq-tkv-verify-routes-sweep-5090-v2-740564, 1x4096/1x32768/8x8192):
     # D=128 GQA=3 wins geomean through k=7 (k=1: 0.780, k=3: 0.770, k=5: 0.931, k=7: 0.932);
     # D=512 GQA=4 wins k=1 (0.977) and loses k>=2 (1.41+); D=64/256 lose all k.
     # GB10 (sm_121) shares the sm_120 Blackwell tensor-core ISA and schedule.
     (12, 0): {64: 0, 128: 7, 256: 0, 512: 1},
     (12, 1): {64: 0, 128: 7, 256: 0, 512: 1},
+}
+_SM90_PLUS_STREAMK_WINS: dict[tuple[int, int, bool], dict[int, frozenset[int] | None]] = {
+    (128, 3, False): {
+        1: frozenset({8}),
+        2: frozenset({8}),
+        3: frozenset({8}),
+        5: frozenset({8}),
+        7: frozenset({8}),
+    },
+    (256, 6, False): {
+        1: frozenset({8}),
+        2: frozenset({8}),
+        3: frozenset({8}),
+    },
 }
 #: Where the stream-K GQA verify (the packed body at head_dim <= 256) serves, per card: GPU
 #: architecture -> device name -> ``(head_dim, gqa, ring) -> {k: batch widths}`` (None: every
@@ -920,27 +919,13 @@ _VERIFY_STREAMK_K_BY_CARD: dict[
         # Qwen3.8's (256, 6) at ring 128, k1: 18-50% in every cell (gqa-8520-xover-ampere24-a).
         "NVIDIA RTX A5500": {(128, 3, True): {1: None}, (256, 6, True): {1: None}},
     },
-    (12, 0): {
-        # RTX 5090 (gq-tkv-verify-routes-sweep-5090-v2-740564, int8 arithmetic, ring off):
-        # At B1 4K the split MMA body (12.8-15.8 us) beats stream-K (18.4-27.9 us), while at
-        # B8 8K int8 stream-K beats BOTH split MMA and int8 prefill across Inkling D=128 GQA=3
-        # k=1..7 (e.g. k=1 78.7 vs 115.3/131.2, k=3 85.7 vs 113.5/132.6, k=7 108.8 vs 140.5/136.5)
-        # and Qwen3.8 D=256 GQA=6 k=1..3 (k=1 74.8 vs 107.3, k=2 100.5 vs 108.2, k=3 100.7 vs 108.3).
-        "NVIDIA GeForce RTX 5090": {
-            (128, 3, False): {
-                1: frozenset({8}),
-                2: frozenset({8}),
-                3: frozenset({8}),
-                5: frozenset({8}),
-                7: frozenset({8}),
-            },
-            (256, 6, False): {
-                1: frozenset({8}),
-                2: frozenset({8}),
-                3: frozenset({8}),
-            },
-        },
-    },
+    # Hopper / Blackwell (sm_90, sm_100, sm_103, sm_120, sm_121): capability-generalized
+    # stream-K wins (any card of these architectures inherits the architecture's wins).
+    (9, 0): {"*": _SM90_PLUS_STREAMK_WINS},
+    (10, 0): {"*": _SM90_PLUS_STREAMK_WINS},
+    (10, 3): {"*": _SM90_PLUS_STREAMK_WINS},
+    (12, 0): {"NVIDIA GeForce RTX 5090": _SM90_PLUS_STREAMK_WINS},
+    (12, 1): {"*": _SM90_PLUS_STREAMK_WINS},
 }
 
 
@@ -960,7 +945,10 @@ def verify_mma_max_k(capability: tuple[int, int] | None, head_dim: int) -> int:
     if capability is None:
         return 0
     cap = (int(capability[0]), int(capability[1]))
-    return int(_VERIFY_MMA_MAX_K_BY_ARCH.get(cap, {}).get(int(head_dim), 0))
+    table = _VERIFY_MMA_MAX_K_BY_ARCH.get(cap)
+    if table is None and cap[0] >= 9:
+        table = _VERIFY_MMA_MAX_K_BY_ARCH.get((cap[0], 0)) or _VERIFY_MMA_MAX_K_BY_ARCH[(10, 0)]
+    return int((table or {}).get(int(head_dim), 0))
 
 
 def verify_mma_body_decline(
@@ -1287,7 +1275,6 @@ def verify_packed_block(
         and int(logical_head_dim) == d
         and mma_fast()
         and not score_mod
-        and not oscar_out
         and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size) <= verify_mma_smem_budget()
     )
 
@@ -1928,7 +1915,8 @@ torch::Tensor tq_decode_splitk_mtp(
     c10::optional<torch::Tensor> ring_tag_opt,
     int ring_w,
     int ring_entries,
-    int norm_stride);
+    int norm_stride,
+    int reduce_nwarps);
 
 torch::Tensor tq_decode_splitk_mtp_bypass(
     torch::Tensor q, torch::Tensor kv_cache,
@@ -1940,7 +1928,8 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
     c10::optional<torch::Tensor> q_prescale_opt,
-    float q_scale);
+    float q_scale,
+    int reduce_nwarps);
 """.strip()
 
 
@@ -2482,7 +2471,16 @@ def unified_splitk_cache_name(
         logical_head_dim=logical_head_dim,
         layout_ok=mma_layout_ok,
     )
-    rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
+    # RangePolicy is unified (meta ABI 9): scan_lo and row_lo_for hoist
+    # sliding_window > 0 at runtime with zero per-iter mask in either regime.
+    # Power-of-two codec builds also serve OSCAR Q/out at runtime via the
+    # already-resident kTqOscarRows/Wide kernels, so _oq1/_oo1 only distinguish
+    # non-power-of-two exact heads (logical_head_dim != vec_size * 32).
+    eff_logical = vec_size * 32 if logical_head_dim is None else int(logical_head_dim)
+    if eff_logical == vec_size * 32:
+        fuse_oscar_q = False
+        fuse_oscar_out = False
+    rng_tag = "full"
     nm_tag = "_smem"
     sh_tag = "_sh1" if smem_half else ""
     rc_tag = f"_rc{int(reduce_nchunk)}" if int(reduce_nchunk) != 1 else ""
@@ -2712,8 +2710,14 @@ def _compile_unified_splitk(
             f"io_fp16 is a bypass-only axis (the codec reconstructs through "
             f"fp32 centroids), got loader_kind={loader_kind!r}"
         )
+    # Meta ABI 9 collapses range_policy (unified scan_lo/row_lo_for hoist) and,
+    # on power-of-two heads, OSCAR Q/out (runtime kTqOscarRows/Wide launches).
+    range_policy = _RANGE_FULL
+    if logical_head_dim == vec_size * 32:
+        fuse_oscar_q = False
+        fuse_oscar_out = False
 
-    rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
+    rng_tag = "full"
     use_nsmem = _resolve_use_nsmem(vec_size, use_nsmem)
     hpw_axes = dict(
         tile_tokens=tile_tokens,
@@ -3161,15 +3165,17 @@ def _compile_unified_splitk_mtp(
         f"unified MTP split-K requires block_m in {{2..{_bm_ceil}}} "
         f"(the split-K kernel's ceiling), got {block_m}"
     )
-    # Phase-2 reduce warp count — compile-time tuning axis {1, 4, 8}.
-    # 1 = one warp per row; >1 enables the multi-warp latency-hiding
-    # reduce.
+    # Phase-2 reduce warp count — runtime launch axis {1, 4, 8} from meta ABI 9:
+    # every MTP build instantiates all three warp counts (with and without LSE)
+    # in the same .so, so reduce_nwarps is no longer a compile-time build axis.
     assert reduce_nwarps in (1, 4, 8), f"reduce_nwarps must be in {{1, 4, 8}}, got {reduce_nwarps}"
+    reduce_nwarps = 1
     # MTP path always uses the cooperative SMEM tile (NSMEM is for
     # D >= 512 single-token; MTP register pressure makes the SMEM
     # path unconditionally preferable), so TQ_USE_NSMEM is pinned to 0
     # in the kernel defines below.
-    rng_tag = "swa" if range_policy == _RANGE_SWA else "full"
+    range_policy = _RANGE_FULL
+    rng_tag = "full"
     # TILE_TOKENS: None (ad-hoc callers) keeps the GQA_RATIO pin;
     # the serve path threads the shape-aware spill-bounded
     # pick (mtp_tile_tokens_for_shape). Part of the cache key so distinct
@@ -3199,6 +3205,9 @@ def _compile_unified_splitk_mtp(
         raise ValueError("Hadamard and OSCAR Q fusion are mutually exclusive")
     if (fuse_oscar_q or fuse_oscar_out) and loader_kind != "codec":
         raise ValueError("OSCAR fusion requires the codec loader")
+    if logical_head_dim == vec_size * 32:
+        fuse_oscar_q = False
+        fuse_oscar_out = False
     if io_fp16 and loader_kind != "bypass":
         raise ValueError(
             f"io_fp16 is a bypass-only axis (the codec reconstructs through "
@@ -3286,11 +3295,11 @@ def _compile_unified_splitk_mtp(
     oscar_suffix = ("_oq1" if fuse_oscar_q else "") + ("_oo1" if fuse_oscar_out else "")
     rng_suffix = f"_rng{rng_tag}"
     # The cache-name suffixes encode ABI-affecting compile axes — `_gms1`
-    # the split-buffer layout, `_tt{N}` the TILE_TOKENS value, `_rw{N}`
-    # the phase-2 reduce warp count, and `_ld{loader}` the instantiated
-    # Loader policy — so binary-incompatible
-    # variants never alias on disk.
-    rw_tag = f"_rw{int(reduce_nwarps)}"
+    # the split-buffer layout, `_tt{N}` the TILE_TOKENS value, and
+    # `_ld{loader}` the instantiated Loader policy — so binary-incompatible
+    # variants never alias on disk. reduce_nwarps is a runtime launch axis
+    # from meta ABI 9 and no longer keys the .so name.
+    rw_tag = ""
     rt_tag = "" if mtp_row_tile == int(block_m) else f"_rt{mtp_row_tile}"
     occ_tag = ""
     if _mtp_mb or _mtp_tb > 1:
@@ -4126,30 +4135,14 @@ def tq_splitk_batch_mtp_decode(
     rel_bias: RelBias | None = None,
     reduce_epilogue: ReduceEpilogue | None = None,
 ) -> torch.Tensor:
-    """Split-K MTP verification — the per-row-state counterpart to
-    `tq_splitk_batch_decode`.
+    """Verify a block of tokens per sequence with split-K attention.
 
-    q is (num_seqs, block_m, num_qo_heads, head_dim) bf16. `block_m` is
-    inferred from q.shape[1] and must be in [2, mtp_block_m_ceiling()]
-    (the split-K kernel's ceiling). Output shape matches q.
-
-    Routes through the unified template-policy kernel
-    (``_turbo_attn_decode.cu``) under
-    ``OutputPolicy_MTP<block_m>`` × (FullAttention | SWA, picked from
-    sliding_window). The kernel template is one source of truth across
-    single-token and MTP.
-
-    Grid structure mirrors the single-token split-K kernel:
-      (num_seqs × num_kv_heads × num_splits,) with BDX=32 × BDY=GQA_RATIO
-    per CTA. Per-row state (m[M], d[M], o[M][VEC_SIZE]) stays in registers.
-    The second kernel stage reduces across splits for each
-    ``(seq, row, qo_head)``.
-
-    ``lse_out`` shape (num_seqs, block_m, num_qo_heads) fp32 — optional;
-    omit for zero-overhead non-LSE path (EMIT_LSE=0 PTX variant).
-
-    ``attn_sink``: optional per-Q-head fp32 tensor applied ONCE at
-    phase-2 merge (per row). ``None`` is a no-op.
+    The bf16 query and output have shape (num_seqs, block_m, num_qo_heads, head_dim).
+    The query width block_m must be between 2 and mtp_block_m_ceiling(), inclusive.
+    Optional lse_out is fp32 with shape (num_seqs, block_m, num_qo_heads).
+    An optional fp32 attn_sink per query head applies once per row at merge.
+    attn_sink=None is a no-op. Omit lse_out to skip LSE computation and its overhead.
+    sliding_window selects full or sliding-window attention.
     """
     # Both bundled loaders instantiate the same unified MTP kernel template
     # under their own loader-specialized module; an unregistered loader, or
@@ -4420,6 +4413,7 @@ def tq_splitk_batch_mtp_decode(
             lse_out=lse_out,
             sink_t=sink_t,
             prescale_t=prescale_t,
+            reduce_nwarps=reduce_nwarps,
             alibi_t=alibi_t,
             rb_t=rb_t,
             **epilogue_operands(reduce_epilogue),
@@ -4477,6 +4471,7 @@ def tq_splitk_batch_mtp_decode(
         oscar_q_t=oscar_q,
         oscar_out_t=oscar_out,
         vec_dequant=_VEC_DEQUANT_ENABLED,
+        reduce_nwarps=reduce_nwarps,
         alibi_t=alibi_t,
         rb_t=rb_t,
         **epilogue_operands(reduce_epilogue),

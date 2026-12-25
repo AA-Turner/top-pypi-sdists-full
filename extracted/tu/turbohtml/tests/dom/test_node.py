@@ -1502,6 +1502,19 @@ def test_iter_elements_matches_known_and_custom_tags() -> None:
     assert [node.tag for node in root.iter_elements(("p", "widget"))] == ["p", "widget"]
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        pytest.param("foreignObject", ["foreignObject"], id="svg-case"),
+        pytest.param("foreignobject", [], id="lowercase"),
+        pytest.param(("p", "foreignObject"), ["foreignObject", "p"], id="mixed"),
+    ],
+)
+def test_iter_elements_matches_foreign_spelling(tags: str | tuple[str, ...], expected: list[str]) -> None:
+    root: Final[Element] = parse("<svg><foreignObject><p>x</p></foreignObject></svg>").select("body")[0]
+    assert [node.tag for node in root.iter_elements(tags)] == expected
+
+
 def test_iter_elements_snapshots_tag_list() -> None:
     root: Final[Element] = Element("main", children=[Element("p"), Element("li")])
     tags: Final[list[str]] = ["p"]
@@ -1812,3 +1825,47 @@ def test_iter_elements_rejects_non_iterable_tags() -> None:
 def test_iter_elements_rejects_extra_arguments() -> None:
     with pytest.raises(TypeError):
         cast("Callable[..., object]", Element("main").iter_elements)(None, None, None)
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        pytest.param(lambda node: list(reversed(node)), id="reverse"),
+        pytest.param(lambda node: [node[i] for i in range(len(node))], id="forward"),
+    ],
+)
+def test_child_index_loops_scale_linearly(access: Callable[[Element], list[Node]], work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], list[Node]]:
+        root = parse_xml(f"<r>{'<a/>x' * size}</r>").root
+        assert root is not None
+        return lambda: access(root)
+
+    work_steps.assert_linear(build, (250, 1000))
+
+
+@pytest.mark.parametrize(
+    ("tail", "index"), [pytest.param("", -1, id="last"), pytest.param("<q/>", -2, id="before-last")]
+)
+def test_trimming_trailing_children_scales_linearly(tail: str, index: int, work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], int]:
+        root = parse_xml(f"<r><p/>{'<!-- --> ' * size}{tail}</r>").root
+        assert root is not None
+
+        def trim() -> int:
+            while len(root) > -index and not isinstance(root[index], Element):
+                root[index].extract()
+            return len(root)
+
+        return trim
+
+    work_steps.assert_linear(build, (250, 1000))
+    assert build(20)() == -index
+
+
+def test_child_count_tracks_links_and_unlinks(body: Element) -> None:
+    body.append(Element("a"))
+    body[-1].insert_before(Text("b"))
+    assert len(body) == len(body.children)
+    body[-2].extract()
+    assert list(reversed(body)) == list(reversed(body.children))
+    assert len(body) == len(body.children)

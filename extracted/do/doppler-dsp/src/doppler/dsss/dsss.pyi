@@ -6,7 +6,7 @@ import numpy.typing as npt
 from numpy.typing import NDArray
 
 @final
-class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, float, float, float, float, int, int, int, int]):
+class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, int, float, float, float, float, int, int, int, int]):
     """AsyncDsssReceiver's status record: state (0 searching, 1 refining, 2
     tracking, 4 lost), the live estimates, the five lock flags, and the two
     clocks in input samples.
@@ -26,17 +26,19 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
     code_locked : int
         Presence flag: the Dll's lock detector.
     locked : int
-        Health flag: the symbol-lock detector.
+        The symbols can be used: tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0.
+    symbol_locked : int
+        The symbol detector alone, on `lock_metric`: what the release and the coast act on, with `code_locked`.
     carrier_locked : int
-        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked().
+        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look.
     demod_carrier_locked : int
         The demodulator's (loop 2's) carrier lock detector, dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
     sync_locked : int
-        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window").
+        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too (dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from the one before shows the rate, so on a signal that repeats one symbol from the start this stays 0, and `locked` with it. 0 with no demodulator built. With `symbol_locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window"). It is the slowest of the five: at the 415.1 point and 4 dB it comes up 408 ms after the hand-over (the median; the longest of 80 draws took 892 ms). When the signal goes it falls with the coast, about 45 ms on, though its detector alone would take about 260 ms: in a coast the loop runs on noise, and the rate has to settle again on the signal that returns. Read `locked` or `symbol_locked` for a loss: about 30 ms, at worst 47 and 59 ms of 160 measured.
     lock_metric : float
-        cos(2*phi) over the symbols, drives `locked`.
+        cos(2*phi) over the symbols, drives `symbol_locked`.
     lock_threshold : float
-        `locked` declares strictly above this.
+        `symbol_locked` declares strictly above this.
     car_last_error : float
         Pre-despread loop's residual, rad (slope 1).
     mpsk_last_error : float
@@ -46,7 +48,7 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
     both_down_samples : int
         Input samples both flags have been down without a break (the release clock); in lost it keeps counting -- samples since the flags dropped. With reacquire, the symbol lock flag's clock alone.
     refused_hits : int
-        Searching hits refused as seeds by the seed domain (a Doppler at or past fs/2), since create or reset. The search went on over each one's tail.
+        Hits refused as seeds by the seed domain (a Doppler at or past fs/2), and seeds the refine declined because neither estimator found a signal, since create or reset. The search went on over each one's tail.
     carrier_lock_n_noncoh : int
         The carrier lock's non-coherent count, the updates one decision sums (dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create.
     """
@@ -88,12 +90,23 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
 
     @property
     def locked(self) -> int:
-        """Health flag: the symbol-lock detector."""
+        """The symbols can be used: tracking, with `code_locked`,
+        `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and
+        `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a
+        weaker one can decode with this at 0.
+        """
+
+    @property
+    def symbol_locked(self) -> int:
+        """The symbol detector alone, on `lock_metric`: what the release and
+        the coast act on, with `code_locked`.
+        """
 
     @property
     def carrier_locked(self) -> int:
         """The pre-despread carrier loop's lock detector (loop 1, the NDA
-        tracker), dp_carrier_nda_get_locked().
+        tracker), dp_carrier_nda_get_locked(). 0 in a coast, where it gets no
+        new look.
         """
 
     @property
@@ -105,21 +118,31 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
     @property
     def sync_locked(self) -> int:
         """The demodulator's timing (sync) lock detector,
-        dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With
-        `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`,
-        the five flags the error-rate window opens on, each read as up only
-        while `state` is tracking: the flags of a receiver searching or
-        refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md,
-        "The error-rate window").
+        dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled
+        too (dp_async_dsss_receiver_settle_rule()). Only a symbol that differs
+        from the one before shows the rate, so on a signal that repeats one
+        symbol from the start this stays 0, and `locked` with it. 0 with no
+        demodulator built. With `symbol_locked`, `code_locked`,
+        `carrier_locked` and `demod_carrier_locked`, the five flags the
+        error-rate window opens on, each read as up only while `state` is
+        tracking: the flags of a receiver searching or refining are not its
+        link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate
+        window"). It is the slowest of the five: at the 415.1 point and 4 dB it
+        comes up 408 ms after the hand-over (the median; the longest of 80
+        draws took 892 ms). When the signal goes it falls with the coast, about
+        45 ms on, though its detector alone would take about 260 ms: in a coast
+        the loop runs on noise, and the rate has to settle again on the signal
+        that returns. Read `locked` or `symbol_locked` for a loss: about 30 ms,
+        at worst 47 and 59 ms of 160 measured.
         """
 
     @property
     def lock_metric(self) -> float:
-        """cos(2*phi) over the symbols, drives `locked`."""
+        """cos(2*phi) over the symbols, drives `symbol_locked`."""
 
     @property
     def lock_threshold(self) -> float:
-        """`locked` declares strictly above this."""
+        """`symbol_locked` declares strictly above this."""
 
     @property
     def car_last_error(self) -> float:
@@ -142,8 +165,9 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
 
     @property
     def refused_hits(self) -> int:
-        """Searching hits refused as seeds by the seed domain (a Doppler at or
-        past fs/2), since create or reset. The search went on over each one's
+        """Hits refused as seeds by the seed domain (a Doppler at or past
+        fs/2), and seeds the refine declined because neither estimator found a
+        signal, since create or reset. The search went on over each one's
         tail.
         """
 
@@ -155,7 +179,7 @@ class ReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, 
         """
 
 @final
-class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, float, float, float, float, int, int, int, int]):
+class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, int, int, int, float, float, float, float, int, int, int, int]):
     """One AsyncDsssPool receiver's status record, read after the controller's
     step: state (1 refining, 2 tracking, 3 idle, 4 lost; a pooled receiver
     never searches), the live estimates, the five lock flags, and the two
@@ -176,17 +200,19 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
     code_locked : int
         Presence flag: the Dll's lock detector.
     locked : int
-        Health flag: the symbol-lock detector.
+        The symbols can be used: tracking, with `code_locked`, `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a weaker one can decode with this at 0.
+    symbol_locked : int
+        The symbol detector alone, on `lock_metric`: what the release and the coast act on, with `code_locked`.
     carrier_locked : int
-        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked().
+        The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look.
     demod_carrier_locked : int
         The demodulator's (loop 2's) carrier lock detector, dp_mpsk_receiver_get_locked(); 0 with no demodulator built.
     sync_locked : int
-        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window").
+        The demodulator's timing (sync) lock detector, dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too (dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from the one before shows the rate, so on a signal that repeats one symbol from the start this stays 0, and `locked` with it. 0 with no demodulator built. With `symbol_locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, the five flags the error-rate window opens on, each read as up only while `state` is tracking: the flags of a receiver searching or refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate window"). It is the slowest of the five: at the 415.1 point and 4 dB it comes up 408 ms after the hand-over (the median; the longest of 80 draws took 892 ms). When the signal goes it falls with the coast, about 45 ms on, though its detector alone would take about 260 ms: in a coast the loop runs on noise, and the rate has to settle again on the signal that returns. Read `locked` or `symbol_locked` for a loss: about 30 ms, at worst 47 and 59 ms of 160 measured.
     lock_metric : float
-        cos(2*phi) over the symbols, drives `locked`.
+        cos(2*phi) over the symbols, drives `symbol_locked`.
     lock_threshold : float
-        `locked` declares strictly above this.
+        `symbol_locked` declares strictly above this.
     car_last_error : float
         Pre-despread loop's residual, rad (slope 1).
     mpsk_last_error : float
@@ -196,7 +222,7 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
     both_down_samples : int
         Input samples both flags have been down without a break (the release clock); in lost it keeps counting -- samples since the flags dropped. With reacquire, the symbol lock flag's clock alone.
     refused_hits : int
-        Searching hits refused as seeds by the seed domain (a Doppler at or past fs/2), since create or reset. The search went on over each one's tail.
+        Hits refused as seeds by the seed domain (a Doppler at or past fs/2), and seeds the refine declined because neither estimator found a signal, since create or reset. The search went on over each one's tail.
     carrier_lock_n_noncoh : int
         The carrier lock's non-coherent count, the updates one decision sums (dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create.
     """
@@ -238,12 +264,23 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
 
     @property
     def locked(self) -> int:
-        """Health flag: the symbol-lock detector."""
+        """The symbols can be used: tracking, with `code_locked`,
+        `carrier_locked`, `demod_carrier_locked`, `symbol_locked` and
+        `sync_locked` all up. It says so of a signal at or above `cn0_dbhz`; a
+        weaker one can decode with this at 0.
+        """
+
+    @property
+    def symbol_locked(self) -> int:
+        """The symbol detector alone, on `lock_metric`: what the release and
+        the coast act on, with `code_locked`.
+        """
 
     @property
     def carrier_locked(self) -> int:
         """The pre-despread carrier loop's lock detector (loop 1, the NDA
-        tracker), dp_carrier_nda_get_locked().
+        tracker), dp_carrier_nda_get_locked(). 0 in a coast, where it gets no
+        new look.
         """
 
     @property
@@ -255,21 +292,31 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
     @property
     def sync_locked(self) -> int:
         """The demodulator's timing (sync) lock detector,
-        dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With
-        `locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`,
-        the five flags the error-rate window opens on, each read as up only
-        while `state` is tracking: the flags of a receiver searching or
-        refining are not its link's (dp_ber_lock_all(); async-dsss-receiver.md,
-        "The error-rate window").
+        dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled
+        too (dp_async_dsss_receiver_settle_rule()). Only a symbol that differs
+        from the one before shows the rate, so on a signal that repeats one
+        symbol from the start this stays 0, and `locked` with it. 0 with no
+        demodulator built. With `symbol_locked`, `code_locked`,
+        `carrier_locked` and `demod_carrier_locked`, the five flags the
+        error-rate window opens on, each read as up only while `state` is
+        tracking: the flags of a receiver searching or refining are not its
+        link's (dp_ber_lock_all(); async-dsss-receiver.md, "The error-rate
+        window"). It is the slowest of the five: at the 415.1 point and 4 dB it
+        comes up 408 ms after the hand-over (the median; the longest of 80
+        draws took 892 ms). When the signal goes it falls with the coast, about
+        45 ms on, though its detector alone would take about 260 ms: in a coast
+        the loop runs on noise, and the rate has to settle again on the signal
+        that returns. Read `locked` or `symbol_locked` for a loss: about 30 ms,
+        at worst 47 and 59 ms of 160 measured.
         """
 
     @property
     def lock_metric(self) -> float:
-        """cos(2*phi) over the symbols, drives `locked`."""
+        """cos(2*phi) over the symbols, drives `symbol_locked`."""
 
     @property
     def lock_threshold(self) -> float:
-        """`locked` declares strictly above this."""
+        """`symbol_locked` declares strictly above this."""
 
     @property
     def car_last_error(self) -> float:
@@ -292,8 +339,9 @@ class PoolReceiverStatus(tuple[int, float, float, float, float, int, int, int, i
 
     @property
     def refused_hits(self) -> int:
-        """Searching hits refused as seeds by the seed domain (a Doppler at or
-        past fs/2), since create or reset. The search went on over each one's
+        """Hits refused as seeds by the seed domain (a Doppler at or past
+        fs/2), and seeds the refine declined because neither estimator found a
+        signal, since create or reset. The search went on over each one's
         tail.
         """
 
@@ -756,16 +804,30 @@ class Despreader:
         """
     @bn_code.setter
     def bn_code(self, value: float) -> None: ...
+    @property
+    def code_lock(self) -> Any:
+        """The code loop's lock detector, lent to LockCombine.watch(). The
+        watch keeps it alive.
+        """
+
+    @property
+    def carrier_lock(self) -> Any:
+        """The carrier loop's lock detector, lent to LockCombine.watch(). The
+        watch keeps it alive.
+        """
+
     def destroy(self) -> None:
-        """Release the underlying C resources immediately.
+        """Close the object; the memory goes with its last user.
 
         Ordinarily unnecessary: the resources are freed when the object is
-        garbage-collected. Call this to release them at a definite point
-        instead, or use the object as a context manager, which calls it on
-        exit.
+        garbage-collected. Call this, or use the object as a context manager,
+        to end its use at a definite point.
 
-        Idempotent: calling it again on an already-released object does
-        nothing. Every other method raises ``RuntimeError`` once it has run.
+        A consumer this object's ``_capsule`` was handed to may still hold its
+        pointer, and keeps this object alive while it does: the memory is freed
+        when the last of them, and this object, are gone, not here (gh-2346).
+        Idempotent: calling it again does nothing. Every other method raises
+        ``RuntimeError`` once it has run.
         """
 
     def __enter__(self) -> "Despreader":
@@ -2296,7 +2358,7 @@ class AsyncDsssReceiver:
     cn0_dbhz : float, default 55.0
         Design C/N0, dB-Hz; default 55.0 -- feeds BOTH the embedded search's
         own sizing AND (derated by `refine_design_margin_db`)
-        CarrierAcquisition's `design_snr`.
+        CarrierAcquisition's `design_snr`, AND the fine estimate's dwell.
     pfa : float, default 1e-3
         Acquisition false-alarm target; default 1e-3. Also CarrierAcquisition's
         own `pfa`.
@@ -2321,23 +2383,27 @@ class AsyncDsssReceiver:
         data-modulated spectrum, so segments>1 (the default yields 10) samples
         it above Nyquist; segments=1 undersamples and aliases it. Default 0.5.
     refine_samples_per_symbol : int, default 4
-        CarrierAcquisition's own operating rate = this * symbol_rate; default
-        4.
+        With `refine_n_fft`, the refine's block, its unit of time:
+        `refine_n_fft / refine_samples_per_symbol` symbols (16 by default, 5.33
+        ms at 3 ksym/s). Also CarrierAcquisition's operating rate, this *
+        symbol_rate; default 4.
     refine_design_margin_db : float, default 14.0
-        Empirical derating of cn0_dbhz before CarrierAcquisition's design_snr;
-        default 14.0.
+        Fine estimate off only: derating of cn0_dbhz before
+        CarrierAcquisition's design_snr; default 14.0.
     refine_n_fft : int, default 64
+        With `refine_samples_per_symbol`, the refine's block. Also
         CarrierAcquisition's own block size; default 64.
     refine_zero_pad : int, default 8
-        CarrierAcquisition's own zero_pad; default 8.
+        Fine estimate off only: CarrierAcquisition's own zero_pad; default 8.
     refine_sequential : bool, default False
-        CarrierAcquisition's sequential mode; default false -- its early
-        per-block test fires on far too little averaging at the specification's
-        Es/N0 floor (as few as 4 blocks, 150-200+ Hz off), so false waits the
-        full design_snr-derived dwell.
+        Fine estimate off only: CarrierAcquisition's sequential mode; default
+        false -- its early per-block test fires on far too little averaging at
+        the specification's Es/N0 floor (as few as 4 blocks, 150-200+ Hz off),
+        so false waits the full design_snr-derived dwell.
     refine_max_n_blocks : int, default 100000
-        CarrierAcquisition's give-up cap in sequential mode, and the cap on the
-        dwell in either mode; default 100000.
+        Cap on the dwell, blocks, with either estimator (the fine estimate is
+        off where its design needs more), and CarrierAcquisition's give-up cap
+        in sequential mode; default 100000.
     carrier_freq_hz : float, default 0.0
         Nominal RF carrier frequency, Hz, enabling carrier->code aiding; 0.0
         (default) = off. When > 0, the coupled code-rate Doppler
@@ -2352,8 +2418,11 @@ class AsyncDsssReceiver:
         many seconds puts the receiver in the lost state (see get_lost()). Size
         it past the longest fade the link must ride. The clock also runs from
         the first tracking sample, when neither flag is up yet, so a hand-off
-        that never locks within the interval is released the same way as an
-        emitter that leaves. Default 0.0 = never -- the exit is then reset().
+        that never locks is released too. Until the first lock the interval is
+        longer by the symbols the symbol lock needs to declare
+        (get_sym_lock_rule()'s run of blocks), so a short one still lets it,
+        and a track that never locks is released that much later than this.
+        Default 0.0 = never -- the exit is then reset().
     reacquire : bool, default False
         Release on symbol lock alone, and search again by itself. With it set,
         the release clock counts samples of tracking with the SYMBOL lock flag
@@ -2362,11 +2431,11 @@ class AsyncDsssReceiver:
         never waits for reset(). A pool of receivers that are always online
         uses it. The clock runs from the first tracking sample, as above, so a
         track that never locks (a noise false alarm) is released too; size
-        lost_confirm_s past the pull-in time to symbol lock, or a slow lock is
-        released before it comes. Requires a lost_confirm_s of at least one
-        input sample, since a release that never fires would never search
-        again; a blob in the lost state is refused by set_state(). Default
-        false: the release rule above.
+        lost_confirm_s past the loops' pull-in, or a slow lock is released
+        before it comes. Requires a lost_confirm_s of at least one input
+        sample, since a release that never fires would never search again; a
+        blob in the lost state is refused by set_state(). Default false: the
+        release rule above.
     code_only_s : float, default 0.0
         Seconds of code-only signal the waveform holds at any chip phase (a
         symbol-free window; design async-dsss-receiver.md §2.3), >= 0 and
@@ -2382,8 +2451,8 @@ class AsyncDsssReceiver:
         bound.
     refine : bool, default True
         Whether a seed refines its Doppler before tracking. True (the default):
-        a seed enters refining, CarrierAcquisition estimates the residual over
-        its dwell, and tracking starts from the refined Doppler (the `refine_*`
+        a seed enters refining, the residual is estimated over the refine's
+        dwell, and tracking starts from the refined Doppler (the `refine_*`
         parameters). False: a seed builds the tracking chain at once, at the
         seed's own sample, from the seed's code phase and Doppler; the receiver
         goes from searching (or idle) to tracking and never reads refining, and
@@ -2511,26 +2580,26 @@ class AsyncDsssReceiver:
         from that function, as the Python binding does.
 
         Drives the state machine. It emits nothing while searching or refining
-        (an empty return is normal, not an error): a hit seeds the
-        frozen-carrier refine chain, `CarrierAcquisition` sharpens the coarse
-        Doppler estimate, and only once it is ready (or gives up) is the live
-        tracking chain built and demodulation begins. A hit inside a call hands
-        the rest of the call straight to the refine chain, so no sample is
-        dropped there; at the refine's end, what the refine did not consume of
-        the last call goes on to the live chain. Accepts any block size; state
-        carries across calls, so a capture can be fed in frames of any length
-        with no seam. Lost (after the release rule fires) consumes the samples
-        and emit nothing, so the feeding loop is the same in every state; while
-        tracking, the release clock runs on the two lock flags after every
-        call, or on the symbol lock flag alone with `reacquire` (see
-        `lost_confirm_s`). Tracking emits symbols whether or not they are data:
-        a noise false alarm can reach tracking and emit until the release rule
-        lets it go -- or, at the default lost_confirm_s of 0, until reset() --
-        and symbol lock (`locked`) is what says the symbols are a signal's, so
-        read it rather than the count (#2439). Under the specification's
-        coupled offset + 500 Hz/s Doppler ramp the pre-despread carrier loop
-        removes the full carrier dynamics before the code loop, so the
-        recovered constellation lands cleanly on the BPSK real axis.
+        (an empty return is normal, not an error): a hit seeds the refine
+        chain, which sharpens the coarse Doppler estimate, and only once it has
+        decided is the live tracking chain built and demodulation begins. A hit
+        inside a call hands the rest of the call straight to the refine chain,
+        so no sample is dropped there; at the refine's end, what the refine did
+        not consume of the last call goes on to the live chain. Accepts any
+        block size; state carries across calls, so a capture can be fed in
+        frames of any length with no seam. Lost (after the release rule fires)
+        consumes the samples and emit nothing, so the feeding loop is the same
+        in every state; while tracking, the release clock runs on the two lock
+        flags after every call, or on the symbol lock flag alone with
+        `reacquire` (see `lost_confirm_s`). Tracking emits symbols whether or
+        not they are data: a noise false alarm can reach tracking and emit
+        until the release rule lets it go -- or, at the default lost_confirm_s
+        of 0, until reset() -- and symbol lock (`symbol_locked`) is what says
+        the symbols are a signal's, so read it rather than the count (#2439).
+        Under the specification's coupled offset + 500 Hz/s Doppler ramp the
+        pre-despread carrier loop removes the full carrier dynamics before the
+        code loop, so the recovered constellation lands cleanly on the BPSK
+        real axis.
 
         Parameters
         ----------
@@ -2610,7 +2679,7 @@ class AsyncDsssReceiver:
           (`ratio = sps x symbol_rate / (segments x chip_rate / code_len)`,
           fixed by configuration), and MpskReceiver at most one symbol per
           input;
-        - a hand-over rebuilds the Dll and the RateConverter with fresh phases,
+        - a hand-over restarts the Dll and the RateConverter with fresh phases,
           one more close and one more output: `ceil(segments x ratio) + 1`. A
           call holds at most one: the release clock runs once a call, at its
           end, and the call returns after it, so no call can release, search,
@@ -2651,8 +2720,26 @@ class AsyncDsssReceiver:
         (`steps()` calls this on its own hit). `chip_phase` is the code's
         instantaneous phase in chips, Dll's convention, at the FIRST sample of
         the next `steps()` call; dp_correlator_build_handoff() makes it from a
-        hit's lag. The refine chain is rebuilt from the seed and the state
+        hit's lag. The refine chain is restarted from the seed and the state
         becomes refining; the unconsumed tail is the caller's to feed.
+
+        Accepted is not tracked: with the fine hand-over on, a seed that its
+        check does not confirm is refused at the refine's decision, counted in
+        status().refused_hits, and the receiver goes back to searching (idle,
+        in a pool), where seed() is accepted again. A false alarm ends that
+        way, and so does a signal that has gone. A real signal can too: the
+        fine hand-over is designed to miss at most 1 - ASYNC_DSSS_RX_FINE_P_HO
+        of them at the design C/N0, and misses more below it. The search
+        restarts at the sample tracking would have started from, and its first
+        dwell at the next block boundary
+        (dp_async_dsss_receiver_get_coherent_bins()); from there it is the
+        search any receiver on that stream runs. What the refine used, and what
+        lies before the boundary, is not searched. A caller that seeds from its
+        own search watches for that state. An estimator's check can pass on
+        noise, each at a rate designed to be the receiver's `pfa`; such a seed
+        is tracked until the release rule frees the receiver. With `refine`
+        false, or on a receiver with no fine hand-over (`m` other than 2), the
+        seed is tracked without being confirmed.
 
         Refused (`DP_ERR_INVALID`, nothing changes) on a receiver that is not
         waiting for one -- refining, tracking or lost -- because "assigned
@@ -2806,18 +2893,30 @@ class AsyncDsssReceiver:
         """Floor the refine's dwell at n_blocks, whatever the detection sizing
         asks (docs/design/async-dsss-receiver-measurements.md §12.16, #1265).
 
-        CarrierAcquisition's dwell is sized for DETECTION at the derated C/N0
-        (`cn0_dbhz - refine_design_margin_db`), so it shortens as the C/N0
-        rises -- two blocks at 45 dB-Hz with the shipped margin -- while the
-        noise of the estimate it hands the tracking chain does not shorten with
-        it: 210 Hz at two blocks against a chain that pulls in from a few
-        hundred, so one hand-over in sixty landed outside and tracked the code
-        with the carrier never locked. Seven blocks (42 ms, the default and the
-        floor dwell of docs/design/async-dsss-receiver-measurements.md §12.10)
-        hold the estimate to 77 Hz. Applied to the next refine chain built -- a
-        receiver already refining keeps its dwell. A mutator's value, so it
-        travels in the state blob (#2022). `n_blocks` of 0 removes the floor;
-        the value is clamped by `refine_max_n_blocks` where that cap is lower.
+        A block is `refine_n_fft / refine_samples_per_symbol` symbols of time
+        (16 by default, 5.33 ms at 3 ksym/s).
+
+        With the fine estimate on, the dwell is that estimate's design or this
+        floor, whichever is the longer, rounded up to whole code periods. At
+        the CCSDS 415.1-B-1 point the design is 41 blocks at 2.2 GHz and 44 at
+        2.8 GHz, so the default floor does nothing there. A longer floor waits
+        longer; the estimate is still of the latest dwell the design asks for.
+
+        With it off, CarrierAcquisition's dwell is sized for DETECTION at the
+        derated C/N0 (`cn0_dbhz - refine_design_margin_db`), so it shortens as
+        the C/N0 rises -- two blocks at 45 dB-Hz with the shipped margin --
+        while the noise of the estimate it hands the tracking chain does not
+        shorten with it: 210 Hz at two blocks against a chain that pulls in
+        from a few hundred, so one hand-over in sixty landed outside and
+        tracked the code with the carrier never locked. Seven blocks (the
+        default and the floor dwell of
+        docs/design/async-dsss-receiver-measurements.md §12.10) hold the
+        estimate to 77 Hz.
+
+        Applied to the next seed -- a receiver already refining keeps its
+        dwell. A mutator's value, so it travels in the state blob (#2022).
+        `n_blocks` of 0 removes the floor; the value is clamped by
+        `refine_max_n_blocks` where that cap is lower.
 
         Parameters
         ----------
@@ -2924,9 +3023,9 @@ class AsyncDsssReceiver:
         """Re-tune the live-tracking Dll's code-lock detector directly.
         Forwards to `dp_dll_configure_lock_raw()` on the live tracking Dll (the
         one behind `get_code_locked()`), NOT the refine-stage collection Dll.
-        It retunes the Dll the receiver holds now; every chain build (a seed,
-        the hand-over, reset() or configure_chain_raw()) replaces that Dll with
-        a freshly sized one, so call it once tracking. The detector is the
+        It retunes the pass the receiver is in: every start of the chain (a
+        seed, the hand-over, reset() or configure_chain_raw()) puts back the
+        rule sized for the grid, so call it once tracking. The detector is the
         hysteretic lockdet over the DLL's per-N-look CFAR statistic — the
         levels and verify counts trade declare latency against false-alarm
         rate.
@@ -2969,7 +3068,7 @@ class AsyncDsssReceiver:
         ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
         >>> rx.configure_lock_raw(up_thresh=0.4, down_thresh=0.2, n_looks=20,
         ...                       alpha=0.1, n_up=5, n_down=3)
-        >>> rx.tracking                       # replaced at the next chain build
+        >>> rx.tracking                       # undone at the next hand-over
         0
 
         """
@@ -3030,9 +3129,9 @@ class AsyncDsssReceiver:
 
     def reset(self) -> None:
         """Return to the searching state. Resets the embedded search and
-        rebuilds the refine-stage chain and the live tracking chain back to
-        their placeholder seed (phase 0, no Doppler). A receiver that has
-        locked cannot be "reset back to tracking the same signal," only back to
+        restarts the refine-stage chain and the live tracking chain from their
+        placeholder seed (phase 0, no Doppler). A receiver that has locked
+        cannot be "reset back to tracking the same signal," only back to
         searching -- every object's reset() semantics in this codebase.
 
         Examples
@@ -3074,14 +3173,18 @@ class AsyncDsssReceiver:
           status().doppler_hz reads that, and ".car.freq" and ".car.nco" are
           the carrier loop's own view of it, in cycles a sample at the input
           rate, so times chip_rate * spc for Hz;
-        - "<prefix>.refused" -- the hits refused as seeds so far
-          (status().refused_hits);
+        - "<prefix>.refused" -- the hits refused as seeds and the seeds the
+          refine declined, so far (status().refused_hits);
         - "<prefix>.ho_src" -- which estimate the live chain was built from, an
-          ASYNC_DSSS_RX_HO_* value (0 none since the seed, 1 the seed's, 2 the
-          data template's, 3 the fine estimate's);
-        - "<prefix>.ref_fine.hz", ".snr_db", ".n" -- the fine hand-over's
-          estimate (Hz, against the seed), its peak-to-mean and its sums, once
-          at the refine's decision, whether or not its check passed;
+          ASYNC_DSSS_RX_HO_* value (0 none since the seed, 1 the seed's, 2
+          CarrierAcquisition's, 3 the fine estimate's);
+        - "<prefix>.ref_fine.hz", ".snr_db", ".thr_db", ".n" -- the fine
+          hand-over's estimate (Hz, against the seed), its peak-to-mean, the
+          threshold that is checked against and how many sums it was made of,
+          once at the refine's decision, whether or not the check passed;
+        - "<prefix>.acq.fill" -- how much of the search's current dwell is in,
+          0 to 1, while searching: it falls back when a dwell is decided, which
+          is when the ".acq" records come;
         - "<prefix>.cn0" -- the seed's C/N0 estimate, dB-Hz
           (status().cn0_dbhz_est): constant over a tenure, since the receiver
           keeps no running estimate while tracking;
@@ -3112,14 +3215,56 @@ class AsyncDsssReceiver:
         as a time series of the lifecycle: when the search hit, how long the
         refine took, what it handed over, when the release came.
 
+        The axis every stage shares is the code epoch:
+
+        - "<prefix>.epoch.n" and "<prefix>.epoch.t" -- one pair for each code
+        period, from the first sample after the attach: its number, and where
+        it closed. The time is on the input clock as ".sym.t"'s is, the
+        record's stamp plus the value, in samples. While the receiver searches
+        the count runs on the nominal period; while it refines or tracks each
+        close is where the running despreader's code NCO wrapped, so the number
+        follows the emitter's code, Doppler and all. A number is the distance
+        from the last placed close in nominal periods, not one more than the
+        last: where a despreader starts, at a seed and at a hand-over, it can
+        skip one, and at a hand-over repeat one. A close that cannot be placed
+        (the hand-over moved the code across its wrap) takes the next number
+        and reads NaN in ".epoch.t". The count starts over at an attach, a
+        reset() and a set_state(), and is not in the blob. A record is a float,
+        so the number is exact to 2^24, over an hour at 4,000 epochs a second.
+
+        **Which epoch a record belongs to.** With decim 1 the epoch's pair
+        comes last in its group: every record of the code loop, the carrier
+        loop, the refine's sums and the loop control since the last pair
+        belongs to this one. A period that closes two epochs, as the code clock
+        slides past the receiver's own period, reports both pairs at its end:
+        the j-th record of ".code.*" belongs to the j-th of them, and what is
+        reported once a period, the carrier's update, to the later. Two kinds
+        of record are placed by time and not by their group: the demodulator's
+        symbols, by ".sym.t", and everything reported once a call or once a
+        dwell, by its stamp.
+
+        While the receiver refines, once a sum and in order:
+
+        - "<prefix>.ref_fine.i" and ".ref_fine.q" -- the despread sums the fine
+          estimate is made from, before they are squared, in units of the
+          refine Dll's running output level. An epoch has as many as the fine
+          design chose (async_dsss_receiver_fine_t::k), each the mean of an
+          equal share of the refine Dll's segments, and the k-th record in the
+          epoch's group is sum k: Ccsds415Receiver has 5, each the mean of 2 of
+          its 10 segments. A dwell longer than the estimate keeps
+          (".ref_fine.n") used its last ones;
+        - "<prefix>.ref_fine.fill" -- how much of the refine's dwell is in, 0
+          to 1, once an epoch.
+
         Each loop reports under the prefix, at its own update rate:
 
         - "<prefix>.car" -- the chip-domain carrier loop
           (dp_carrier_nda_set_telemetry(): ".lock", ".e", ".freq", ".locked",
           ".nco"; ".e" is the raw discriminator, slope 2, so twice the phase
           error in radians near lock, and ".lock" the last block's ratio of
-          sums), once per carrier update: once a code period, except while it
-          coasts, when loop 1 is held;
+          sums), once per carrier update: once a code period. While it coasts
+          nothing is measured, and only ".freq" and ".locked" are reported,
+          once a code period, each the value held;
         - "<prefix>.code" -- the code loop (dp_dll_set_telemetry(): ".e",
           ".rate", ".lock", ".locked", ".nco", and the lock statistic's two
           terms ".prompt_amp" and ".offset_pwr"), once per code period (with
@@ -3141,10 +3286,11 @@ class AsyncDsssReceiver:
           probes;
         - "<prefix>.sym.lock" and "<prefix>.sym.locked" -- the receiver's own
           symbol-lock metric (dp_async_dsss_receiver_get_lock_metric()) and its
-          decision (dp_async_dsss_receiver_get_locked()), the one its users act
-          on, once per emitted symbol; "<prefix>.sym.num" and
-          "<prefix>.sym.den", the metric's two EMAs (their ratio is
-          ".sym.lock"), on the same symbols;
+          decision (dp_async_dsss_receiver_get_symbol_locked()), the one its
+          users act on, once per emitted symbol; "<prefix>.sym.num" and
+          "<prefix>.sym.den", the two sums of the block now filling (0 at a
+          block's end, when their ratio becomes ".sym.lock"), on the same
+          symbols;
         - "<prefix>.sym.t" -- where each emitted symbol's strobe sits on the
           INPUT clock, once per emitted symbol beside ".sym.lock": the record's
           stamp is the call's first sample (as every once-a-call probe here),
@@ -3158,12 +3304,13 @@ class AsyncDsssReceiver:
           (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).
           Read-only: the symbols and every other record are the same attached
           or not. Not in the blob: after dp_async_dsss_receiver_set_state() it
-          reads NaN until the next seed rebuilds the chain, as does a symbol
-          from the first code period after a build, before the code NCO has
+          reads NaN until the next seed restarts the chain, as does a symbol
+          from the first code period after a start, before the code NCO has
           wrapped twice to place its partials between;
-        - "<prefix>.ref" -- the refine's estimator, the data template's
+        - "<prefix>.ref" -- CarrierAcquisition's
           (dp_carrier_acq_set_telemetry(): ".stat", ".thr", ".hz", ".n",
-          ".ready"), once per tested block while refining.
+          ".ready"), once per tested block while refining: registered only on a
+          receiver whose refine runs it, the fine estimate off.
         - "<prefix>.state", "<prefix>.handover_hz", "<prefix>.refused",
           "<prefix>.ho_src", "<prefix>.cn0", "<prefix>.phase.car" and
           "<prefix>.phase.code" -- the lifecycle (an async_dsss_rx_state_t),
@@ -3175,10 +3322,12 @@ class AsyncDsssReceiver:
           control the receiver decides once a code period from the code and
           symbol flags, each 0 or 1: whether both have been up together since
           the seed (from then on the loops coast rather than run free), whether
-          this period coasts (both down: the carrier restored to its hold point
-          and frozen, the code loop dead-reckoning -- one decision drives both
-          loops), and whether this period re-marked the hold point (both up);
-          once per code period while tracking;
+          this period coasts (both down: the carrier restored to its hold
+          point's frequency, running on from the phase it has, the code loop
+          dead-reckoning -- one decision drives both loops), and whether this
+          period re-marked the code loop's hold point (both up; always 0 with
+          carrier_freq_hz set, where the seed's stays; the carrier's moves
+          whenever both are up); once per code period while tracking;
         - "<prefix>.release" -- the release clock: how long both flags have
           been down (the symbol flag alone with reacquire), as a fraction of
           the confirm interval, so the receiver is released once it passes 1; 0
@@ -3193,10 +3342,11 @@ class AsyncDsssReceiver:
         aid) included. ".demod.sync.rate" is the timing loop's output, and ".e"
         is each discriminator's input to its filter.
 
-        The attachment is a REQUEST kept on the receiver: every seed rebuilds
-        the tracking chain, and the rebuilt loops are attached again under the
-        same names (so the same probe ids). Records are therefore continuous
-        across re-seeds, and a reset keeps the attachment too.
+        The attachment is a REQUEST kept on the receiver: a seed restarts the
+        loops it holds, attached as they are, and a new grid's loops
+        (configure_chain_raw()) are attached again under the same names (so the
+        same probe ids). Records are therefore continuous across re-seeds, and
+        a reset keeps the attachment too.
 
         Setup path, never hot; the context is borrowed and must outlive the
         attachment, and the receiver must step on one thread (SPSC rules in
@@ -3242,7 +3392,9 @@ class AsyncDsssReceiver:
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.ph", "rx.cn")))
         ['rx.cn0', 'rx.phase.car', 'rx.phase.code']
         >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ref"))
-        ['rx.ref.hz', 'rx.ref.n', 'rx.ref.ready', 'rx.ref.stat', 'rx.ref.thr', 'rx.ref_fine.hz', 'rx.ref_fine.n', 'rx.ref_fine.snr_db', 'rx.refused']
+        ['rx.ref_fine.fill', 'rx.ref_fine.hz', 'rx.ref_fine.i', 'rx.ref_fine.n', 'rx.ref_fine.q', 'rx.ref_fine.snr_db', 'rx.ref_fine.thr_db', 'rx.refused']
+        >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ep"))
+        ['rx.epoch.n', 'rx.epoch.t']
         >>> rx.set_telemetry(None, "rx")      # detach
 
         """
@@ -3252,13 +3404,23 @@ class AsyncDsssReceiver:
 
         Forwards to dp_correlator_set_threads() on the receiver's searcher. The
         search is bit-identical at every count, so this changes the cost of a
-        steps() call and nothing about its output. A pool that steps its
-        receivers in parallel sets each one to 1. A mutator's value, so it
-        travels in the state blob (#2022), in one place: the searcher's own
-        blob, as the request, which dp_correlator_set_state() applies through
-        dp_correlator_set_threads(). A pool's 1 restores as 1 everywhere; a
-        writer's 0 restores as 0, which the reader runs on its own online
-        cores. Setup path; not while another thread is inside steps().
+        steps() call and nothing about its output.
+
+        A new receiver asks for four threads (ASYNC_DSSS_RX_SEARCH_THREADS), or
+        the online cores when there are fewer, so a searching receiver may keep
+        up to four cores awake. Its workers start at its first steps() call, so
+        one set to 1 before that never starts any. 0 asks for every online
+        core.
+
+        A pool that steps its receivers in parallel sets each one to 1. A
+        mutator's value, so it travels in the state blob (#2022), in one place:
+        the searcher's own blob, as the request, which
+        dp_correlator_set_state() applies through dp_correlator_set_threads().
+        A pool's 1 restores as 1 everywhere; a writer's 0 restores as 0, which
+        the reader runs on its own online cores. The default travels as the
+        count its writer asked for: a 2 from a two-core machine stays 2 on a
+        larger one, and a 4 stays 4 on a smaller one, until this is called
+        there. Setup path; not while another thread is inside steps().
 
         Parameters
         ----------
@@ -3276,6 +3438,8 @@ class AsyncDsssReceiver:
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
         ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        >>> 1 <= rx.threads <= 4     # the default
+        True
         >>> rx.set_threads(1)
         >>> rx.threads
         1
@@ -3459,7 +3623,8 @@ class AsyncDsssReceiver:
     @property
     def threads(self) -> int:
         """Workers the searcher runs, the calling thread included; 1 = serial.
-        Set with dp_async_dsss_receiver_set_threads().
+        At most four on a new receiver; set with
+        dp_async_dsss_receiver_set_threads().
         """
 
     @property
@@ -3525,7 +3690,7 @@ class AsyncDsssReceiver:
 
     @property
     def refining(self) -> int:
-        """1 while refining: the CarrierAcquisition dwell; 0 in every other
+        """1 while refining: the carrier estimate's dwell; 0 in every other
         state.
         """
 
@@ -3608,26 +3773,31 @@ class AsyncDsssReceiver:
 
     @property
     def locked(self) -> int:
-        """The receiver's symbol-lock flag: a hysteretic detector over
-        get_lock_metric(), declared after 30 consecutive symbols strictly above
-        get_lock_threshold() (0.5) and dropped after 15 consecutive symbols
-        strictly below 0.3 (ASYNC_DSSS_RX_LOCK_N_UP, _UP, _N_DOWN and _DOWN,
-        fixed at create). The flag the release rule and a pool's holder act
-        on.
+        """Whether the symbols can be used: tracking, with all five lock flags
+        up (code, carrier, demodulator carrier, symbol, and timing with its
+        rate settled).
+        """
+
+    @property
+    def symbol_locked(self) -> int:
+        """The symbol lock's flag: get_lock_metric() over get_lock_threshold()
+        for a run of blocks, and under it for another to drop
+        (dp_async_dsss_receiver_get_sym_lock_rule() has both runs). The flag
+        the release rule and a pool's holder act on.
         """
 
     @property
     def lock_metric(self) -> float:
-        """Symbol-lock metric = SNR-weighted EMA of (I^2-Q^2)/(I^2+Q^2) =
-        cos(2*phi) over the emitted symbols (locked -> ~+1). Drives
-        `locked`.
+        """Symbol-lock metric: the last whole block's sum of `I^2 - Q^2` over
+        its sum of `I^2 + Q^2`, cos(2*phi) weighted by power (near +1 locked,
+        near 0 on noise). Drives `symbol_locked`.
         """
 
     @property
     def lock_threshold(self) -> float:
-        """The lock-metric threshold `locked` is declared strictly above (0.5,
-        ASYNC_DSSS_RX_LOCK_UP); exposed alongside lock_metric for engineering
-        debug.
+        """The lock-metric threshold `symbol_locked` is declared strictly above
+        and dropped under: the ratio noise passes once in 1 /
+        ASYNC_DSSS_RX_SYM_LOCK_PFA blocks, never over ASYNC_DSSS_RX_LOCK_UP.
         """
 
     @property
@@ -3715,11 +3885,17 @@ class AsyncDsssReceiver:
 @final
 class Ccsds415Receiver:
     """The async DSSS receiver at the CCSDS 415.1-B-1 specification point:
-    3,000 symbols a second, 11 MSa/s, a +/-1,500 Hz search, Doppler rate R_env,
-    a carrier lock designed at the Es/N0 4 dB floor, the chip rate the carrier
-    sets. The receiver the harnesses measure at this point
-    (docs/design/async-dsss-receiver-measurements.md); the numbers are
-    doppler/ccsds/ccsds_415.h's. Every method is AsyncDsssReceiver's.
+    3,000 symbols a second, a +/-1,500 Hz search, Doppler rate R_env, the
+    code-only opening of a frame as the gap, and the chip rate the carrier
+    sets. The carrier lock is designed at the Es/N0 4 dB floor whatever level
+    the signal arrives at, since a receiver is built once, for its weakest
+    signal. From when every lock flag is up and the polarity is declared, until
+    a cycle or symbol slip, its bit error rate is within 1 dB of the BPSK bound
+    Q(sqrt(2 Es/N0)): at 99% confidence at each of 2.2 and 2.8 GHz and Es/N0 4,
+    5, 6 and 7 dB, with the carrier moving at R_env, in a 10, 11 or 12 MSa/s
+    capture; at another rate it is not measured. How often and how soon it
+    locks, and how often it slips, are no part of that figure. Every method is
+    AsyncDsssReceiver's, and the numbers are doppler/ccsds/ccsds_415.h's.
 
     Parameters
     ----------
@@ -3727,12 +3903,16 @@ class Ccsds415Receiver:
         The mission's spreading code, one chip a byte (0/1): 1,023 chips.
     carrier_freq_hz : float, default DP_CCSDS_415_FC_LO
         The carrier, F_fwd, Hz: 2.2e9 to 2.8e9 at the point. It sets the chip
-        rate (F_fwd x 31 / 21216). Built from about 2.1004 to 7.528 GHz
-        (DP_CCSDS_415_RX_FC_MIN, _MAX).
+        rate (F_fwd x 31 / 21216). Built from about 2.1004 GHz
+        (DP_CCSDS_415_RX_FC_MIN) to where the chip rate reaches sample_rate,
+        about 7.528 GHz at 11 MSa/s.
     lost_confirm_s : float, default 0.0
         Both flags down for longer than this enters lost; 0 never does.
     refine : bool, default True
         The refine stage on (true) or off.
+    sample_rate : float, default DP_CCSDS_415_FS
+        The rate of the samples steps() is fed, complex samples a second. The
+        error rate is measured at 11 MSa/s only.
 
     Raises
     ------
@@ -3761,6 +3941,7 @@ class Ccsds415Receiver:
         carrier_freq_hz: float = ...,
         lost_confirm_s: float = 0.0,
         refine: bool = True,
+        sample_rate: float = ...,
     ) -> None: ...
     def steps(
         self,
@@ -3786,26 +3967,26 @@ class Ccsds415Receiver:
         from that function, as the Python binding does.
 
         Drives the state machine. It emits nothing while searching or refining
-        (an empty return is normal, not an error): a hit seeds the
-        frozen-carrier refine chain, `CarrierAcquisition` sharpens the coarse
-        Doppler estimate, and only once it is ready (or gives up) is the live
-        tracking chain built and demodulation begins. A hit inside a call hands
-        the rest of the call straight to the refine chain, so no sample is
-        dropped there; at the refine's end, what the refine did not consume of
-        the last call goes on to the live chain. Accepts any block size; state
-        carries across calls, so a capture can be fed in frames of any length
-        with no seam. Lost (after the release rule fires) consumes the samples
-        and emit nothing, so the feeding loop is the same in every state; while
-        tracking, the release clock runs on the two lock flags after every
-        call, or on the symbol lock flag alone with `reacquire` (see
-        `lost_confirm_s`). Tracking emits symbols whether or not they are data:
-        a noise false alarm can reach tracking and emit until the release rule
-        lets it go -- or, at the default lost_confirm_s of 0, until reset() --
-        and symbol lock (`locked`) is what says the symbols are a signal's, so
-        read it rather than the count (#2439). Under the specification's
-        coupled offset + 500 Hz/s Doppler ramp the pre-despread carrier loop
-        removes the full carrier dynamics before the code loop, so the
-        recovered constellation lands cleanly on the BPSK real axis.
+        (an empty return is normal, not an error): a hit seeds the refine
+        chain, which sharpens the coarse Doppler estimate, and only once it has
+        decided is the live tracking chain built and demodulation begins. A hit
+        inside a call hands the rest of the call straight to the refine chain,
+        so no sample is dropped there; at the refine's end, what the refine did
+        not consume of the last call goes on to the live chain. Accepts any
+        block size; state carries across calls, so a capture can be fed in
+        frames of any length with no seam. Lost (after the release rule fires)
+        consumes the samples and emit nothing, so the feeding loop is the same
+        in every state; while tracking, the release clock runs on the two lock
+        flags after every call, or on the symbol lock flag alone with
+        `reacquire` (see `lost_confirm_s`). Tracking emits symbols whether or
+        not they are data: a noise false alarm can reach tracking and emit
+        until the release rule lets it go -- or, at the default lost_confirm_s
+        of 0, until reset() -- and symbol lock (`symbol_locked`) is what says
+        the symbols are a signal's, so read it rather than the count (#2439).
+        Under the specification's coupled offset + 500 Hz/s Doppler ramp the
+        pre-despread carrier loop removes the full carrier dynamics before the
+        code loop, so the recovered constellation lands cleanly on the BPSK
+        real axis.
 
         Parameters
         ----------
@@ -3885,7 +4066,7 @@ class Ccsds415Receiver:
           (`ratio = sps x symbol_rate / (segments x chip_rate / code_len)`,
           fixed by configuration), and MpskReceiver at most one symbol per
           input;
-        - a hand-over rebuilds the Dll and the RateConverter with fresh phases,
+        - a hand-over restarts the Dll and the RateConverter with fresh phases,
           one more close and one more output: `ceil(segments x ratio) + 1`. A
           call holds at most one: the release clock runs once a call, at its
           end, and the call returns after it, so no call can release, search,
@@ -3926,8 +4107,26 @@ class Ccsds415Receiver:
         (`steps()` calls this on its own hit). `chip_phase` is the code's
         instantaneous phase in chips, Dll's convention, at the FIRST sample of
         the next `steps()` call; dp_correlator_build_handoff() makes it from a
-        hit's lag. The refine chain is rebuilt from the seed and the state
+        hit's lag. The refine chain is restarted from the seed and the state
         becomes refining; the unconsumed tail is the caller's to feed.
+
+        Accepted is not tracked: with the fine hand-over on, a seed that its
+        check does not confirm is refused at the refine's decision, counted in
+        status().refused_hits, and the receiver goes back to searching (idle,
+        in a pool), where seed() is accepted again. A false alarm ends that
+        way, and so does a signal that has gone. A real signal can too: the
+        fine hand-over is designed to miss at most 1 - ASYNC_DSSS_RX_FINE_P_HO
+        of them at the design C/N0, and misses more below it. The search
+        restarts at the sample tracking would have started from, and its first
+        dwell at the next block boundary
+        (dp_async_dsss_receiver_get_coherent_bins()); from there it is the
+        search any receiver on that stream runs. What the refine used, and what
+        lies before the boundary, is not searched. A caller that seeds from its
+        own search watches for that state. An estimator's check can pass on
+        noise, each at a rate designed to be the receiver's `pfa`; such a seed
+        is tracked until the release rule frees the receiver. With `refine`
+        false, or on a receiver with no fine hand-over (`m` other than 2), the
+        seed is tracked without being confirmed.
 
         Refused (`DP_ERR_INVALID`, nothing changes) on a receiver that is not
         waiting for one -- refining, tracking or lost -- because "assigned
@@ -4081,18 +4280,30 @@ class Ccsds415Receiver:
         """Floor the refine's dwell at n_blocks, whatever the detection sizing
         asks (docs/design/async-dsss-receiver-measurements.md §12.16, #1265).
 
-        CarrierAcquisition's dwell is sized for DETECTION at the derated C/N0
-        (`cn0_dbhz - refine_design_margin_db`), so it shortens as the C/N0
-        rises -- two blocks at 45 dB-Hz with the shipped margin -- while the
-        noise of the estimate it hands the tracking chain does not shorten with
-        it: 210 Hz at two blocks against a chain that pulls in from a few
-        hundred, so one hand-over in sixty landed outside and tracked the code
-        with the carrier never locked. Seven blocks (42 ms, the default and the
-        floor dwell of docs/design/async-dsss-receiver-measurements.md §12.10)
-        hold the estimate to 77 Hz. Applied to the next refine chain built -- a
-        receiver already refining keeps its dwell. A mutator's value, so it
-        travels in the state blob (#2022). `n_blocks` of 0 removes the floor;
-        the value is clamped by `refine_max_n_blocks` where that cap is lower.
+        A block is `refine_n_fft / refine_samples_per_symbol` symbols of time
+        (16 by default, 5.33 ms at 3 ksym/s).
+
+        With the fine estimate on, the dwell is that estimate's design or this
+        floor, whichever is the longer, rounded up to whole code periods. At
+        the CCSDS 415.1-B-1 point the design is 41 blocks at 2.2 GHz and 44 at
+        2.8 GHz, so the default floor does nothing there. A longer floor waits
+        longer; the estimate is still of the latest dwell the design asks for.
+
+        With it off, CarrierAcquisition's dwell is sized for DETECTION at the
+        derated C/N0 (`cn0_dbhz - refine_design_margin_db`), so it shortens as
+        the C/N0 rises -- two blocks at 45 dB-Hz with the shipped margin --
+        while the noise of the estimate it hands the tracking chain does not
+        shorten with it: 210 Hz at two blocks against a chain that pulls in
+        from a few hundred, so one hand-over in sixty landed outside and
+        tracked the code with the carrier never locked. Seven blocks (the
+        default and the floor dwell of
+        docs/design/async-dsss-receiver-measurements.md §12.10) hold the
+        estimate to 77 Hz.
+
+        Applied to the next seed -- a receiver already refining keeps its
+        dwell. A mutator's value, so it travels in the state blob (#2022).
+        `n_blocks` of 0 removes the floor; the value is clamped by
+        `refine_max_n_blocks` where that cap is lower.
 
         Parameters
         ----------
@@ -4199,9 +4410,9 @@ class Ccsds415Receiver:
         """Re-tune the live-tracking Dll's code-lock detector directly.
         Forwards to `dp_dll_configure_lock_raw()` on the live tracking Dll (the
         one behind `get_code_locked()`), NOT the refine-stage collection Dll.
-        It retunes the Dll the receiver holds now; every chain build (a seed,
-        the hand-over, reset() or configure_chain_raw()) replaces that Dll with
-        a freshly sized one, so call it once tracking. The detector is the
+        It retunes the pass the receiver is in: every start of the chain (a
+        seed, the hand-over, reset() or configure_chain_raw()) puts back the
+        rule sized for the grid, so call it once tracking. The detector is the
         hysteretic lockdet over the DLL's per-N-look CFAR statistic — the
         levels and verify counts trade declare latency against false-alarm
         rate.
@@ -4244,7 +4455,7 @@ class Ccsds415Receiver:
         ...                        sample_rate=6.138e6, doppler_uncertainty=500.0)
         >>> rx.configure_lock_raw(up_thresh=0.4, down_thresh=0.2, n_looks=20,
         ...                       alpha=0.1, n_up=5, n_down=3)
-        >>> rx.tracking                       # replaced at the next chain build
+        >>> rx.tracking                       # undone at the next hand-over
         0
 
         """
@@ -4305,9 +4516,9 @@ class Ccsds415Receiver:
 
     def reset(self) -> None:
         """Return to the searching state. Resets the embedded search and
-        rebuilds the refine-stage chain and the live tracking chain back to
-        their placeholder seed (phase 0, no Doppler). A receiver that has
-        locked cannot be "reset back to tracking the same signal," only back to
+        restarts the refine-stage chain and the live tracking chain from their
+        placeholder seed (phase 0, no Doppler). A receiver that has locked
+        cannot be "reset back to tracking the same signal," only back to
         searching -- every object's reset() semantics in this codebase.
 
         Examples
@@ -4349,14 +4560,18 @@ class Ccsds415Receiver:
           status().doppler_hz reads that, and ".car.freq" and ".car.nco" are
           the carrier loop's own view of it, in cycles a sample at the input
           rate, so times chip_rate * spc for Hz;
-        - "<prefix>.refused" -- the hits refused as seeds so far
-          (status().refused_hits);
+        - "<prefix>.refused" -- the hits refused as seeds and the seeds the
+          refine declined, so far (status().refused_hits);
         - "<prefix>.ho_src" -- which estimate the live chain was built from, an
-          ASYNC_DSSS_RX_HO_* value (0 none since the seed, 1 the seed's, 2 the
-          data template's, 3 the fine estimate's);
-        - "<prefix>.ref_fine.hz", ".snr_db", ".n" -- the fine hand-over's
-          estimate (Hz, against the seed), its peak-to-mean and its sums, once
-          at the refine's decision, whether or not its check passed;
+          ASYNC_DSSS_RX_HO_* value (0 none since the seed, 1 the seed's, 2
+          CarrierAcquisition's, 3 the fine estimate's);
+        - "<prefix>.ref_fine.hz", ".snr_db", ".thr_db", ".n" -- the fine
+          hand-over's estimate (Hz, against the seed), its peak-to-mean, the
+          threshold that is checked against and how many sums it was made of,
+          once at the refine's decision, whether or not the check passed;
+        - "<prefix>.acq.fill" -- how much of the search's current dwell is in,
+          0 to 1, while searching: it falls back when a dwell is decided, which
+          is when the ".acq" records come;
         - "<prefix>.cn0" -- the seed's C/N0 estimate, dB-Hz
           (status().cn0_dbhz_est): constant over a tenure, since the receiver
           keeps no running estimate while tracking;
@@ -4387,14 +4602,56 @@ class Ccsds415Receiver:
         as a time series of the lifecycle: when the search hit, how long the
         refine took, what it handed over, when the release came.
 
+        The axis every stage shares is the code epoch:
+
+        - "<prefix>.epoch.n" and "<prefix>.epoch.t" -- one pair for each code
+        period, from the first sample after the attach: its number, and where
+        it closed. The time is on the input clock as ".sym.t"'s is, the
+        record's stamp plus the value, in samples. While the receiver searches
+        the count runs on the nominal period; while it refines or tracks each
+        close is where the running despreader's code NCO wrapped, so the number
+        follows the emitter's code, Doppler and all. A number is the distance
+        from the last placed close in nominal periods, not one more than the
+        last: where a despreader starts, at a seed and at a hand-over, it can
+        skip one, and at a hand-over repeat one. A close that cannot be placed
+        (the hand-over moved the code across its wrap) takes the next number
+        and reads NaN in ".epoch.t". The count starts over at an attach, a
+        reset() and a set_state(), and is not in the blob. A record is a float,
+        so the number is exact to 2^24, over an hour at 4,000 epochs a second.
+
+        **Which epoch a record belongs to.** With decim 1 the epoch's pair
+        comes last in its group: every record of the code loop, the carrier
+        loop, the refine's sums and the loop control since the last pair
+        belongs to this one. A period that closes two epochs, as the code clock
+        slides past the receiver's own period, reports both pairs at its end:
+        the j-th record of ".code.*" belongs to the j-th of them, and what is
+        reported once a period, the carrier's update, to the later. Two kinds
+        of record are placed by time and not by their group: the demodulator's
+        symbols, by ".sym.t", and everything reported once a call or once a
+        dwell, by its stamp.
+
+        While the receiver refines, once a sum and in order:
+
+        - "<prefix>.ref_fine.i" and ".ref_fine.q" -- the despread sums the fine
+          estimate is made from, before they are squared, in units of the
+          refine Dll's running output level. An epoch has as many as the fine
+          design chose (async_dsss_receiver_fine_t::k), each the mean of an
+          equal share of the refine Dll's segments, and the k-th record in the
+          epoch's group is sum k: Ccsds415Receiver has 5, each the mean of 2 of
+          its 10 segments. A dwell longer than the estimate keeps
+          (".ref_fine.n") used its last ones;
+        - "<prefix>.ref_fine.fill" -- how much of the refine's dwell is in, 0
+          to 1, once an epoch.
+
         Each loop reports under the prefix, at its own update rate:
 
         - "<prefix>.car" -- the chip-domain carrier loop
           (dp_carrier_nda_set_telemetry(): ".lock", ".e", ".freq", ".locked",
           ".nco"; ".e" is the raw discriminator, slope 2, so twice the phase
           error in radians near lock, and ".lock" the last block's ratio of
-          sums), once per carrier update: once a code period, except while it
-          coasts, when loop 1 is held;
+          sums), once per carrier update: once a code period. While it coasts
+          nothing is measured, and only ".freq" and ".locked" are reported,
+          once a code period, each the value held;
         - "<prefix>.code" -- the code loop (dp_dll_set_telemetry(): ".e",
           ".rate", ".lock", ".locked", ".nco", and the lock statistic's two
           terms ".prompt_amp" and ".offset_pwr"), once per code period (with
@@ -4416,10 +4673,11 @@ class Ccsds415Receiver:
           probes;
         - "<prefix>.sym.lock" and "<prefix>.sym.locked" -- the receiver's own
           symbol-lock metric (dp_async_dsss_receiver_get_lock_metric()) and its
-          decision (dp_async_dsss_receiver_get_locked()), the one its users act
-          on, once per emitted symbol; "<prefix>.sym.num" and
-          "<prefix>.sym.den", the metric's two EMAs (their ratio is
-          ".sym.lock"), on the same symbols;
+          decision (dp_async_dsss_receiver_get_symbol_locked()), the one its
+          users act on, once per emitted symbol; "<prefix>.sym.num" and
+          "<prefix>.sym.den", the two sums of the block now filling (0 at a
+          block's end, when their ratio becomes ".sym.lock"), on the same
+          symbols;
         - "<prefix>.sym.t" -- where each emitted symbol's strobe sits on the
           INPUT clock, once per emitted symbol beside ".sym.lock": the record's
           stamp is the call's first sample (as every once-a-call probe here),
@@ -4433,12 +4691,13 @@ class Ccsds415Receiver:
           (test_async_dsss_receiver_core.c, `_test_sym_t_on_the_truth`).
           Read-only: the symbols and every other record are the same attached
           or not. Not in the blob: after dp_async_dsss_receiver_set_state() it
-          reads NaN until the next seed rebuilds the chain, as does a symbol
-          from the first code period after a build, before the code NCO has
+          reads NaN until the next seed restarts the chain, as does a symbol
+          from the first code period after a start, before the code NCO has
           wrapped twice to place its partials between;
-        - "<prefix>.ref" -- the refine's estimator, the data template's
+        - "<prefix>.ref" -- CarrierAcquisition's
           (dp_carrier_acq_set_telemetry(): ".stat", ".thr", ".hz", ".n",
-          ".ready"), once per tested block while refining.
+          ".ready"), once per tested block while refining: registered only on a
+          receiver whose refine runs it, the fine estimate off.
         - "<prefix>.state", "<prefix>.handover_hz", "<prefix>.refused",
           "<prefix>.ho_src", "<prefix>.cn0", "<prefix>.phase.car" and
           "<prefix>.phase.code" -- the lifecycle (an async_dsss_rx_state_t),
@@ -4450,10 +4709,12 @@ class Ccsds415Receiver:
           control the receiver decides once a code period from the code and
           symbol flags, each 0 or 1: whether both have been up together since
           the seed (from then on the loops coast rather than run free), whether
-          this period coasts (both down: the carrier restored to its hold point
-          and frozen, the code loop dead-reckoning -- one decision drives both
-          loops), and whether this period re-marked the hold point (both up);
-          once per code period while tracking;
+          this period coasts (both down: the carrier restored to its hold
+          point's frequency, running on from the phase it has, the code loop
+          dead-reckoning -- one decision drives both loops), and whether this
+          period re-marked the code loop's hold point (both up; always 0 with
+          carrier_freq_hz set, where the seed's stays; the carrier's moves
+          whenever both are up); once per code period while tracking;
         - "<prefix>.release" -- the release clock: how long both flags have
           been down (the symbol flag alone with reacquire), as a fraction of
           the confirm interval, so the receiver is released once it passes 1; 0
@@ -4468,10 +4729,11 @@ class Ccsds415Receiver:
         aid) included. ".demod.sync.rate" is the timing loop's output, and ".e"
         is each discriminator's input to its filter.
 
-        The attachment is a REQUEST kept on the receiver: every seed rebuilds
-        the tracking chain, and the rebuilt loops are attached again under the
-        same names (so the same probe ids). Records are therefore continuous
-        across re-seeds, and a reset keeps the attachment too.
+        The attachment is a REQUEST kept on the receiver: a seed restarts the
+        loops it holds, attached as they are, and a new grid's loops
+        (configure_chain_raw()) are attached again under the same names (so the
+        same probe ids). Records are therefore continuous across re-seeds, and
+        a reset keeps the attachment too.
 
         Setup path, never hot; the context is borrowed and must outlive the
         attachment, and the receiver must step on one thread (SPSC rules in
@@ -4517,7 +4779,9 @@ class Ccsds415Receiver:
         >>> sorted(p for p in tlm.probe_names if p.startswith(("rx.ph", "rx.cn")))
         ['rx.cn0', 'rx.phase.car', 'rx.phase.code']
         >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ref"))
-        ['rx.ref.hz', 'rx.ref.n', 'rx.ref.ready', 'rx.ref.stat', 'rx.ref.thr', 'rx.ref_fine.hz', 'rx.ref_fine.n', 'rx.ref_fine.snr_db', 'rx.refused']
+        ['rx.ref_fine.fill', 'rx.ref_fine.hz', 'rx.ref_fine.i', 'rx.ref_fine.n', 'rx.ref_fine.q', 'rx.ref_fine.snr_db', 'rx.ref_fine.thr_db', 'rx.refused']
+        >>> sorted(p for p in tlm.probe_names if p.startswith("rx.ep"))
+        ['rx.epoch.n', 'rx.epoch.t']
         >>> rx.set_telemetry(None, "rx")      # detach
 
         """
@@ -4527,13 +4791,23 @@ class Ccsds415Receiver:
 
         Forwards to dp_correlator_set_threads() on the receiver's searcher. The
         search is bit-identical at every count, so this changes the cost of a
-        steps() call and nothing about its output. A pool that steps its
-        receivers in parallel sets each one to 1. A mutator's value, so it
-        travels in the state blob (#2022), in one place: the searcher's own
-        blob, as the request, which dp_correlator_set_state() applies through
-        dp_correlator_set_threads(). A pool's 1 restores as 1 everywhere; a
-        writer's 0 restores as 0, which the reader runs on its own online
-        cores. Setup path; not while another thread is inside steps().
+        steps() call and nothing about its output.
+
+        A new receiver asks for four threads (ASYNC_DSSS_RX_SEARCH_THREADS), or
+        the online cores when there are fewer, so a searching receiver may keep
+        up to four cores awake. Its workers start at its first steps() call, so
+        one set to 1 before that never starts any. 0 asks for every online
+        core.
+
+        A pool that steps its receivers in parallel sets each one to 1. A
+        mutator's value, so it travels in the state blob (#2022), in one place:
+        the searcher's own blob, as the request, which
+        dp_correlator_set_state() applies through dp_correlator_set_threads().
+        A pool's 1 restores as 1 everywhere; a writer's 0 restores as 0, which
+        the reader runs on its own online cores. The default travels as the
+        count its writer asked for: a 2 from a two-core machine stays 2 on a
+        larger one, and a 4 stays 4 on a smaller one, until this is called
+        there. Setup path; not while another thread is inside steps().
 
         Parameters
         ----------
@@ -4551,6 +4825,8 @@ class Ccsds415Receiver:
         >>> from doppler.dsss import AsyncDsssReceiver
         >>> rx = AsyncDsssReceiver(code=[1, 0, 1, 1, 0, 0, 1], chip_rate=1e6,
         ...                        symbol_rate=1e6 / 28.0, sample_rate=4e6, cn0_dbhz=60.0)
+        >>> 1 <= rx.threads <= 4     # the default
+        True
         >>> rx.set_threads(1)
         >>> rx.threads
         1
@@ -4734,7 +5010,8 @@ class Ccsds415Receiver:
     @property
     def threads(self) -> int:
         """Workers the searcher runs, the calling thread included; 1 = serial.
-        Set with dp_async_dsss_receiver_set_threads().
+        At most four on a new receiver; set with
+        dp_async_dsss_receiver_set_threads().
         """
 
     @property
@@ -4800,7 +5077,7 @@ class Ccsds415Receiver:
 
     @property
     def refining(self) -> int:
-        """1 while refining: the CarrierAcquisition dwell; 0 in every other
+        """1 while refining: the carrier estimate's dwell; 0 in every other
         state.
         """
 
@@ -4883,26 +5160,31 @@ class Ccsds415Receiver:
 
     @property
     def locked(self) -> int:
-        """The receiver's symbol-lock flag: a hysteretic detector over
-        get_lock_metric(), declared after 30 consecutive symbols strictly above
-        get_lock_threshold() (0.5) and dropped after 15 consecutive symbols
-        strictly below 0.3 (ASYNC_DSSS_RX_LOCK_N_UP, _UP, _N_DOWN and _DOWN,
-        fixed at create). The flag the release rule and a pool's holder act
-        on.
+        """Whether the symbols can be used: tracking, with all five lock flags
+        up (code, carrier, demodulator carrier, symbol, and timing with its
+        rate settled).
+        """
+
+    @property
+    def symbol_locked(self) -> int:
+        """The symbol lock's flag: get_lock_metric() over get_lock_threshold()
+        for a run of blocks, and under it for another to drop
+        (dp_async_dsss_receiver_get_sym_lock_rule() has both runs). The flag
+        the release rule and a pool's holder act on.
         """
 
     @property
     def lock_metric(self) -> float:
-        """Symbol-lock metric = SNR-weighted EMA of (I^2-Q^2)/(I^2+Q^2) =
-        cos(2*phi) over the emitted symbols (locked -> ~+1). Drives
-        `locked`.
+        """Symbol-lock metric: the last whole block's sum of `I^2 - Q^2` over
+        its sum of `I^2 + Q^2`, cos(2*phi) weighted by power (near +1 locked,
+        near 0 on noise). Drives `symbol_locked`.
         """
 
     @property
     def lock_threshold(self) -> float:
-        """The lock-metric threshold `locked` is declared strictly above (0.5,
-        ASYNC_DSSS_RX_LOCK_UP); exposed alongside lock_metric for engineering
-        debug.
+        """The lock-metric threshold `symbol_locked` is declared strictly above
+        and dropped under: the ratio noise passes once in 1 /
+        ASYNC_DSSS_RX_SYM_LOCK_PFA blocks, never over ASYNC_DSSS_RX_LOCK_UP.
         """
 
     @property
@@ -5026,15 +5308,16 @@ class AsyncDsssPool:
     refine_max_error_db : float, default 0.5
         Refine stage's allowed loss, dB.
     refine_samples_per_symbol : int, default 4
-        Refine stage's samples per symbol.
+        With refine_n_fft, the refine stage's block (AsyncDsssReceiver's).
     refine_design_margin_db : float, default 14.0
-        Refine stage's design margin, dB.
+        Refine stage's design margin, dB; acts only with the fine estimate off
+        (m = 4, or no design at this configuration).
     refine_n_fft : int, default 64
-        Refine stage's FFT length.
+        With refine_samples_per_symbol, the refine stage's block.
     refine_zero_pad : int, default 8
-        Refine stage's zero-pad factor.
+        Refine stage's zero-pad factor; acts only with the fine estimate off.
     refine_sequential : bool, default False
-        Refine stage's sequential mode.
+        Refine stage's sequential mode; acts only with the fine estimate off.
     refine_max_n_blocks : int, default 100000
         Refine stage's block cap.
     carrier_freq_hz : float, default 0.0
@@ -5543,6 +5826,9 @@ class Ccsds415Pool:
         Worker threads; 0 is the pool's own choice.
     refine : bool, default True
         The refine stage on (true) or off.
+    sample_rate : float, default DP_CCSDS_415_FS
+        The rate of the samples push() is fed, complex samples a second. The
+        error rate is measured at 11 MSa/s only.
 
     Raises
     ------
@@ -5571,6 +5857,7 @@ class Ccsds415Pool:
         lost_confirm_s: float = 2.0,
         threads: int = 0,
         refine: bool = True,
+        sample_rate: float = ...,
     ) -> None: ...
     def push(self, x: npt.NDArray[np.complex64]) -> int:
         """Step every receiver on one block, running the controller at every

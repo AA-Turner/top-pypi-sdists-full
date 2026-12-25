@@ -29,8 +29,8 @@ class RestartFlowAtStepJsonBody:
             where it failed, keeping the steps before it, rather than rerunning it from its first step.
         nested_path (Union[Unset, List['RestartFlowAtStepJsonBodyNestedPathItem']]): path of additional steps to descend
             into AFTER `step_id`. Each entry represents one level of nesting inside the spawned child of the previous
-            level's container (BranchOne / sequential ForLoop iteration / Subflow). When non-empty, the actual restart point
-            is the LAST entry's step_id.
+            level's container (BranchOne / the `try` of a try/catch / sequential ForLoop iteration / Subflow). When non-
+            empty, the actual restart point is the LAST entry's step_id.
     """
 
     step_id: str

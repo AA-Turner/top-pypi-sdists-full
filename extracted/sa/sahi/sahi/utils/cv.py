@@ -247,6 +247,13 @@ _EXIF_QUARTER_TURNS = frozenset({5, 6, 7, 8})
 _ARRAY_DECODE_MODES = frozenset({"1", "L", "LA", "P", "PA", "RGB", "RGBA"})
 
 
+def _to_rgb(image: Image.Image) -> Image.Image:
+    """Convert to RGB. Pillow clips 16-bit gray at 255, so its high byte is kept first, as OpenCV does."""
+    if image.mode.startswith("I;16"):
+        image = Image.fromarray((np.asarray(image) >> 8).astype(np.uint8))
+    return image.convert("RGB")
+
+
 def _orientation_outside_exif(image: Image.Image) -> bool:
     """Whether Pillow finds an orientation that is not in the EXIF block, e.g. one set only in XMP."""
     orientation = image.getexif().get(_EXIF_ORIENTATION_TAG)
@@ -425,7 +432,7 @@ def read_image_as_pil(
     if isinstance(image, Image.Image):
         if image.mode != "RGB":
             # an image path is converted to RGB below, an opened image has to match it
-            image = image.convert("RGB")
+            image = _to_rgb(image)
         if return_arr:
             return np.asarray(image)
         return image
@@ -438,7 +445,7 @@ def read_image_as_pil(
         # read image if str image path is provided
         try:
             source = BytesIO(_download_bytes(image)) if image.startswith("http") else image
-            image_pil = Image.open(source).convert("RGB")
+            image_pil = _to_rgb(Image.open(source))
             if exif_fix:
                 ImageOps.exif_transpose(image_pil, in_place=True)
         except Exception as e:  # handle large/tiff image reading
@@ -448,14 +455,8 @@ def read_image_as_pil(
             except ImportError:
                 raise ImportError("Please run 'pip install -U scikit-image imagecodecs' for large image handling.")
             image_sk = skimage.io.imread(image).astype(np.uint8)
-            if len(image_sk.shape) == 2:  # b&w
-                image_pil = Image.fromarray(image_sk, mode="1")
-            elif image_sk.shape[2] == 4:  # rgba
-                image_pil = Image.fromarray(image_sk, mode="RGBA")
-            elif image_sk.shape[2] == 3:  # rgb
-                image_pil = Image.fromarray(image_sk, mode="RGB")
-            else:
-                raise TypeError(f"image with shape: {image_sk.shape[3]} is not supported.")
+            # grayscale and RGBA arrays become RGB there, as Pillow does above
+            return read_image_as_pil(image_sk, return_arr=return_arr)
         if return_arr:
             return np.asarray(image_pil)
         return image_pil
@@ -464,8 +465,8 @@ def read_image_as_pil(
         # grayscale and RGBA arrays become RGB, as images in those modes do
         if arr.ndim == 2:
             arr = np.repeat(arr[:, :, np.newaxis], 3, axis=2)
-        elif arr.shape[2] == 1:
-            arr = np.repeat(arr, 3, axis=2)
+        elif arr.shape[2] in (1, 2):  # gray, or gray with alpha
+            arr = np.repeat(arr[:, :, :1], 3, axis=2)
         elif arr.shape[2] == 4:
             arr = arr[:, :, :3]
         if return_arr:

@@ -1100,7 +1100,7 @@ class FacebookAdsSearchAd(BaseModel):
     active: bool
     ad_count: int | None = Field(
         alias="adCount",
-        description="Number of ads in this campaign (collation count). Null when the source does not report it.",
+        description="Number of ads with this creative and text, which Meta shows as one card. Null when the source does not report it.",
     )
     caption: str | None = Field(
         default=None,
@@ -1357,7 +1357,7 @@ class FacebookCompanyAdsAd(BaseModel):
     active: bool
     ad_count: int | None = Field(
         alias="adCount",
-        description="Number of ads in this campaign (collation count). Null when the source does not report it.",
+        description="Number of ads with this creative and text, which Meta shows as one card. Null when the source does not report it.",
     )
     caption: str | None = Field(
         default=None,

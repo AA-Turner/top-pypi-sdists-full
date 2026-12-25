@@ -16,11 +16,15 @@ from bitfab.constants import (
     running_replay_sandboxes,
 )
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
+from bitfab.running_trace import traced_function_is_running
 from bitfab.subtree import unrecorded
 
 SANDBOX_SESSION_KEY = "sandbox_session"
 SANDBOX_REPORT_CONTEXT_KEY = "__bitfabSandbox"
 SANDBOX_FIXTURE_PREFIX = "sandbox:"
+NO_RECORDING = "no-recording"
+STARTED_EMPTY = "empty"
+STARTED_WITH_NOTHING = (NO_RECORDING, STARTED_EMPTY)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,10 @@ class SandboxStartCtx:
         recorded_state: The state recorded for this sandbox on the original
             trace with ``get_current_trace().record_sandbox_state``, or
             ``None`` when nothing was recorded.
+        recorded_modes: The modes the original trace noted its recording of
+            this service can replay in, such as ``("recorded",)``. ``None``
+            when it noted none: the client had not set the service in
+            ``sandboxes``, so the trace may hold none of its calls.
     """
 
     name: str
@@ -64,6 +72,7 @@ class SandboxStartCtx:
     load_recorded_spans: Callable[
         [str | Callable[[str], bool] | None], list[RecordedSpan]
     ] = field(repr=False)
+    recorded_modes: tuple[str, ...] | None = None
 
     def recorded_spans(
         self, name: str | None = None, *, prefix: str | None = None
@@ -134,6 +143,11 @@ class Sandbox:
             repository path, shown on that call's access in the replay trace.
             Return ``None`` when the call touches no one object. ``None``
             (default) shows no object.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
 
     name: str
@@ -145,6 +159,7 @@ class Sandbox:
     load: Callable[[SandboxStartCtx, Any], Any] | None = None
     is_write: Callable[[MockOverrideCtx], bool] | None = None
     accessed_object: Callable[[MockOverrideCtx], str | None] | None = None
+    inside_trace_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,6 +255,18 @@ class SandboxSession:
         return next(
             (sandbox for sandbox in self.sandboxes if unrecorded(sandbox.match, node)),
             None,
+        )
+
+    def answers_now(self, name: str) -> bool:
+        sandbox = self.find_named(name)
+        return sandbox is not None and not leaves_calls_to_the_service(sandbox)
+
+    def leaves_to_the_service(self, integration: str) -> bool:
+        return any(
+            not is_sandbox_off(sandbox)
+            and (sandbox.integration or sandbox.name.lower()) == integration
+            and leaves_calls_to_the_service(sandbox)
+            for sandbox in self.sandboxes
         )
 
     def has(self, name: str) -> bool:
@@ -431,6 +458,9 @@ class SandboxSession:
             report["startedFromSavedState"] = entry is not None
         if sandbox.mode is not None:
             report["mode"] = sandbox.mode
+        started_from = _started_from(state)
+        if started_from is not None:
+            report["startedFrom"] = started_from
         if sandbox.integration in getattr(self.client, "_disabled_integrations", ()):
             report["stateWithheldBecauseOff"] = sandbox.integration
         else:
@@ -468,8 +498,21 @@ class SandboxSession:
         return {name: state for name, state in self._states.items() if name not in live}
 
 
+def _started_from(state: Any) -> str | None:
+    if not isinstance(state, dict):
+        return None
+    boxes = state.get("mailboxes")
+    held = boxes[0] if isinstance(boxes, list) and boxes else state
+    found = held.get("startedFrom") if isinstance(held, dict) else None
+    return found if found in STARTED_WITH_NOTHING else None
+
+
 def _ignore_report(_report: dict[str, Any]) -> None:
     return None
+
+
+def leaves_calls_to_the_service(sandbox: Sandbox) -> bool:
+    return sandbox.inside_trace_only and not traced_function_is_running()
 
 
 def _never(_node: SpanNodeMeta) -> bool:
@@ -584,7 +627,7 @@ def sandbox_active(name: str) -> bool:
     database to run against.
     """
     session = current_session()
-    if session is not None and session.find_named(name) is not None:
+    if session is not None and session.answers_now(name):
         return True
     if name != POSTGRES_SANDBOX_NAME:
         return False

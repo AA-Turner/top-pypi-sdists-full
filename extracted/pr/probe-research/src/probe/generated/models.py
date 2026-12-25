@@ -235,6 +235,7 @@ from .enums import (  # noqa: F401 - re-exported
     NodeKind,
     NodeState,
     NoteKind,
+    NoteOrder,
     NoteSource,
     NoticeSource,
     NoticeSurface,
@@ -247,6 +248,7 @@ from .enums import (  # noqa: F401 - re-exported
     Content,
     Job,
     Source1,
+    PageSection,
     PaneAnchorKind,
     PaneChange,
     PaneCheckErrorKind,
@@ -401,6 +403,7 @@ from .enums import (  # noqa: F401 - re-exported
     TurnsSource,
     Fn5,
     UninstallStatus,
+    UnnamedRunMoment,
     UpdateLevel,
     UpgradeCheckoutStatus,
     UpgradeStatus,
@@ -1121,6 +1124,16 @@ class CanvasGroupAssignmentsIn(BaseModel):
     target: AssignmentTarget
 
 
+class CanvasGroupProjectsIn(BaseModel):
+    """
+    Projects selected on one board.
+    """
+
+    project_ids: list[UUID] = Field(
+        ..., max_length=1000, min_length=1, title='Project Ids'
+    )
+
+
 class CanvasLiveRun(BaseModel):
     hidden: bool | None = Field(False, title='Hidden')
     hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
@@ -1271,6 +1284,18 @@ class CaptureRepairOut(BaseModel):
     requested_at: str | None = Field(..., title='Requested At')
 
 
+class CatalogSummariesIn(BaseModel):
+    """
+    At most `MAX_REFS_PER_CATALOG_READ` refs across both lists, each spelled as its one-item route takes it.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    checkpoints: list[str] | None = Field(None, max_length=50, title='Checkpoints')
+    datasets: list[str] | None = Field(None, max_length=50, title='Datasets')
+
+
 class Note(RootModel[str]):
     root: str = Field(..., max_length=2000, title='Note')
 
@@ -1373,6 +1398,16 @@ class CheckoutOut(BaseModel):
     reused: bool = Field(..., title='Reused')
     session_id: str = Field(..., title='Session Id')
     url: str = Field(..., title='Url')
+
+
+class CheckpointInput(BaseModel):
+    deleted: bool = Field(..., title='Deleted')
+    hidden: bool = Field(..., title='Hidden')
+    name: str | None = Field(..., title='Name')
+    ref: str | None = Field(..., title='Ref')
+    roles: list[str] = Field(..., title='Roles')
+    type: str | None = Field(..., title='Type')
+    version: int | None = Field(..., title='Version')
 
 
 class Step(RootModel[int]):
@@ -2058,6 +2093,18 @@ class CurvePoint(BaseModel):
     values: dict[str, float | None] | None = Field(None, title='Values')
 
 
+class DatasetFilesSummary(BaseModel):
+    """
+    The version's first page of files as facts: `count` of them (`has_more` past it) and their distinct
+    extensions, first seen first.
+    """
+
+    count: int = Field(..., title='Count')
+    extensions: list[str] = Field(..., title='Extensions')
+    has_more: bool = Field(..., title='Has More')
+    manifest: dict[str, Any] | None = Field(..., title='Manifest')
+
+
 class Composition(RootModel[list[CompositionPartIn]]):
     root: list[CompositionPartIn] = Field(..., max_length=100, title='Composition')
 
@@ -2081,6 +2128,18 @@ class DatasetRow(BaseModel):
 
     file_sha256: str = Field(..., title='File Sha256')
     row: Row | None = Field(None, title='Row')
+
+
+class DatasetVersionSummary(BaseModel):
+    composition: list[dict[str, Any]] | None = Field(..., title='Composition')
+    id: UUID = Field(..., title='Id')
+    locked: bool = Field(..., title='Locked')
+    meta: dict[str, Any] = Field(..., title='Meta')
+    n: int = Field(..., title='N')
+    origin: str | None = Field(..., title='Origin')
+    producer: dict[str, Any] | None = Field(..., title='Producer')
+    rows: Any = Field(..., title='Rows')
+    size_bytes: int | None = Field(..., title='Size Bytes')
 
 
 class DayMark(BaseModel):
@@ -4612,6 +4671,52 @@ class GpuModel(RootModel[str]):
     root: str = Field(..., max_length=128, title='Gpu Model')
 
 
+class Metric(RootModel[str]):
+    root: str = Field(..., max_length=2048, min_length=1, title='Metric')
+
+
+class LiveCardAsk(BaseModel):
+    """
+    One card: its run, and the metric its reader picked (none: the run's first).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    metric: Metric | None = Field(None, title='Metric')
+    run_id: UUID = Field(..., title='Run Id')
+
+
+class LiveCardMetric(BaseModel):
+    """
+    A metric the card offers; its last step in the catalog is the progress shown while no point is drawn.
+    """
+
+    key: str = Field(..., title='Key')
+    last_step_index: int | None = Field(..., title='Last Step Index')
+
+
+class LiveCardRun(BaseModel):
+    """
+    The run's facts a card shows; `config` holds only the keys that declare a total step count.
+    """
+
+    config: dict[str, Any] = Field(..., title='Config')
+    created_by: str | None = Field(..., title='Created By')
+    hidden: bool = Field(..., title='Hidden')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    started_at: AwareDatetime | None = Field(..., title='Started At')
+    status: str = Field(..., title='Status')
+
+
+class LiveCardsIn(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cards: list[LiveCardAsk] = Field(..., max_length=50, min_length=1, title='Cards')
+
+
 class LiveCounts(BaseModel):
     """
     Attempts in the scan, by state; `slow` counts running ones that are slow.
@@ -4638,6 +4743,17 @@ class LiveFailing(BaseModel):
     error_rate_before: float | None = Field(None, title='Error Rate Before')
     errors: int | None = Field(0, title='Errors')
     window_s: int | None = Field(600, title='Window S')
+
+
+class LiveMachine(BaseModel):
+    """
+    A machine the run is on now or, `is_open` false, last ran on, with the GPUs it holds there.
+    """
+
+    gpu_indexes: list[int] = Field(..., title='Gpu Indexes')
+    is_open: bool = Field(..., title='Is Open')
+    name: str = Field(..., title='Name')
+    node_id: UUID = Field(..., title='Node Id')
 
 
 class LiveRefs(BaseModel):
@@ -4758,6 +4874,16 @@ class LogStreamOut(BaseModel):
     source: LogSourceKind
     stream: str = Field(..., title='Stream')
     updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class LossAtSave(BaseModel):
+    """
+    A loss the run had logged at exactly the checkpoint's step.
+    """
+
+    key: str = Field(..., title='Key')
+    step: int = Field(..., title='Step')
+    value: float = Field(..., title='Value')
 
 
 class By(RootModel[str]):
@@ -5286,7 +5412,7 @@ class OldArchiveOut(BaseModel):
 
 class OldFileOut(BaseModel):
     """
-    One stored file. Its bytes: the artifact download doors, by `artifact_id`.
+    One stored file. Download its bytes from the artifact routes, by `artifact_id`.
     """
 
     artifact_id: UUID = Field(..., title='Artifact Id')
@@ -7100,6 +7226,10 @@ class Document2(RootModel[str]):
     root: str = Field(..., max_length=100000, title='Document')
 
 
+class ExpectedDescription(RootModel[str]):
+    root: str = Field(..., max_length=2000, title='Expected Description')
+
+
 class ExpectedDocument1(RootModel[str]):
     root: str = Field(..., max_length=100000, title='Expected Document')
 
@@ -7132,6 +7262,9 @@ class ProjectPatch(BaseModel):
     base_version: int | None = Field(None, title='Base Version')
     description: Description3 | None = Field(None, title='Description')
     document: Document2 | None = Field(None, title='Document')
+    expected_description: ExpectedDescription | None = Field(
+        None, title='Expected Description'
+    )
     expected_document: ExpectedDocument1 | None = Field(None, title='Expected Document')
     expected_summary_markdown: str | None = Field(
         None, title='Expected Summary Markdown'
@@ -7732,7 +7865,7 @@ class Sql(RootModel[str]):
 
 
 class Tables(RootModel[list[str]]):
-    root: list[str] = Field(..., max_length=29, min_length=1, title='Tables')
+    root: list[str] = Field(..., max_length=28, min_length=1, title='Tables')
 
 
 class Endpoint(RootModel[str]):
@@ -8486,6 +8619,18 @@ class RunNode(BaseModel):
     status: str = Field(..., title='Status')
 
 
+class RunNoticeRow(BaseModel):
+    """
+    The parent page never receives field paths, reasons, commands or config values.
+    """
+
+    has_code_warning: bool = Field(..., title='Has Code Warning')
+    hidden_count: int = Field(..., title='Hidden Count')
+    id: UUID = Field(..., title='Id')
+    kept_count: int = Field(..., title='Kept Count')
+    name: str = Field(..., title='Name')
+
+
 class RunOrderValueOut(BaseModel):
     """
     The number a run was ranked by under a value order (`steps`, `duration_s`, `metric*.<key>`,
@@ -8808,12 +8953,36 @@ class SampleExportPage(BaseModel):
     skipped: int | None = Field(0, title='Skipped')
 
 
+class SampleFile(BaseModel):
+    """
+    A named file already attached to this sample. Its content type determines the viewer.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Literal['file'] = Field(..., title='Kind')
+    role: str = Field(..., max_length=64, min_length=1, title='Role')
+
+
 class SampleHardwarePoint(BaseModel):
     dimensions: dict[str, Any] | None = Field(None, title='Dimensions')
     key: str = Field(..., title='Key')
     request_id: str = Field(..., title='Request Id')
     value: float = Field(..., title='Value')
     wall_clock: AwareDatetime = Field(..., title='Wall Clock')
+
+
+class SampleJson(BaseModel):
+    """
+    A structured value, including scalars and null.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Literal['json'] = Field(..., title='Kind')
+    value: Any
 
 
 class EvalPass(RootModel[int]):
@@ -8963,6 +9132,18 @@ class SampleStep(BaseModel):
     token_count: int | None = Field(None, title='Token Count')
     update: int = Field(..., title='Update')
     weights_version: int | None = Field(None, title='Weights Version')
+
+
+class SampleText(BaseModel):
+    """
+    Literal text, including text which happens to look like JSON.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Literal['text'] = Field(..., title='Kind')
+    text: str = Field(..., title='Text')
 
 
 class SampleTokens(BaseModel):
@@ -9714,6 +9895,11 @@ class SessionTranscriptOut(BaseModel):
     chunk_count: int = Field(..., ge=0, title='Chunk Count')
     content: str = Field(..., title='Content')
     day_marks: list[DayMark] | None = Field(None, title='Day Marks')
+    next_line_from: int | None = Field(
+        None,
+        description="With `line_from`: the next page's first line, or null when this page is the last.",
+        title='Next Line From',
+    )
     session_id: str = Field(..., title='Session Id')
     title: str | None = Field(None, title='Title')
 
@@ -10241,6 +10427,15 @@ class SubmittedJobIn(BaseModel):
     job_id: str = Field(..., max_length=128, min_length=1, title='Job Id')
     scheduler: SchedulerKind
     task_id: TaskId1 | None = Field(None, title='Task Id')
+
+
+class SummaryError(BaseModel):
+    """
+    What the ref's own route would have answered: its status and its whole body.
+    """
+
+    body: dict[str, Any] = Field(..., title='Body')
+    status: int = Field(..., title='Status')
 
 
 class Html(RootModel[str]):
@@ -10880,7 +11075,7 @@ class TracesOut(BaseModel):
     )
     received: int = Field(..., description='Lines received.', title='Received')
     sent: int = Field(
-        ..., description='Events forwarded to the traces project.', title='Sent'
+        ..., description='Events the traces project took at once.', title='Sent'
     )
 
 
@@ -11717,9 +11912,10 @@ class WorkspaceIconEdit(BaseModel):
 
 class WorkspacePatch(BaseModel):
     """
-    Update the display name, the icon, or both. A null icon removes it.
+    Update the display name, the icon or the AI generation switch. A null icon removes it.
     """
 
+    generation_enabled: bool | None = Field(None, title='Generation Enabled')
     icon: WorkspaceIconEdit | None = None
     name: Name24 | None = Field(None, title='Name')
 
@@ -12558,6 +12754,28 @@ class CheckpointLineage(BaseModel):
     parent_run_id: UUID | None = Field(None, title='Parent Run Id')
 
 
+class CheckpointSummary(BaseModel):
+    """
+    The fields of `GET /v1/catalog/checkpoints/{ref}` a row and its preview show, spelled as there.
+    """
+
+    at_step: list[LossAtSave] = Field(..., title='At Step')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    id: UUID = Field(..., title='Id')
+    inputs_at_save: list[CheckpointInput] = Field(..., title='Inputs At Save')
+    location: dict[str, Any] = Field(..., title='Location')
+    locked: bool = Field(..., title='Locked')
+    monitor_key: Any = Field(..., title='Monitor Key')
+    name: str = Field(..., title='Name')
+    ref: str = Field(..., title='Ref')
+    rewound: dict[str, Any] | None = Field(..., title='Rewound')
+    run: dict[str, Any] | None = Field(..., title='Run')
+    score: Any = Field(..., title='Score')
+    size_bytes: int | None = Field(..., title='Size Bytes')
+    step: int | None = Field(..., title='Step')
+    stored: str = Field(..., title='Stored')
+
+
 class CitationLinkOut(BaseModel):
     authors: list[str] | None = Field(None, title='Authors')
     cited_by_count: int | None = Field(None, title='Cited By Count')
@@ -12989,6 +13207,19 @@ class DatasetRegisterOut(BaseModel):
     run_file: RunFileOut | None = None
     step: StepOut | None = None
     version: VersionRefOut
+
+
+class DatasetSummary(BaseModel):
+    """
+    The fields of `GET /v1/catalog/datasets/{ref}` a row shows, spelled as there, with its files' facts.
+    """
+
+    description: str | None = Field(..., title='Description')
+    files: DatasetFilesSummary | None
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    ref: str = Field(..., title='Ref')
+    selected: DatasetVersionSummary | None
 
 
 class DecisionAboutOut(BaseModel):
@@ -14617,6 +14848,30 @@ class ListedMachine(BaseModel):
     name: str = Field(..., max_length=253, min_length=1, title='Name')
 
 
+class LiveCardOut(BaseModel):
+    agent_message_level: SessionMessageLevelOut | None
+    agent_session_id: str | None = Field(..., title='Agent Session Id')
+    dataset_names: list[str] = Field(..., title='Dataset Names')
+    is_source_backed: bool = Field(..., title='Is Source Backed')
+    machines: list[LiveMachine] = Field(..., title='Machines')
+    metric: str | None = Field(..., title='Metric')
+    metrics: list[LiveCardMetric] = Field(..., title='Metrics')
+    points: list[SeriesPoint] = Field(..., title='Points')
+    project_name: str | None = Field(..., title='Project Name')
+    run: LiveCardRun
+    session_owner_email: str | None = Field(..., title='Session Owner Email')
+    session_owner_name: str | None = Field(..., title='Session Owner Name')
+
+
+class LiveCardsOut(BaseModel):
+    """
+    One card per readable run asked for, in the order asked. A run the caller cannot read has none.
+    """
+
+    cards: list[LiveCardOut] = Field(..., title='Cards')
+    unchecked_run_ids: list[UUID] = Field(..., title='Unchecked Run Ids')
+
+
 class LiveEvent(BaseModel):
     """
     One published notice. `seq` is its place in the one global order; a client's cursor is the last one it saw.
@@ -14854,6 +15109,15 @@ class MirrorPatchIn(BaseModel):
     name: Name7 | None = Field(None, title='Name')
     scope: Scope1 | None = Field(None, title='Scope')
     sync_enabled: bool | None = Field(None, title='Sync Enabled')
+
+
+class MovedItem(BaseModel):
+    """
+    A run or experiment that moved, and which of its sections.
+    """
+
+    id: UUID = Field(..., title='Id')
+    sections: list[PageSection] = Field(..., title='Sections')
 
 
 class MultipartStatusOut(BaseModel):
@@ -16258,7 +16522,7 @@ class RunChartOpening(BaseModel):
     key_metrics: list[KeyMetric] = Field(..., title='Key Metrics')
     kind_counts: dict[str, int] = Field(..., title='Kind Counts')
     point_read_mode: PointReadMode = Field(..., title='Point Read Mode')
-    rl_views: RLViews
+    rl_views: RLViews | None
     run: ChartOpeningRun
     series: list[MetricSeriesOut] = Field(..., title='Series')
     view_pin_kinds: list[str] = Field(..., title='View Pin Kinds')
@@ -16415,6 +16679,44 @@ class RunKeptFields(BaseModel):
     reason: str = Field(..., title='Reason')
 
 
+class RunLightDetailOut(BaseModel):
+    """
+    `GET /v1/runs/{ref}?view=light`: what a page's title and header show of one run.
+    """
+
+    alive: bool | None = Field(False, title='Alive')
+    attached_at: AwareDatetime | None = Field(None, title='Attached At')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    created_by: str | None = Field(None, title='Created By')
+    current_step: int | None = Field(None, title='Current Step')
+    customer_id: str = Field(..., title='Customer Id')
+    description: str | None = Field(None, title='Description')
+    email_alerts: bool | None = Field(True, title='Email Alerts')
+    ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    experiment_id: UUID | None = Field(..., title='Experiment Id')
+    group_id: UUID | None = Field(None, title='Group Id')
+    hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
+    id: UUID = Field(..., title='Id')
+    last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
+    liveness_mode: str | None = Field(None, title='Liveness Mode')
+    mirror_state: str | None = Field(None, title='Mirror State')
+    name: str = Field(..., title='Name')
+    observer_heartbeat_at: AwareDatetime | None = Field(
+        None, title='Observer Heartbeat At'
+    )
+    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
+    project_id: UUID = Field(..., title='Project Id')
+    run_type: RunType | None = 'general'
+    slug: str | None = Field(None, title='Slug')
+    started_at: AwareDatetime | None = Field(None, title='Started At')
+    status: RunStatus
+    tags: list[str] | None = Field(None, title='Tags')
+    total_steps: int | None = Field(None, title='Total Steps')
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
+
+
 class RunListLightOut(BaseModel):
     """
     A `GET /v1/runs?view=light` row: `RunDetailOut` without its heavy fields (config, metadata,
@@ -16493,6 +16795,17 @@ class RunListLightRowOut(BaseModel):
     total_steps: int | None = Field(None, title='Total Steps')
     updated_at: AwareDatetime = Field(..., title='Updated At')
     waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
+
+
+class RunNoticePage(BaseModel):
+    """
+    A run can contribute to both counts but only once to total.
+    """
+
+    code_count: int = Field(..., title='Code Count')
+    privacy_count: int = Field(..., title='Privacy Count')
+    runs: list[RunNoticeRow] = Field(..., title='Runs')
+    total: int = Field(..., title='Total')
 
 
 class RunOut(BaseModel):
@@ -16620,6 +16933,55 @@ class RunUpstreamOut(BaseModel):
     runs: list[UpstreamRunOut] = Field(..., title='Runs')
     steps: list[UpstreamStepOut] | None = Field(None, title='Steps')
     truncated: bool = Field(..., title='Truncated')
+
+
+class Inputs1(
+    RootModel[
+        list[
+            Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+        ]
+    ]
+):
+    root: list[
+        Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+    ] = Field(..., max_length=256, title='Inputs')
+
+
+class Outputs(
+    RootModel[
+        list[
+            Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+        ]
+    ]
+):
+    root: list[
+        Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+    ] = Field(..., max_length=256, title='Outputs')
+
+
+class References(
+    RootModel[
+        list[
+            Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+        ]
+    ]
+):
+    root: list[
+        Annotated[SampleText | SampleJson | SampleFile, Field(discriminator='kind')]
+    ] = Field(..., max_length=256, title='References')
+
+
+class SampleContent(BaseModel):
+    """
+    Ordered content by purpose. Omitted lists allow older fields to supply that purpose. [] means empty.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    inputs: Inputs1 | None = Field(None, title='Inputs')
+    outputs: Outputs | None = Field(None, title='Outputs')
+    references: References | None = Field(None, title='References')
 
 
 class SampleEvent(BaseModel):
@@ -17202,6 +17564,19 @@ class TurnFailure(BaseModel):
     kind: TurnFailureKind
 
 
+class UnnamedRun(BaseModel):
+    """
+    A run nobody has named yet: it still shows its slug.
+    """
+
+    created_at: AwareDatetime = Field(..., title='Created At')
+    ended_at: AwareDatetime | None = Field(..., title='Ended At')
+    moment: UnnamedRunMoment
+    run_id: UUID = Field(..., title='Run Id')
+    slug: str | None = Field(..., title='Slug')
+    status: RunStatus
+
+
 class UpdateIn(BaseModel):
     """
     One level of one optimizer update (train: `update` set) or eval pass (`split` eval, `eval_pass` set, no update)
@@ -17330,6 +17705,7 @@ class WorkspaceOut(BaseModel):
         title='Created By',
     )
     customer_id: str = Field(..., title='Customer Id')
+    generation_enabled: bool | None = Field(True, title='Generation Enabled')
     home_eligible: bool | None = Field(False, title='Home Eligible')
     icon: WorkspaceIcon | None = None
     id: UUID = Field(..., title='Id')
@@ -17353,7 +17729,7 @@ class WorkspaceVisualsOut(BaseModel):
     run_direct: bool | None = Field(False, title='Run Direct')
     scope: AppOverviewsVisualsScopeOut
     sections: list[SectionOut] = Field(..., title='Sections')
-    total_experiments: int = Field(..., title='Total Experiments')
+    total_experiments: int | None = Field(None, title='Total Experiments')
     without_section: list[WithoutSectionOut] = Field(..., title='Without Section')
 
 
@@ -17857,6 +18233,12 @@ class ChatCompletionOut(BaseModel):
     usage: ChatUsageOut
 
 
+class CheckpointAnswer(BaseModel):
+    error: SummaryError | None = None
+    ref: str = Field(..., title='Ref')
+    summary: CheckpointSummary | None = None
+
+
 class CitationGraphOut(BaseModel):
     completeness: Completeness | None = None
     edges: list[GraphEdge] | None = Field(None, title='Edges')
@@ -17969,6 +18351,12 @@ class ConnectionOut(BaseModel):
     status: ConnectionStatus
     updated_at: AwareDatetime = Field(..., title='Updated At')
     write_probe_enabled: bool = Field(..., title='Write Probe Enabled')
+
+
+class DatasetAnswer(BaseModel):
+    error: SummaryError | None = None
+    ref: str = Field(..., title='Ref')
+    summary: DatasetSummary | None = None
 
 
 class Decision(BaseModel):
@@ -18303,6 +18691,23 @@ class LineageNodeOut(BaseModel):
     name: str | None = Field(None, title='Name')
     origin: NodeOrigin | None = None
     type: OriginType
+
+
+class LiveChanges(BaseModel):
+    """
+    What moved after `since`, for this reader. Nothing in it names or counts a project they cannot open.
+    """
+
+    cursor: int = Field(..., ge=0, title='Cursor')
+    experiments: list[MovedItem] | None = Field(None, title='Experiments')
+    features: dict[str, bool] | None = Field(None, title='Features')
+    is_known: bool = Field(..., title='Is Known')
+    notices_revision: str | None = Field(None, title='Notices Revision')
+    project: list[PageSection] | None = Field(None, title='Project')
+    run: list[PageSection] | None = Field(None, title='Run')
+    run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
+    runs: list[MovedItem] | None = Field(None, title='Runs')
+    team: list[PageSection] | None = Field(None, title='Team')
 
 
 class MetricChartRef(BaseModel):
@@ -19017,6 +19422,7 @@ class PublicRunBundle(BaseModel):
     chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
     child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
     complete_catalog: bool | None = Field(True, title='Complete Catalog')
+    complete_child_runs: bool | None = Field(True, title='Complete Child Runs')
     hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
     key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
     parent_run_id: UUID | None = Field(None, title='Parent Run Id')
@@ -19760,6 +20166,10 @@ class SessionRowOut(BaseModel):
     work: list[SessionWorkItem] | None = Field(None, title='Work')
 
 
+class SessionUnnamedRunsOut(BaseModel):
+    runs: list[UnnamedRun] = Field(..., title='Runs')
+
+
 class StageDocument(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -19911,6 +20321,15 @@ class BranchesOut(BaseModel):
         description="The team's plan could not be read, so no value is served (retry shortly).",
         title='Values Withheld',
     )
+
+
+class CatalogSummariesOut(BaseModel):
+    """
+    `checkpoints[i]` answers `checkpoints[i]` asked, `datasets[i]` likewise; each a summary or an error, never both.
+    """
+
+    checkpoints: list[CheckpointAnswer] = Field(..., title='Checkpoints')
+    datasets: list[DatasetAnswer] = Field(..., title='Datasets')
 
 
 class ComputeQueueOut(BaseModel):
@@ -20163,6 +20582,38 @@ class RunLineage(BaseModel):
     truncated: bool | None = Field(False, title='Truncated')
 
 
+class RunOpening(BaseModel):
+    """
+    `include=opening`: what the page reads beside its bundle as it opens, each as its own route answers it. None: that
+    read failed here, so the page sends its own.
+    """
+
+    data: dict[str, Any] | None = Field(None, title='Data')
+    edits: RunEditList | None = None
+    project: ProjectDetailOut | None = None
+    project_pins: PinList | None = None
+
+
+class RunPageFacts(BaseModel):
+    """
+    What the run page needs to draw its frame and tabs, so a tab's own read waits until the tab opens.
+    """
+
+    can_pin_experiments: bool = Field(..., title='Can Pin Experiments')
+    can_pin_runs: bool = Field(..., title='Can Pin Runs')
+    coordinate_axes: list[str] = Field(..., title='Coordinate Axes')
+    has_compute: bool = Field(..., title='Has Compute')
+    has_config: bool = Field(..., title='Has Config')
+    has_data_edits: bool = Field(..., title='Has Data Edits')
+    has_edits: bool = Field(..., title='Has Edits')
+    has_logs: bool = Field(..., title='Has Logs')
+    has_panes: bool = Field(..., title='Has Panes')
+    live_cursor: int | None = Field(None, title='Live Cursor')
+    opening: RunOpening | None = None
+    run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
+    writable: bool = Field(..., title='Writable')
+
+
 class SampleOut(BaseModel):
     """
     `GET /v1/samples/{id}`: the whole merged sample, text uncut.
@@ -20174,6 +20625,7 @@ class SampleOut(BaseModel):
         None, title='Consumed Until Step'
     )
     consumed_version: ConsumedVersion | None = Field(None, title='Consumed Version')
+    content: SampleContent | None = None
     data_epoch: DataEpoch | None = Field(None, title='Data Epoch')
     drop_reason: str | None = Field(None, title='Drop Reason')
     duration_s: DurationS | None = Field(None, title='Duration S')
@@ -20268,6 +20720,7 @@ class SamplePartIn(BaseModel):
         None, title='Consumed Until Step'
     )
     consumed_version: ConsumedVersion | None = Field(None, title='Consumed Version')
+    content: SampleContent | None = None
     data_epoch: DataEpoch | None = Field(None, title='Data Epoch')
     drop_reason: str | None = Field(None, title='Drop Reason')
     duration_s: DurationS | None = Field(None, title='Duration S')
@@ -20528,6 +20981,34 @@ class ProjectWorkspaceOut(BaseModel):
         description='Whether the caller may edit this project, and so every experiment and run in it.',
         title='Writable',
     )
+
+
+class RunPageBundle(BaseModel):
+    """
+    `GET /v1/runs/{ref}/bundle?include=page`. `run.config` is always `{}` (`page.has_config`).
+    """
+
+    artifact_total: int = Field(..., title='Artifact Total')
+    artifacts: list[ArtifactOut] = Field(..., title='Artifacts')
+    catalog_revision: str | None = Field(None, title='Catalog Revision')
+    catalog_series_count: int | None = Field(0, title='Catalog Series Count')
+    chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
+    child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
+    complete_catalog: bool | None = Field(True, title='Complete Catalog')
+    hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
+    key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
+    mirror: MirrorBlock | None = None
+    page: RunPageFacts
+    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
+    pins: list[PinOut] | None = Field(None, title='Pins')
+    rl_views: RLViews | None = None
+    run: RunDetailOut
+    series: list[MetricSeriesOut] = Field(..., title='Series')
+    session_total: int | None = Field(0, title='Session Total')
+    sessions: list[AgentSessionOut] | None = Field(None, title='Sessions')
+    source_error: SourceReadErrorOut | None = None
+    span_types: list[SpanTypeCount] = Field(..., title='Span Types')
+    views: list[MetricViewOut] | None = Field(None, title='Views')
 
 
 class SampleBatchIn(BaseModel):

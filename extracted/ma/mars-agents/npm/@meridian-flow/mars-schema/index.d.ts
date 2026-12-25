@@ -218,6 +218,7 @@ export interface ManifestFields {
   description?: string;
   authors?: JsonValue;
   homepage?: JsonValue;
+  repository?: JsonValue;
   license?: JsonValue;
   schema?: number;
   "uses-providers"?: string[];
@@ -314,6 +315,7 @@ export interface SkillOverlay {
 export type DisabledModelEntry =
   | { lab: string }
   | { provider: string }
+  | { model: string }
   | { "model-glob": string };
 
 /** `[settings]`, in the spellings Mars writes back; omitted when the file has none. Keys unset in the file are omitted. */
@@ -339,7 +341,7 @@ export interface Settings {
   "model-policies"?: ModelPolicyRule[];
   /** Categories (`lab`) for every agent, replacing each profile's list. `[]` turns it off. */
   "cross-family"?: string[];
-  /** Disabled models (`lab`, `provider`, or `model-glob`); additive across config files. */
+  /** Disabled models (`model`, `lab`, `provider`, or `model-glob`); additive across config files. */
   "disabled-models"?: DisabledModelEntry[];
   /** For every launch, with or without an agent. A package's own `[settings]` never reaches its
    * dependents, so take this from the person's config files only. */
@@ -646,7 +648,8 @@ export function prepare(input: {
  * What a package's files say is wrong with it, wherever it runs: every finding `mars check`
  * reports about an Agent, a skill or `mars.toml`, except those about a harness target or an
  * older Mars. (`mars check` also reports the `requires-mars` floor, hooks, plugin output, model
- * aliases, harness field loss and an empty package, so it can fail a package this accepts.)
+ * aliases, harness field loss and a package with nothing consumers can receive, so it can fail a
+ * package this accepts.)
  * A level says what the author loses: an `error`, that it won't load or install; a `warning`,
  * that something written won't take effect; an `info`, that nothing written is lost. Show errors
  * and warnings by default, and info on request.
@@ -1353,21 +1356,29 @@ export function modelLabs(rows: LabRow[]): (string | null)[];
 
 /** Model facts checked by `matchDisabledModels`. */
 export interface DisabledModelTarget {
-  /** Model id (bare or prefixed); `model-glob` matches the bare name after the last `/`. */
+  /** Model id (bare or prefixed); `model` and `model-glob` match the name after the last `/`. */
   id: string;
   /** Lab that made the model (from `modelLab`/`modelLabs`). */
   lab?: string | null;
-  /** Provider the call connects to. */
+  /** Provider the call connects to; an alias's `/` pattern reads it as the `id`'s prefix. */
   provider?: string | null;
 }
 
 /**
  * Return every entry in `entries` that disables `model`, in the order given. Case and `.` against
  * `-` don't count, `grok-4` covers `grok-4:free`, and the provider `openai` covers `openai-codex`.
+ *
+ * A `{ model }` entry disables the model of that name and, when `aliases` has an alias of that
+ * name, its pinned `model` and every model its `match` and `exclude` take, on any provider. Such
+ * an entry needs `aliases` (`{}` for none) and throws `input.invalid` without them. Pass
+ * the aliases a launch resolves through: the installed packages' under the config files', and
+ * Mars's built-in ones where neither routes any. An alias that sets no `model` or `match` takes
+ * them from the layer below, so merge those keys, not whole entries.
  */
 export function matchDisabledModels(
   model: DisabledModelTarget,
   entries: DisabledModelEntry[],
+  aliases?: { [alias: string]: ModelAlias },
 ): DisabledModelEntry[];
 
 /** One comment-preserving edit applied by `editToml`. */
@@ -1383,3 +1394,27 @@ export type TomlEditOp =
  * `toml.integer-too-large`, `toml.non-finite-float`, `toml.type-mismatch`, or `input.*`.
  */
 export function editToml(text: string, ops: TomlEditOp[]): string;
+
+/** One `.gitignore` file in a repository or package tree. */
+export interface IgnoreFile {
+  /** Repository-relative POSIX directory holding this `.gitignore` (`""` for the root). */
+  dir: string;
+  /** Raw text of the `.gitignore` file. */
+  content: string;
+}
+
+export interface MatchIgnoredInput {
+  /** Covering `.gitignore` files. */
+  ignoreFiles: IgnoreFile[];
+  /** Repository-relative POSIX paths to check. A trailing `/` checks a directory; all other paths check a file (and every parent directory prefix). */
+  paths: string[];
+  /** Optional directory prefix at or above which parent rules are not applied (so an item whose own folder is gitignored still evaluates rules for files inside it). */
+  scopeRoot?: string;
+}
+
+/**
+ * Evaluate `paths` against `ignoreFiles` using git's `.gitignore` rules (negations, nested
+ * `.gitignore` files, directory-only patterns, parent-directory lockout) with no built-in default
+ * ignore list. Returns a parallel boolean array (`true` = ignored).
+ */
+export function matchIgnored(input: MatchIgnoredInput): boolean[];

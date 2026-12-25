@@ -442,11 +442,11 @@ class ExecuteMixin:
                 self._client.flush(run_ref=self.id)
             except Exception:  # noqa: BLE001 -- drain records last_error itself
                 pass
-            if deadline is None or not self._queued_ops_any(self._client.journal.pending()):
+            if deadline is None or not self._has_queued_write():
                 break
             time.sleep(min(0.25, max(deadline - time.monotonic(), 0.0)))
         try:
-            if self._queued_ops_any(self._client.journal.pending()):
+            if self._has_queued_write():
                 self._client.hand_off_delivery()
         except Exception:  # noqa: BLE001
             pass
@@ -461,7 +461,7 @@ class ExecuteMixin:
         try:
             if not is_outbox_throwaway(self):
                 return
-            if can_wait and _preempt.ending() is None and self._queued_ops_any(self._client.journal.pending()):
+            if can_wait and _preempt.ending() is None and self._has_queued_write():
                 self._wait_for_worker(
                     time.monotonic() + THROWAWAY_WAIT_SECONDS,
                     outage_limit=CAPTURED_OUTAGE_SECONDS, stall_limit=CAPTURED_STALL_SECONDS,

@@ -14,6 +14,7 @@ use mars_schema::tree::TreeSource;
 
 use crate::diagnostic::{DiagnosticCollector, Owner};
 use crate::error::MarsError;
+use crate::fs::PackageRoot;
 
 /// Lazy, package-confined filesystem implementation of `TreeSource`.
 ///
@@ -21,56 +22,99 @@ use crate::error::MarsError;
 /// has no error type. Callers must take the error immediately after `prepare`.
 pub(crate) struct DiskTreeSource {
     root: PathBuf,
-    canonical_root: PathBuf,
-    filter: RefCell<Option<crate::fs::SkillContentFilter>>,
+    package: PackageRoot,
+    filter: RefCell<Option<crate::fs::TreeIgnoreFilter>>,
+    /// Preserve gitignored items directly under `.mars-src/` (personal local agents/skills).
+    preserve_local_src: bool,
+    /// True when `root` itself is `.mars-src` (`PrepareContext::AuthoredLocal`).
+    root_is_local_src: bool,
     error: RefCell<Option<MarsError>>,
 }
 
 impl DiskTreeSource {
-    pub(crate) fn new(root: &Path) -> Result<Self, MarsError> {
-        Self::with_filter(root, None)
+    /// `package` is the name its errors give the package.
+    pub(crate) fn new(root: &Path, package: &str) -> Result<Self, MarsError> {
+        Self::with_options(root, package, None, false, false)
     }
 
-    pub(crate) fn new_clean_export(root: &Path) -> Result<Self, MarsError> {
-        Self::with_filter(root, Some(crate::fs::SkillContentFilter::clean_export()))
+    pub(crate) fn new_for_context(root: &Path, context: PrepareContext) -> Result<Self, MarsError> {
+        let preserve_local_src = matches!(
+            context,
+            PrepareContext::Project | PrepareContext::AuthoredLocal
+        );
+        let root_is_local_src = matches!(context, PrepareContext::AuthoredLocal);
+        Self::with_options(
+            root,
+            &root.display().to_string(),
+            None,
+            preserve_local_src,
+            root_is_local_src,
+        )
     }
 
-    fn with_filter(
+    pub(crate) fn new_clean_export(root: &Path, package: &str) -> Result<Self, MarsError> {
+        Self::with_options(
+            root,
+            package,
+            Some(crate::fs::TreeIgnoreFilter::clean_export()),
+            false,
+            false,
+        )
+    }
+
+    fn with_options(
         root: &Path,
-        filter: Option<crate::fs::SkillContentFilter>,
+        package: &str,
+        filter: Option<crate::fs::TreeIgnoreFilter>,
+        preserve_local_src: bool,
+        root_is_local_src: bool,
     ) -> Result<Self, MarsError> {
-        let canonical_root = dunce::canonicalize(root).map_err(|source| MarsError::Io {
-            operation: "resolve authored package root".to_string(),
-            path: root.to_path_buf(),
-            source,
-        })?;
         Ok(Self {
             root: root.to_path_buf(),
-            canonical_root,
+            package: PackageRoot::open(root, package)?,
             filter: RefCell::new(filter),
+            preserve_local_src,
+            root_is_local_src,
             error: RefCell::new(None),
         })
     }
 
-    /// Whether the skill filter leaves `entry_name` out of `actual_dir`, a directory inside
-    /// the skill directory `skill_dir`.
+    /// Whether the `.gitignore` filter excludes `entry_name` inside `actual_dir`.
     fn is_entry_excluded(
         &self,
-        skill_dir: &Path,
+        skill_dir: Option<&Path>,
         actual_dir: &Path,
         entry_name: &std::ffi::OsStr,
+        is_dir: bool,
     ) -> bool {
-        let mut slot = self.filter.borrow_mut();
-        let filter = slot.get_or_insert_with(|| {
-            crate::fs::SkillContentFilter::for_package(&self.canonical_root)
-        });
-        let (Ok(skill_rel), Ok(dir_rel)) = (
-            skill_dir.strip_prefix(&self.canonical_root),
-            actual_dir.strip_prefix(skill_dir),
-        ) else {
+        let Ok(dir_rel) = actual_dir.strip_prefix(self.package.canonical()) else {
             return false;
         };
-        filter.is_excluded_in_skill(skill_rel, &dir_rel.join(entry_name))
+        let entry_rel = crate::fs::ignore::slash_relative(&dir_rel.join(entry_name));
+        let scope_root = match skill_dir {
+            Some(skill_dir) => {
+                let Ok(skill_rel) = skill_dir.strip_prefix(self.package.canonical()) else {
+                    return false;
+                };
+                Some(crate::fs::ignore::slash_relative(skill_rel))
+            }
+            None => {
+                if self.preserve_local_src
+                    && (self.root_is_local_src
+                        || entry_rel == crate::local_source::LOCAL_SOURCE_DIR
+                        || entry_rel
+                            .starts_with(&format!("{}/", crate::local_source::LOCAL_SOURCE_DIR)))
+                {
+                    return false;
+                }
+                None
+            }
+        };
+        let mut slot = self.filter.borrow_mut();
+        let filter = slot.get_or_insert_with(|| {
+            crate::fs::TreeIgnoreFilter::for_package(self.package.canonical())
+        });
+        filter.is_excluded(&entry_rel, is_dir, scope_root.as_deref())
     }
 
     /// The nearest directory at or above `actual_dir`, within the root, that holds a `SKILL.md`.
@@ -80,7 +124,7 @@ impl DiskTreeSource {
             if cursor.join("SKILL.md").is_file() {
                 return Some(cursor);
             }
-            if cursor == self.canonical_root {
+            if cursor == self.package.canonical() {
                 return None;
             }
             cursor = cursor.parent()?;
@@ -105,34 +149,22 @@ impl DiskTreeSource {
         })
     }
 
+    /// Where `logical` really is; `None` when it is absent or refused, which is latched.
     fn confined(&self, logical: &Path) -> Option<PathBuf> {
-        match dunce::canonicalize(logical) {
-            Ok(path) if path.starts_with(&self.canonical_root) => Some(path),
-            Ok(_) => {
-                self.latch(MarsError::InvalidRequest {
-                    message: format!(
-                        "authored package entry escapes package root: {}",
-                        logical.display()
-                    ),
-                });
-                None
-            }
+        match self.package.resolve(logical) {
+            Ok(path) => Some(path),
             // A path below a file (`agents/x.md/.mars-plugin.json`) is absent, as in `FileTree`:
             // callers probe every prefix of a path they were given.
-            Err(error)
+            Err(MarsError::Io { source, .. })
                 if matches!(
-                    error.kind(),
+                    source.kind(),
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                 ) =>
             {
                 None
             }
-            Err(source) => {
-                self.latch(MarsError::Io {
-                    operation: "resolve authored package entry".to_string(),
-                    path: logical.to_path_buf(),
-                    source,
-                });
+            Err(error) => {
+                self.latch(error);
                 None
             }
         }
@@ -148,31 +180,13 @@ impl DiskTreeSource {
 
 impl TreeSource for DiskTreeSource {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
-        let logical = self.path(path)?;
-        let actual = self.confined(&logical)?;
-        match fs::metadata(&actual) {
-            Ok(metadata) if metadata.is_file() => match fs::read(&actual) {
-                Ok(bytes) => Some(bytes),
-                Err(source) => {
-                    self.latch(MarsError::Io {
-                        operation: "read authored package file".to_string(),
-                        path: logical,
-                        source,
-                    });
-                    None
-                }
-            },
-            Ok(_) => None,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => None,
-            Err(source) => {
-                self.latch(MarsError::Io {
-                    operation: "inspect authored package file".to_string(),
-                    path: logical,
-                    source,
-                });
-                None
-            }
+        if !self.is_file(path) {
+            return None;
         }
+        self.package
+            .read(&self.path(path)?)
+            .map_err(|error| self.latch(error))
+            .ok()
     }
 
     fn is_file(&self, path: &str) -> bool {
@@ -219,11 +233,14 @@ impl TreeSource for DiskTreeSource {
             match entry {
                 Ok(entry) => {
                     let raw_name = entry.file_name();
+                    let is_dir = entry.file_type().ok().is_some_and(|ft| {
+                        ft.is_dir()
+                            || (ft.is_symlink()
+                                && fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()))
+                    });
                     // Skip ignored entries before UTF-8 or confinement checks so ignored tooling
                     // directories (e.g. `.venv/` with symlinks to system Python) are never walked.
-                    if skill_dir.is_some_and(|skill_dir| {
-                        self.is_entry_excluded(skill_dir, &actual, &raw_name)
-                    }) {
+                    if self.is_entry_excluded(skill_dir, &actual, &raw_name, is_dir) {
                         continue;
                     }
                     let Some(name) = raw_name.to_str().map(str::to_owned) else {
@@ -334,7 +351,7 @@ pub(crate) fn prepare_authored(
     dialect: Option<Dialect>,
     diag: &mut DiagnosticCollector,
 ) -> Result<Prepared, MarsError> {
-    let source = DiskTreeSource::new(root)?;
+    let source = DiskTreeSource::new_for_context(root, context)?;
     let prepared = mars_schema::prepare::prepare(&source, context, dialect);
     reported(root, source, prepared, false, FileFindings::Print, diag)
 }
@@ -384,7 +401,7 @@ pub(crate) fn prepare_project(
     findings: FileFindings,
     diag: &mut DiagnosticCollector,
 ) -> Result<(Prepared, Option<Vec<u8>>), MarsError> {
-    let source = DiskTreeSource::new(root)?;
+    let source = DiskTreeSource::new_for_context(root, PrepareContext::Project)?;
     let mut prepared = mars_schema::prepare::prepare(&source, PrepareContext::Project, None);
     // `mars check` judges the package's own layout; a sync judges installed trees.
     mars_schema::links::package(&mut prepared);
@@ -541,7 +558,7 @@ pub(crate) fn prepare_tree_for_test(
 ) -> std::sync::Arc<Prepared> {
     use mars_schema::inspect::Hint;
     use mars_schema::normalize::{NormalizeRequest, Selection, SourceInfo, normalize};
-    let source = DiskTreeSource::new(root).unwrap();
+    let source = DiskTreeSource::new(root, name).unwrap();
     let request = NormalizeRequest {
         tree: &source,
         source: SourceInfo {
@@ -565,7 +582,7 @@ mod tests {
     fn a_path_below_a_file_is_absent() {
         let dir = tempfile::TempDir::new().unwrap();
         fs::write(dir.path().join("agent.md"), "body").unwrap();
-        let source = DiskTreeSource::new(dir.path()).unwrap();
+        let source = DiskTreeSource::new(dir.path(), "pkg").unwrap();
 
         assert_eq!(source.read("agent.md/.mars-plugin.json"), None);
         assert!(!source.is_file("agent.md/.mars-plugin.json"));

@@ -2,7 +2,7 @@
 Langfuse-managed system prompts for the model calls specialists make themselves (tactical audit, planner fallback,
 debrief, keyword extraction, and agents' own analysis prompts), wrapped in the tenant's prompt layers.
 
-    text = await system_prompt("specialist/tactical-risk", TACTICAL_RISK_PROMPT)
+    text = await system_prompt("specialist/plan-risk", PLAN_RISK_PROMPT)
 
   1. The text: the production version of `name` in Langfuse, else `default` (the code's text). Defaults registered
      with register_default() are synced to Langfuse at startup by guardianhub.agents.prompt_sync (create if missing;

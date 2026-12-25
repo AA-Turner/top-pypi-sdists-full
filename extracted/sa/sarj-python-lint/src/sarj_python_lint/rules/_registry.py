@@ -90,6 +90,7 @@ from sarj_python_lint.rules.no_interpreter_source_arguments import NoInterpreter
 from sarj_python_lint.rules.no_invalid_argument_name_suppression import NoInvalidArgumentNameSuppression
 from sarj_python_lint.rules.no_loguru_exc_info import NoLoguruExcInfo
 from sarj_python_lint.rules.no_loguru_printf_format import NoLoguruPrintfFormat
+from sarj_python_lint.rules.no_match_for_early_return import NoMatchForEarlyReturn
 from sarj_python_lint.rules.no_method_contradicting_route import NoMethodContradictingRoute
 from sarj_python_lint.rules.no_mirror_model import NoMirrorModel
 from sarj_python_lint.rules.no_missing_money_as_zero import NoMissingMoneyAsZero
@@ -126,6 +127,7 @@ from sarj_python_lint.rules.no_secret_in_log import NoSecretInLog
 from sarj_python_lint.rules.no_select_star import NoSelectStar
 from sarj_python_lint.rules.no_service_behavior_in_settings import NoServiceBehaviorInSettings
 from sarj_python_lint.rules.no_shallow_container_type_guard import NoShallowContainerTypeGuard
+from sarj_python_lint.rules.no_single_arm_class_match import NoSingleArmClassMatch
 from sarj_python_lint.rules.no_sql_absence_sentinel import NoSqlAbsenceSentinel
 from sarj_python_lint.rules.no_string_concat_in_loop import NoStringConcatInLoop
 from sarj_python_lint.rules.no_stringified_nominal_id import NoStringifiedNominalId
@@ -143,6 +145,7 @@ from sarj_python_lint.rules.no_unique_violation_message_match import (
 )
 from sarj_python_lint.rules.no_unnecessary_docstring import NoUnnecessaryDocstring
 from sarj_python_lint.rules.no_unused_copy_result import NoUnusedCopyResult
+from sarj_python_lint.rules.no_unused_private_default import NoUnusedPrivateDefault
 from sarj_python_lint.rules.no_unused_suppression import NoUnusedSuppression
 from sarj_python_lint.rules.no_unused_underscored_keyword_parameter import NoUnusedUnderscoredKeywordParameter
 from sarj_python_lint.rules.no_unused_value_marker import NoUnusedValueMarker
@@ -295,6 +298,7 @@ from sarj_python_lint.rules.nan_hidden_by_builtin_min import NanHiddenByBuiltinM
 from sarj_python_lint.rules.no_all_string_record import NoAllStringRecord
 from sarj_python_lint.rules.no_app_import_per_test_case import NoAppImportPerTestCase
 from sarj_python_lint.rules.no_async_client_in_constructor import NoAsyncClientInConstructor
+from sarj_python_lint.rules.no_asyncio_mark_in_auto_mode import NoAsyncioMarkInAutoMode
 from sarj_python_lint.rules.no_bool_coupled_nullable_slot import NoBoolCoupledNullableSlot
 from sarj_python_lint.rules.no_boolean_state_soup import NoBooleanStateSoup
 from sarj_python_lint.rules.no_call_recording_double import NoCallRecordingDouble
@@ -477,6 +481,10 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        NoAsyncioMarkInAutoMode.id: NoAsyncioMarkInAutoMode,
+        NoMatchForEarlyReturn.id: NoMatchForEarlyReturn,
+        NoUnusedPrivateDefault.id: NoUnusedPrivateDefault,
+        NoSingleArmClassMatch.id: NoSingleArmClassMatch,
         PytestLargeTableAsCases.id: PytestLargeTableAsCases,
         NoAppImportPerTestCase.id: NoAppImportPerTestCase,
         PreferContextvarTokenWith.id: PreferContextvarTokenWith,

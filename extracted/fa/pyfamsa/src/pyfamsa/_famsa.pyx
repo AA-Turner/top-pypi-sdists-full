@@ -45,7 +45,7 @@ from cpython.unicode cimport (
     PyUnicode_FromStringAndSize
 )
 
-from libc.stdint cimport uint32_t, SIZE_MAX
+from libc.stdint cimport uint32_t, uint64_t, SIZE_MAX
 from libc.string cimport memset
 from libc.math cimport roundf
 from libcpp cimport bool
@@ -71,6 +71,10 @@ from famsa.utils.memory_monotonic cimport memory_monotonic_safe
 # from famsa.utils.log cimport Log, LEVEL_NORMAL, LEVEL_DEBUG, LEVEL_VERBOSE
 
 from scoring_matrices.lib cimport ScoringMatrix
+
+cdef extern from "<ctype.h>" nogil:
+    int isalpha(int)
+    int tolower(int)
 
 # --- Python imports ---------------------------------------------------------
 
@@ -251,7 +255,7 @@ cdef class Sequence:
         """
         # code from `CSequence::DecodeSequence`
         cdef uint32_t               i
-        cdef uint32_t               j
+        cdef uint64_t               j
         cdef bytes                  seq
         cdef char*                  mem
         cdef const CSequence*       cseq
@@ -260,20 +264,28 @@ cdef class Sequence:
         cseq = self._cseq.get()
         seq = PyBytes_FromStringAndSize(NULL, cseq.length)
         mem = PyBytes_AsString(seq)
+        j   = 0
 
         with nogil:
             for i in range(cseq.length):
                 if cseq.data[i] == GUARD:
                     continue
                 elif cseq.data[i] == GAP:
-                    mem[0] = b'-'
+                    assert j < cseq.length
+                    mem[j] = b'-'
                 else:
-                    mem[0] = mapping_table[cseq.data[i]]
-                mem += 1
+                    assert j < cseq.length
+                    mem[j] = mapping_table[cseq.data[i]]
+                j += 1
 
-            for j in range(cseq.extra_symbols.size()):
-                extra = &cseq.extra_symbols[j]
-                mem[extra.first + 1] = extra.second
+            for i in range(cseq.extra_symbols.size()):
+                extra = &cseq.extra_symbols[i]
+                assert extra.first < cseq.length
+                mem[extra.first] = extra.second
+            for i in range(j):
+                assert i < cseq.length
+                if isalpha(mem[i]) and not cseq.uppercase[i]:
+                    mem[i] = tolower(mem[i])
 
         return seq
 
@@ -364,31 +376,45 @@ cdef class GappedSequence:
         """
         # code from `CSequence::DecodeSequence` without inplace modification
         cdef uint32_t               i
+        cdef uint64_t               j
         cdef char                   symbol
         cdef const CGappedSequence* gseq
         cdef bytes                  seq
         cdef char*                  mem
+        cdef string                 symbols
+        cdef const pair[int, char]* extra
 
         gseq = self._gseq.get()
         seq = PyBytes_FromStringAndSize(NULL, gseq.gapped_size)
         mem = PyBytes_AsString(seq)
+        j   = 0
 
         with nogil:
+            # Decode ungapped symbols to temporary string
+            for i in range(1, gseq.size+1):
+                symbols.push_back(mapping_table[gseq.symbols[i]])
+            for i in range(gseq.extra_symbols.size()):
+                extra = &gseq.extra_symbols[i]
+                assert extra.first < gseq.size
+                symbols[extra.first] = extra.second
 
             # starting gaps
-            memset(mem, b'-', gseq.n_gaps[0])
-            mem += gseq.n_gaps[0]
+            assert j < gseq.gapped_size
+            memset(mem + j, b'-', gseq.n_gaps[0])
+            j += gseq.n_gaps[0]
 
+            # insert gaps and correct lowercase if needed
             for i in range(1, gseq.size+1):
-                symbol = mapping_table[gseq.symbols[i]]
-                if not gseq.uppercase[i - 1]:
-                    symbol += 32
-
-                mem[0] = symbol
-                mem += 1
-
-                memset(mem, b'-', gseq.n_gaps[i])
-                mem += gseq.n_gaps[i]
+                symbol = symbols[i - 1]
+                if isalpha(symbol) and not gseq.uppercase[i - 1]:
+                    symbol = tolower(symbol)
+                assert j < gseq.gapped_size
+                mem[j] = symbol
+                j += 1
+                if gseq.n_gaps[i] > 0:
+                    assert j < gseq.gapped_size
+                    memset(mem + j, b'-', gseq.n_gaps[i])
+                    j += gseq.n_gaps[i]
 
         return seq
 
@@ -906,8 +932,6 @@ cdef class Aligner:
         # validate sequences
         for i in range(seqvec.size()):
             cseq = &seqvec[i]
-            if not cseq.extra_symbols.empty():
-                raise ValueError(f"invalid character in sequence {i}: {chr(cseq.extra_symbols[0].second)!r} at position {cseq.extra_symbols[0].first}")
             for j in range(cseq.length):
                 s = cseq.data[j]
                 if not mask[s]:

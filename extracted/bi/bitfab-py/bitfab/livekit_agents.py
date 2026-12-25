@@ -42,6 +42,7 @@ from bitfab.client import (
     get_current_trace,
 )
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
+from bitfab.function_signature import RUNS_ELSEWHERE_ATTRIBUTE
 from bitfab.http import flush_traces
 from bitfab.integration_fixture import (
     create_integration_fixture_context,
@@ -188,14 +189,22 @@ def _recorded_room() -> dict[str, str] | None:
     return {"sid": room.sid, "name": room.name}
 
 
-def _room_metadata(redactor: LiveKitRedactor) -> dict[str, str]:
-    room = _recorded_room()
-    if room is None or _replay_context.get() is not None:
+def _job_metadata(redactor: LiveKitRedactor) -> dict[str, str]:
+    job_context = get_job_context(required=False)
+    if job_context is None:
         return {}
-    return {
-        "livekit.room_sid": room["sid"],
-        "livekit.room_name": redactor.value(room["name"], "job"),
-    }
+    metadata = {"livekit.job_id": job_context.job.id} if job_context.job.id else {}
+    room = _recorded_room()
+    if room is not None:
+        metadata["livekit.room_sid"] = room["sid"]
+        metadata["livekit.room_name"] = redactor.value(room["name"], "job")
+    return metadata
+
+
+def _room_metadata(redactor: LiveKitRedactor) -> dict[str, str]:
+    if _replay_context.get() is not None:
+        return {}
+    return _job_metadata(redactor)
 
 
 def _recorded_job() -> dict[str, Any] | None:
@@ -495,7 +504,7 @@ class _Turn:
     messages: list[str] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     interrupted: bool = False
-    trace: Any = None
+    labels: Any = None
     span: Any = None
     root: dict[str, Any] | None = None
     history_recorded: bool = False
@@ -510,10 +519,10 @@ class _Turn:
             if isinstance(metrics.get(name), (int, float))
             and f"livekit.{name}" not in self.latency
         }
-        if not fresh or self.trace is None:
+        if not fresh or self.labels is None:
             return
         self.latency.update(fresh)
-        self.trace.set_metadata(fresh)
+        self.labels.set_metadata(fresh)
 
     def output(self) -> dict[str, Any]:
         return turn_output(self.messages, self.tool_calls, self.interrupted)
@@ -560,6 +569,13 @@ class _Call:
             self.done.set_result(None)
 
 
+def _owns_trace(trace_function_key: str | None) -> bool:
+    return (
+        _replay_context.get() is not None
+        or _active_trace_function_key() == trace_function_key
+    )
+
+
 class _SessionRecorder:
     def __init__(self, integration: BitfabLiveKitIntegration, session: AgentSession):
         self._integration = integration
@@ -590,8 +606,9 @@ class _SessionRecorder:
 
     @property
     def _span_key(self) -> str:
-        if self.replays_call:
-            return self._integration._call_key
+        call_key = self._integration._call_key
+        if self.replays_call or _active_trace_function_key() == call_key:
+            return call_key
         return self._key
 
     @property
@@ -917,12 +934,13 @@ class _SessionRecorder:
         scope_ready: asyncio.Future[TurnScope] = loop.create_future()
 
         @self._client._integration_span(
-            self._span_key,
+            self._integration._call_key if self.replays_call else self._key,
             name=self._key,
             type="agent",
             finalize=lambda _value: turn.recorded_output(self.redactor),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
+            own_trace=self._integration._trace_each_turn,
             waits_for_simulation_plan=False,
         )
         async def turn_root(_user_input: str) -> None:
@@ -949,17 +967,19 @@ class _SessionRecorder:
         return turn
 
     def _record_root(self, agent: Agent, turn: _Turn) -> None:
-        turn.trace = get_current_trace()
+        owns_trace = _owns_trace(self._key)
         turn.span = get_current_span()
-        turn.root = _trace_root_span_context()
-        if _replay_context.get() is None:
-            turn.trace.set_session_id(self._conversation())
-            turn.trace.set_name(
+        turn.labels = get_current_trace() if owns_trace else turn.span
+        turn.root = _trace_root_span_context() if owns_trace else None
+        if owns_trace and _replay_context.get() is None:
+            trace = get_current_trace()
+            trace.set_session_id(self._conversation())
+            trace.set_name(
                 turn_trace_name(
                     "LiveKit conversation", self._conversation(), turn.index
                 )
             )
-        turn.trace.set_metadata(
+        turn.labels.set_metadata(
             {
                 "livekit.conversation_id": self._conversation(),
                 "livekit.turn_index": turn.index,
@@ -1019,6 +1039,7 @@ class _SessionRecorder:
         self._call = call
         self.replays_call = True
         self.live_tools = _original_span_id(assignment["server_item"]) is None
+        simulation_job = _job_metadata(self.redactor)
         started_path = assignment.get("started_path")
         if isinstance(started_path, str):
             Path(started_path).touch()
@@ -1028,6 +1049,7 @@ class _SessionRecorder:
             *_recorded_args: Any, **_recorded_kwargs: Any
         ) -> dict[str, Any]:
             call.span = get_current_span()
+            get_current_trace().set_metadata(simulation_job)
             scope_ready.set_result(contextvars.copy_context())
             await call.done
             await asyncio.gather(*call.turn_tasks, return_exceptions=True)
@@ -1095,16 +1117,20 @@ class _SessionRecorder:
             finalize=lambda _value: self.redactor.call_output(call.output()),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
+            own_trace=False,
             waits_for_simulation_plan=False,
         )
         async def call_root(
             _scenario: dict[str, Any] | None, _job: dict[str, Any] | None
         ) -> None:
             call.span = get_current_span()
-            trace = get_current_trace()
-            trace.set_session_id(self._conversation())
-            trace.set_name(f"LiveKit conversation {self._conversation()}")
-            trace.set_metadata(
+            owns_trace = _owns_trace(key)
+            if owns_trace:
+                trace = get_current_trace()
+                trace.set_session_id(self._conversation())
+                trace.set_name(f"LiveKit conversation {self._conversation()}")
+            labels = get_current_trace() if owns_trace else call.span
+            labels.set_metadata(
                 {
                     "livekit.conversation_id": self._conversation(),
                     "livekit.agent": _agent_name(agent),
@@ -1216,6 +1242,7 @@ class BitfabLiveKitIntegration:
         trace_function_key: str,
         mock_tools_on_replay: MockToolsOnReplay = False,
         call_trace_function_key: str | None = None,
+        trace_each_turn: bool = False,
         redact: Callable[..., str] | None = None,
     ) -> None:
         self._client = client
@@ -1223,6 +1250,7 @@ class BitfabLiveKitIntegration:
         self._trace_function_key = trace_function_key
         self._mock_tools_on_replay = mock_tools_on_replay
         self._call_trace_function_key = call_trace_function_key
+        self._trace_each_turn = trace_each_turn
 
     def instrument(
         self,
@@ -1248,8 +1276,9 @@ class BitfabLiveKitIntegration:
         a simulation) and the job's ID and dispatch metadata; its output is
         the call's ``transcript``, the agent's ``toolCalls``, and ``endedBy``
         (``user`` when the caller left, ``error`` when the session failed,
-        ``agent`` otherwise). Each turn is still its own trace, and the call's
-        trace also holds each turn with its LLM and tool calls.
+        ``agent`` otherwise). The call's trace holds each turn with its LLM and
+        tool calls, and with ``trace_each_turn=True`` each turn is also its own
+        trace.
 
         Instrumenting the same session twice returns it unchanged, apart from
         taking the second call's ``replay_userdata`` when it passes one.
@@ -1353,6 +1382,14 @@ class BitfabLiveKitIntegration:
 
         replay_turn.__name__ = "run_turn"
         replay_turn._bitfab_trace_function_key = self._trace_function_key  # type: ignore[attr-defined]
+        if not self._trace_each_turn:
+            replay_turn._bitfab_nothing_to_replay = (  # type: ignore[attr-defined]
+                "A LiveKit turn that ran inside another trace, such as its whole "
+                "call's, is recorded in that trace and cannot be replayed on its own. Pass "
+                f'get_livekit_integration("{self._trace_function_key}", '
+                "trace_each_turn=True) and record again to give each turn a trace of "
+                "its own, or replay the trace the turn ran in."
+            )
         return replay_turn
 
     def run_call(
@@ -1384,8 +1421,8 @@ class BitfabLiveKitIntegration:
         configure them and are never answered from a recording; point the
         builders at test backends. Outside a replay it opens its own trace
         under that key, with the agent's LLM and tool calls beneath it. With a
-        ``call_trace_function_key`` set, each turn of the call is also its own
-        trace under the integration's key.
+        ``call_trace_function_key`` and ``trace_each_turn=True`` set, each turn of
+        the call is also its own trace under the integration's key.
 
         Args:
             build_session: Returns the ``AgentSession`` (or an awaitable of
@@ -1433,7 +1470,10 @@ class BitfabLiveKitIntegration:
                 job_context.job.attributes[ATTRIBUTE_SIMULATOR_DISPATCH] = (
                     _dispatch_attribute(scenario, job_id)
                 )
-                get_current_trace().set_metadata(
+                labels = (
+                    get_current_trace() if _owns_trace(call_key) else get_current_span()
+                )
+                labels.set_metadata(
                     _simulation_metadata(LiveKitRedactor(integration._redact))
                 )
                 return await integration._simulate_call(
@@ -1461,6 +1501,7 @@ class BitfabLiveKitIntegration:
                 type="agent",
                 instrumentation=INSTRUMENTATION,
                 nests_as_own_trace=True,
+                own_trace=False,
             )
             async def traced_simulate(
                 scenario: dict[str, Any], job: dict[str, str] | None = None
@@ -1471,6 +1512,7 @@ class BitfabLiveKitIntegration:
 
         call.__name__ = "run_call"
         call._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
+        call._bitfab_nothing_to_replay = CALL_IN_ANOTHER_TRACE  # type: ignore[attr-defined]
         return call
 
     def replay_calls(
@@ -1717,8 +1759,8 @@ class BitfabLiveKitIntegration:
         named after the integration's turn key. The trace starts at the
         report's first timestamp and carries ``livekit.conversation_id``,
         ``livekit.room_sid``, ``livekit.room_name``, and ``livekit.agent`` (the
-        name the agent was dispatched with) as metadata, which Bitfab stores
-        lowercased, as it does for every recorded call. TTS markup such as
+        name the agent was dispatched with) as metadata, which Bitfab returns in
+        the case it was sent, as it does for every recorded call. TTS markup such as
         ``<expr type="break" .../>`` is left out of the agent's lines. Nothing
         runs and no LLM is called. A call whose other party never spoke is
         imported, with a warning that it cannot be replayed. Call from
@@ -2454,12 +2496,21 @@ def _check_max_concurrency(max_concurrency: Any) -> None:
         )
 
 
+CALL_IN_ANOTHER_TRACE = (
+    "A LiveKit whole call that ran inside another trace is recorded only in that "
+    "trace and cannot be replayed on its own. Replay the trace around it, or start "
+    "the session outside that trace and record again."
+)
+
+
 def _runs_in_livekit(caller: str) -> Callable[..., Any]:
     def run_in_livekit(*_recorded_inputs: Any) -> None:
         raise RuntimeError(
             f"{caller} runs each call in a LiveKit job, never in this process."
         )
 
+    run_in_livekit._bitfab_nothing_to_replay = CALL_IN_ANOTHER_TRACE  # type: ignore[attr-defined]
+    setattr(run_in_livekit, RUNS_ELSEWHERE_ATTRIBUTE, "a LiveKit job")
     return run_in_livekit
 
 

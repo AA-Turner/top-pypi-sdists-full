@@ -9,6 +9,8 @@ before it continues:
   whose deadline was only the default for runs started inside a task handler
   (origin ``run_default``): the session gets back the time it had left when it
   paused, so the wait for the person doesn't count;
+- a fresh standing turn replaces a completed root's inherited worker
+  default with the new handler's fixed default at atomic admission;
 - a resume that asks for it replaces a top-level session's inherited default with
   the caller's own, in the admission itself;
 - a task event durably bounds any existing session it continues, including
@@ -33,6 +35,7 @@ from cayu.deadlines import (
     ExecutionDeadlineRenewal,
     _independent_run_default,
     current_task_event_deadline,
+    deadline_from_metadata,
     effective_deadline,
     independent_event_deadline,
     renewal_from_metadata,
@@ -48,6 +51,7 @@ from cayu.sessions._deadline_replacement import (
     continuation_event_metadata,
     execution_deadline_metadata_snapshot,
     metadata_with_execution_deadline,
+    metadata_without_task_event,
     require_execution_deadline_admission,
 )
 from cayu.sessions._pending_approval_reader import PENDING_TOOL_APPROVAL_CHECKPOINT_KEY
@@ -182,7 +186,9 @@ async def continuation_deadline_replacement(
     event_rebound = metadata is not session.metadata
     if event_rebound:
         session = session.model_copy(update={"metadata": metadata})
-    event = current_task_event_deadline()
+    # Like a stored event, a live cap is an enclosing limit. Adapters can then
+    # round-trip it with its origin without turning it into a session edit.
+    event = current_task_event_deadline().with_origin("enclosing")
     stored_event = task_event_deadline_from_metadata(session.metadata)
     event_changed = event_rebound or (
         event.expires_at is not None
@@ -470,12 +476,55 @@ async def _require_execution_authority(
     await owner._require_participant_execution(current, participant_context)
 
 
+async def standing_turn_deadline(
+    store: SessionStore, session: Session, checkpoint: dict[str, Any]
+) -> tuple[ExecutionDeadline | None, bool]:
+    """Check before election and plan again on the exact predecessor at resume."""
+    if session.status is not SessionStatus.COMPLETED or _has_pending_pause(checkpoint):
+        raise SessionStatusConflict("A standing turn requires a settled predecessor.")
+    # Rebinding restores this same independent base. An earlier event can
+    # mask it, including when the event stays in force across this turn.
+    binding = session.metadata.get(TASK_EVENT_BINDING_METADATA_KEY)
+    stored = session.execution_deadline
+    if isinstance(binding, dict):
+        stored = ExecutionDeadline.model_validate(binding["base_deadline"]).with_origin(
+            binding.get("base_origin")
+        )
+    worker_default = None
+    if session.parent_session_id is None:
+        default = _independent_run_default()
+        # An unlimited worker leaves no deadline metadata. An event can also
+        # retain its unbounded base without the worker source.
+        if (stored.origin == "run_default" and stored.source == "task_worker") or (
+            stored.expires_at is None
+            and stored.origin in (None, "run_default")
+            and default is not None
+            and default.expires_at is not None
+        ):
+            worker_default = default
+    replacement = await continuation_deadline_replacement(
+        store,
+        session,
+        None,
+        human_decision=False,
+        checkpoint=checkpoint,
+        worker_default=worker_default,
+    )
+    if replacement is None:
+        resumed_execution_deadline(session.execution_deadline).require_admission("resume")
+        return None, False
+    if not _supports_atomic_resume_deadline_admission(store):
+        raise NotImplementedError("Standing deadline changes require atomic resume admission.")
+    return replacement[0], worker_default is not None
+
+
 async def plan_continuation_deadline(
     app: CayuApp,
     session: Session,
     request: ContinuationRequest,
     *,
     participant_context: CollaborationAccessContext | None,
+    standing_turn: bool = False,
 ) -> ContinuationDeadlinePlan | None:
     """Plan the execution deadline for a resume, approval, or user-input continuation.
 
@@ -492,7 +541,11 @@ async def plan_continuation_deadline(
 
     if isinstance(request, ResumeRequest):
         return await _plan_resume_deadline(
-            app, session, request, participant_context=participant_context
+            app,
+            session,
+            request,
+            participant_context=participant_context,
+            standing_turn=standing_turn,
         )
     current = await app.session_store.load(session.id)
     if current is None:
@@ -546,27 +599,48 @@ def _renewed_inherited_default(
     if (
         not request._renews_inherited_deadline
         or request.execution_deadline is not None
-        or session.parent_session_id is not None
-        or not _supports_atomic_resume_deadline_admission(store)
+        or not _renews_inherited_default(store, session)
     ):
         return None
+    enclosing = independent_event_deadline(ExecutionDeadline(), explicit=True)
+    current = effective_deadline(_independent_run_default() or ExecutionDeadline(), enclosing)
+    # Only this call's, so a later one renews it again.
+    return current.with_origin("run_default")
+
+
+def session_deadline_passed(
+    store: SessionStore, session: Session, requested: ExecutionDeadline | None
+) -> bool:
+    """Whether the deadline refuses every later turn for new content, whichever event it is for.
+
+    That is ``requested``, the turn's own, or else the session's own behind any task event's. One
+    it inherited from a task handler is renewed instead, where the resume can renew it."""
+
+    if requested is not None:
+        return requested.expired
+    own = deadline_from_metadata(metadata_without_task_event(session.metadata))
+    return own.expired and not _renews_inherited_default(store, session)
+
+
+def _renews_inherited_default(store: SessionStore, session: Session) -> bool:
+    return (
+        session.parent_session_id is None
+        and _supports_atomic_resume_deadline_admission(store)
+        and _inherited_its_deadline(session)
+    )
+
+
+def _inherited_its_deadline(session: Session) -> bool:
     stored = session.execution_deadline
     binding = session.metadata.get(TASK_EVENT_BINDING_METADATA_KEY)
     if isinstance(binding, dict):
         # Beside an event the record names the session's own bound, which the stored deadline
         # is, or the event's where that ends first. Any other was set for the session since.
         event = task_event_deadline_from_metadata(session.metadata)
-        inherited = binding.get("base_origin") == "run_default" and (
+        return binding.get("base_origin") == "run_default" and (
             stored.origin == "run_default" or stored.expires_at == event.expires_at
         )
-    else:
-        inherited = stored.origin == "run_default"
-    if not inherited:
-        return None
-    enclosing = independent_event_deadline(ExecutionDeadline(), explicit=True)
-    current = effective_deadline(_independent_run_default() or ExecutionDeadline(), enclosing)
-    # Only this call's, so a later one renews it again.
-    return current.with_origin("run_default")
+    return stored.origin == "run_default"
 
 
 async def _plan_resume_deadline(
@@ -575,8 +649,18 @@ async def _plan_resume_deadline(
     request: ResumeRequest,
     *,
     participant_context: CollaborationAccessContext | None,
+    standing_turn: bool = False,
 ) -> ContinuationDeadlinePlan:
     await _require_execution_authority(app, current, participant_context)
+    if standing_turn and (
+        request.expected_session_instance_id is None
+        or request.expected_session_instance_id != current.instance_id
+        or request.expected_run_epoch != current.run_epoch
+        or request.session_id != current.id
+        or request.execution_deadline is not None
+        or not request.messages
+    ):
+        raise SessionRunFenced("Standing resume no longer matches the pinned turn.")
     source = _ResumeDeadlineState.from_session(current)
     if current.status in RUN_IN_PROGRESS_STATUSES:
         return ContinuationDeadlinePlan(session=current, resume_state=source)
@@ -604,15 +688,22 @@ async def _plan_resume_deadline(
             session=current,
             resume_state=_ResumeDeadlineState.from_session(current, blocked=True),
         )
-    worker_default = _renewed_inherited_default(app.session_store, current, request)
-    replacement = await continuation_deadline_replacement(
-        app.session_store,
-        current,
-        request.execution_deadline,
-        human_decision=False,
-        worker_default=worker_default,
-        checkpoint=checkpoint,
-    )
+    if standing_turn:
+        planned, replace_worker_default = await standing_turn_deadline(
+            app.session_store, current, checkpoint
+        )
+        replacement = None if planned is None else (planned, None)
+    else:
+        worker_default = _renewed_inherited_default(app.session_store, current, request)
+        replacement = await continuation_deadline_replacement(
+            app.session_store,
+            current,
+            request.execution_deadline,
+            human_decision=False,
+            worker_default=worker_default,
+            checkpoint=checkpoint,
+        )
+        replace_worker_default = worker_default is not None
     if _has_pending_pause(checkpoint):
         return ContinuationDeadlinePlan(
             session=current,
@@ -629,6 +720,16 @@ async def _plan_resume_deadline(
     assert source.deadline_metadata is not None
     target_metadata = source.deadline_metadata
     if replacement is not None:
+        deadline, renewal = replacement
+        # A separate deadline write cannot carry the proof that no human wait remains.
+        if (
+            not atomic_resume
+            and current.status in {SessionStatus.FAILED, SessionStatus.INTERRUPTED}
+            and deadline._event_rebinding_allowed
+        ):
+            raise NotImplementedError(
+                "Changing a failed or interrupted turn's event requires atomic resume admission."
+            )
         explicit = request.execution_deadline is not None
         if not _replaces_deadlines(app.session_store):
             if explicit:
@@ -636,7 +737,6 @@ async def _plan_resume_deadline(
                     "This SessionStore does not support replace_execution_deadline."
                 )
             return ContinuationDeadlinePlan(session=current, resume_state=source)
-        deadline, renewal = replacement
         if not atomic_resume:
             if not _supports_invocation_lifecycle_v1(app.session_store):
                 raise NotImplementedError(
@@ -662,7 +762,7 @@ async def _plan_resume_deadline(
             deadline,
             renewal,
             status=current.status,
-            replace_worker_default=worker_default is not None,
+            replace_worker_default=replace_worker_default,
         )
         target_metadata = execution_deadline_metadata_snapshot(updated_metadata)
     if not atomic_resume:

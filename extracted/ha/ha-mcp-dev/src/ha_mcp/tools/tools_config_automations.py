@@ -65,10 +65,6 @@ from .config_replace_guard import (
     reject_force_without_config,
     require_replace_hash,
 )
-from .config_write_errors import (
-    reject_enabled_in_config,
-    reject_sequence_misroute,
-)
 from .config_write_helpers import (
     apply_entity_category,
     attach_skill_content,
@@ -583,10 +579,10 @@ class AutomationConfigTools:
 
         TAKE CONTROL is one-way: later blueprint edits stop reaching the
         automation; to change an input value, update 'use_blueprint.input'
-        instead. It does NOT free the blueprint — Home Assistant keeps counting
-        the converted automation as a user, so deleting that blueprint stays
-        refused until the automation is removed (an automation reload does not
-        clear it). The response names the blueprint in
+        instead. Home Assistant can still count the automation as a user of the
+        blueprint, and refuse to delete that one, while its config runs exactly
+        as the blueprint's did: until it is edited or removed or Home Assistant
+        restarts, not on a reload. The response names the blueprint in
         `took_control_of_blueprint`. To preview the rendering without writing
         anything, use ha_manage_blueprints(action="substitute", path=..., input=...).
         """
@@ -1015,9 +1011,7 @@ class AutomationConfigTools:
         transform_category = transformed_config.pop("category", None)
         effective_category = category if category is not None else transform_category
 
-        self._check_input_guards(
-            transformed_config, entity_id, source="python_transform"
-        )
+        self._check_input_guards(transformed_config, entity_id)
         bp_warnings = _check_best_practices(transformed_config)
         references = await ref_check(self._client, transformed_config, "automation")
         await self._check_before_write(
@@ -1299,16 +1293,11 @@ class AutomationConfigTools:
         return stored, compute_config_hash(stored), target
 
     @staticmethod
-    def _check_input_guards(
-        config_dict: dict[str, Any], entity_id: str | None, source: str = "config"
-    ) -> None:
-        """Reject the misroutes and duplicate creation HA-MCP guards against.
+    def _check_input_guards(config_dict: dict[str, Any], entity_id: str | None) -> None:
+        """Reject the duplicate creation HA-MCP guards against.
 
         Core validates the automation itself; these are HA-MCP's own checks.
         """
-        reject_sequence_misroute(config_dict, entity_id, source)
-        reject_enabled_in_config(config_dict)
-
         # Prevent duplicate creation when config contains an existing automation id
         if entity_id is None and "id" in config_dict:
             existing_id = config_dict["id"]

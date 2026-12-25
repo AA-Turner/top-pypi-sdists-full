@@ -4,10 +4,8 @@ and `trusted`"""
 
 import collections
 import contextlib
-import dataclasses
 import io
 import json
-import typing
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -15,10 +13,10 @@ from typing import Any
 
 import pytest
 
+from shipmill.forge.chain_reads import ChainReader, named, walk
 from shipmill.model import ItemRef, Kind
-from shipmill.scripts import chains
 
-from . import threads
+from . import chains_out, threads
 from .test_chain_impact import NOW
 from .test_chain_views import MID, OLD, RECENT
 from .test_chain_views import Forge as ViewsForge
@@ -218,7 +216,7 @@ def ran(forge: Forge, argv: list[str]) -> dict[str, Any]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
-            code = chains.main(
+            code = chains_out.main(
                 argv, run=forge, contents=forge.config, standing=forge.standing, execute=no_permission, now=NOW
             )
         except SystemExit as exited:
@@ -236,7 +234,7 @@ def outputs() -> dict[str, list[dict[str, Any]]]:
         runs = []
         for argv in commands:
             for given in (argv, [*argv, "--json"]):
-                forge = Forge(chains)
+                forge = Forge(chains_out)
                 setup(forge)
                 runs.append({"argv": given, **ran(forge, given)})
         found[name] = runs
@@ -247,7 +245,8 @@ def without_added(printed: Any) -> Any:
     """--json's object with each row's kind and trusted taken out"""
     if not isinstance(printed, dict):
         return printed
-    return {**printed, "rows": [{k: v for k, v in row.items() if k not in ADDED} for row in printed["rows"]]}
+    kept = {k: v for k, v in printed.items() if k not in ("ok", "command", "outcome", "days", "notes")}
+    return {**kept, "rows": [{k: v for k, v in row.items() if k not in ADDED} for row in printed["rows"]]}
 
 
 def test_s153_7_every_other_key_line_and_exit_code_of_the_walks_views_is_as_on_main() -> None:
@@ -259,7 +258,8 @@ def test_s153_7_every_other_key_line_and_exit_code_of_the_walks_views_is_as_on_m
         for run, before in zip(runs, golden[name], strict=True):
             assert run["argv"] == before["argv"]
             where = f"{name}: {' '.join(run['argv'])}"
-            assert (run["code"], run["err"]) == (before["code"], before["err"]), where
+            said = before["err"].replace("which chains.py does not page", "which a chain does not page")
+            assert (run["code"], run["err"]) == (before["code"], said), where
             assert without_added(run["out"]) == before["out"], where
             if isinstance(run["out"], dict):  # each row adds exactly the two keys
                 old_rows = before["out"]["rows"]
@@ -269,7 +269,7 @@ def test_s153_7_every_other_key_line_and_exit_code_of_the_walks_views_is_as_on_m
 
 
 def rows_of(argv: list[str], setup: Callable[[Forge], None]) -> tuple[int, dict[str, dict[str, Any]], str]:
-    forge = Forge(chains)
+    forge = Forge(chains_out)
     setup(forge)
     found = ran(forge, [*argv, "--json"])
     table = ran(forge, argv)
@@ -331,38 +331,15 @@ def test_s153_6_an_unreadable_item_reads_kind_and_trusted_null_and_a_trusted_one
 SPELLED = ("Mixed/Case", "my.org/re.po", "a-b/c-d", "under_score/x_y", "MY.Org/Re_Po-X")
 
 
-def test_s153_5_the_moved_module_declares_no_reference_or_kind_of_its_own() -> None:
-    declared = [
-        value
-        for value in vars(chains).values()
-        if isinstance(value, type) and value.__module__ == chains.__name__ and dataclasses.is_dataclass(value)
-    ]
-    assert declared, "the module's records are dataclasses"
-    for record in declared:
-        names = {f.name for f in dataclasses.fields(record)}
-        assert not {"repo", "number"} <= names, record
-        assert not {"owner", "name", "number"} <= names, record
-    assert not hasattr(chains, "Ref")
-    item, issue = typing.get_type_hints(chains.Item), typing.get_type_hints(chains.Issue)
-    assert item["ref"] is ItemRef and issue["ref"] is ItemRef
-    assert item["kind"] == Kind | None and issue["kind"] is Kind
-    assert item["trusted"] == bool | None
-    assert item["holds"] == tuple[tuple[ItemRef, str | None], ...] and item["waited_on_by"] == tuple[ItemRef, ...]
-
-
 @pytest.mark.parametrize("spelled", SPELLED)
 def test_s153_5_a_reference_read_from_a_node_and_a_depends_on_line_is_the_model_s(spelled: str) -> None:
     ref = ItemRef(spelled, 7)
-    node = chains.ref_of({"repository": {"nameWithOwner": spelled}, "number": 7})
+    node = named({"repository": {"nameWithOwner": spelled}, "number": 7})
     assert type(node) is ItemRef and node == ref and str(node) == f"{spelled}#7"
-    assert chains.parse_ref(f"{spelled}#7") == ref and str(chains.parse_ref(f"{spelled}#7")) == f"{spelled}#7"
-    with pytest.raises(SystemExit):  # S-161-27: a goal's ref is no chain's start
-        chains.parse_ref(f"{spelled} G-3")
-    forge = Forge(chains)
+    forge = Forge(chains_out)
     forge.issue("o/r#1", depends=[f"{spelled}#7", f"{spelled}#8"])
     forge.issue(f"{spelled.swapcase()}#7")  # GitHub's own spelling of it differs in case
-    reader = chains.Reader(forge, forge.standing)
-    walked, items = chains.walk(reader, [ItemRef("o/r", 1)])
+    walked, items = walk(ChainReader(forge), [ItemRef("o/r", 1)])
     held = [hold for hold, _ in walked[0].holds]
     assert held == [ref, ItemRef(spelled, 8)] and all(type(hold) is ItemRef for hold in held)
     assert [str(hold) for hold in held] == [f"{spelled}#7", f"{spelled}#8"]  # as the record spells them

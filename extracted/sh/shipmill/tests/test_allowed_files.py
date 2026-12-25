@@ -7,6 +7,9 @@ from typing import Any
 import pytest
 
 from shipmill import question_family
+from shipmill.ops import gate_files
+from shipmill.ops.gate_answer import NO_HEAD
+from shipmill.policy import merge_base
 
 from . import items
 from .conftest import Repo
@@ -232,8 +235,8 @@ def test_s085_2_a_comment_after_the_pr_opened_alone_declares_no_allowance(tmp_pa
     ],
 )
 def test_s085_3_a_path_is_covered_by_spec_061s_grammar(allowed: str, path: str, covered: bool) -> None:
-    lines = gate.files_outside([gate.Allowance(12, (allowed,))], [path], None)
-    assert lines == (() if covered else (f"{path} is outside what #12 allows",))
+    found = gate_files.outside_of([gate_files.Allowance(12, (allowed,))], [path], None)
+    assert found.paths == (() if covered else (path,))
 
 
 def test_s085_3_a_renamed_files_old_path_must_be_covered_too(tmp_path: Path) -> None:
@@ -260,7 +263,7 @@ def test_s085_3_the_fragments_folder_is_the_base_configs_not_the_prs(tmp_path: P
 
 @pytest.mark.parametrize("folder", ['"/abs"', '"../up"', '"."', '"changelog.d/"', "1"])
 def test_s085_3_a_fragments_value_that_names_no_folder_covers_nothing(folder: str) -> None:
-    assert gate.fragments_folder(f"[changelog]\nfragments = {folder}\n", "cfg") is None
+    assert merge_base.read(f"[changelog]\nfragments = {folder}\n", "cfg").fragments is None
 
 
 # S-085-5
@@ -531,7 +534,7 @@ def test_s085_14_an_issue_answer_after_the_pr_opened_to_a_question_naming_no_hea
 ) -> None:
     issue = thread(verdict("src/a.py", when=at(8)), asked(at(11), head=None), comment("1", at(12)))
     data = headed(body="Fixes #12", files=("src/b.py",))
-    assert held(answered(tmp_path, data, thread(), issue)) == [f"  needs-decision: {gate.NO_HEAD}", outside("src/b.py")]
+    assert held(answered(tmp_path, data, thread(), issue)) == [f"  needs-decision: {NO_HEAD}", outside("src/b.py")]
 
 
 # S-085-14 (D-131, #2134): an answer at a head lifts each files: line whose file's own change is the same

@@ -21621,6 +21621,8 @@ def register_generated_tools(mcp, _get_client):
 
         Send the `version` you read as `If-Match`: if the automation was saved since, the edit is refused with a 409 (`automation_stale`). An edit is also refused with a 409 when another save lands while it is being applied.
 
+        An edit to a flow or a comment to DM automation also applies to runs already in progress: their next step uses the saved version.
+
         Args:
             automation_id: (required)
             name
@@ -26431,6 +26433,8 @@ def register_generated_tools(mcp, _get_client):
         """Update automation settings
 
             Update an automation's keywords, DM message, inline buttons, comment reply, post binding, or active status.
+
+            An edit also applies to people already waiting for their DM: their next step uses the new settings. A DM delay already started keeps its length, and an added `audience` may not be checked.
 
             ### Buttons
 
@@ -34905,6 +34909,16 @@ def register_generated_tools(mcp, _get_client):
         - Classic `metaads` connection: has no default Page and answers 400. Pass `pageId` per ad on POST /v1/ads/create instead.
 
         The Page must be in the list returned by GET (use refresh=true to pick up newly granted Pages).
+
+        Switching a `facebook` account to another Page permanently deletes what Zernio stored for the previous Page:
+
+        - Conversations and messages, and the contacts only this account had.
+        - Synced posts and the follower history.
+        - The account's place in its account groups. A group left empty is deleted.
+
+        Scheduled posts are kept, and publish to the new Page unless they set `pageId`.
+
+        Switching back does not restore it: Zernio can only import again what Facebook still returns. To keep both Pages, connect the second one as its own ...
 
         Args:
             account_id: (required)
@@ -49018,7 +49032,7 @@ def register_generated_tools(mcp, _get_client):
         Args:
             conversation_id: Opaque conversation identifier, accepted verbatim from the list endpoint or from the conversationId on inbox webhooks. Format not to be assumed. (required)
             account_id: Account ID (required)
-            message: Message text
+            message: Message text. Instagram takes up to 1,000 characters (640 with `buttons`); split a longer text into several messages.
             attachment_url: Public URL of an image, video, audio or file to send.
             category: WhatsApp only. utility sends a business-initiated text without a template, e.g. outside the 24-hour window. Fails when the account is not eligible for Direct Send. Not combinable with template, attachments, location or contacts.
             link_preview: WhatsApp and iMessage. false sends links without a preview.
@@ -49037,7 +49051,7 @@ def register_generated_tools(mcp, _get_client):
             template: Instagram / Facebook: a carousel, {type: generic, elements: [{title, subtitle, imageUrl, buttons}]}, up to 10 elements. WhatsApp: an approved template, the only message accepted outside the 24-hour window, {elements: [{name, language, components}]}.
             interactive: WhatsApp only, inside the 24-hour window. Meta's Cloud API interactive object for list, cta_url, flow, location_request_message, request_contact_info, voice_call, product, product_list, catalog_message, carousel and address_message. Use buttons for plain reply buttons.
             reply_markup: Telegram only. {type: inline_keyboard | reply_keyboard, keyboard: rows of buttons, oneTime}.
-            messaging_type: Facebook messaging type. Send MESSAGE_TAG with messageTag on Facebook. Instagram ignores it and needs only messageTag.
+            messaging_type: Facebook and Instagram. Send MESSAGE_TAG whenever you send messageTag: either one without the other is a 400.
             message_tag: Instagram / Facebook. HUMAN_AGENT, with messaging_type MESSAGE_TAG, replies up to 7 days after the person's last message, for human-typed replies only. Other tags are retired and fail.
             reply_to: Platform message id to quote-reply to (WhatsApp wamid, Telegram message id; threads on Slack). Ignored on Instagram and Facebook.
             location: WhatsApp and iMessage. A pin, {latitude, longitude, name, address}.
@@ -62933,6 +62947,7 @@ def register_generated_tools(mcp, _get_client):
             Create a new message template. Supports two modes:
 
             Custom template: Provide components with your own content. Submitted to Meta for review (can take up to 24h).
+            Meta refuses a text that starts or ends with a variable such as {{1}}, or that has too many variables for its length.
 
             Library template: Provide library_template_name instead of components to use a pre-built template
             from Meta's template library. Library templates are pre-approved (no review wait). You can optionally
@@ -69736,8 +69751,8 @@ TOOL_OAUTH_SCOPES: dict[str, tuple[str, ...]] = {
         "accounts:write",
     ),
     "instagram_search_instagram_hashtag": (
-        "accounts:read",
-        "accounts:write",
+        "analytics:read",
+        "analytics:write",
     ),
     "lead_gen_archive_lead_form": ("ads:write",),
     "lead_gen_count_leads": (
@@ -71827,7 +71842,7 @@ TOOL_RESOURCE_GROUPS: dict[str, str] = {
     "instagram_list_instagram_tagged_media": "analytics",
     "instagram_respond_to_instagram_collaboration_invite": "publishing",
     "instagram_search_instagram_audio": "accounts",
-    "instagram_search_instagram_hashtag": "accounts",
+    "instagram_search_instagram_hashtag": "analytics",
     "invites_create_invite_token": "admin-plane",
     "lead_gen_archive_lead_form": "ads",
     "lead_gen_count_leads": "contacts",

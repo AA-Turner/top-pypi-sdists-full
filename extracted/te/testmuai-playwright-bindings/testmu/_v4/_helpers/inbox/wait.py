@@ -40,7 +40,7 @@ def replay_wait(recorded: Any) -> int:
     return min(max(asked, EMAIL_WAIT_DEFAULT_S), EMAIL_WAIT_MAX_S)
 
 
-def _refusal(exc: BaseException) -> bool:
+def is_refusal(exc: BaseException) -> bool:
     """A 4xx other than 429 ends the wait; 5xx, 429 and network errors are retried."""
     status = getattr(exc, "status", None)
     return isinstance(status, int) and 400 <= status < 500 and status != 429
@@ -64,7 +64,7 @@ async def wait_for_rule(list_fn: ListFn, inbox: str, rule: EmailRule, wait: int,
         try:
             listing = await list_fn(inbox)
         except Exception as exc:  # noqa: BLE001 — a refusal ends the wait, a blip does not
-            if _refusal(exc):
+            if is_refusal(exc):
                 raise InboxError(getattr(exc, "status"), f"listing inbox {inbox} failed: {exc}") from exc
             failure = str(exc)
         if listing is not None:

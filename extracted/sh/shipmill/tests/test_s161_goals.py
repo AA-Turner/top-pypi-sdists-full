@@ -7,6 +7,9 @@ from pathlib import Path
 import pytest
 
 from shipmill import item_cache, item_marks, marker_text
+from shipmill.domain.items import goal_state_rows
+from shipmill.domain.items.plan_rows import Goal, PlanRow
+from shipmill.domain.items.project_rows import ProjectRow
 from shipmill.errors import ReleaseError
 from shipmill.model import (
     GOAL_HOLDER,
@@ -23,9 +26,6 @@ from shipmill.model import (
     Take,
     goal_state,
 )
-from shipmill.scripts import chains
-from shipmill.state import intake
-from shipmill.state.intake import Goal, PlanRow, ProjectRow
 
 REPO = "acme/app"
 GOAL = ItemRef(REPO, goal="G-3")
@@ -61,14 +61,12 @@ def test_s161_27_text_outside_the_goal_form_is_refused(text: str) -> None:
 
 @pytest.mark.parametrize("text", ["G-3", "acme/app G-3"])
 def test_s161_27_a_goal_ref_is_read_only_where_goals_are_asked_for(text: str) -> None:
-    """A marker's ref keys and `chains` read issues and pull requests: a goal's id there is refused"""
+    """A marker's ref keys read issues and pull requests: a goal's id there is refused"""
     with pytest.raises(ReleaseError, match="is no owner/name#N reference"):
         ItemRef.parse(text, home=REPO)
     with pytest.raises(ReleaseError, match="is no owner/name#N reference"):
         marker_text.typed("item", {"part_of": text}, REPO)
     assert item_marks.part_of(f"<!-- shipmill:item part_of={text} -->") is None
-    with pytest.raises(SystemExit):
-        chains.parse_ref(text)
 
 
 def test_s161_27_a_ref_holds_a_number_or_a_goal_id_never_both() -> None:
@@ -125,7 +123,7 @@ def line(
 
 class Fixture:
     """One goal's facts and the open items goal_state reads, and the same goal as product intake's
-    goal_rows reads it: its intake.Goal, its plans' and heads' rows, the tagged releases and the
+    goal_rows reads it: its plan_rows.Goal, its plans' and heads' rows, the tagged releases and the
     goal reviews"""
 
     def __init__(
@@ -146,13 +144,13 @@ class Fixture:
         plans, projects = dict(self.plans), dict(self.projects)
         return goal_state(self.facts, plans, projects, tagged=self.tagged, reviewed=self.reviewed)
 
-    def row(self) -> intake.GoalRow:
+    def row(self) -> goal_state_rows.GoalRow:
         goal = Goal(
             self.facts.ref.goal or "", self.facts.text, "goal", self.facts.state, self.facts.by, self.facts.past
         )
         tagged = {goal.by} if self.tagged and goal.by is not None else set()
-        reviews = {(goal.id, intake.horizon_of(goal))} if self.reviewed else set()
-        (found,) = intake.goal_rows([goal], list(self.plan_rows), list(self.heads), [], None, tagged, reviews)  # type: ignore[arg-type]
+        reviews = {(goal.id, goal_state_rows.horizon_of(goal))} if self.reviewed else set()
+        (found,) = goal_state_rows.goal_rows([goal], list(self.plan_rows), list(self.heads), [], None, tagged, reviews)  # type: ignore[arg-type]
         return found
 
 

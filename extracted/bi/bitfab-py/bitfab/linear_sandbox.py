@@ -20,6 +20,15 @@ from bitfab.linear_graphql import (
 )
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.sandbox import Sandbox, SandboxStartCtx, fail_replay_item, sandbox_now
+from bitfab.when_no_recording import (
+    FAIL,
+    checked_when_no_recording,
+    fails_unrecorded,
+    keep_mark,
+    mark_start,
+    no_recording_message,
+    started_empty,
+)
 from bitfab.whole_objects import is_whole, mark_whole
 
 LINEAR_SANDBOX_NAME = "Linear"
@@ -1376,7 +1385,7 @@ def _comment_create(
     if issue_given is None:
         raise _FieldError("Argument Validation Error: issueId must be given.")
     issue = _find(state, "Issue", issue_given)
-    if issue is None and walk.whole_only:
+    if issue is None and walk.whole_only and not fails_unrecorded(state):
         raise _NotAnswerable(f"Issue {issue_given}", _ref_key(ISSUE, issue_given))
     issue_id = issue["id"] if issue is not None else issue_given
     entity_id = _text(given.get("id")) or _new_id(state)
@@ -1589,6 +1598,30 @@ def _not_in_store(what: str) -> _FieldError:
     )
 
 
+def _unanswered(
+    state: dict[str, Any], what: str, operation: str, whole_only: bool
+) -> _FieldError:
+    if fails_unrecorded(state):
+        raise _refused(
+            LinearNotRecordedError(
+                no_recording_message(
+                    LINEAR_SANDBOX_NAME,
+                    LINEAR_INTEGRATION,
+                    READ_WHOLE_OBJECT if whole_only else RECORDED,
+                    f"{what} (asked by {operation})",
+                )
+            )
+        )
+    if started_empty(state):
+        return _FieldError(
+            f"Entity not found: {what}. The original trace has no "
+            "Linear recording, and this replay starts from an empty one."
+        )
+    if not whole_only:
+        _refuse_not_recorded(what, operation)
+    return _not_in_store(what)
+
+
 def answer_linear_request(
     state: dict[str, Any],
     request: dict[str, Any],
@@ -1620,7 +1653,7 @@ def answer_linear_request(
         state,
         document,
         variables_with_defaults(operation, variables),
-        whole_only=whole_only,
+        whole_only=fails_unrecorded(state) or (whole_only and not started_empty(state)),
     )
     name = operation.name or "an unnamed operation"
     is_mutation = operation.kind == "mutation"
@@ -1643,9 +1676,11 @@ def answer_linear_request(
         except _NotAnswerable as missing:
             if not is_mutation:
                 state["readsFromTrace"].append(_read_entry(field_node, args, False))
-            if not whole_only:
-                _refuse_not_recorded(str(missing), name)
-            errors.append(_not_in_store(str(missing)).as_error([field_node.key]))
+            errors.append(
+                _unanswered(state, str(missing), name, whole_only).as_error(
+                    [field_node.key]
+                )
+            )
             data[field_node.key] = None
     if errors:
         return {"data": None, "errors": errors}
@@ -1892,7 +1927,10 @@ def linear_accessed_object(call: MockOverrideCtx) -> str | None:
 def build_linear_sandbox(
     start: Callable[[SandboxStartCtx], Any] | None = None,
     mode: str = READ_WHOLE_OBJECT,
+    when_no_recording: str = FAIL,
 ) -> Sandbox:
+    when = checked_when_no_recording(LINEAR_SANDBOX_NAME, when_no_recording)
+
     def handle(state: dict[str, Any], call: MockOverrideCtx) -> dict[str, Any]:
         return answer_linear_request(
             state, dict(call.kwargs), whole_only=mode == READ_WHOLE_OBJECT
@@ -1903,13 +1941,13 @@ def build_linear_sandbox(
         match=is_linear_call,
         handle=handle,
         start=(
-            (lambda _ctx: _empty_state(mode))
+            (lambda ctx: mark_start(_empty_state(mode), ctx, when))
             if start is None
             else lambda ctx: _loaded_state(start(ctx), mode)
         ),
         integration=LINEAR_INTEGRATION,
         mode=mode,
-        load=lambda _ctx, value: _loaded_state(value, mode),
+        load=lambda _ctx, value: keep_mark(_loaded_state(value, mode), value, when),
         is_write=is_linear_write,
         accessed_object=linear_accessed_object,
     )

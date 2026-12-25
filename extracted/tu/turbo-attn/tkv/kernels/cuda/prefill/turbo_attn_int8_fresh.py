@@ -8,7 +8,7 @@ import torch
 from tkv.kernels.cuda.prefill import turbo_attn_int8 as _i8
 
 #: The build: the pre-decoded three-stage tile with the fresh-quantized pass.
-FRESH_TILE = {**_i8.PREDEC_TILE, "fresh": 1}
+FRESH_TILE = {**{k: v for k, v in _i8.PREDEC_TILE.items() if k != "codec_only"}, "fresh": 1}
 #: The build's nominal widths (its module name). The widths a call encodes
 #: are runtime tables (:func:`codec_tables`), so one module serves them all.
 FRESH_BITS = 8

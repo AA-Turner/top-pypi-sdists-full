@@ -1438,15 +1438,12 @@ class _BagScope:
         if not roots:
             return raw and not inspect_only
         bindings = dict(self.bindings)
-        match bag:
-            case ast.SetComp() | ast.ListComp() | ast.GeneratorExp():
-                bindings.update(
-                    (generator.target.id, generator.iter)
-                    for generator in bag.generators
-                    if isinstance(generator.target, ast.Name)
-                )
-            case _:
-                pass
+        if isinstance(bag, ast.SetComp | ast.ListComp | ast.GeneratorExp):
+            bindings.update(
+                (generator.target.id, generator.iter)
+                for generator in bag.generators
+                if isinstance(generator.target, ast.Name)
+            )
         return all(self.rooted(root, bindings) == {True} for root in roots)
 
     def matches(self, node: ast.expr, flow: _TextFlow) -> bool:
@@ -1737,7 +1734,7 @@ def _raw_text_comparison(node: ast.Compare, flow: _TextFlow) -> bool:
     )
 
 
-def _byte_preservation_operands(operands: list[ast.expr], flow: _TextFlow) -> bool:
+def _byte_preservation_operands(operands: Sequence[ast.expr], flow: _TextFlow) -> bool:
     match operands:
         case [left, right]:
             pairs = ((left, right), (right, left))

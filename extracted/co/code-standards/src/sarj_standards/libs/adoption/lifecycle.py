@@ -438,7 +438,7 @@ def oxfmt_write_commands(root: Path, paths: Sequence[str]) -> list[Command]:
     projects: dict[Path, list[str]] = {}
     for path in paths:
         project = oxfmt.project_for(Path(path), root)
-        if project is not None:
+        if project is not None and oxfmt.may_format(root / path, project):
             projects.setdefault(project, []).append(path)
     return [oxfmt.write_command(scoped, project=project, root=root) for project, scoped in sorted(projects.items())]
 
@@ -520,7 +520,7 @@ def execute(commands: Iterable[Command], *, stdout_to_stderr: bool = False) -> i
     return 0
 
 
-def _capture_hook_transaction(root: Path, *, lefthook: bool = False) -> transaction.FileTransaction:
+def _capture_hook_transaction(root: Path, *, lefthook: bool) -> transaction.FileTransaction:
     if lefthook:
         from sarj_standards.libs.repository import hooks as repository_hooks  # ruff: ignore[import-outside-top-level] -- load the selected manager's resolved hook ownership only for Lefthook installation.
 

@@ -14,26 +14,28 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
+from ..client.exceptions import TemplateRenderTimeout
 from ..client.rest_client import (
     HomeAssistantAPIError,
     HomeAssistantClient,
+    HomeAssistantCommandError,
     HomeAssistantCommandNotSent,
     HomeAssistantConnectionError,
 )
 from ..client.service_identifiers import service_identifier_errors
 from ..errors import (
-    ErrorCode,
     create_entity_not_found_error,
     create_entity_unavailable_after_dispatch_error,
-    create_error_response,
     create_validation_error,
 )
 from ..read_only import WS_READS, require_write_access
+from ..strict_bps import BestPracticeKeyParam
 from .backup_access import guard_snapshot_route
 from .coercion import JSON_STRING_COERCION, parse_string_list_param
 from .component_advice import raise_component_unusable
 from .component_api import get_component_caps
 from .config_entry_flow import is_component_domain
+from .core_refusals import raise_core_refusal
 from .event_call import EventCallMixin
 from .helpers import (
     _parse_json_dict_param,
@@ -54,6 +56,7 @@ from .service_calls import ServiceCall, send_service_call, service_call_reply
 from .service_response import (
     COMPONENT_RESPONSE_UNCONFIRMED_WARNING,
     response_call_failed_hint,
+    service_call_suggestions,
     split_return_response_envelope,
 )
 from .tool_hints import write_hints
@@ -138,19 +141,6 @@ _NON_STATE_CHANGING_DOMAINS = {
 #: How long a single service call waits for its target to confirm the change,
 #: on the component path and the legacy one alike.
 CONFIRMATION_TIMEOUT_S = 10.0
-
-
-def _build_service_suggestions(
-    domain: str, service: str, entity_id: str | None
-) -> list[str]:
-    """Build common error suggestions for service call failures."""
-    return [
-        f"Verify {entity_id} exists using ha_get_state()"
-        if entity_id
-        else "Specify an entity_id for targeted service calls",
-        f"Check available services for {domain} domain using ha_get_skill_guide",
-        "Use ha_search() to find correct entity IDs",
-    ]
 
 
 class ServiceTools(EventCallMixin):
@@ -522,7 +512,7 @@ class ServiceTools(EventCallMixin):
                 "service": service,
                 "entity_id": entity_id,
             },
-            suggestions=_build_service_suggestions(domain, service, entity_id),
+            suggestions=service_call_suggestions(domain, service, entity_id),
         )
         return None  # unreachable: exception_to_structured_error always raises
 
@@ -537,7 +527,7 @@ class ServiceTools(EventCallMixin):
     ) -> NoReturn:
         """Raise a structured ToolError for an unexpected ha_call_service failure;
         ``hint`` leads the suggestions when the service may have run."""
-        suggestions = _build_service_suggestions(domain, service, entity_id)
+        suggestions = service_call_suggestions(domain, service, entity_id)
         if hint:
             suggestions.insert(0, hint)
         if entity_id:
@@ -557,20 +547,29 @@ class ServiceTools(EventCallMixin):
     async def _send_ws_command_mapped(
         self, command_type: str, command_params: dict[str, Any]
     ) -> dict[str, Any]:
-        """Send an arbitrary WS command, mapping a dead transport to ToolError.
+        """Send an arbitrary WS command, mapping Core's refusal and a dead
+        transport to ToolError.
 
         The ws_command branch returns before ``ha_call_service``'s own try
-        block, so without this a transport failure raised by
-        ``send_websocket_message`` (#1947) would escape the tool unstructured.
+        block, so without this either would escape the tool unstructured.
         """
         try:
             # listen=0 releases a subscription the command opened.
-            result: dict[str, Any] = await self._client.send_websocket_message(
-                {"type": command_type, **command_params}, listen=0
+            reply: dict[str, Any] = await self._client.collect_ws_command(
+                {"type": command_type, **command_params}, 0
             )
-            return result
         except ToolError:
             raise
+        except HomeAssistantCommandError as refusal:
+            raise_core_refusal(
+                f"'{command_type}' failed",
+                refusal,
+                {"ws_command": command_type},
+                [
+                    "Verify the command type and the parameters it requires",
+                    "Confirm the target still exists",
+                ],
+            )
         except Exception as e:
             if isinstance(e, HomeAssistantConnectionError) and not isinstance(
                 e, HomeAssistantCommandNotSent
@@ -586,12 +585,15 @@ class ServiceTools(EventCallMixin):
             exception_to_structured_error(
                 e,
                 context={"ws_command": command_type},
-                suggestions=[
+                suggestions=["ha_eval_template reports why a template failed"]
+                if isinstance(e, TemplateRenderTimeout)
+                else [
                     "Check the Home Assistant connection",
                     "Retry once the WebSocket link is back",
                 ],
             )
             raise  # unreachable: exception_to_structured_error always raises
+        return reply
 
     async def _call_ws_command(
         self,
@@ -632,28 +634,7 @@ class ServiceTools(EventCallMixin):
             or {}
         )
         refuse_ws_command(command_type, command_params)
-        # send_websocket_message returns a {"success": ...} dict for anything
-        # HA answered with, which the result-shape check below turns into a
-        # structured error. A dead transport raises instead (#1947), and this
-        # branch runs BEFORE ha_call_service's own try block, so the mapping
-        # has to happen here or the exception escapes the tool unstructured.
         result = await self._send_ws_command_mapped(command_type, command_params)
-
-        if not isinstance(result, dict) or not result.get("success", False):
-            error_msg = (
-                result.get("error") if isinstance(result, dict) else None
-            ) or "WebSocket command failed"
-            raise_tool_error(
-                create_error_response(
-                    ErrorCode.SERVICE_CALL_FAILED,
-                    str(error_msg),
-                    context={"ws_command": command_type},
-                    suggestions=[
-                        "Verify the command type and the parameters it requires",
-                        "Confirm the target still exists",
-                    ],
-                )
-            )
 
         out: dict[str, Any] = {
             "success": True,
@@ -909,6 +890,9 @@ class ServiceTools(EventCallMixin):
                 ),
             ),
         ] = None,
+        # BestPracticeKey (#3517): consumed by StrictBpsMiddleware, never read
+        # here — see strict_bps.py for the declaration contract.
+        BestPracticeKey: BestPracticeKeyParam = None,
     ) -> dict[str, Any]:
         """Call any Home Assistant service or WebSocket command: the catch-all escape hatch.
 

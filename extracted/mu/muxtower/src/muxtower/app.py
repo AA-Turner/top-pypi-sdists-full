@@ -225,7 +225,9 @@ def create_app(
 
     def concierge_can_run(runtime: Runtime) -> bool:
         """Installed where tmux starts agents, and signed in: a runtime automatic picks for the concierge."""
-        return sessions.tmux.finds(settings.tmux_socket, runtime.config.binary) and signed_in(runtime.config)
+        return sessions.tmux.finds(settings.tmux_socket, runtime.config.binary) is not None and signed_in(
+            runtime.config
+        )
 
     def concierge_default() -> bool:
         """On a hub where a runtime that can host the concierge can run it (a fresh install's default; an upgraded
@@ -352,7 +354,8 @@ def create_app(
         daemon_name, settings.usage, lambda: list(monitor.timings),
         lambda sid: session.name if (session := directory.find(sid)) else None,
     )  # fmt: skip
-    side_chat = SideChatService(directory, SqliteSideChatStore(db), CliSideChatRunner(), node_sessions.side_chat)
+    side_runner = CliSideChatRunner(daemon_name)
+    side_chat = SideChatService(directory, SqliteSideChatStore(db), side_runner, node_sessions.side_chat)
     directory.side_chat_clear = side_chat.store.clear
     node_api = NodeApi(directory, launcher, archiver, placements, audit, processes)
     node_api.side_chat = side_chat.local
@@ -363,6 +366,7 @@ def create_app(
     node_api.settings = feature_settings
     node_api.tokens = tokens
     direct_url = usable(settings.public_url) or tailscale_url(settings.port)  # where the app reaches it itself
+    updater = Updater(settings.hub.update)
     hub = HubClient(
         hub_store, settings.hub.headers, node_api, monitor, bus,
         lambda: node_protocol.Hello(
@@ -372,8 +376,10 @@ def create_app(
             accounts=sessions.account_infos(),
             icons=[node_protocol.IconFrame(svg=icon.svg.decode()) for icon in icons],
             launch_prefs=True,
+            create_cwd=True,
+            install=updater.facts(),
         ),
-        Updater(settings.hub.update),
+        updater,
     )  # fmt: skip
     # Each project's colour: given on the hub as it lists a project's session the first time; a node asks it.
     project_colours = ProjectColourStore(db)
@@ -420,6 +426,7 @@ def create_app(
     teams.ask_place = lambda node, cwd: node_sessions.call(node, "place", {"cwd": cwd}, 10.0)
     remote_places = RemotePlaces(teams, nodes)  # projects of sessions whose folder is on another machine
     writes = WriteTracker(lambda: settings.writes.window_minutes, teams.checkouts)
+    recovery.resumability.folder_gone = teams.checkouts.gone
     nodes.screen_feed = monitor.screen_feed  # one numbering of screens, for the stream's patches
     names = SessionNames(db)  # every name a session went by: the rename dialog's suggestions
     sessions.names = directory.name_store = names
@@ -559,6 +566,7 @@ def create_app(
                 await asyncio.to_thread(incidents.flush)
             except Exception:
                 logger.exception("security incidents: could not write the open one at shutdown")
+            await asyncio.to_thread(side_runner.close)
             await asyncio.to_thread(account_logins.close)
             await asyncio.to_thread(linker.close_all)
         for source in looped:
@@ -567,6 +575,7 @@ def create_app(
             await asyncio.to_thread(sweep_children)
 
     app = FastAPI(title="muxtower", version="1", lifespan=lifespan)  # the API's (/v1): a release leaves the contract be
+    app.state.folders = node_api.folders  # one: a listing at a time here, whoever asks
     joined = hub_store.load()
     allowed_origins = app_origins(settings.cors.allowed_origins, joined.url if joined else None)
     teams.changed = lambda: bus.publish("sessions", None)

@@ -15,15 +15,16 @@
 """Unit tests for KubernetesBackend."""
 
 from datetime import datetime
-from functools import wraps
+import logging
 import multiprocessing
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from kubeflow_spark_api import models
 from kubernetes import client
 from kubernetes.client import ApiException
 import pytest
 
+from kubeflow.common import constants as common_constants
 from kubeflow.common.types import KubernetesBackendConfig
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
@@ -31,17 +32,6 @@ from kubeflow.spark.backends.kubernetes.utils import (
     validate_spark_connect_url,
 )
 from kubeflow.spark.options import Labels, Name
-from kubeflow.spark.test.common import (
-    DEFAULT_NAMESPACE,
-    FAILED,
-    RUNTIME,
-    SPARK_CONNECT_FAILED,
-    SPARK_CONNECT_PROVISIONING,
-    SPARK_CONNECT_READY,
-    SUCCESS,
-    TIMEOUT,
-    TestCase,
-)
 from kubeflow.spark.types.types import (
     FileJob,
     FuncJob,
@@ -49,6 +39,19 @@ from kubeflow.spark.types.types import (
     SparkConnectState,
     SparkJobStatus,
 )
+from kubeflow.test.common import (
+    DEFAULT_NAMESPACE,
+    FAILED,
+    RUNTIME,
+    SUCCESS,
+    TIMEOUT,
+    TestCase,
+)
+
+# SparkConnect states for mocking
+SPARK_CONNECT_READY = "spark-connect-ready"
+SPARK_CONNECT_PROVISIONING = "spark-connect-provisioning"
+SPARK_CONNECT_FAILED = "spark-connect-failed"
 
 # --------------------------
 # Fixtures
@@ -82,6 +85,22 @@ def kubernetes_backend():
 # --------------------------
 # Mock Helpers
 # --------------------------
+
+
+def _build_core_api_mock(
+    config_map_data: dict | None = None,
+    error: Exception | None = None,
+):
+    """Helper to construct a CoreV1Api mock for version checks."""
+
+    core_api = Mock()
+
+    if error is not None:
+        core_api.read_namespaced_config_map.side_effect = error
+    else:
+        core_api.read_namespaced_config_map.return_value = Mock(data=config_map_data)
+
+    return core_api
 
 
 def get_spark_application(
@@ -372,17 +391,50 @@ def sample_func_with_args(
 
 
 def _decorator(func: callable) -> callable:
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        return func(*args, **kwargs)
-
-    return wrapper
+    """Pass-through decorator for testing."""
+    return func
 
 
 @_decorator
 def decorated_func() -> None:
     """Sample decorated function for testing."""
     pass
+
+
+def _run_verify_backend_with_core_api(core_api: Mock) -> tuple[list[str], int]:
+    """Helper to run verify_backend and capture warning logs."""
+
+    logger_name = "kubeflow.spark.backends.kubernetes.backend"
+    logger_obj = logging.getLogger(logger_name)
+
+    class _ListHandler(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:  # type: ignore[override]
+            self.records.append(record)
+
+    handler = _ListHandler()
+    logger_obj.addHandler(handler)
+    previous_level = logger_obj.level
+    logger_obj.setLevel(logging.WARNING)
+
+    try:
+        with (
+            patch("kubernetes.config.load_kube_config", return_value=None),
+            patch("kubernetes.config.load_incluster_config", return_value=None),
+            patch("kubernetes.client.CustomObjectsApi", return_value=Mock()),
+            patch("kubernetes.client.CoreV1Api", return_value=core_api),
+        ):
+            KubernetesBackend(KubernetesBackendConfig())
+    finally:
+        logger_obj.removeHandler(handler)
+        logger_obj.setLevel(previous_level)
+
+    messages = [record.getMessage() for record in handler.records]
+    call_count = core_api.read_namespaced_config_map.call_count
+    return messages, call_count
 
 
 # --------------------------
@@ -490,6 +542,76 @@ def test_get_session(kubernetes_backend, test_case):
     except Exception as e:
         assert type(e) is test_case.expected_error
     print("test execution complete")
+
+
+@pytest.mark.parametrize(
+    "test_case",
+    [
+        TestCase(
+            name="version metadata present with default namespace",
+            expected_status=SUCCESS,
+            config={
+                "core_api": _build_core_api_mock({"kubeflow_spark_version": "1.2.3"}),
+                "expect_warning": False,
+                "expected_namespace": "kubeflow-system",
+            },
+        ),
+        TestCase(
+            name="version metadata present with custom component namespace",
+            expected_status=SUCCESS,
+            config={
+                "core_api": _build_core_api_mock({"kubeflow_spark_version": "1.2.3"}),
+                "expect_warning": False,
+                "env": {common_constants.KUBEFLOW_SPARK_NAMESPACE_ENV_VAR: "custom-spark-ns"},
+                "expected_namespace": "custom-spark-ns",
+            },
+        ),
+        TestCase(
+            name="ConfigMap read error logs warning",
+            expected_status=SUCCESS,
+            config={
+                "core_api": _build_core_api_mock(None, Exception("ConfigMap not found")),
+                "expect_warning": True,
+                "must_contain": [
+                    "Spark Operator control-plane version info is not available",
+                    "kubeflow-spark-public",
+                    "ConfigMap not found",
+                    "KUBEFLOW_SPARK_SYSTEM_NAMESPACE",
+                ],
+            },
+        ),
+    ],
+)
+def test_verify_backend(monkeypatch, test_case):
+    """Test KubernetesBackend.verify_backend across version metadata scenarios."""
+
+    core_api: Mock = test_case.config["core_api"]
+    expect_warning: bool = test_case.config.get("expect_warning", False)
+    must_contain: list[str] = test_case.config.get("must_contain", [])
+    expected_namespace: str = test_case.config.get("expected_namespace", "kubeflow-system")
+
+    # Clean environment variables before test execution
+    monkeypatch.delenv(common_constants.KUBEFLOW_SPARK_NAMESPACE_ENV_VAR, raising=False)
+    monkeypatch.delenv(common_constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR, raising=False)
+    for k, v in test_case.config.get("env", {}).items():
+        monkeypatch.setenv(k, v)
+
+    warnings, call_count = _run_verify_backend_with_core_api(core_api)
+    combined = "\n".join(warnings)
+
+    assert call_count >= 1
+    core_api.read_namespaced_config_map.assert_called_with(
+        name="kubeflow-spark-public",
+        namespace=expected_namespace,
+    )
+
+    if expect_warning:
+        assert warnings, "Expected warning logs but found none"
+        for text in must_contain:
+            assert text in combined
+        assert "kubeflow_spark_version" in combined
+    else:
+        assert "Spark Operator control-plane version info is not available" not in combined
 
 
 @pytest.mark.parametrize(
@@ -690,7 +812,7 @@ def test_get_session_logs(kubernetes_backend, test_case):
             name="in-cluster returns svc URL and no process",
             expected_status=SUCCESS,
             config={"in_cluster": True},
-            expected_output={"url_contains": "svc.cluster.local", "proc_is_none": True},
+            expected_output={"url_contains": ".svc:", "proc_is_none": True},
         ),
         TestCase(
             name="out-of-cluster starts port-forward and returns localhost URL",
@@ -817,6 +939,18 @@ def test_wait_for_connect_port(kubernetes_backend, test_case):
             config={"url": ""},
             expected_error=ValueError,
         ),
+        TestCase(
+            name="missing hostname error",
+            expected_status=FAILED,
+            config={"url": "sc://:15002"},
+            expected_error=ValueError,
+        ),
+        TestCase(
+            name="missing hostname and malformed port error",
+            expected_status=FAILED,
+            config={"url": "sc://:abc"},
+            expected_error=ValueError,
+        ),
     ],
 )
 def test_validate_spark_connect_url(test_case):
@@ -844,40 +978,79 @@ def test_validate_spark_connect_url(test_case):
             expected_status=SUCCESS,
             config={"session_name": None},
         ),
+        TestCase(
+            name="create succeeds, wait fails",
+            expected_status=FAILED,
+            config={"session_name": "test-session", "wait_error": RuntimeError("Wait failed")},
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="create succeeds, connect fails",
+            expected_status=FAILED,
+            config={
+                "session_name": "test-session",
+                "connect_error": RuntimeError("Connect failed"),
+            },
+            expected_error=RuntimeError,
+        ),
+        TestCase(
+            name="create itself fails",
+            expected_status=FAILED,
+            config={"session_name": "test-session", "create_error": RuntimeError("Create failed")},
+            expected_error=RuntimeError,
+        ),
     ],
 )
 def test_create_and_connect(kubernetes_backend, test_case):
     """Test create_and_connect with and without Name option."""
     print("Executing test:", test_case.name)
-    try:
-        options = (
-            [Name(test_case.config["session_name"])] if test_case.config["session_name"] else None
-        )
-        ready_info = SparkConnectInfo(
-            name=test_case.config["session_name"] or "spark-connect-abc",
-            namespace=DEFAULT_NAMESPACE,
-            state=SparkConnectState.READY,
-            service_name="svc",
-        )
+    options = [Name(test_case.config["session_name"])] if test_case.config["session_name"] else None
+    session_name = test_case.config["session_name"] or "spark-connect-abc"
+    ready_info = SparkConnectInfo(
+        name=session_name,
+        namespace=DEFAULT_NAMESPACE,
+        state=SparkConnectState.READY,
+        service_name="svc",
+    )
 
-        with (
-            patch.object(
-                kubernetes_backend, "_create_session", return_value=ready_info
-            ) as mock_create,
-            patch.object(kubernetes_backend, "_wait_for_session_ready", return_value=ready_info),
-            patch.object(
-                kubernetes_backend, "get_connect_url", return_value=("sc://localhost:15002", None)
-            ),
-            patch("kubeflow.spark.backends.kubernetes.backend.SparkSession"),
-        ):
+    create_error = test_case.config.get("create_error")
+    wait_error = test_case.config.get("wait_error")
+    connect_error = test_case.config.get("connect_error")
+    with (
+        patch.object(
+            kubernetes_backend,
+            "_create_session",
+            side_effect=create_error,
+            return_value=ready_info,
+        ) as mock_create,
+        patch.object(
+            kubernetes_backend,
+            "_wait_for_session_ready",
+            side_effect=wait_error,
+            return_value=ready_info,
+        ),
+        patch.object(
+            kubernetes_backend,
+            "connect",
+            side_effect=connect_error,
+            return_value=MagicMock(),
+        ),
+        patch.object(kubernetes_backend, "delete_session") as mock_delete,
+    ):
+        try:
             kubernetes_backend.create_and_connect(options=options)
+            assert test_case.expected_status == SUCCESS
+            mock_delete.assert_not_called()
+        except Exception as e:
+            assert type(e) is test_case.expected_error
+            if create_error:
+                mock_delete.assert_not_called()
+            else:
+                mock_delete.assert_called_once_with(session_name)
+
+        if not create_error:
             mock_create.assert_called_once()
             assert mock_create.call_args.kwargs.get("options") == options
-
-        assert test_case.expected_status == SUCCESS
-
-    except Exception as e:
-        assert type(e) is test_case.expected_error
     print("test execution complete")
 
 

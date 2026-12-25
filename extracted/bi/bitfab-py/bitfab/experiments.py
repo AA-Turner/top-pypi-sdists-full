@@ -59,6 +59,7 @@ class Experiment(TypedDict):
     baseSha: str | None
     experimentSha: str | None
     metadata: dict[str, str]
+    archivedAt: NotRequired[str | None]
 
 
 class ExperimentPage(TypedDict):
@@ -262,6 +263,7 @@ class ExperimentsClient:
         metadata: dict[str, str] | None = None,
         created_after: datetime | str | None = None,
         created_before: datetime | str | None = None,
+        include_archived: bool = False,
         cursor: str | None = None,
         limit: int | None = None,
     ) -> ExperimentPage:
@@ -272,8 +274,9 @@ class ExperimentsClient:
         exactly.
         ``created_after`` is inclusive and ``created_before`` exclusive; a naive
         datetime is treated as UTC. An unfiltered call pages the whole
-        organization, so ``limit=1`` fetches the latest run. Pass ``nextCursor``
-        from the result as ``cursor`` to fetch another page.
+        organization, so ``limit=1`` fetches the latest run. Archived runs are
+        left out unless ``include_archived=True``. Pass ``nextCursor`` from the
+        result as ``cursor`` to fetch another page.
         """
         params: dict[str, str] = {}
         if dataset_id is not None:
@@ -294,6 +297,8 @@ class ExperimentsClient:
             params["createdAfter"] = _iso_with_offset(created_after)
         if created_before is not None:
             params["createdBefore"] = _iso_with_offset(created_before)
+        if include_archived:
+            params["includeArchived"] = "true"
         if cursor is not None:
             params["cursor"] = cursor
         if limit is not None:
@@ -306,6 +311,21 @@ class ExperimentsClient:
         return self._http_client.get(f"{EXPERIMENTS_PATH}/{quote(id, safe='')}")[
             "experiment"
         ]
+
+    def update(self, id: str, *, archived: bool) -> Experiment:
+        """Archive or unarchive a run by id, and return it.
+
+        ``archived=True`` keeps the run's traces and results, leaves it out of
+        ``list`` unless ``include_archived=True``, and stops a replay from
+        picking it as its default baseline. ``archived=False`` unarchives it.
+        A run outside this organization raises ``requests.HTTPError`` with a
+        404.
+        """
+        return self._http_client.request(
+            f"{EXPERIMENTS_PATH}/{quote(id, safe='')}",
+            {"archived": archived},
+            method="PATCH",
+        )["experiment"]
 
     def get_rollup(self, id: str) -> ExperimentRollupResult:
         """Read one run's totals and verdict tallies."""

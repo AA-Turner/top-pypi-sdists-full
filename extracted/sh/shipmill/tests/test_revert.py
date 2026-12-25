@@ -15,14 +15,20 @@ import pytest
 
 from shipmill import item_marks
 from shipmill.agent_marker import marked
-from shipmill.app_gh import SessionId, origin_args
+from shipmill.app_gh import origin_args
 from shipmill.cli import main
 from shipmill.command_marks import RevertMark, reverted_pair
 from shipmill.config import CONFIG_PATH
+from shipmill.domain.items import command_marks
+from shipmill.domain.items.origin import SessionId
+from shipmill.domain.items.pull_plan import plan_problems
+from shipmill.domain.items.pull_text import repairs_of
 from shipmill.errors import ReleaseError
 from shipmill.gitrepo import Git
-from shipmill.revert import LABEL, Opened, Request, _base_red, open_revert
+from shipmill.revert import LABEL, Opened, Request, open_revert
+from shipmill.scripts import pr_gate as gate
 from shipmill.spec_open import SessionFlag
+from shipmill.store.merge_base import DIRECTION, direction_ids
 
 from . import items
 from .conftest import POLICY
@@ -39,7 +45,10 @@ SESSION = "0b9e6a52-3c1f-4d8e-9a7b-2f5c8d1e4a60"
 GATE = SessionId(SESSION)  # the id the gate put in SHIPMILL_SESSION
 IN_GATE = SessionFlag(None, gate=GATE)
 URL = f"https://github.com/{REPO}/pull/{PULL}"
-PRODUCT = "# Demo\n\n## Goals\n\n- G-1: one\n- G-2: two\n\n## Quality bar\n\n- Q-1: fail fast\n"
+PRODUCT = (
+    "# Demo\n\n## Mission\n\nOne.\n\n## Users\n\n- U-1: a user\n\n## Goals\n\n- G-1: one\n- G-2: two\n\n"
+    "## Non-goals\n\n## Quality bar\n\n- Q-1: fail fast\n"
+)
 A_BODY = "Adds more.\n\n## Plan\n\n- Serves: G-2\n- Files: `a.txt`\n- Order: one\n- Proof: tests\n\nFixes #5\n"
 B_BODY = "Changes b.\n\n## Plan\n\n- Serves: quality bar (Q-1)\n- Files: `b.txt`\n- Order: one\n- Proof: tests\n"
 
@@ -411,13 +420,12 @@ def test_s079_10_the_pull_request_is_labelled_titled_and_carries_reverts_repairs
     assert "- Serves: G-2, Q-1" in lines
     assert "- Files: `a.txt`, `b.txt`" in lines
     assert "- Proof: `test` green on this pull request's head" in lines
-    gate = _base_red().gate
-    ids = gate.direction_ids(lambda path: PRODUCT if path == gate.DIRECTION else None)
-    assert gate.plan_problems(body, ids) == []
+    ids = direction_ids(lambda path: PRODUCT if path == DIRECTION else None)
+    assert plan_problems(body, ids) == []
     # what pr_gate.py reads as the revert (S-079-12), as shipmill gh posts it, marked: unmarked
     # it is a person's prose, its Repairs: line naming nothing (spec 160)
-    assert gate.repairs_of(marked(body)) == [RUN] and gate.is_revert(marked(body))
-    assert gate.repairs_of(body) == [] and not gate.is_revert(body)
+    assert repairs_of(marked(body)) == [RUN] and gate.is_revert(marked(body))
+    assert repairs_of(body) == [] and not gate.is_revert(body)
 
 
 def test_s079_10_one_pull_request_takes_githubs_revert_title_and_serves_quality_bar_without_ids(
@@ -463,9 +471,8 @@ def test_s079_11_each_issue_closed_as_completed_is_reopened_with_one_comment(tmp
     assert issue_writes == [("comment", 5, expected), ("reopen", 5), ("comment", 7, expected), ("reopen", 7)]
 
 
-def test_s079_11_the_pair_is_the_one_triage_state_reads() -> None:
-    ts = _base_red().gate.triage_state()
-    assert ts.command_marks.reverted(marked(reverted_pair(RevertMark(12, 20)))) == RevertMark(12, 20)
+def test_s079_11_the_pair_is_the_one_triage_reads() -> None:
+    assert command_marks.reverted(marked(reverted_pair(RevertMark(12, 20)))) == RevertMark(12, 20)
 
 
 def test_s079_11_an_issue_carrying_the_apps_marker_for_the_revert_gets_no_second_comment(tmp_path: Path) -> None:
@@ -541,10 +548,9 @@ def test_s119_5_outside_the_gate_session_writes_the_origin_lines_as_the_last_par
     assert body.endswith(f"this pull request's head\n\n{lines}")
     args = ["pr", "create", "--body", body, "--label", LABEL]
     assert origin_args(args, {}) == args  # the body S-119-1 accepts outside a gate session
-    gate = _base_red().gate
-    ids = gate.direction_ids(lambda path: PRODUCT if path == gate.DIRECTION else None)
-    assert gate.plan_problems(body, ids) == []
-    assert gate.is_revert(marked(body)) and gate.repairs_of(marked(body)) == [RUN]
+    ids = direction_ids(lambda path: PRODUCT if path == DIRECTION else None)
+    assert plan_problems(body, ids) == []
+    assert gate.is_revert(marked(body)) and repairs_of(marked(body)) == [RUN]
 
 
 def test_s119_5_in_a_gate_session_the_body_ends_with_the_lines_shipmill_gh_would_write(tmp_path: Path) -> None:

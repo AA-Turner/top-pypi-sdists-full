@@ -2,10 +2,9 @@
 reads it without changing a fingerprint, its walk takes what holds the most first, and its
 LAUNCH says why"""
 
-import argparse
 import datetime as dt
 import json
-import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,14 +12,17 @@ from typing import Any
 import pytest
 
 from shipmill.autonomy import Autonomy
+from shipmill.commands.state_watch import Watch
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.chain import ChainScope
 from shipmill.errors import ReleaseError
 from shipmill.findings import Finding, fingerprint, parse_findings
 from shipmill.gate import prompt, walked_decision
 from shipmill.walk import Handed, Rows, Swept, Walked, cut, item_key, order, walk
 
-from .test_chains_show import GATED, proc, trusted_only
+from . import chains_out, watch_out
+from .test_chains_show import GATED, failing, trusted_only
 from .test_chains_show import Forge as ShowForge
-from .test_cycle_states import load
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,12 +33,12 @@ RETRY = dt.timedelta(hours=6)
 
 @pytest.fixture(scope="module")
 def ch() -> ModuleType:
-    return load("chains_impact_order", ROOT / "skills" / "github-issue-triage" / "scripts" / "chains.py")
+    return chains_out
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_impact_order", ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py")
+    return watch_out
 
 
 @pytest.fixture
@@ -44,8 +46,8 @@ def forge(ch: ModuleType) -> ShowForge:
     return ShowForge(ch)
 
 
-def args(bot: str | None = None) -> argparse.Namespace:
-    return argparse.Namespace(repo="o/r", bot_login=bot)
+def args(bot: str | None = None) -> Watch:
+    return watch_out.watch(bot_login=bot)
 
 
 def issues(detail: str, *impact: tuple[int, int], expedite: bool = False) -> Finding:
@@ -74,8 +76,8 @@ def test_s086_9_tier_6_rows_carry_their_subjects_impact_most_held_first(
     starts = [f"o/r#{n}" for n in range(1, 7)]
     forge.writer = ("app[bot]", "Bot", "NONE")  # the App posts the waits-on comments (S-160-23)
     found = ws.tier_impact(args("app[bot]"), rows, lambda: starts, trusted_only(ch, forge))
-    assert len(forge.ran) == 1 and forge.ran[0][-6:] == starts  # one walk over the open issues
-    assert "--trusted-only" in forge.ran[0] and forge.ran[0][forge.ran[0].index("--bot-login") + 1] == "app[bot]"
+    # one walk over the open issues
+    assert forge.ran == [ChainScope(chains_out.refs(starts), trusted_only=True, bot_login="app[bot]")]
     assert [r.json()["impact"] for r in found] == [[[1, 2], [2, 1], [4, 1]], [], []]
     # every other field prints as it did
     assert {k: v for k, v in found[0].json().items() if k != "impact"} == rows[0].json()
@@ -83,7 +85,7 @@ def test_s086_9_tier_6_rows_carry_their_subjects_impact_most_held_first(
 
 def test_s086_9_a_failed_walk_is_chain_unreadable_and_empty_impact_while_the_rows_print(ws: ModuleType) -> None:
     rows = [ws.Row("ISSUES", "o/r", "NEW #4 #2", FIX), ws.Row("ISSUES", "o/r", "UNBLOCKED #7", FIX)]
-    failed = ws.tier_impact(args(), rows, lambda: ["o/r#2", "o/r#4", "o/r#7"], lambda cmd: proc(2, err="error: boom"))
+    failed = ws.tier_impact(args(), rows, lambda: ["o/r#2", "o/r#4", "o/r#7"], failing(ShipmillError("boom")))
     assert [(r.state, r.detail) for r in failed] == [
         ("ISSUES", "NEW #4 #2"),
         ("ISSUES", "UNBLOCKED #7"),
@@ -91,16 +93,10 @@ def test_s086_9_a_failed_walk_is_chain_unreadable_and_empty_impact_while_the_row
     ]
     assert [r.json().get("impact") for r in failed] == [[], [], None]
     assert failed[2].json()["agent"] is False
-    # a malformed held is a failed walk too
-    bad = {"rows": [{"ref": "o/r#2", "gate": None, "cycle": None, "held": "2"}]}
-    garbled = ws.tier_impact(args(), rows, lambda: ["o/r#2"], lambda cmd: proc(0, json.dumps(bad)))
-    assert [r.state for r in garbled] == ["ISSUES", "ISSUES", "CHAIN_UNREADABLE"]
-    assert all(r.impact == () for r in garbled[:2])
 
 
 def test_s086_9_a_tier_with_no_issue_runs_no_walk(ws: ModuleType) -> None:
-    def never(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        raise AssertionError("a walk ran for a tier naming no issue")
+    never = failing(AssertionError("a walk ran for a tier naming no issue"))
 
     def unread() -> list[str]:
         raise AssertionError("the open issues were read for a tier naming no issue")
@@ -118,21 +114,19 @@ def test_s086_9_tier_4_reads_the_open_issues_as_its_starts(ws: ModuleType) -> No
         asked.append(cmd)
         return json.dumps([{"number": 9}, {"number": 3}])
 
-    assert ws.open_starts("o/r", read) == ["o/r#3", "o/r#9"]
+    assert ws.open_starts(read, "o/r") == ["o/r#3", "o/r#9"]
     assert asked == [["gh", "issue", "list", "-R", "o/r", "--state", "open", "-L", "1000", "--json", "number"]]
     with pytest.raises(ws.Refused, match="1000"):
-        ws.open_starts("o/r", lambda cmd: json.dumps([{"number": n} for n in range(1, 1001)]))
+        ws.open_starts(lambda cmd: json.dumps([{"number": n} for n in range(1, 1001)]), "o/r")
 
 
 def test_s086_9_tier_4_starts_it_cant_read_are_chain_unreadable_and_the_rows_still_print(ws: ModuleType) -> None:
     # a repo of 1000+ open issues: tier 4 keeps its rows and order, never the watch's exit 2
     def too_many() -> list[str]:
-        found: list[str] = ws.open_starts("o/r", lambda cmd: json.dumps([{"number": n} for n in range(1, 1001)]))
+        found: list[str] = ws.open_starts(lambda cmd: json.dumps([{"number": n} for n in range(1, 1001)]), "o/r")
         return found
 
-    def never(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        raise AssertionError("a walk ran without its starts")
-
+    never = failing(AssertionError("a walk ran without its starts"))
     rows = [ws.Row("ISSUES", "o/r", "DECIDED #6 #2", FIX)]
     found = ws.tier_impact(args(), rows, too_many, never)
     assert [(r.state, r.subject, r.detail) for r in found] == [
@@ -154,10 +148,10 @@ def test_s086_9_only_an_issues_row_has_impact(ws: ModuleType) -> None:
 
 def test_s086_10_impact_joins_no_fingerprint_or_item_key(ws: ModuleType) -> None:
     row = ws.Row("ISSUES", "o/r", "NEW #4 #2", FIX)
-    lines = [json.dumps(r.json(), sort_keys=True) for r in (row, ws.replace(row, impact=(), weighed=True))]
+    lines = [json.dumps(r.json(), sort_keys=True) for r in (row, replace(row, impact=(), weighed=True))]
     assert '"impact": []' in lines[1]  # a read that ran the walk and found none prints it empty
-    lines.append(json.dumps(ws.replace(row, impact=((2, 5), (4, 1))).json(), sort_keys=True))
-    lines.append(json.dumps(ws.replace(row, impact=((4, 7),)).json(), sort_keys=True))
+    lines.append(json.dumps(replace(row, impact=((2, 5), (4, 1))).json(), sort_keys=True))
+    lines.append(json.dumps(replace(row, impact=((4, 7),)).json(), sort_keys=True))
     found = [f for line in lines for f in parse_findings(line)]
     assert [f.impact for f in found] == [(), (), ((2, 5), (4, 1)), ((4, 7),)]
     assert len({fingerprint([f]) for f in found}) == 1

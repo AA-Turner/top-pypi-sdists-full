@@ -106,19 +106,26 @@ typedef struct {
 
 typedef struct th_attr_names th_attr_names;
 
+typedef struct {
+    th_node *parent;
+    th_node *before;
+    uint64_t unlinks;
+} th_cap_scan;
+
 struct xp_ns_index;
 void xp_ns_index_free(struct xp_ns_index *index);
 
-/* What a search of the open-element stack reads about entry i and the entries below it. Each link is the nearest
-   such entry at or below i, or -1 when there is none, so a search answers from the links of the top entry. */
+/* A boundary link names the nearest matching node at or below the entry, so moving another entry need not relink the
+   suffix above it. */
 typedef struct {
-    Py_ssize_t special; /* an element of the special category: any other end tag stops there */
-    Py_ssize_t scope;   /* a default scope boundary */
-    Py_ssize_t barrier; /* a special element other than address, div and p: the li, dd and dt walks stop there */
-    Py_ssize_t html;    /* an HTML element: a foreign end tag hands over to the insertion mode there */
-    Py_ssize_t same;    /* the next entry below with the same name, strictly below i */
-    uint32_t hash;      /* where the name table places an entry it holds */
-    uint8_t named;      /* held by the name table: an HTML element without an atom, or a foreign element */
+    th_node *special; /* an element of the special category: any other end tag stops there */
+    th_node *scope;   /* a default scope boundary */
+    th_node *barrier; /* a special element other than address, div and p: the li, dd and dt walks stop there */
+    th_node *html;    /* an HTML element: a foreign end tag hands over to the insertion mode there */
+    th_node *same;
+    th_node *above;
+    uint32_t hash; /* where the name table places an entry it holds */
+    uint8_t named; /* held by the name table: an HTML element without an atom, or a foreign element */
 } th_stack_link;
 
 /* The stack index, built once the stack passes STACK_LAZY_INDEX entries. Every push and pop keeps it, so the scope
@@ -127,17 +134,22 @@ typedef struct {
 typedef struct {
     th_stack_link *links; /* one per open entry */
     Py_ssize_t link_cap;
-    Py_ssize_t tops[TH_TAG_XMP + 1]; /* per atom, the topmost HTML element with it */
+    th_node *tops[TH_TAG_XMP + 1];
     /* An HTML element without an atom matches an end tag by its name, and a foreign element by its ASCII-lowercased
-       name: open addressing from that name to the topmost entry holding it. -1 marks an empty slot and -2 one whose
-       entries all left, which stays taken until the table grows. */
-    Py_ssize_t *names;
+       name: open addressing from that name to the topmost entry holding it. NULL marks an empty slot; NAME_GONE marks
+       one whose entries all left, which stays taken until the table grows. */
+    th_node **names;
     Py_ssize_t name_cap, name_used, name_live;
+    th_node_map positions;
 } th_stack_index;
 
 struct th_tree {
     struct xp_ns_index *ns_index; /* the XPath namespace index of an XML tree, built on first namespaced query */
     arena_block *arena;
+    /* For th_tree_arena_used: what the blocks below counted_block handed out. A block below the newest is never
+       written again, so its count holds; arena_alloc keeps no tally, which would grow it past the inliner's limit. */
+    arena_block *counted_block;
+    size_t counted_bytes;
     th_node *document;
     th_node **open; /* stack of open elements */
     Py_ssize_t open_len;
@@ -162,10 +174,11 @@ struct th_tree {
     uint64_t *afe_hashes;
     size_t afe_hash_count, afe_hash_capacity;
     uint8_t afe_hash_valid;
+    uint8_t afe_hash_keyed;
     uint8_t seq_wrapped; /* node_seq has wrapped to 0: a seq no longer numbers one node of the tree */
     int8_t source_ascii; /* data[0:length] is ASCII (1) or not (-1); 0 until a text read first needs it */
     uint32_t node_seq;   /* next value for node_new to stamp onto th_node::seq; fills the
-                            padding after afe_hash_valid so th_tree stays <= 512 bytes */
+                            padding after afe_hash_valid so th_tree does not grow */
     Py_ssize_t afe_cap;
     th_node *head;          /* the <head> element once inserted */
     th_node *fragment_root; /* the html root in fragment parsing; NULL otherwise */
@@ -178,7 +191,7 @@ struct th_tree {
     Py_ssize_t text_offset; /* leading code points of a reprocessed text token already consumed */
     int foster;             /* when set, inserts are foster-parented out of a table */
     /* set on the rare tree-construction branches whose result its own serialization can re-parse differently (see
-       th_tree_reparse_hazard); it fills the padding before the next pointer, so th_tree stays at 512 bytes */
+       th_tree_reparse_hazard); it fills the padding before the next pointer, so th_tree does not grow */
     int reparse_hazard;
     /* the end-tag token currently being processed, or NULL; stack_pop flags the
        element it closes with TH_ELEM_CLOSED_BY_END_TAG so the sanitizer can tell a
@@ -191,6 +204,7 @@ struct th_tree {
     int xml;                /* parsed under XML rules: tag and attribute names are case-sensitive */
     int has_xml_ns;
     int has_prefix_decl;   /* an attribute name xmlns:P was ever interned; canonicalization renders such declarations */
+    int has_foreign;       /* an SVG or MathML element was made in or copied into the tree; never cleared */
     int has_prefixed_attr; /* an attribute name with a prefix but xml, xlink or xmlns was ever interned: the XML writers
                               leave such a name out where nothing binds its prefix */
     int can_span;          /* input is borrowed and outlives the tree: text nodes may be
@@ -200,8 +214,18 @@ struct th_tree {
     int kind;              /* borrowed input storage */
     int small_arena;       /* made by th_tree_new_small: the arena starts with an ARENA_SMALL_BLOCK */
     /* attribute slots copied onto formatting-element clones so far, which clone_formatting bounds; it fills the
-       padding before data, so th_tree stays at 512 bytes */
+       padding before cap_scans, so th_tree does not grow */
     uint32_t clone_attr_slots;
+    th_cap_scan *cap_scans;
+    Py_ssize_t cap_scan_capacity;
+    uint32_t clone_nodes;
+    /* node_seq and th_tree_unlinks() when the tree was handed to Python (th_tree_mark_handed); pristine_seq fills the
+       padding after clone_nodes */
+    uint32_t pristine_seq;
+    uint64_t pristine_unlinks;
+    uint64_t clone_attr_chars;
+    /* Adoption leaves holes until a pop reaches them to avoid copying a tall suffix for each formatting end tag. */
+    Py_ssize_t open_holes;
     const void *data;
     void *owned_data; /* normalized one-shot input retained when source spans need it */
     Py_ssize_t length;
@@ -216,10 +240,15 @@ struct th_tree {
     uint32_t attr_rec_cap;
     uint32_t *attr_slots; /* slot -> record index + 1; 0 marks an empty slot */
     uint64_t attr_version;
+    uint64_t edit_version; /* see th_tree_edit_version */
+    uint64_t xmlns_version;
     uint64_t id_version;
     /* set while the handle keeps a slot cache, cleared by a write or removal of slot=, or of name= on a <slot>: the
        attribute edits that change slot assignment */
-    int slot_cache_valid;
+    uint16_t slot_cache_valid;
+    /* set while the handle keeps a radio group index, cleared by a write or removal of an attribute it reads (checked,
+       name, type, form or id); shares the int slot_cache_valid had so th_tree does not grow */
+    uint16_t radio_index_valid;
     uint32_t attr_slot_mask;
     /* attr_slots while the name table is on FNV-1a; NULL while it is not built and once it has moved to
        th_name_hash for good, so the one test the lookup made for an unbuilt table also sends a keyed one
@@ -260,14 +289,13 @@ struct th_tree {
        asks for errors from should not pay to find them. */
     th_error_sink errors;
     /* Per-select state for cloning a selected option into selectedcontent, released when
-       parsing closes. One pointer keeps th_tree at 512 bytes, inside pymalloc's
-       small-object limit, so every parse still allocates its tree from pymalloc. */
+       parsing closes. Few documents need it, so th_tree holds one pointer to it rather than the state. */
     th_select_state *select_state;
     /* Attribute names of the elements merge_attrs searches by hash, allocated on the first such merge. */
     th_attr_names *attr_names;
     /* What a failed element construction hands the insertion modes in place of NULL: never linked into the
        document, it absorbs the rest of the failing token's pushes and edits until tree->failed ends the drain, so
-       stack_push and the modes need no NULL checks. ctx_atom sits beside scope_atom to keep th_tree at 512 bytes. */
+       stack_push and the modes need no NULL checks. ctx_atom sits beside scope_atom so th_tree does not grow. */
     th_node *sink;
 };
 
@@ -515,6 +543,8 @@ void th_node_mark_ancestors(th_node *node);
    call there once tree.c grows. node_append leaves the choice to the inliner, as the XML builder runs faster with
    its appends out of line. */
 static TH_TREE_INLINE void node_append_inline(th_node *parent, th_node *child) {
+    parent->path_types_valid = parent->path_children_valid = 0;
+    parent->child_count++;
     child->parent = parent;
     child->prev_sibling = parent->last_child;
     child->next_sibling = NULL;
@@ -536,6 +566,8 @@ static inline void node_append(th_node *parent, th_node *child) {
 /* th_tree_unlinks. Process-wide and atomic, since the unlink sites hold no tree, and trees of other threads and
    interpreters unlink concurrently. */
 extern uint64_t th_unlinks;
+/* th_tree_frees, atomic for the same reason. */
+extern uint64_t th_frees;
 
 /* Detach a node from its current parent (the adoption agency re-parents). */
 static inline void node_remove(th_node *child) {
@@ -558,6 +590,8 @@ static inline void node_remove(th_node *child) {
     } else {
         parent->last_child = child->prev_sibling;
     }
+    parent->path_types_valid = parent->path_children_valid = 0;
+    parent->child_count--;
     child->parent = NULL;
     child->prev_sibling = NULL;
     child->next_sibling = NULL;
@@ -570,6 +604,8 @@ static inline void node_insert_before(th_node *parent, th_node *child, th_node *
         node_append_inline(parent, child);
         return;
     }
+    parent->path_types_valid = parent->path_children_valid = 0;
+    parent->child_count++;
     child->parent = parent;
     child->next_sibling = ref;
     child->prev_sibling = ref->prev_sibling;

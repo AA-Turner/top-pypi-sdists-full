@@ -185,6 +185,7 @@ class search(generic.FhemModule):
         super().__init__(logger)
         self._catalog = None
         self._catalog_time = 0
+        self._devices_count = None
         self._hidden = HIDDEN_ROOMS
         self._build_task = None
         self._rebuild_task = None
@@ -385,9 +386,13 @@ class search(generic.FhemModule):
         )
         self._catalog_time = time.time()
         self._hidden = HIDDEN_ROOMS | await self.technical_rooms()
-        await fhem.readingsSingleUpdate(
-            self.hash, "devices", len(self._catalog["devices"]), 1
-        )
+        count = len(self._catalog["devices"])
+        # every rebuild (each MODIFIED/RENAMED/...) used to send an event even
+        # with the same count: on busy systems each event runs all notify
+        # listeners of FHEM, so only send it when the number changes
+        if count != self._devices_count:
+            self._devices_count = count
+            await fhem.readingsSingleUpdate(self.hash, "devices", count, 1)
 
     async def technical_rooms(self):
         """technical groups told apart by the module home_organizer: results
@@ -455,7 +460,12 @@ class search(generic.FhemModule):
         except ValueError as exc:
             return dumps({"error": str(exc)})
         text = data.get("q", "") if isinstance(data, dict) else ""
-        return await self.answer(str(text)[:200])
+        if len(str(text)) > engine.MAX_QUERY:
+            lang = await self.language()
+            return dumps(
+                {"lang": lang, "results": engine.long_command(str(text), lang)}
+            )
+        return await self.answer(str(text))
 
     async def get_find(self, hash, params):
         return await self.answer(str(params.get("text", "")))

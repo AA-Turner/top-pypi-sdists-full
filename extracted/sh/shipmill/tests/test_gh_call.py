@@ -1,8 +1,6 @@
 """#2117: every shipmill script runs gh through one module, gh_call.py, which runs a read that
 failed on a transient error once more (spec 011, S-011-11)"""
 
-import functools
-import importlib.util
 import json
 import os
 import re
@@ -16,13 +14,16 @@ import pytest
 
 from shipmill import commands, status
 from shipmill import gh_call as bridge
-from shipmill.commands import entry
+from shipmill.commands import entry, state_watch
+from shipmill.commands import status as commands_status
 from shipmill.github import GhCli, Missing
 from shipmill.scripts import failed_tests
 from shipmill.scripts import gh_call as gc_module
-from shipmill.state import intake, setup, triage
+from shipmill.state import intake, setup
 
+from .conftest import at_origin_head
 from .in_process import script_run
+from .triage_out import triage_lines
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -200,7 +201,7 @@ FAMILIES = {
     "github-ship-watch": ["github-ship-watch/scripts/metrics.py", "o/r", "--json"],
     "github-issue-triage": ["github-issue-triage/scripts/triage_state.py", "o/r", "--json"],
     "github-pr-triage": ["github-pr-triage/scripts/failed_tests.py", "123", "-R", "o/r"],
-    "product-intake": ["product-intake/scripts/intake_state.py", "o/r", "--plans", "--json"],
+    "product-intake": ["product-intake/scripts/intake_state.py", "o/r", "--json"],
     "shipmill-setup": ["shipmill-setup/scripts/setup_state.py", "o/r", "--json"],
 }
 
@@ -209,9 +210,9 @@ def family_run(family: str, checkout: Path) -> subprocess.CompletedProcess[str]:
     """The family's script on its words, its main in this process reading the checkout (#3136)"""
     script, *args = FAMILIES[family]
     if family == "github-issue-triage":
-        return script_run(Path(script).name, functools.partial(triage.main, cwd=checkout), *args)
+        return triage_lines(checkout, args)
     if family == "product-intake":
-        return intake.in_process(args, cwd=checkout)
+        return intake.in_process(args, checkout)
     if family == "shipmill-setup":  # the checkout its process ran in, which --repo-dir defaults to
         return script_run(Path(script).name, setup.main, *args, "--repo-dir", str(checkout))
     if family == "github-ship-watch":  # moved to shipmill.commands: a failure is JSON on stdout
@@ -230,7 +231,7 @@ def metrics(args: list[str]) -> int:
 def test_2117_each_script_family_runs_a_502_read_once_more(tmp_path: Path, family: str) -> None:
     gh = fake_gh(tmp_path / "bin")
     log = tmp_path / "log"
-    checkout = origin_repo(tmp_path / "checkout")
+    checkout = at_origin_head(origin_repo(tmp_path / "checkout"))
     env = {**os.environ, "FAKE_GH_LOG": str(log)}
 
     def execute(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -268,17 +269,14 @@ def test_2117_no_skill_script_runs_gh_but_through_gh_call() -> None:
     for script in scripts:
         text = script.read_text(encoding="utf-8")
         assert not OWN_GH.search(text), script
-        if re.search(r'\["gh", "(?:api|pr|issue|run|repo|label|release)"', text) and script.name != "base_red.py":
+        if re.search(r'\["gh", "(?:api|pr|issue|run|repo|label|release)"', text):
             assert SHARED.search(text), f"{script} runs gh without gh_call"
 
 
 def test_2117_watch_status_and_every_script_share_one_module(gc: ModuleType) -> None:
-    spec = importlib.util.spec_from_file_location("gh_call_watch", SKILLS / "github-ship-watch/scripts/watch_state.py")
-    assert spec is not None and spec.loader is not None
-    watch = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = watch
-    spec.loader.exec_module(watch)
-    assert watch.gh_call is gc and watch.gh_read is gc.gh_read
+    watch = state_watch
+    assert vars(watch)["gh_call"] is gc
     for old in ("GH_TRANSIENT", "GH_CLIENT_ERROR", "GH_PAUSE", "GH_RERUN", "transient", "retried"):
         assert not hasattr(watch, old), old
-    assert not hasattr(status, "GH_TRANSIENT") and vars(status)["gh_call"] is bridge
+    # status reads in its process through the watch's own module since spec 169 slice 20
+    assert not hasattr(status, "GH_TRANSIENT") and vars(commands_status)["gh_call"] is gc

@@ -26,6 +26,7 @@ _PIECES = (
     "probe.sdk.run.launch.execute",
     "probe.sdk.run.launch.host_claims",
     "probe.sdk.run.metadata",
+    "probe.sdk.run.metrics.encode",
     "probe.sdk.run.metrics.derived",
     "probe.sdk.run.metrics.values",
     "probe.sdk.run.metrics.metrics",

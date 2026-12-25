@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "core/fuzzing.h"
+#include "core/node_map.h"
 #include "query/xpath/xpath.h"
 
 enum xn_kind {
@@ -62,6 +63,7 @@ enum xp_test {
     NT_TEXT,    /* text() */
     NT_COMMENT, /* comment() */
     NT_PI,      /* processing-instruction(); str holds the optional literal target */
+    NT_NS_STAR, /* prefix:*, any name in the namespace the prefix binds; str holds "prefix:*" */
 };
 
 typedef struct {
@@ -72,25 +74,47 @@ typedef struct {
     uint8_t positional; /* XN_STEP and XN_PRED: a predicate may depend on the context's position, see parser.c;
                            inside an offset formula, the expression reads position() */
     uint8_t offsets;    /* XN_STEP: its positional predicates read offsets into shared walks (offset_formula) */
+    uint8_t scalar;     /* XN_STEP: its predicates compute with scalars only and run no Python (scalar_expression) */
+    uint8_t revisits;   /* XN_PRED: may be asked about one node again in an evaluation (mark_revisiting_predicates);
+                           XN_STEP: may start from one node again, so the evaluator keeps what it selects from each */
+    uint8_t reads;      /* XR_* bits: what the expression's value depends on besides the tree (mark_reads) */
+    uint8_t kept;       /* XK_*: an expression inside a predicate whose value the evaluator keeps (eval_kept) */
+    uint8_t works;      /* the expression walks the tree, or calls a function on a walk, outside the operands that
+                           read less of the context than it does (mark_reads) */
     int32_t first;      /* first child / operand */
     int32_t second;     /* second child */
     int32_t next;       /* sibling chain: steps, predicates, args */
     double num;         /* XN_NUM */
     Py_UCS4 *str;       /* owned name/literal; NULL when none */
     Py_ssize_t str_len;
-    Py_ssize_t prefix_len; /* NT_NAME: length of the "prefix" before the ':' in str, else 0 */
+    Py_ssize_t prefix_len; /* NT_NAME, NT_NS_STAR: length of the "prefix" before the ':' in str, else 0 */
 } xn;
 
 struct xp_program {
     size_t references;
     int has_python_calls;
-    int has_variables;
+    int has_extensions;
     xn *nodes;
     int32_t count;
     int32_t cap;
     int32_t root;        /* index of the root expression */
-    xp_namespaces bound; /* the prefix bindings xp_bind_namespaces kept, owned by the program */
+    xp_namespaces bound; /* copied prefixes and borrowed URIs kept by xp_bind_namespaces */
 };
+
+/* What an expression's value depends on, besides the tree and the variables, which stay the same through one
+   evaluation. What a predicate inside it reads is the predicate's own context, which the expression's value
+   determines, so only XR_OPAQUE passes out of a predicate. */
+#define XR_NODE 1     /* the context node */
+#define XR_POSITION 2 /* position() */
+#define XR_SIZE 4     /* last() */
+#define XR_ROOT 8     /* the root of the context node's tree: an absolute path or id() */
+#define XR_OPAQUE 16  /* a function the engine does not implement, which can read anything and edit the tree */
+#define XR_WORK 32    /* not a dependency: the expression walks the tree or calls a function on arguments */
+#define XR_CONTEXT (XR_NODE | XR_POSITION | XR_SIZE | XR_OPAQUE)
+
+/* How the evaluator keeps an expression's value (mark_revisiting_predicates). */
+#define XK_HOISTED 1 /* it reads no context: one value per evaluation, and per tree root when it reads that */
+#define XK_KEYED 2   /* one value per context node, and per position and size when it reads them */
 
 /* Append a blank node, returning its index or -1 on OOM. */
 int32_t xn_new(xp_program *prog, enum xn_kind kind);
@@ -122,6 +146,7 @@ typedef enum {
     TK_NUM,
     TK_LITERAL,
     TK_NAME,
+    TK_NS_STAR, /* "prefix:*"; tstart/tlen span it and tprefix is the prefix length */
     TK_AND,
     TK_OR,
     TK_DIV,
@@ -161,6 +186,8 @@ int xp_name_eq(const lexer *lx, const char *kw);
    subtrees carry the real URI the tree builder tagged them with. */
 #define XP_SVG_NS_URI "http://www.w3.org/2000/svg"
 #define XP_MATHML_NS_URI "http://www.w3.org/1998/Math/MathML"
+/* The XHTML namespace, whose elements the XSLT html output method still writes by HTML rules. */
+#define XP_XHTML_NS_URI "http://www.w3.org/1999/xhtml"
 
 /* An upper bound on parser nesting and evaluator recursion. A single group or
    operator level costs a bounded number of C stack frames, so this caps the stack a
@@ -197,6 +224,24 @@ int xp_too_deep(int depth);
 #define XP_HELD_DEPTH 1
 #define XP_PREDICATE_DEPTH 1
 
+#ifdef TH_OPERATION_LIMIT
+#define XP_OPERATION_LIMIT TH_OPERATION_LIMIT
+#else
+#define XP_OPERATION_LIMIT 100000000
+#endif
+
+/* The budget counts eighths of an operation, so the limit stops an evaluation after about a second whatever its shape.
+   Evaluating an expression or copying 1,024 characters costs about 10 ns, a whole operation. A node a step starts
+   from, tests or selects, or a string-value build walks, costs 1.5 to 2 ns, an eighth. Charging a whole operation per
+   node, or a quarter per tested node, stopped node-bound queries after 0.3 to 0.5 s. */
+#define XP_OPERATION_EIGHTHS 8
+#define XP_NODE_EIGHTHS 1
+
+/* A call into a Python extension function costs this many operations: the call and the pinning of the evaluation's
+   node-sets before it take 0.3 to 2 microseconds, where an operation is about 10 ns, so charging one let an expression
+   that calls one from a nested predicate run for minutes. XSLT's own functions run in C and are not charged it. */
+#define XP_PYTHON_CALL_OPERATIONS 32
+
 /* The evaluation context: the tree, the current node, its 1-based proximity
    position and the context size, plus where to report an unimplemented feature. */
 typedef struct {
@@ -206,10 +251,27 @@ typedef struct {
 
 /* What one evaluation caches (eval.c): compiled regexes and the sibling positions the document-order sort numbered.
    Allocated on first use, shared by the predicate contexts, and freed when the evaluation ends. */
-typedef struct xp_caches xp_caches;
 
-/* Drop the sibling positions once Python runs, since Python can move nodes. */
-void xp_order_forget(xp_caches *caches);
+/* How far a function that gathers the string-value of each member has read its node-set. */
+typedef struct {
+    xp_caches **caches;
+    const xp_nodeset *set;
+    Py_ssize_t budget;      /* the steps comparing positions may still walk, as many as a sort of the set may */
+    th_node *top;           /* the last member that no earlier member contains */
+    th_node *at;            /* how far the walk of top's subtree has come: the last member met, NULL before the first */
+    Py_ssize_t last;        /* the index of the last member the walk met */
+    Py_ssize_t reach;       /* how far past top's subtree to look for the next member before comparing positions */
+    Py_ssize_t settled;     /* once the set is ranked, the index of its first member out of place; 0 before */
+    int unordered;          /* a member came before the one ahead of it, so the walk cannot tell what the rest repeat */
+    Py_ssize_t next;        /* the index of the first member the walk has not read */
+    const xp_nodeset *kept; /* the members whose text the caller kept, when it keeps only some */
+    Py_ssize_t kept_at;     /* how many of the kept members the walk has read */
+} xp_gather;
+
+#define XP_NESTED_WALK_MIN (((Py_ssize_t)10 << 20) / (Py_ssize_t)sizeof(Py_UCS4))
+
+/* Watch the tree before a callback can move nodes. */
+void xp_order_watch(xp_caches *caches, const struct th_tree *tree);
 
 /* The root `/` and id() start from, found once per top-level evaluation instead of climbed to from every predicate's
    context node. Outside a parsed fragment (see tree_root) every node an axis reaches has the root of the node the
@@ -224,12 +286,15 @@ typedef struct {
     xp_id_cache *ids; /* the caller's id() cache, or NULL to use own */
     xp_id_cache own;  /* the evaluation's id() cache, cleared when it ends */
     int want_object;  /* the root's string result goes to Python, so it may come back as an XP_PYSTRING */
+    Py_ssize_t nested_walked;
+    Py_ssize_t nested_limit; /* subtree visits nested members may repeat; 0 until the first charge */
+    int nested_counted;      /* nested_limit has been widened to the tree's node count */
 } xp_root;
 
 typedef struct {
     struct th_tree *tree;
     struct th_node *node;
-    Py_ssize_t attr; /* the context is node itself at -1, else an encoded attribute or namespace node (-2) */
+    Py_ssize_t attr; /* the context is node itself at -1, else an encoded attribute or namespace node (see xp_item) */
     Py_ssize_t pos;
     Py_ssize_t size;
     const char **feature;
@@ -244,12 +309,25 @@ typedef struct {
     xp_name_test_fn name_test;
     void *name_test_ctx;
     int strict_no_ns;
+    int32_t computing;    /* one more than the index of the kept expression eval_kept computes as written */
     xp_root *root;        /* shared by the predicate contexts of one top-level evaluation */
     xp_lang_memo **langs; /* the caller's lang() memo (xp_eval_at), or NULL for the evaluation's own in caches */
-#ifdef TH_OPERATION_LIMIT
+#ifdef XP_OPERATION_LIMIT
     size_t *operations; /* shared by the predicate contexts of one top-level evaluation */
 #endif
+    xp_name_memo **names;
 } xp_ctx;
+
+/* Subtree nodes from which the evaluation tracks and keeps a string-value it builds (element_string). */
+#define XP_STRING_TRACKED_WALK 64
+
+/* Charge the nested-walk allowance, the evaluation's allowance of subtree visits that nested node-set members repeat,
+   with the walk of the item_string read of item that just ran, if that read built the string-value free of the
+   operation budget: a first build, or the second, which keeps the text. A subtree of fewer than XP_STRING_TRACKED_WALK
+   nodes, a copy of kept text and a rebuild in a stale scope cost operations instead and do not count here. 0, or -1
+   with ValueError once the allowance, widened once to the tree's node count, runs out. Comparisons and the functions
+   that gather nested members share it, so a read counts the same on both paths. */
+int xp_charge_nested_build(xp_ctx *ctx, xp_item item);
 
 struct xp_live_frame {
     const xp_live_frame *previous;
@@ -280,26 +358,40 @@ static inline int xp_before_python(xp_ctx *ctx) {
     if (ctx->before_python == NULL) {
         return 0;
     }
-    xp_order_forget(*ctx->caches);
+    xp_order_watch(*ctx->caches, ctx->tree);
     return ctx->before_python(ctx->extension_ctx, ctx->live->current);
 }
 
 /* The evaluation's regex cache slot, or NULL with MemoryError set. */
 struct xr_cache *xp_regex_cache(xp_ctx *ctx);
+Py_ssize_t xp_gather_spent(xp_ctx *ctx);
+int xp_gather_add(xp_ctx *ctx, Py_ssize_t length);
+void xp_gather_restore(xp_ctx *ctx, Py_ssize_t spent);
 
-#ifdef TH_OPERATION_LIMIT
-/* Fuzz builds pass -DTH_OPERATION_LIMIT so a super-linear expression stops with a ValueError instead of a timeout that
-   hides other findings. libxml2 charges each evaluated operation and each node a step yields the same way
-   (xpath.c xmlXPathCheckOpLimit); release builds compile none of this. */
-static inline int xp_charge(xp_ctx *ctx, size_t count) {
-    *ctx->operations += count;
-    if (*ctx->operations <= TH_OPERATION_LIMIT) {
+/* The release budget also stops paths whose repeated predicates cannot be memoized. Fuzz builds override the limit.
+ *ctx->operations counts eighths of an operation; dividing what is left by the weight keeps count * eighths from
+   overflowing. */
+static inline int xp_charge_weighted(xp_ctx *ctx, size_t count, size_t eighths) {
+    if (count <= ((size_t)XP_OPERATION_LIMIT * XP_OPERATION_EIGHTHS - *ctx->operations) / eighths) {
+        *ctx->operations += count * eighths;
         return 0;
     }
     *ctx->feature = "evaluation exceeded the operation limit";
     return -3;
 }
-#endif
+
+static inline int xp_charge(xp_ctx *ctx, size_t count) {
+    return xp_charge_weighted(ctx, count, XP_OPERATION_EIGHTHS);
+}
+
+/* The nodes a step started from, tested and selected, or a string-value build walked. */
+static inline int xp_charge_nodes(xp_ctx *ctx, size_t nodes) {
+    return xp_charge_weighted(ctx, nodes, XP_NODE_EIGHTHS);
+}
+
+/* Charge the characters a string function built, or a regex call read: an operation per XP_BUILT_CHARS_PER_OPERATION
+   of them, counted across the evaluation. 0, or -3 past the operation limit. */
+int xp_charge_built(xp_ctx *ctx, Py_ssize_t chars);
 
 /* Pre-order successor, shared by the evaluator and id(). ns_push is declared in the
    public xpath.h because the marshaling boundary also builds node-sets through it. */
@@ -329,16 +421,28 @@ struct th_node *tree_root(xp_ctx *ctx);
 /* The attribute declaring node's own language for lang() (functions.c), or NULL. */
 const th_node_attr *xp_node_lang_attr(struct th_tree *tree, struct th_node *node, uint32_t xml_lang_atom);
 
+/* The namespace URI and local name (UTF-8) of an element, or of its attribute item.attr, in an XML tree: the expanded
+   name XPath 1.0 section 5 gives it, read from the namespace index. Returns 1 with both set, 0 when the tree never held
+   a declaration, so only the xml prefix is bound, or the item snapshots an attribute its element has since lost, and
+   -1 out of memory. */
+int xp_xml_name_parts(struct th_tree *tree, xp_item item, const char **uri, Py_ssize_t *uri_len, const char **local,
+                      Py_ssize_t *local_len);
+
 /* The attribute declaring the language of `from`, read on its nearest self-or-ancestor element that carries one, or
    NULL: lang()'s climb past its first ancestors (eval.c). */
 const th_node_attr *xp_lang_memoized(xp_ctx *ctx, struct th_node *from, uint32_t xml_lang_atom);
 
 /* The XPath string-value of a node-set member, freshly allocated. */
 Py_UCS4 *item_string(struct th_tree *tree, xp_item item, Py_ssize_t *len);
+/* Stop reusing the string-values the running evaluation kept: an extension function, which can edit the tree, is
+   about to run. */
+void xp_string_forget(void);
 Py_UCS4 *ucs4_dup(const Py_UCS4 *src, Py_ssize_t len);
 Py_UCS4 *ucs4_from_ascii(const char *src, Py_ssize_t length, Py_ssize_t *len);
 Py_UCS4 *ucs4_from_utf8(const char *src, Py_ssize_t length, Py_ssize_t *len);
 double parse_number(const Py_UCS4 *text, Py_ssize_t len);
+/* The number of an attribute value, memoized per evaluation for long values that many members share (eval.c). */
+double attribute_number(xp_ctx *ctx, const th_node_attr *attribute);
 /* The correctly rounded value of a decimal run of ASCII digits with at most one '.' and
    at least one digit (XPath's Number production, which the lexer and parse_number
    validate first). */
@@ -365,13 +469,18 @@ static inline int eval_condition(const xp_program *prog, int32_t idx, xp_ctx *ct
 }
 /* eval_guarded for a function argument or a path base, charged XP_HELD_DEPTH for the frame beneath it. */
 int eval_held(const xp_program *prog, int32_t idx, xp_ctx *ctx, xp_result *out, int exists);
+int xp_builtin(const xn *fn);
 int eval_function(const xp_program *prog, int32_t idx, xp_ctx *ctx, xp_result *out);
 int xp_pattern_is_static(const xp_program *prog);
 int xp_pattern_reads_call(const xp_program *prog);
 int xp_step_reads_position(const xp_program *prog, int32_t step_index);
 int xp_single_attribute_atom(const xp_program *prog, struct th_tree *tree, uint32_t *atom);
-/* The number of nodes count() of the path at path_idx selects from the context, answered from the walk memo, or 0 with
-   nothing counted when the memo does not apply. */
+/* The number of nodes count() of the path at path_idx selects from the context, answered from the walk memo or, for a
+   path ending in a namespace step, without holding its nodes; 0 with nothing counted when neither applies. */
 int xp_count_walk(const xp_program *prog, int32_t path_idx, xp_ctx *ctx, Py_ssize_t *count);
+/* For a function that reads only the first node of its argument: when the path at idx ends in a namespace step with
+   no predicate, 1 with out set to the namespace nodes of the first element that has any, in document order, instead
+   of the elements times prefixes the path can select; 0 with nothing done for any other path. */
+int xp_first_namespace(const xp_program *prog, int32_t idx, xp_ctx *ctx, xp_result *out);
 
 #endif /* TURBOHTML_XPATH_INTERNAL_H */

@@ -9,11 +9,6 @@ from collections.abc import Mapping
 from typing import Any
 
 RUN_ID_ENV = "PROBE_RUN_ID"
-RUN_EPOCH_ENV = "PROBE_RUN_EPOCH"
-TOKEN_ENV = "PROBE_TOKEN"
-RUN_TOKEN_ENV = "PROBE_RUN_TOKEN"
-BASE_URL_ENV = "PROBE_BASE_URL"
-AGENT_SESSION_ENV = "PROBE_AGENT_SESSION"
 
 
 class RunConflictError(ValueError):
@@ -53,18 +48,6 @@ def merge_runtime_env(base: Mapping[str, Any] | None, probe_env: Mapping[str, st
     return merged
 
 
-def _run_token(env: Mapping[str, str], run_id: str) -> str | None:
-    """The run's OWN token from ``env`` (PROBE_TOKEN, else PROBE_RUN_TOKEN), only when it records ``run_id``:
-    never an SDK key or a login, which Ray's dashboard would show to everyone who can open it."""
-    from probe.sdk.settings.settings import run_token_run_id
-
-    for name in (TOKEN_ENV, RUN_TOKEN_ENV):
-        token = (env.get(name) or "").strip()
-        if token and run_token_run_id(token) == run_id:
-            return token
-    return None
-
-
 def job_runtime_env(base: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """``base`` with this process's run in ``env_vars``: PROBE_RUN_ID, PROBE_RUN_EPOCH, the run's own
     PROBE_TOKEN (a per-run token only: an SDK key or login is never put where Ray's dashboard shows it; the job
@@ -80,20 +63,14 @@ def job_runtime_env(base: Mapping[str, Any] | None = None) -> dict[str, Any]:
     and its own token, and the run stays open for the job).
 
     Raises ``RuntimeError`` when this process has no PROBE_RUN_ID (run it under `probe exec`), and
-    `RunConflictError` when ``base`` already names a different run."""
-    env = os.environ
-    run_id = (env.get(RUN_ID_ENV) or "").strip()
+    `RunConflictError` when ``base`` already names a different run, and `CannotJoinRun` for a run Probe does not have
+    yet (``local:...``)."""
+    from probe.sdk.run.job_env import build_run_env
+
+    run_id = (os.environ.get(RUN_ID_ENV) or "").strip()
     if not run_id:
         raise RuntimeError(
             "probe.ray.job_runtime_env(): no PROBE_RUN_ID in this process's environment: run the submitting "
             "script under `probe exec --detached-launcher -- python submit.py`"
         )
-    probe_env = {RUN_ID_ENV: run_id}
-    for name in (RUN_EPOCH_ENV, BASE_URL_ENV, AGENT_SESSION_ENV):
-        value = (env.get(name) or "").strip()
-        if value:
-            probe_env[name] = value
-    token = _run_token(env, run_id)
-    if token:
-        probe_env[TOKEN_ENV] = token
-    return merge_runtime_env(base, probe_env)
+    return merge_runtime_env(base, build_run_env(os.environ, run_id))

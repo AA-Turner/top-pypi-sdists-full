@@ -36,6 +36,9 @@ class CdnSwap:
         from_label (str):
         to_kind (str):
         to_label (str):
+        from_vendor (str): The vendor key of the side the site moves from (for example `bunnycdn`), empty when unknown.
+            The dashboard names an unnamed own account by it.
+        to_vendor (str): The vendor key of the side the site moves to, empty when unknown.
         to_account_id (None | UUID):
         nameservers (list[str]): The nameservers your domain must be delegated to. ⛔ **The field this operation exists
             to deliver**: without it the move never completes, and it does not fail either — it simply waits, with both
@@ -93,8 +96,9 @@ class CdnSwap:
             `shared_zone`, `no_account`). Empty before the move reads the source.
         detail_key (str | Unset): Set when `detail` is a classified sentence rather than one written for this move
             (`cdn.swap.detail.connectionUnusable`: an account you connected could not be used, fix it on Connections;
-            `cdn.swap.detail.notCompleted`: the move could not be completed). A client renders the key in the reader's
-            language and falls back to `detail`. Empty otherwise.
+            `cdn.swap.detail.notCompleted`: the move could not be completed; `cdn.swap.detail.siteGone`: the site was
+            deleted while the move waited). A client renders the key in the reader's language and falls back to `detail`.
+            Empty otherwise.
     """
 
     id: UUID
@@ -104,6 +108,8 @@ class CdnSwap:
     from_label: str
     to_kind: str
     to_label: str
+    from_vendor: str
+    to_vendor: str
     to_account_id: None | UUID
     nameservers: list[str]
     customer_record: CdnSwapRecord | None
@@ -145,6 +151,10 @@ class CdnSwap:
         to_kind = self.to_kind
 
         to_label = self.to_label
+
+        from_vendor = self.from_vendor
+
+        to_vendor = self.to_vendor
 
         to_account_id: None | str
         if isinstance(self.to_account_id, UUID):
@@ -235,6 +245,8 @@ class CdnSwap:
                 "from_label": from_label,
                 "to_kind": to_kind,
                 "to_label": to_label,
+                "from_vendor": from_vendor,
+                "to_vendor": to_vendor,
                 "to_account_id": to_account_id,
                 "nameservers": nameservers,
                 "customer_record": customer_record,
@@ -285,6 +297,10 @@ class CdnSwap:
         to_kind = d.pop("to_kind")
 
         to_label = d.pop("to_label")
+
+        from_vendor = d.pop("from_vendor")
+
+        to_vendor = d.pop("to_vendor")
 
         def _parse_to_account_id(data: object) -> None | UUID:
             if data is None:
@@ -444,6 +460,8 @@ class CdnSwap:
             from_label=from_label,
             to_kind=to_kind,
             to_label=to_label,
+            from_vendor=from_vendor,
+            to_vendor=to_vendor,
             to_account_id=to_account_id,
             nameservers=nameservers,
             customer_record=customer_record,

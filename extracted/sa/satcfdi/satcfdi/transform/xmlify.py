@@ -8969,7 +8969,8 @@ def spkid_ata0(name, data):
         if hasattr(v, 'tag'):
             self.append(cfdi_xmlify[v.tag](v))
     el = data['SPKISexp']
-    self.append(simple_element('{http://www.w3.org/2000/09/xmldsig#}SPKISexp', nsmap={'ds': 'http://www.w3.org/2000/09/xmldsig#'}, text=el))
+    for r in iterate(el):
+        self.append(simple_element('{http://www.w3.org/2000/09/xmldsig#}SPKISexp', nsmap={'ds': 'http://www.w3.org/2000/09/xmldsig#'}, text=r))
     return self
 def object0(name, data):
     self = Element('{%s}%s' % ('http://www.w3.org/2000/09/xmldsig#', name), nsmap=data.get('_nsmap') or {'ds': 'http://www.w3.org/2000/09/xmldsig#'})
@@ -14571,10 +14572,12 @@ def impuestos_locales0(name, data):
     self = Element('{%s}%s' % ('http://www.sat.gob.mx/implocal', name), nsmap=col.nsmap)
     el = data.get('RetencionesLocales')
     if el is not None:
-        self.append(retenciones_locales0('RetencionesLocales', el))
+        for r in iterate(el):
+            self.append(retenciones_locales0('RetencionesLocales', r))
     el = data.get('TrasladosLocales')
     if el is not None:
-        self.append(traslados_locales0('TrasladosLocales', el))
+        for r in iterate(el):
+            self.append(traslados_locales0('TrasladosLocales', r))
     self.attrib['version'] = data['Version']
     self.attrib['TotaldeRetenciones'] = fmt_decimal(data['TotaldeRetenciones'])
     self.attrib['TotaldeTraslados'] = fmt_decimal(data['TotaldeTraslados'])

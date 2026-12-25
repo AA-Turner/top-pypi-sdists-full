@@ -337,6 +337,8 @@ def test_oauth_db_flows_midflow_guards_fork_reseal_and_backup(tmp_path: Path, mo
         assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "viewer"}).status_code == 200
         assert client.get("/api/projects/p1/integrations", headers=BOB).status_code == 403
 
+        assert client.get("/api/projects/p1/integrations/available", headers=BOB).status_code == 403
+
         # Promote Bob to editor, start flow, then demote Bob before callback -> callback rejected!
         assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "editor"}).status_code == 200
         bob_start = client.post("/api/projects/p1/integrations/svc/start", headers=BOB).json()
@@ -1269,3 +1271,104 @@ def test_plugin_and_connector_entry_point_discovery(monkeypatch: pytest.MonkeyPa
     assert isinstance(loaded, FakeConnector)
 
 
+def test_fetch_manifest_url_errors_are_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    real = httpx.AsyncClient
+
+    def _mock_client(handler):
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+
+    _mock_client(lambda req: httpx.Response(302, headers={"Location": "https://raw.githubusercontent.com/x/y.json"}))
+    with pytest.raises(ValueError, match=r"redirected \(HTTP 302\).*direct raw JSON URL"):
+        asyncio.run(integrations.fetch_manifest_url("https://github.com/example/plugin.json"))
+
+    def _connect_error(req):
+        raise httpx.ConnectError("blocked", request=req)
+
+    _mock_client(_connect_error)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:8080")
+    with pytest.raises(ValueError, match=r"Could not reach manifest URL: ConnectError\..*proxy\.example\.test"):
+        asyncio.run(integrations.fetch_manifest_url("https://raw.githubusercontent.com/example/plugin.json"))
+
+
+def test_bundled_schwab_plugin() -> None:
+    plugins = {p["id"]: p for p in integrations.discover_plugins()}
+    assert "schwab" in plugins
+    schwab = plugins["schwab"]
+    assert schwab["name"] == "Charles Schwab"
+    assert schwab["mode"] == "oauth"
+    assert schwab["env_var"] == "SCHWAB_ACCESS_TOKEN"
+    cfg = schwab["config"]
+    assert cfg["authorize_url"] == "https://api.schwabapi.com/v1/oauth/authorize"
+    assert cfg["token_url"] == "https://api.schwabapi.com/v1/oauth/token"
+    assert cfg["scopes"] == "api"
+    assert cfg["pkce"] is False
+    assert cfg["token_auth_method"] == "basic"
+    assert cfg["env"] == {"SCHWAB_API": "https://api.schwabapi.com"}
+    assert "httpx" in cfg["packages"]
+
+
+
+
+
+def test_editors_see_what_the_hub_could_install_and_nothing_of_its_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(integrations.PLUGINS_ENV, json.dumps([
+        {"id": "globex", "name": "Globex", "description": "Orders.", "env_var": "GLOBEX_TOKEN",
+         "config": {"authorize_url": "https://gateway.internal.test/a", "token_url": "https://gateway.internal.test/t", "client_id": "c"}},
+    ]))
+    _hub, client = _make_hub(tmp_path, monkeypatch)
+    with client:
+        assert client.get("/api/me", headers=ALICE).status_code == 200
+        bob_uid = client.get("/api/me", headers=BOB).json()["user"]["uid"]
+        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1", "access": "private"}).status_code == 200
+        assert client.put("/api/projects/p1/sharing/people", headers=ALICE, json={"user": bob_uid, "role": "editor"}).status_code == 200
+
+        url = "/api/projects/p1/integrations/available"
+        assert client.get(url, headers=ALICE).json()["can_install"] is True
+        seen = client.get(url, headers=BOB)
+        assert seen.json()["can_install"] is False
+        assert {"id": "globex", "name": "Globex", "description": "Orders."} in seen.json()["plugins"]
+        assert {"alpaca", "bigquery", "moomoo", "schwab"} <= {p["id"] for p in seen.json()["plugins"]}
+        assert "gateway.internal" not in seen.text and "client_id" not in seen.text
+
+        # Installed: it is among the project's integrations instead.
+        done = client.post("/api/admin/integrations/install", headers=ALICE, json={"plugin": "globex"})
+        assert done.status_code == 200, done.text
+        assert "globex" not in {p["id"] for p in client.get(url, headers=BOB).json()["plugins"]}
+        assert "globex" in {i["id"] for i in client.get("/api/projects/p1/integrations", headers=BOB).json()}
+
+
+@pytest.mark.parametrize("plugin", ["bigquery", "google_sheets"])
+def test_a_google_permission_left_unticked_is_not_a_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plugin: str) -> None:
+    """Google gives a token for what a person ticked: one without the plugin's permission connected all the same (#837)."""
+    hub, client = _make_hub(tmp_path, monkeypatch)
+    account = "openid https://www.googleapis.com/auth/userinfo.email"
+    wanted = next(p for p in integrations.discover_plugins() if p["id"] == plugin)["config"]["scopes"].split()[0]
+    granted: list[str | None] = [account, f"{account} {wanted}", None]
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            scope = granted.pop(0)
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 3599, **({"scope": scope} if scope else {})})
+        return httpx.Response(200, json={"email": "alice@example.test"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(integrations.httpx, "AsyncClient", lambda *a, **kw: real(transport=httpx.MockTransport(google)))
+    with client:
+        assert client.get("/api/me", headers=ALICE).status_code == 200
+        body = {"plugin": plugin, "client_id": "made-up", "client_secret": "made-up"}
+        assert client.post("/api/admin/integrations/install", headers=ALICE, json=body).status_code == 200
+        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1"}).status_code == 200
+
+        def connect() -> tuple[str, bool]:
+            url = client.post(f"/api/projects/p1/integrations/{plugin}/start", headers=ALICE).json()["url"]
+            query = parse_qs(urlsplit(url).query)
+            assert query["prompt"] == ["select_account consent"]
+            page = client.get(f"/api/integrations/{plugin}/callback?code=c&state={query['state'][0]}", headers=ALICE).text
+            return page, client.get("/api/projects/p1/integrations", headers=ALICE).json()[0]["connected"]
+
+        page, connected = connect()
+        assert not connected and "leave every box ticked" in page and wanted.rsplit("/", 1)[-1] in page
+        assert connect()[1] is True
+        assert connect()[1] is True, "an answer that names no scopes gave what was asked"

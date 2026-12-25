@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from muxtower.infra import secret_env
-from muxtower.terminal.ports import LaunchMarks, PaneInfo, PaneRef
+from muxtower.terminal.ports import TERMINAL_SERVER, LaunchMarks, PaneInfo, PaneRef
 
 logger = logging.getLogger("muxtower.tmux")
 
@@ -76,6 +77,12 @@ _ENV = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE") an
 _DROPPED: tuple[str, ...] = ()  # the provider names not passed on (`drop_provider_env`): patterns
 
 
+# What muxtower gives one session's agent: in a server's own environment, any pane there would pass for that session.
+OF_A_SESSION = (
+    "MUXTOWER_SESSION_ID", "MUXTOWER_MCP_TOKEN", "MUXTOWER_HOOK_TOKEN", "MUXTOWER_EVENT_DIR", "MUXTOWER_AGY_*",
+)  # fmt: skip
+
+
 def matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatchcase(name, pattern) for pattern in patterns)
 
@@ -115,10 +122,21 @@ class TmuxTimeout(TmuxError):
     """No answer in time: what was asked may still happen."""
 
 
+class NoTerminalServer(TmuxError):
+    """The server the owner's terminal starts (`TERMINAL_SERVER`) is not there, and is not started here."""
+
+
 def literal(arg: str) -> str:
     """An argument as tmux passes it on: tmux ends a command at any argument ending in ";" (dropping the ";"),
     and takes "\\;" there for a plain ";". So a prompt or typed text ending in ";" keeps it."""
     return arg[:-1] + "\\;" if arg.endswith(";") else arg
+
+
+def plain(text: str) -> str:
+    """A folder or a name for an option tmux expands as a format (`new-session -c`, `-n`, `-s`), taken as it is: in one,
+    "#{…}" is a value and "#(…)" a command tmux runs. "##" is a plain "#" there, but not before "[", where tmux leaves
+    every "#" alone."""
+    return literal(re.sub(r"#+(?![#\[])", lambda run: run[0] * 2, text))
 
 
 def own_scope(cgroup: Path = Path("/proc/self/cgroup")) -> list[str]:
@@ -168,15 +186,45 @@ class TmuxCli:
         self.binary = binary
 
     def _base(self, socket: str) -> list[str]:
+        """`-N` on the terminal's server: whatever is run there, tmux never starts it. A look first is not enough: it
+        can end in between, and tmux would start it anew with this daemon's access."""
+        if socket == TERMINAL_SERVER:
+            return [self.binary, "-N", "-L", socket]
         return [self.binary] if socket == DEFAULT_SOCKET else [self.binary, "-L", socket]
 
+    # --- what only `muxtower run` does, in the owner's terminal
+
+    def can_keep_from_starting(self) -> bool:
+        """Whether this tmux is there and takes `-N`."""
+        try:
+            return self._run(TERMINAL_SERVER, "-V", check=False).returncode == 0
+        except TmuxError:
+            return False
+
+    def hold_open(self, socket: str) -> None:
+        """Starts that server unless it is up; empty, it waits, until `let_go`. It keeps this terminal's environment,
+        but for what is a session's own, when this runs in one (`OF_A_SESSION`)."""
+        env = {name: value for name, value in _ENV.items() if not matches(name, OF_A_SESSION)}
+        start = ("start-server", ";", "set-option", "-s", "exit-empty", "off")
+        self._run(DEFAULT_SOCKET, "-L", socket, *start, env=env)
+
+    def let_go(self, socket: str) -> None:
+        """That server ends with its last session again; at once when it has none."""
+        self._run(socket, "set-option", "-s", "exit-empty", "on", check=False)
+
     def _run(
-        self, socket: str, *args: str, check: bool = True, stdin: str | None = None, within: list[str] | None = None
+        self,
+        socket: str,
+        *args: str,
+        check: bool = True,
+        stdin: str | None = None,
+        within: list[str] | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         try:
             result = subprocess.run(  # noqa: S603 - argv list, no shell
                 [*(within or []), *self._base(socket), *args], capture_output=True, text=True,
-                timeout=TIMEOUT_SECONDS, env=_ENV, input=stdin,
+                timeout=TIMEOUT_SECONDS, env=_ENV if env is None else env, input=stdin,
             )  # fmt: skip
         except subprocess.TimeoutExpired:
             # Never its own text, nor chained: it holds the whole command, a session's token and prompt in it, and
@@ -205,23 +253,39 @@ class TmuxCli:
         names = {line.lstrip("-").split("=", 1)[0] for line in shown.splitlines()} | set(os.environ)
         # Several command arguments make tmux exec them directly, without a shell. Its pane stays when what
         # runs in it ends, till `started` has seen it start (or read why not). The secrets come through the
-        # wrapper, which execs the rest: never on this command line.
+        # wrapper, which execs the rest in `cwd`: never on this command line, and never elsewhere (`-c` alone starts
+        # it in the home folder when `cwd` is gone).
         command = without_inside_claude(argv, names, env)
         if launch_file is not None:
-            command = [sys.executable, "-I", "-S", str(SECRET_ENV), str(launch_file), "--", *command]
+            command = [sys.executable, "-I", "-S", str(SECRET_ENV), str(launch_file), cwd, "--", *command]
         command = [literal(arg) for arg in command]
         new = [
-            "new-session", "-d", "-s", name, "-c", cwd, "-x", str(cols), "-y", str(rows),
+            "new-session", "-d", "-s", plain(name), "-c", plain(cwd), "-x", str(cols), "-y", str(rows),
             *[literal(arg) for arg in env_args], "-P", "-F", "#{pane_id}\t#{pid}:#{start_time}\t#{pane_pid}",
             "--", *command,
             ";", "set-option", "-w", "-t", f"={name}:", "remain-on-exit", "on",
         ]  # fmt: skip
-        result = self._start_server(socket, new) if self.server_id(socket) is None else self._run(socket, *new)
+        if socket == TERMINAL_SERVER:
+            result = self._in_terminal_server(new)
+        elif self.server_id(socket) is None:
+            result = self._start_server(socket, new)
+        else:
+            result = self._run(socket, *new)
         fields = result.stdout.splitlines()[0].split("\t")
         identity = None
         if len(fields) == 3 and fields[2].isdecimal():
             identity = (fields[1], int(fields[2]), env.get("MUXTOWER_SESSION_ID", ""))
         return PaneRef(socket, fields[0], identity)
+
+    def _in_terminal_server(self, new: list[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            return self._run(TERMINAL_SERVER, *new)
+        except TmuxTimeout:
+            raise  # it may yet start
+        except TmuxError as exc:
+            if self.server_id(TERMINAL_SERVER) is None:
+                raise NoTerminalServer(str(exc)) from exc
+            raise
 
     def _start_server(self, socket: str, new: list[str]) -> subprocess.CompletedProcess[str]:
         """A new session that starts its tmux server too: outside this daemon's service where systemd can."""
@@ -289,12 +353,12 @@ class TmuxCli:
     def installed(self) -> bool:
         return shutil.which(self.binary, path=_ENV.get("PATH")) is not None
 
-    def finds(self, socket: str, binary: str) -> bool:
-        """Whether a new session of that server can run `binary`: tmux runs it on the PATH of the server's
-        environment (the one this daemon starts it with, when no server runs yet)."""
+    def finds(self, socket: str, binary: str) -> str | None:
+        """The `binary` a new session of that server would run, None when it finds none: tmux runs it on the PATH of
+        the server's environment (the one this daemon starts it with, when no server runs yet)."""
         shown = self._run(socket, "show-environment", "-g", "PATH", check=False)
         path = shown.stdout.strip().partition("=")[2] if shown.returncode == 0 else _ENV.get("PATH")
-        return shutil.which(binary, path=path or None) is not None
+        return shutil.which(binary, path=path or None)
 
     def inherited(self, socket: str, name: str) -> str | None:
         if self.server_id(socket) is None:

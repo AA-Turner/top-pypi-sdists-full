@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import datetime
+from typing import Any
+import zoneinfo
 
 import pytest
 
-from ical.alarm import Alarm
+from ical.alarm import Alarm, Related
+from ical.calendar import Calendar
+from ical.calendar_stream import IcsCalendarStream
+from ical.compat import enable_compat_mode
+from ical.event import Event
 from ical.exceptions import CalendarParseError
 
 
@@ -116,3 +122,456 @@ def test_email_required_fields() -> None:
     assert alarm.action == "DISPLAY"
     assert alarm.summary == "Email summary"
     assert alarm.description == "Email description"
+
+
+def test_absolute_trigger_emits_value_datetime() -> None:
+    """Absolute DATE-TIME triggers emit VALUE=DATE-TIME (RFC 5545 §3.8.6.3)."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="alarm-abs",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        action="DISPLAY",
+                        description="Absolute reminder",
+                        trigger=datetime.datetime(
+                            2025, 5, 1, 8, 45, tzinfo=datetime.UTC
+                        ),
+                    ),
+                    Alarm(
+                        action="DISPLAY",
+                        description="Relative reminder",
+                        trigger=datetime.timedelta(minutes=-15),
+                    ),
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "TRIGGER;VALUE=DATE-TIME:20250501T084500Z" in ics
+    assert "TRIGGER:-PT15M" in ics
+    roundtripped = IcsCalendarStream.calendar_from_ics(ics)
+    assert roundtripped.events[0].alarm[0].trigger == datetime.datetime(
+        2025, 5, 1, 8, 45, tzinfo=datetime.UTC
+    )
+    assert roundtripped.events[0].alarm[1].trigger == datetime.timedelta(minutes=-15)
+
+
+_UTC = datetime.UTC
+_START = datetime.datetime(2025, 7, 15, 14, 0, tzinfo=_UTC)
+_END = datetime.datetime(2025, 7, 15, 15, 0, tzinfo=_UTC)
+
+_ICS = """BEGIN:VCALENDAR
+PRODID:-//example//example//EN
+VERSION:2.0
+BEGIN:VEVENT
+DTSTAMP:20250715T100000Z
+UID:1
+DTSTART:20250715T140000Z
+DTEND:20250715T150000Z
+SUMMARY:Dentist
+BEGIN:VALARM
+TRIGGER;RELATED=END:-PT5M
+ACTION:DISPLAY
+DESCRIPTION:leaving
+END:VALARM
+END:VEVENT
+END:VCALENDAR
+"""
+
+_TODO_ICS = """BEGIN:VCALENDAR
+PRODID:-//example//example//EN
+VERSION:2.0
+BEGIN:VTODO
+DTSTAMP:20250715T100000Z
+UID:2
+SUMMARY:Taxes
+DUE:20250716T090000Z
+BEGIN:VALARM
+TRIGGER;RELATED=END:-PT30M
+ACTION:DISPLAY
+DESCRIPTION:d
+END:VALARM
+END:VTODO
+END:VCALENDAR
+"""
+
+
+def _display_alarm(**kwargs: Any) -> Alarm:
+    """Build the smallest valid DISPLAY alarm."""
+    return Alarm(action="DISPLAY", description="x", **kwargs)
+
+
+def test_trigger_times_relative_to_start() -> None:
+    """The common case: fire before the event begins."""
+    alarm = _display_alarm(trigger=datetime.timedelta(minutes=-15))
+
+    assert alarm.trigger_times(_START, _END) == [
+        datetime.datetime(2025, 7, 15, 13, 45, tzinfo=_UTC)
+    ]
+
+
+def test_trigger_times_relative_to_end() -> None:
+    """RELATED=END measures from DTEND, not DTSTART."""
+    alarm = _display_alarm(
+        trigger=datetime.timedelta(minutes=-5), trigger_related=Related.END
+    )
+
+    assert alarm.trigger_times(_START, _END) == [
+        datetime.datetime(2025, 7, 15, 14, 55, tzinfo=_UTC)
+    ]
+
+
+def test_trigger_times_relative_to_end_without_an_end() -> None:
+    """Silently anchoring to the start would move the alarm, not fail."""
+    alarm = _display_alarm(
+        trigger=datetime.timedelta(minutes=-5), trigger_related=Related.END
+    )
+
+    with pytest.raises(ValueError, match="relative to the end"):
+        alarm.trigger_times(_START)
+
+
+def test_absolute_trigger_is_returned_as_is() -> None:
+    """An absolute trigger ignores the event entirely."""
+    when = datetime.datetime(2025, 7, 15, 12, 0, tzinfo=_UTC)
+    alarm = _display_alarm(trigger=when)
+
+    assert alarm.trigger_times(_START, _END) == [when]
+
+
+def test_absolute_trigger_ignores_related() -> None:
+    """RELATED has no meaning for an absolute trigger."""
+    when = datetime.datetime(2025, 7, 15, 12, 0, tzinfo=_UTC)
+    alarm = _display_alarm(trigger=when, trigger_related=Related.END)
+
+    assert alarm.trigger_times(_START, _END) == [when]
+
+
+def test_trigger_times_repeat_and_duration() -> None:
+    """REPEAT is the number of *additional* firings, per rfc5545."""
+    alarm = _display_alarm(
+        trigger=datetime.timedelta(minutes=-15),
+        repeat=3,
+        duration=datetime.timedelta(minutes=5),
+    )
+
+    assert alarm.trigger_times(_START, _END) == [
+        datetime.datetime(2025, 7, 15, 13, 45, tzinfo=_UTC),
+        datetime.datetime(2025, 7, 15, 13, 50, tzinfo=_UTC),
+        datetime.datetime(2025, 7, 15, 13, 55, tzinfo=_UTC),
+        datetime.datetime(2025, 7, 15, 14, 0, tzinfo=_UTC),
+    ]
+
+
+def test_trigger_times_repeat_of_zero_fires_once() -> None:
+    """rfc5545 counts repeats as additional firings, so zero means just one."""
+    alarm = _display_alarm(
+        trigger=datetime.timedelta(minutes=-15),
+        repeat=0,
+        duration=datetime.timedelta(minutes=5),
+    )
+
+    assert alarm.trigger_times(_START, _END) == [
+        datetime.datetime(2025, 7, 15, 13, 45, tzinfo=_UTC)
+    ]
+
+
+def test_trigger_times_negative_duration_still_comes_back_sorted() -> None:
+    """Malformed but readable; the docstring promises chronological order."""
+    alarm = _display_alarm(
+        trigger=datetime.timedelta(minutes=-15),
+        repeat=2,
+        duration=datetime.timedelta(minutes=-5),
+    )
+
+    times = alarm.trigger_times(_START, _END)
+
+    assert times == sorted(times)
+
+
+def test_trigger_times_against_an_all_day_date() -> None:
+    """A date has no time of day, so it becomes local midnight."""
+    alarm = _display_alarm(trigger=datetime.timedelta(hours=-1))
+
+    (time,) = alarm.trigger_times(datetime.date(2025, 7, 15))
+
+    assert time.tzinfo is not None
+    assert (time + datetime.timedelta(hours=1)).timetuple()[:5] == (2025, 7, 15, 0, 0)
+
+
+def test_related_is_read_from_the_trigger_parameter() -> None:
+    """RELATED lives on TRIGGER, not on a property of its own."""
+    alarm = IcsCalendarStream.calendar_from_ics(_ICS).events[0].alarm[0]
+
+    assert alarm.trigger_related == Related.END
+    assert alarm.trigger_times(_START, _END) == [
+        datetime.datetime(2025, 7, 15, 14, 55, tzinfo=_UTC)
+    ]
+
+
+def test_related_survives_a_round_trip() -> None:
+    """Dropping the parameter silently moves the alarm to the start."""
+    ics = IcsCalendarStream.calendar_to_ics(IcsCalendarStream.calendar_from_ics(_ICS))
+
+    assert "TRIGGER;RELATED=END:-PT5M" in ics
+    assert "TRIGGER_RELATED" not in ics
+
+
+def test_related_default_is_not_written_out() -> None:
+    """RELATED=START is the default; emitting it would churn every file."""
+    calendar = IcsCalendarStream.calendar_from_ics(
+        _ICS.replace("TRIGGER;RELATED=END:-PT5M", "TRIGGER:-PT5M")
+    )
+
+    ics = IcsCalendarStream.calendar_to_ics(calendar)
+
+    assert "TRIGGER:-PT5M" in ics
+    assert "RELATED" not in ics
+
+
+def test_unknown_related_value_is_ignored_not_fatal() -> None:
+    """This parameter was unread before; rejecting the file would be stricter."""
+    calendar = IcsCalendarStream.calendar_from_ics(
+        _ICS.replace("RELATED=END", "RELATED=MIDDLE")
+    )
+
+    alarm = calendar.events[0].alarm[0]
+
+    assert alarm.trigger_related == Related.START
+    assert "RELATED" not in IcsCalendarStream.calendar_to_ics(calendar)
+
+
+def test_related_does_not_accumulate_across_round_trips() -> None:
+    """The encoder appends to `params`; twice would be twice the parameter."""
+    ics = IcsCalendarStream.calendar_to_ics(IcsCalendarStream.calendar_from_ics(_ICS))
+    again = IcsCalendarStream.calendar_to_ics(IcsCalendarStream.calendar_from_ics(ics))
+
+    assert ics == again
+    assert again.count("RELATED=END") == 1
+
+
+def test_related_is_serialised_for_an_alarm_built_in_python() -> None:
+    """Nothing lifts RELATED off a property here; it comes from the field."""
+    calendar = Calendar()
+    calendar.events.append(
+        Event(
+            summary="Dentist",
+            dtstart=_START,
+            dtend=_END,
+            alarm=[
+                _display_alarm(
+                    trigger=datetime.timedelta(minutes=-5),
+                    trigger_related=Related.END,
+                )
+            ],
+        )
+    )
+
+    ics = IcsCalendarStream(vcalendar=[calendar]).ics()
+
+    assert "TRIGGER;RELATED=END:-PT5M" in ics
+
+
+def test_trigger_times_for_an_alarm_on_a_todo() -> None:
+    """VTODO has no convenience method, but the primitive and ics both work."""
+    calendar = IcsCalendarStream.calendar_from_ics(_TODO_ICS)
+    todo = calendar.todos[0]
+    due = todo.due
+    assert due is not None
+
+    assert todo.alarms[0].trigger_times(due, due) == [
+        datetime.datetime(2025, 7, 16, 8, 30, tzinfo=_UTC)
+    ]
+    assert "TRIGGER;RELATED=END:-PT30M" in IcsCalendarStream.calendar_to_ics(calendar)
+
+
+def test_trigger_times_across_dst_spring_forward() -> None:
+    """Relative triggers use physical UTC elapsed time across DST spring-forward."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    # 03:00 EDT is immediately after the 02:00->03:00 spring-forward gap.
+    # 15 minutes earlier in physical time is 01:45 EST, not non-existent 02:45.
+    start = datetime.datetime(2026, 3, 8, 3, 0, tzinfo=ny)
+    alarm = Alarm(action="AUDIO", trigger=datetime.timedelta(minutes=-15))
+    times = alarm.trigger_times(start)
+    assert len(times) == 1
+    assert times[0].isoformat() == "2026-03-08T01:45:00-05:00"
+
+
+def test_trigger_times_sorted_by_utc_across_dst_fallback() -> None:
+    """Negative-duration repetitions across DST fall-back sort by physical UTC instant."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    # 01:15 EST (fold=1, 06:15Z); -30m lands on 01:45 EDT (fold=0, 05:45Z).
+    # Wall-clock comparison would wrongly put 01:15 before 01:45.
+    start = datetime.datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)
+    alarm = Alarm(
+        action="AUDIO",
+        trigger=datetime.timedelta(0),
+        repeat=1,
+        duration=datetime.timedelta(minutes=-30),
+    )
+    times = alarm.trigger_times(start)
+    assert [t.isoformat() for t in times] == [
+        "2026-11-01T01:45:00-04:00",
+        "2026-11-01T01:15:00-05:00",
+    ]
+
+
+def test_absolute_trigger_omits_related_param_on_serialization() -> None:
+    """RFC 5545 §3.8.6.3: RELATED is never emitted on absolute DATE-TIME triggers."""
+    cal = Calendar(
+        events=[
+            Event(
+                uid="abs-no-rel",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+                alarm=[
+                    Alarm(
+                        action="DISPLAY",
+                        description="Absolute",
+                        trigger=datetime.datetime(
+                            2025, 5, 1, 8, 45, tzinfo=datetime.UTC
+                        ),
+                        trigger_related=Related.END,
+                    )
+                ],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "TRIGGER;VALUE=DATE-TIME:20250501T084500Z" in ics
+    assert "RELATED=END" not in ics
+
+
+def test_absolute_trigger_non_utc_normalizes_to_utc() -> None:
+    """RFC 5545 §3.8.6.3: non-UTC aware absolute TRIGGER converts to UTC without TZID."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    alarm = Alarm(
+        action="DISPLAY",
+        description="Reminder",
+        trigger=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=ny),
+    )
+    assert alarm.trigger == datetime.datetime(2025, 5, 1, 13, 0, tzinfo=datetime.UTC)
+    cal = Calendar(
+        events=[
+            Event(
+                uid="abs-ny",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 14, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 15, 0, tzinfo=datetime.UTC),
+                alarm=[alarm],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    assert "TRIGGER;VALUE=DATE-TIME:20250501T130000Z" in ics
+    assert "TZID" not in ics
+
+
+def test_absolute_trigger_naive_normalizes_to_utc() -> None:
+    """RFC 5545 §3.8.6.3: naive absolute TRIGGER converts to UTC without TZID."""
+    naive = datetime.datetime(2025, 5, 1, 9, 0)
+    alarm = Alarm(
+        action="DISPLAY",
+        description="Reminder",
+        trigger=naive,
+    )
+    assert isinstance(alarm.trigger, datetime.datetime)
+    assert alarm.trigger.tzinfo == datetime.UTC
+    cal = Calendar(
+        events=[
+            Event(
+                uid="abs-naive",
+                summary="Meeting",
+                dtstart=datetime.datetime(2025, 5, 1, 14, 0, tzinfo=datetime.UTC),
+                dtend=datetime.datetime(2025, 5, 1, 15, 0, tzinfo=datetime.UTC),
+                alarm=[alarm],
+            )
+        ]
+    )
+    ics = IcsCalendarStream.calendar_to_ics(cal)
+    expected_utc = alarm.trigger.strftime("%Y%m%dT%H%M%SZ")
+    assert f"TRIGGER;VALUE=DATE-TIME:{expected_utc}" in ics
+    assert "TZID" not in ics
+
+
+def test_display_alarm_missing_description_strict_vs_compat() -> None:
+    """DISPLAY VALARM without DESCRIPTION fails strictly and defaults to empty in compat mode."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "VERSION:2.0\n"
+        "PRODID:Landkreis Amberg-Sulzbach; https://www.amberg-sulzbach.de\n"
+        "BEGIN:VEVENT\n"
+        "UID:waste-1\n"
+        "DTSTAMP:20250106T223418Z\n"
+        "DTSTART:20250111T060000Z\n"
+        "DTEND:20250111T070000Z\n"
+        "SUMMARY:Waste collection\n"
+        "BEGIN:VALARM\n"
+        "TRIGGER:-PT18H\n"
+        "ACTION:DISPLAY\n"
+        "END:VALARM\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+
+    with pytest.raises(
+        CalendarParseError, match="Description value is required for action DISPLAY"
+    ):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+    with enable_compat_mode(ics) as compat_ics:
+        calendar = IcsCalendarStream.calendar_from_ics(compat_ics)
+
+    assert len(calendar.events) == 1
+    assert len(calendar.events[0].alarm) == 1
+    assert calendar.events[0].alarm[0].action == "DISPLAY"
+    assert calendar.events[0].alarm[0].trigger == datetime.timedelta(hours=-18)
+    assert calendar.events[0].alarm[0].description == ""
+
+    roundtripped_ics = IcsCalendarStream.calendar_to_ics(calendar)
+    strict_calendar = IcsCalendarStream.calendar_from_ics(roundtripped_ics)
+    assert strict_calendar.events[0].alarm[0].description == ""
+
+
+def test_bare_p_trigger_parses_as_zero_and_serializes_pt0s() -> None:
+    """VALARM TRIGGER:P loads as zero duration by default and saves as PT0S."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "VERSION:2.0\n"
+        "PRODID:-//Test//Test//EN\n"
+        "BEGIN:VEVENT\n"
+        "UID:legacy-zero-trigger\n"
+        "DTSTAMP:20250101T000000Z\n"
+        "DTSTART:20250101T100000Z\n"
+        "DTEND:20250101T110000Z\n"
+        "SUMMARY:Meeting\n"
+        "BEGIN:VALARM\n"
+        "ACTION:DISPLAY\n"
+        "DESCRIPTION:Reminder\n"
+        "TRIGGER:P\n"
+        "END:VALARM\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+
+    calendar = IcsCalendarStream.calendar_from_ics(ics)
+
+    alarm = calendar.events[0].alarm[0]
+    assert alarm.trigger == datetime.timedelta(0)
+    assert alarm.trigger_times(
+        datetime.datetime(2025, 1, 1, 10, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2025, 1, 1, 11, 0, tzinfo=datetime.UTC),
+    ) == [datetime.datetime(2025, 1, 1, 10, 0, tzinfo=datetime.UTC)]
+
+    saved = IcsCalendarStream.calendar_to_ics(calendar)
+    lines = saved.splitlines()
+    assert "TRIGGER:PT0S" in lines
+    assert "TRIGGER:P" not in lines
+
+    reloaded = IcsCalendarStream.calendar_from_ics(saved)
+    assert reloaded.events[0].alarm[0].trigger == datetime.timedelta(0)

@@ -34,6 +34,15 @@ _SAFE_OBJECT_STORE_ERROR_CODES = frozenset(
     }
 )
 _SAFE_API_ERROR_DETAILS = {
+    (403, "unverified_release_consent_required"): (
+        "An API key cannot accept the risk of bypassing mandatory review. Sign in with "
+        "`cayu cloud login`, inspect the target and use --acknowledge-unverified if you agree."
+    ),
+    (409, "unverified_release_consent_required"): (
+        "The target Release could bypass mandatory review. Inspect it, then use "
+        "--acknowledge-unverified on deployment promote, rollback or deployment retry if you agree. "
+        "For an already selected Release, confirm it with rollback before retrying."
+    ),
     (422, "agent_slug_invalid"): (
         "Agent application slugs must be 8-63 lowercase letters, digits, or interior hyphens."
     ),
@@ -503,6 +512,13 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "sandbox_limit_below_mission"),
         (409, "sealed_cohort_spent"),
         (409, "confirmed_cases_unavailable"),
+        (409, "confirmed_cases_expired"),
+        (409, "confirmed_case_count_changed"),
+        (422, "confirmed_cases_required"),
+        (422, "confirmed_case_budget_required"),
+        (422, "confirmed_case_limit_unavailable"),
+        (503, "confirmed_case_capacity_unknown"),
+        (503, "confirmed_cases_unavailable"),
         (409, "portable_allowance_required"),
         (503, "portable_allowance_unavailable"),
         (409, "too_many_open_missions"),
@@ -547,6 +563,58 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "agent_start_failed"),
         (422, "invalid_filter"),
         (503, "not_sent"),
+        # `cayu cloud email`: why Cloud refused an address, a display name, the senders
+        # list, a proposed sender or the Organization's daily cap.
+        (404, "sender_proposal_not_found"),
+        # ... or held mail or a message: one that isn't there, one whose sender nothing
+        # proves, or one being sent at that moment.
+        (404, "held_mail_not_found"),
+        (404, "mail_message_not_found"),
+        (409, "mail_message_sending"),
+        (409, "sender_not_proven"),
+        (409, "address_taken"),
+        (409, "daily_cap_over_ceiling"),
+        (409, "mail_not_declared"),
+        (409, "mail_off"),
+        (409, "senders_in_code"),
+        (422, "address_invalid"),
+        (422, "address_reserved"),
+        (422, "display_name_invalid"),
+        (422, "invalid_daily_cap"),
+        (503, "agent_service_unavailable"),
+        # `cayu cloud notifications emails`: a person no longer in the Organization, or an
+        # install that sends no notification email or can't leave one person out of it.
+        (403, "organization_membership_required"),
+        (409, "notification_email_choice_unavailable"),
+        (409, "notification_email_not_configured"),
+        (503, "notifications_not_configured"),
+        # `cayu cloud notifications groups|destinations`: why Cloud refused a group, an address
+        # or a Slack channel, or couldn't reach what sends to it.
+        (404, "notification_destination_not_found"),
+        (404, "notification_group_not_found"),
+        (409, "notification_address_invalid"),
+        (409, "notification_address_suppressed"),
+        (409, "notification_channel_archived"),
+        (409, "notification_channel_not_found"),
+        (409, "notification_channel_not_joined"),
+        (409, "notification_channel_private"),
+        (409, "notification_connection_not_found"),
+        (409, "notification_connection_not_ready"),
+        (409, "notification_connection_scopes"),
+        (409, "notification_destination_changed"),
+        (409, "notification_destination_exists"),
+        (409, "notification_destination_for_people"),
+        (409, "notification_destination_not_slack"),
+        (409, "notification_destinations_full"),
+        (409, "notification_group_has_destinations"),
+        (409, "notification_group_name_invalid"),
+        (409, "notification_groups_full"),
+        (409, "notification_groups_required"),
+        (409, "notification_kinds_invalid"),
+        (409, "notification_refused_by_slack"),
+        (409, "notification_slack_not_configured"),
+        (503, "notification_slack_unavailable"),
+        (503, "notifications_unavailable"),
         # A settings change's (`cayu cloud settings`): an archived Agent, or settings that
         # changed since they were read; and a source download's (`cayu cloud deployment source`).
         (409, "agent_archived"),
@@ -1112,7 +1180,7 @@ class CloudApiClient:
         path: str,
         destination: BinaryIO,
         *,
-        max_bytes: int,
+        max_bytes: int | None,
         accept: str = "application/gzip",
     ) -> DownloadedFile:
         """Stream a binary answer of at most ``max_bytes`` into ``destination``.
@@ -1120,10 +1188,15 @@ class CloudApiClient:
         Cloud's refusals are JSON and raise the same `CloudApiError` as `request`. The body
         is written as it arrives, so a large answer is never held in memory, and its SHA-256
         digest is computed on the way.
+
+        With ``max_bytes`` None the answer may be of any size, and must be as long as its
+        `Content-Length` says: Cloud ends one short that it can't finish. It is then asked
+        for unencoded, so that the length is the content's.
         """
 
         api_key = self._current_api_key()
         request = f"GET {path}"
+        plain = {"Accept-Encoding": "identity"} if max_bytes is None else {}
         try:
             with httpx.Client(follow_redirects=False, timeout=self.timeout_seconds) as client:
                 for attempt in range(2):
@@ -1131,6 +1204,7 @@ class CloudApiClient:
                         "GET",
                         self.api_url.rstrip("/") + path,
                         headers={
+                            **plain,
                             "Accept": f"{accept}, application/json",
                             "Authorization": f"Bearer {api_key}",
                         },
@@ -1154,7 +1228,7 @@ class CloudApiClient:
                         written = 0
                         for chunk in response.iter_bytes(_DOWNLOAD_CHUNK_BYTES):
                             written += len(chunk)
-                            if written > max_bytes:
+                            if max_bytes is not None and written > max_bytes:
                                 raise CloudApiError(
                                     "api_response_too_large",
                                     f"Cayu Cloud answered {request} with more than "
@@ -1162,6 +1236,14 @@ class CloudApiClient:
                                 )
                             digest.update(chunk)
                             destination.write(chunk)
+                        length = response.headers.get("Content-Length")
+                        if max_bytes is None and length != str(written):
+                            raise CloudApiError(
+                                "api_response_incomplete",
+                                f"Cayu Cloud answered {request} with {written} of "
+                                f"{length or 'an unknown number of'} bytes; run the "
+                                "command again.",
+                            )
                         return DownloadedFile(
                             # httpx already gives the names in lowercase.
                             headers=dict(response.headers.items()),

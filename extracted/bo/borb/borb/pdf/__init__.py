@@ -85,6 +85,7 @@ from borb.pdf.layout_element.annotation.square_annotation import SquareAnnotatio
 from borb.pdf.layout_element.annotation.squiggly_annotation import SquigglyAnnotation
 from borb.pdf.layout_element.annotation.strike_out_annotation import StrikeOutAnnotation
 from borb.pdf.layout_element.annotation.text_annotation import TextAnnotation
+from borb.pdf.layout_element.annotation.three_d_annotation import ThreeDAnnotation
 from borb.pdf.layout_element.calendar.calendar_view import CalendarView
 from borb.pdf.layout_element.calendar.calendar_view import CalendarView
 from borb.pdf.layout_element.calendar.day_view import DayView
@@ -103,10 +104,10 @@ from borb.pdf.layout_element.form.text_box import TextBox
 from borb.pdf.layout_element.image.avatar import Avatar
 from borb.pdf.layout_element.image.barcode import Barcode
 from borb.pdf.layout_element.image.chart import Chart
-from borb.pdf.layout_element.image.dall_e import DallE
 from borb.pdf.layout_element.image.emoji import Emoji
 from borb.pdf.layout_element.image.equation import Equation
 from borb.pdf.layout_element.image.image import Image
+from borb.pdf.layout_element.image.openai_image import OpenAIImage
 from borb.pdf.layout_element.image.qr_code import QRCode
 from borb.pdf.layout_element.image.screenshot import Screenshot
 from borb.pdf.layout_element.image.unsplash import Unsplash

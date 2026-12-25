@@ -1198,17 +1198,17 @@ class FEModel3D:
             if direction in ('+', '-', None):
                 try:
                     if dof == 'DX':
-                        self.nodes[node_name].spring_DX = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DX = [stiffness, direction, {}]
                     elif dof == 'DY':
-                        self.nodes[node_name].spring_DY = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DY = [stiffness, direction, {}]
                     elif dof == 'DZ':
-                        self.nodes[node_name].spring_DZ = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DZ = [stiffness, direction, {}]
                     elif dof == 'RX':
-                        self.nodes[node_name].spring_RX = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RX = [stiffness, direction, {}]
                     elif dof == 'RY':
-                        self.nodes[node_name].spring_RY = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RY = [stiffness, direction, {}]
                     elif dof == 'RZ':
-                        self.nodes[node_name].spring_RZ = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RZ = [stiffness, direction, {}]
                 except KeyError:
                     raise NameError(f"Node '{node_name}' does not exist in the model")
             else:
@@ -1607,7 +1607,7 @@ class FEModel3D:
             if node.spring_DX[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DX[2] == True:
+                if node.spring_DX[2][combo_name] == True:
                     m, n = node.ID*6, node.ID*6
                     # Cache the spring stiffness value once for reuse below.
                     val = float(node.spring_DX[0])
@@ -1624,7 +1624,7 @@ class FEModel3D:
             if node.spring_DY[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DY[2] == True:
+                if node.spring_DY[2][combo_name] == True:
                     m, n = node.ID*6 + 1, node.ID*6 + 1
                     # Capture the Y-direction spring stiffness once per DOF.
                     val = float(node.spring_DY[0])
@@ -1641,7 +1641,7 @@ class FEModel3D:
             if node.spring_DZ[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DZ[2] == True:
+                if node.spring_DZ[2][combo_name] == True:
                     m, n = node.ID*6 + 2, node.ID*6 + 2
                     # Capture the Z-direction spring stiffness once per DOF.
                     val = float(node.spring_DZ[0])
@@ -1658,7 +1658,7 @@ class FEModel3D:
             if node.spring_RX[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RX[2] == True:
+                if node.spring_RX[2][combo_name] == True:
                     m, n = node.ID*6 + 3, node.ID*6 + 3
                     # Capture the rotational X-direction spring stiffness.
                     val = float(node.spring_RX[0])
@@ -1675,7 +1675,7 @@ class FEModel3D:
             if node.spring_RY[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RY[2] == True:
+                if node.spring_RY[2][combo_name] == True:
                     m, n = node.ID*6 + 4, node.ID*6 + 4
                     # Capture the rotational Y-direction spring stiffness.
                     val = float(node.spring_RY[0])
@@ -1692,7 +1692,7 @@ class FEModel3D:
             if node.spring_RZ[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RZ[2] == True:
+                if node.spring_RZ[2][combo_name] == True:
                     m, n = node.ID*6 + 5, node.ID*6 + 5
                     # Capture the rotational Z-direction spring stiffness.
                     val = float(node.spring_RZ[0])
@@ -2278,6 +2278,7 @@ class FEModel3D:
         :type check_statics: bool, optional
         :param sparse: Indicates whether the sparse matrix solver should be used. A matrix can be considered sparse or dense depening on how many zero terms there are. Structural stiffness matrices often contain many zero terms. The sparse solver can offer faster solutions for such matrices. Using the sparse solver on dense matrices may lead to slower solution times. Be sure ``scipy`` is installed to use the sparse solver. Default is True.
         :type sparse: bool, optional
+        :raises ValueError: Occurs when the model has tension-only or compression-only members or springs, one-way support springs, or mat foundations.
         :raises Exception: Occurs when a singular stiffness matrix is found. This indicates an unstable structure has been modeled.
         """
 
@@ -2285,6 +2286,14 @@ class FEModel3D:
             print('+-------------------+')
             print('| Analyzing: Linear |')
             print('+-------------------+')
+
+        # One-way behavior is nonlinear, so it can't be captured by a linear analysis. Mat foundations
+        # are included because they use one-way soil springs.
+        if (any(member.tension_only or member.comp_only for member in self.members.values())
+                or any(spring.tension_only or spring.comp_only for spring in self.springs.values())
+                or any(getattr(node, f'spring_{dof}')[1] is not None for node in self.nodes.values() for dof in ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ'))
+                or self.mats):
+            raise ValueError('`analyze_linear` cannot be used on models with tension-only or compression-only members or springs, one-way support springs, or mat foundations. Use `analyze` or `analyze_PDelta` instead.')
 
         # Prepare the model for analysis
         Analysis._prepare_model(self)
@@ -2302,6 +2311,14 @@ class FEModel3D:
 
         # Identify which load combinations have the tags the user has given
         combo_list = Analysis._identify_combos(self, combo_tags)
+
+        # The stiffness matrix is the same for every load combination, so with the sparse solver it
+        # is factorized only once here and the factorization is reused for each combination below.
+        # `None` means no reusable factorization (dense solver, no unknown displacements, or an
+        # exactly singular matrix, which `_solve_unknown_disp` then reports as before).
+        K11_solver = None
+        if sparse == True and K11.shape != (0, 0):
+            K11_solver = Analysis._factorize_K11(K11)
 
         # Step through each load combination
         for combo in combo_list:
@@ -2331,7 +2348,8 @@ class FEModel3D:
                     rhs = np.subtract(np.subtract(P1, FER1), K12.tocsr() @ D2)
                 else:
                     rhs = np.subtract(np.subtract(P1, FER1), np.matmul(K12, D2))
-                D1 = Analysis._solve_unknown_disp(K11, rhs, sparse, check_stability)
+                D1 = Analysis._solve_unknown_disp(K11, rhs, sparse, check_stability,
+                                                  solver=K11_solver)
 
             # Store the calculated displacements to the model and the nodes in the model
             Analysis._store_displacements(self, D1, D2, D1_indices, D2_indices, combo)
@@ -2506,6 +2524,7 @@ class FEModel3D:
         :type check_stability: bool, optional
         :return: A list containing frequencies (Hz)
         :rtype: List
+        :raises ValueError: Occurs when the model has tension-only or compression-only members or springs, one-way support springs, or mat foundations.
         :raises Exception: Occurs when a singular stiffness matrix is found.
         """
 
@@ -2513,6 +2532,14 @@ class FEModel3D:
             print('+------------------+')
             print('| Analyzing: Modal |')
             print('+------------------+')
+
+        # Natural frequencies and mode shapes only exist for a linear structure, so one-way behavior
+        # can't be captured. Mat foundations are included because they use one-way soil springs.
+        if (any(member.tension_only or member.comp_only for member in self.members.values())
+                or any(spring.tension_only or spring.comp_only for spring in self.springs.values())
+                or any(getattr(node, f'spring_{dof}')[1] is not None for node in self.nodes.values() for dof in ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ'))
+                or self.mats):
+            raise ValueError('`analyze_modal` cannot be used on models with tension-only or compression-only members or springs, one-way support springs, or mat foundations. Replace them with two-way elements that represent the stiffness you want in the modal analysis.')
 
         # Prepare the model for analysis (same as other analysis methods)
         # This will generate the default load case ('Case 1') and load combo ('Combo 1') if none are present.
@@ -2812,8 +2839,8 @@ class FEModel3D:
 
         # Get the partitioned global fixed end reaction and nodal force vectors for one pushover
         # increment. The pushover combo factor already defines the increment size.
-        FER1_push, FER2_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)
-        P1_push, P2_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)
+        FER1_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)[0]
+        P1_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)[0]
 
         # A second-order pushover moves the nodes as the structure deforms (see
         # `Analysis._update_pushover_geometry`). Save the user's node coordinates so every load
@@ -2988,7 +3015,7 @@ class FEModel3D:
                             # Run the next pushover load step on the part of the increment not yet applied
                             # Note: The validity of the pushover step is checked and handled within the _pushover_step method
                             remaining = 1 - cumulative_fraction
-                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, remaining*FER2_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
+                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
 
                             # Determine how much of the load step has been applied so far
                             cumulative_fraction += remaining*accepted_fraction

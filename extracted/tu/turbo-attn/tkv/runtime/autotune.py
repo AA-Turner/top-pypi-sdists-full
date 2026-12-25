@@ -355,7 +355,7 @@ def _static_splits_heuristic(
         and decode_hpw_override() in (0, DECODE_HPW_MMA)
         and not (f.accept_invariant or f.tile_width_invariant)
     ):
-        return _static_mma_pick(grid_blocks, num_sms, k_bw=k_bw, v_bw=v_bw)
+        return _static_mma_pick(grid_blocks, num_sms, max_seq_len=max_seq_len, k_bw=k_bw, v_bw=v_bw)
     tile = _kv_tile_tokens()
     ref_seq = _reference_seq_len()
     occ_splits = (_TARGET_WAVES_DEFAULT * num_sms + grid_blocks - 1) // grid_blocks
@@ -401,14 +401,28 @@ def _static_mma_tile_tokens(k_bw: int | None, v_bw: int | None) -> int:
 
 
 def _static_mma_pick(
-    grid_blocks: int, num_sms: int, *, k_bw: int | None = None, v_bw: int | None = None
+    grid_blocks: int,
+    num_sms: int,
+    max_seq_len: int | None = None,
+    *,
+    k_bw: int | None = None,
+    v_bw: int | None = None,
 ) -> tuple[str, int, int, None, int]:
-    "Compute a static MMA split-K pick using a K-width-safe tile."
-    target = -(-_STATIC_MMA_CTAS_PER_SM * max(1, int(num_sms)) // max(1, int(grid_blocks)))
-    splits = 1
-    while splits < target:
-        splits <<= 1
+    "Compute a static MMA split-K pick: one wave at 2 CTAs/SM, capped by sequence tiles."
     tile_tokens = _static_mma_tile_tokens(k_bw, v_bw)
+    slots = _STATIC_MMA_CTAS_PER_SM * max(1, int(num_sms))
+    gb = max(1, int(grid_blocks))
+    # Fit inside one full wave at 2 CTAs/SM instead of rounding up to a power
+    # of two: on non-power-of-two SM counts (e.g. 170-SM RTX 5090, 340 slots) a
+    # pow2 ceiling pushes every small batch into a partial second wave (512
+    # CTAs) and inflates the phase-2 reduce.
+    splits = max(1, slots // gb)
+    if max_seq_len is not None and int(max_seq_len) > 0:
+        # Each 4-warp MMA CTA walks 4 * tile_tokens keys per step; splitting
+        # past the number of full steps leaves idle splits and bloats reduce.
+        step = 4 * int(tile_tokens)
+        max_useful = max(1, (int(max_seq_len) + step - 1) // step)
+        splits = min(splits, max_useful)
     return _VARIANT_SPLITK, min(splits, _SPLITS_MAX), tile_tokens, None, DECODE_HPW_MMA
 
 

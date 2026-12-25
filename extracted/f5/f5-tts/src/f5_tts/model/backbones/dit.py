@@ -167,6 +167,24 @@ class InputEmbedding(nn.Module):
         return x
 
 
+# Module-level so torch.compile holds no reference to the DiT instance that EMA deepcopies.
+def run_blocks(
+    blocks: nn.ModuleList,
+    x: float["b n d"],
+    t: float["b d"],
+    mask: bool["b n"] | None,
+    rope,
+    checkpoint_activations: bool,
+) -> float["b n d"]:
+    for block in blocks:
+        if checkpoint_activations:
+            # https://pytorch.org/docs/stable/checkpoint.html#torch.utils.checkpoint.checkpoint
+            x = torch.utils.checkpoint.checkpoint(block, x, t, mask, rope, use_reentrant=False)
+        else:
+            x = block(x, t, mask=mask, rope=rope)
+    return x
+
+
 # Transformer backbone using DiT blocks
 
 
@@ -192,6 +210,7 @@ class DiT(nn.Module):
         attn_mask_enabled=False,
         long_skip_connection=False,
         checkpoint_activations=False,
+        torch_compile=False,
     ):
         super().__init__()
 
@@ -234,6 +253,8 @@ class DiT(nn.Module):
         self.proj_out = nn.Linear(dim, mel_dim)
 
         self.checkpoint_activations = checkpoint_activations
+        # dynamic=True reuses the graph when sequence length changes between calls.
+        self.blocks_fn = torch.compile(run_blocks, dynamic=True) if torch_compile else run_blocks
 
         self.initialize_weights()
 
@@ -276,14 +297,6 @@ class DiT(nn.Module):
         nn.init.constant_(self.proj_out.weight, 0)
         nn.init.constant_(self.proj_out.bias, 0)
 
-    def ckpt_wrapper(self, module):
-        # https://github.com/chuanyangjin/fast-DiT/blob/main/models.py
-        def ckpt_forward(*inputs):
-            outputs = module(*inputs)
-            return outputs
-
-        return ckpt_forward
-
     def get_input_embed(
         self,
         x,  # b n d
@@ -294,7 +307,10 @@ class DiT(nn.Module):
         cache: bool = True,
         audio_mask: bool["b n"] | None = None,
     ):
-        if self.text_uncond is None or self.text_cond is None or not cache:
+        text_embed = None
+        if cache:
+            text_embed = self.text_uncond if drop_text else self.text_cond
+        if text_embed is None:
             if audio_mask is None:
                 seq_len = x.shape[1]
             else:
@@ -305,12 +321,6 @@ class DiT(nn.Module):
                     self.text_uncond = text_embed
                 else:
                     self.text_cond = text_embed
-
-        if cache:
-            if drop_text:
-                text_embed = self.text_uncond
-            else:
-                text_embed = self.text_cond
 
         x = self.input_embed(x, cond, text_embed, drop_audio_cond=drop_audio_cond, audio_mask=audio_mask)
 
@@ -357,12 +367,7 @@ class DiT(nn.Module):
         if self.long_skip_connection is not None:
             residual = x
 
-        for block in self.transformer_blocks:
-            if self.checkpoint_activations:
-                # https://pytorch.org/docs/stable/checkpoint.html#torch.utils.checkpoint.checkpoint
-                x = torch.utils.checkpoint.checkpoint(self.ckpt_wrapper(block), x, t, mask, rope, use_reentrant=False)
-            else:
-                x = block(x, t, mask=mask, rope=rope)
+        x = self.blocks_fn(self.transformer_blocks, x, t, mask, rope, self.checkpoint_activations)
 
         if self.long_skip_connection is not None:
             x = self.long_skip_connection(torch.cat((x, residual), dim=-1))

@@ -11,7 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import ast
+from collections.abc import Callable
+import inspect
 import os
+import textwrap
 
 from kubernetes import config
 
@@ -61,3 +65,70 @@ def validate_wait_for_job_status(polling_interval: int, timeout: int) -> None:
             "Polling interval must be strictly less than timeout. "
             f"Received polling_interval={polling_interval}, timeout={timeout}"
         )
+
+
+def validate_python_function(func: Callable) -> None:
+    """Validate a Python function.
+
+    Args:
+        func: The Python function to validate.
+
+    Raises:
+        ValueError: If the function is not a Python function, is asynchronous,
+            is a lambda function, is decorated, or its source cannot be
+            inspected or parsed.
+    """
+    if not inspect.isfunction(func):
+        raise ValueError("Function must be a Python function.")
+
+    if inspect.iscoroutinefunction(func):
+        raise ValueError("Async functions are not supported.")
+
+    if func.__name__ == "<lambda>":
+        raise ValueError("Lambda functions are not supported.")
+
+    try:
+        func_source = textwrap.dedent(inspect.getsource(func))
+    except TypeError as e:
+        raise ValueError(
+            "Function must be a pure-Python function; built-in or "
+            "C-implemented callables are not supported."
+        ) from e
+    except OSError as e:
+        raise ValueError(
+            "Function source could not be read. Functions defined interactively are not supported."
+        ) from e
+
+    try:
+        func_tree = ast.parse(func_source)
+    except SyntaxError as e:
+        raise ValueError("Function source could not be parsed.") from e
+
+    if any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list
+        for node in func_tree.body
+    ):
+        raise ValueError("Decorated functions are not supported.")
+
+
+def get_component_namespace(component_env_var: str, default: str = "kubeflow-system") -> str:
+    """Get the namespace for a specific Kubeflow component control plane.
+
+    Checks the component-specific environment variable first. If not found, falls back
+    to the KUBEFLOW_SYSTEM_NAMESPACE environment variable.
+    If neither is set, returns the provided default namespace.
+
+    Args:
+        component_env_var: The component-specific environment variable name.
+        default: Default namespace if neither environment variable is set.
+
+    Returns:
+        The resolved Kubernetes namespace name.
+    """
+    if os.getenv(component_env_var):
+        return os.environ[component_env_var]
+
+    if os.getenv(constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR):
+        return os.environ[constants.KUBEFLOW_SYSTEM_NAMESPACE_ENV_VAR]
+
+    return default

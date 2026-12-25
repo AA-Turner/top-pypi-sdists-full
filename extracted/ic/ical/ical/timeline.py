@@ -8,20 +8,17 @@ like returning all events happening today or after a specific date.
 from __future__ import annotations
 
 import datetime
-from collections.abc import Iterable, Iterator
-from typing import TypeVar, Generic, Protocol
 
 from .event import Event
-from .timespan import Timespan
-from .iter import (
-    SortableItemTimeline,
-    SortableItemValue,
-    SpanOrderedItem,
-)
-from .util import normalize_datetime, to_utc
+from .iter import SortableItemTimeline
 from .recur_adapter import merge_and_expand_items, ItemType
 
-__all__ = ["Timeline", "generic_timeline"]
+__all__ = [
+    "Timeline",
+    "calendar_timeline",
+    "generic_timeline",
+    "materialize_timeline",
+]
 
 Timeline = SortableItemTimeline[Event]
 """A timeline of :class:`ical.event.Event` objects.
@@ -35,7 +32,7 @@ Supports iteration and range queries such as
 
 def calendar_timeline(events: list[Event], tzinfo: datetime.tzinfo) -> Timeline:
     """Create a timeline for events on a calendar, including recurrence."""
-    return Timeline(merge_and_expand_items(events, tzinfo), tzinfo)
+    return generic_timeline(events, tzinfo)
 
 
 def generic_timeline(
@@ -73,29 +70,4 @@ def materialize_timeline(
     Either stop or max_number_of_events must be specified to provide an
     upper bound on the materialized timeline.
     """
-    tzinfo = timeline._tzinfo
-    start_dt = normalize_datetime(start, tzinfo)
-    if stop:
-        timespan = Timespan(start_dt, normalize_datetime(stop, tzinfo))
-        start_utc = timespan.start_utc
-    elif max_number_of_events is not None:
-        timespan = None
-        start_utc = to_utc(start_dt)
-    else:
-        raise ValueError("Either stop or max_number_of_events must be specified")
-
-    items: list[SortableItemValue[Timespan, ItemType]] = []
-    for item in timeline._iter_after(start_dt):
-        if max_number_of_events is not None and len(items) >= max_number_of_events:
-            break
-        if timespan:
-            if item.key.intersects(timespan):
-                items.append(SortableItemValue(item.key, item.item))
-            elif item.key > timespan:
-                break
-        else:
-            # No stop specified, so include all events active after start.
-            if item.key.start_utc > start_utc or item.key.end_utc > start_utc:
-                items.append(SortableItemValue(item.key, item.item))
-
-    return SortableItemTimeline[ItemType](items, tzinfo)
+    return timeline.materialize(start, stop, max_number_of_events)

@@ -70,7 +70,7 @@ class GoogleAdsCompanyAdsInput(TypedDict, total=False):
     domain: NotRequired[str]
     """Company domain (e.g. "lululemon.com"). Provide either domain or advertiserId."""
     endDate: NotRequired[str]
-    """Only return ads first shown on or before this date, format YYYY-MM-DD (e.g. 2024-12-31)."""
+    """Only return ads first shown on or before this date, format YYYY-MM-DD (e.g. 2026-10-31)."""
     format: NotRequired[Literal["text", "image", "video"]]
     """Ad format filter."""
     ignoreSources: NotRequired[list[str]]

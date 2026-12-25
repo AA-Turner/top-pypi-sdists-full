@@ -147,15 +147,16 @@ fn compile_inner(
             diag,
         )
     };
+    let (model_aliases, dependency_model_aliases) =
+        native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let disabled = crate::models::disabled::DisabledModels::new(
         &effective_project.disabled_model_sources,
         &models_cache.catalog,
+        &model_aliases,
     );
     for warning in disabled.unknown_entries() {
         diag.warn("disabled-models-unknown", warning);
     }
-    let (model_aliases, dependency_model_aliases) =
-        native_agents::model_aliases_for_native_agents(&applied.planned.targeted.resolved);
     let mut native_model_router = native_agents::NativeModelRoutingRuntime::collect(
         &model_aliases,
         &dependency_model_aliases,
@@ -750,6 +751,7 @@ pub(crate) fn sync_targets_under_policy(
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
     old_lock: &crate::lock::LockFile,
+    ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,
     saves: &crate::conflict_saves::ConflictSaves,
     kept_loadable: &skills::kept_loadable::KeptLoadable,
@@ -761,6 +763,7 @@ pub(crate) fn sync_targets_under_policy(
     }
     let ctx = crate::target_sync::TargetSyncContext {
         old_lock,
+        ignore_rules,
         force,
         saves,
         kept_loadable,

@@ -21,6 +21,7 @@ from tkv.core import (
     vq2_num_centroids,
 )
 from tkv.kernels._jit_common import compile_kernel, ensure_cuda_home
+from tkv.kernels.persistent_pool import persistent_pool
 
 ensure_cuda_home()
 
@@ -751,7 +752,8 @@ def _vq2_grid_lut(cent: torch.Tensor, head_dim: int) -> torch.Tensor:
     # across an in-place calibration refresh while no other codebook shares it.
     with torch.inference_mode(False):
         lut = torch.frombuffer(bytearray(packed), dtype=torch.float32).to(cent.device)
-        return torch.cat([cent.detach().reshape(-1).float(), lut]).contiguous()
+        with persistent_pool():
+            return torch.cat([cent.detach().reshape(-1).float(), lut]).contiguous()
 
 
 def oscar_pretransform_kv(
@@ -814,7 +816,8 @@ _RC_MAX_ROW_TILES = (OSCAR_ROTATE_MAX_ROWS + 7) // 8
 
 def oscar_rotate_counters(num_kv_heads: int, device: torch.device) -> torch.Tensor:
     "Allocate a zeroed arrival-count buffer for fused rotation and compression."
-    return torch.zeros(2 * num_kv_heads * _RC_MAX_ROW_TILES, dtype=torch.int32, device=device)
+    with persistent_pool():
+        return torch.zeros(2 * num_kv_heads * _RC_MAX_ROW_TILES, dtype=torch.int32, device=device)
 
 
 def oscar_rotate_compress(
@@ -1211,5 +1214,6 @@ def fused_compress_store(
         ring_s,
         ring_dst,
         *_pre_fields(pre),
-        pre is None and key_c.shape[0] <= COMPRESS_SPLIT_SIDES_MAX_ROWS,
+        (pre.k_raw.shape[0] if pre is not None else key_c.shape[0])
+        <= COMPRESS_SPLIT_SIDES_MAX_ROWS,
     )

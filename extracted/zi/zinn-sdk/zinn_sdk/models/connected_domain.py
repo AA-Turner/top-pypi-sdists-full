@@ -70,6 +70,10 @@ class ConnectedDomain:
         privacy_enabled (bool | Unset):
         dnssec_enabled (bool | Unset):
         site_id (None | Unset | UUID): The site this domain points at, if any.
+        transfer_sent_at (datetime.datetime | None | Unset): While a transfer-in is open (`ownership_mode` =
+            `transferring_in`), when the registrar accepted the transfer request ("with the registrar since" a date).
+            Rewritten when a retry sends a new request. Null on every other domain, and on a transfer sent before this was
+            recorded.
         delegation_state (None | str | Unset): What we last observed about where this domain delegates (`delegated`,
             `not_delegated`, `pending`, `unknown`, ...), or null when it has never been checked.
         site_serves (bool | Unset): True when the linked site really answers on this name (its primary domain or an
@@ -114,6 +118,7 @@ class ConnectedDomain:
     privacy_enabled: bool | Unset = UNSET
     dnssec_enabled: bool | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
+    transfer_sent_at: datetime.datetime | None | Unset = UNSET
     delegation_state: None | str | Unset = UNSET
     site_serves: bool | Unset = UNSET
     origin_served: bool | None | Unset = UNSET
@@ -199,6 +204,14 @@ class ConnectedDomain:
         else:
             site_id = self.site_id
 
+        transfer_sent_at: None | str | Unset
+        if isinstance(self.transfer_sent_at, Unset):
+            transfer_sent_at = UNSET
+        elif isinstance(self.transfer_sent_at, datetime.datetime):
+            transfer_sent_at = self.transfer_sent_at.isoformat()
+        else:
+            transfer_sent_at = self.transfer_sent_at
+
         delegation_state: None | str | Unset
         if isinstance(self.delegation_state, Unset):
             delegation_state = UNSET
@@ -266,6 +279,8 @@ class ConnectedDomain:
             field_dict["dnssec_enabled"] = dnssec_enabled
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
+        if transfer_sent_at is not UNSET:
+            field_dict["transfer_sent_at"] = transfer_sent_at
         if delegation_state is not UNSET:
             field_dict["delegation_state"] = delegation_state
         if site_serves is not UNSET:
@@ -428,6 +443,23 @@ class ConnectedDomain:
 
         site_id = _parse_site_id(d.pop("site_id", UNSET))
 
+        def _parse_transfer_sent_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                transfer_sent_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return transfer_sent_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        transfer_sent_at = _parse_transfer_sent_at(d.pop("transfer_sent_at", UNSET))
+
         def _parse_delegation_state(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -501,6 +533,7 @@ class ConnectedDomain:
             privacy_enabled=privacy_enabled,
             dnssec_enabled=dnssec_enabled,
             site_id=site_id,
+            transfer_sent_at=transfer_sent_at,
             delegation_state=delegation_state,
             site_serves=site_serves,
             origin_served=origin_served,

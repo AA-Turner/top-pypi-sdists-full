@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: testmuai-appium-bindings
-Version: 0.4.20
+Version: 0.4.21
 Summary: Testmu binding for Appium Python — thin mobile test runtime for LambdaTest exports
 Author-email: LambdaTest <engineering@lambdatest.com>
 License-Expression: LicenseRef-Proprietary
@@ -144,6 +144,7 @@ with testmu_appium.email_page(inbox="signup", rule={"from_contains": "acme.test"
   it fails with the rule it looked for.
 - The email opens in a local headless Chromium (an Appium test has no browser to reuse). If Playwright's own build is not installed, the newest Chromium already in Playwright's browser folder is used (HyperExecute runners have build 1194, which Playwright 1.57 cannot replace there). Requests
   from the email to loopback, private, link-local, shared (100.64.0.0/10), multicast and other special-range addresses are blocked, and so is every WebSocket; redirects of a request that is let through are followed one hop at a time, each `Location` checked the same way.
+- A fixed inbox (one address for every test) is read as it is even if no step of this test typed it (with `testmuai-playwright-bindings` 0.1.69 or later); a unique inbox has an address only once a step typed it.
 - With no matching email (or no address yet), `email_page` does not raise on entry: `email.page` is a stand-in that raises the failure (`InboxRuleMiss` or `InboxError`) when a read uses it, inside that read's `testmu_appium.step`, so the step's `on_failure` applies and the failure is reported on that step.
 - `email` is a sync handle: `email.page` is the async Playwright page, `email.run(coro)` runs a
   coroutine on that page's loop and waits for it, `email.evaluate(js, arg)` is `page.evaluate`.
@@ -166,10 +167,17 @@ with testmu_appium.email_page(inbox="signup", rule={"from_contains": "acme.test"
   ends (also at process exit and on SIGTERM; a killed process leaves them for the service to keep).
 - Needs `LT_USERNAME` and `LT_ACCESS_KEY`, and `TEST_INBOX_URL` when not using the default service
   (`https://api.lambdatest.com/test-inbox`; exports set it for the run's region).
+- The email opens in a local headless Chromium: Playwright's own build, else the newest one in
+  Playwright's browser folder. A host whose browser is elsewhere names it in `TESTMU_EMAIL_BROWSER`
+  (with `testmuai-playwright-bindings` 0.1.69+; HyperExecute runs set it).
 - A long wait idles the Appium session. Exported tests set `newCommandTimeout: 86400`; on your own
   local Appium server, raise `newCommandTimeout` above the wait (the server default is 60 s).
 - Without the extra, an email read fails with a message naming `testmuai-appium-bindings[inbox]`.
   A user variable named `inbox` keeps its meaning for `{{inbox.x}}`.
+- A value the block's body stores with `testmu_appium.set_var("otp", ...)` is stored as
+  `inbox.<inbox>.otp` too, as Classic Kane names email values (a name with a dot, such as
+  `global.otp`, keeps only its own name). `{{inbox.<inbox>.<field>}}` reads it and never makes an
+  address; the exact name wins over a user variable named `inbox`.
 
 ### Screenshots
 

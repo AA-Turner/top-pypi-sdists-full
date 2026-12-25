@@ -14,6 +14,17 @@ _R = TypeVar("_R")
 _Input = str | bytes | bytearray | memoryview
 _Format = Literal["whitespace", "lines", "json_seq", "comma", "array"]
 _Fields = str | Sequence[str]
+# where=: {JSON pointer: condition}, all of which must hold, or a list of
+# such mappings, one of which must hold.
+_WhereScalar = bool | int | float | str | None
+_WhereOp = (
+    tuple[Literal["==", "!=", "<", "<=", ">", ">="], _WhereScalar]
+    | tuple[Literal["in", "not in"], Iterable[_WhereScalar]]
+    | tuple[Literal["exists"], bool]
+    | tuple[Literal["startswith"], str]
+)
+_WhereCondition = _WhereScalar | _WhereOp | list[_WhereOp]
+_Where = Mapping[str, _WhereCondition] | Sequence[Mapping[str, _WhereCondition]]
 
 class _ArrowSchemaExportable(Protocol):
     def __arrow_c_schema__(self) -> object: ...
@@ -81,17 +92,17 @@ OPT_UTC_Z: Final[int]
 # Whole documents. With type=T (a dataclass, TypedDict, NamedTuple, enum,
 # container, union, literal or scalar type), an instance of T.
 @overload
-def loads(data: _Input, /, *, type: None = None) -> Any: ...
+def loads(data: _Input, /, *, type: None = None, compressed: bool = False) -> Any: ...
 @overload
-def loads(data: _Input, /, *, type: type[_T]) -> _T: ...
+def loads(data: _Input, /, *, type: type[_T], compressed: bool = False) -> _T: ...
 @overload
-def loads(data: _Input, /, *, type: Any) -> Any: ...
+def loads(data: _Input, /, *, type: Any, compressed: bool = False) -> Any: ...
 @overload
-def load(fp: SupportsRead[str | bytes], /, *, type: None = None) -> Any: ...
+def load(fp: SupportsRead[str | bytes], /, *, type: None = None, compressed: bool = False) -> Any: ...
 @overload
-def load(fp: SupportsRead[str | bytes], /, *, type: type[_T]) -> _T: ...
+def load(fp: SupportsRead[str | bytes], /, *, type: type[_T], compressed: bool = False) -> _T: ...
 @overload
-def load(fp: SupportsRead[str | bytes], /, *, type: Any) -> Any: ...
+def load(fp: SupportsRead[str | bytes], /, *, type: Any, compressed: bool = False) -> Any: ...
 @overload
 def load_file(path: StrOrBytesPath, /, *, type: None = None) -> Any: ...
 @overload
@@ -100,7 +111,7 @@ def load_file(path: StrOrBytesPath, /, *, type: type[_T]) -> _T: ...
 def load_file(path: StrOrBytesPath, /, *, type: Any) -> Any: ...
 
 # Lazy views: an Object, an Array, or a plain value for a scalar root.
-def parse(data: _Input, /) -> Any: ...
+def parse(data: _Input, /, *, compressed: bool = False) -> Any: ...
 def parse_file(path: StrOrBytesPath, /) -> Any: ...
 
 # Serialization.
@@ -144,11 +155,12 @@ def dumpb_many(
     *,
     threads: int | None = None,
 ) -> bytes: ...
-def minify(data: _Input, /) -> bytes: ...
+def minify(data: _Input, /, *, compressed: bool = False) -> bytes: ...
 def _parse_only(data: bytes, /) -> int: ...  # benchmarks: parse, build nothing; the error code
 
-# Compressed input: every function that reads JSON from bytes, bytearray or
-# memoryview also reads gzip or zstd data, recognized by its first bytes.
+# Compressed input: with compressed=True, the functions that read JSON from
+# bytes, bytearray or memoryview also read gzip or zstd data, recognized by its
+# first bytes. Those that take a path always do.
 def decompress(
     data: ReadableBuffer, /, *, max_size: int | None = None, threads: int | None = None
 ) -> bytes: ...
@@ -179,6 +191,8 @@ def loads_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
+    where: _Where | None = None,
     fields: _Fields | None = None,
     default: Any = None,
     type: None = None,
@@ -189,6 +203,8 @@ def loads_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
+    where: _Where | None = None,
     fields: None = None,
     type: type[_T],
 ) -> Iterator[_T]: ...
@@ -198,6 +214,8 @@ def loads_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
+    where: _Where | None = None,
     fields: _Fields | None = None,
     default: Any = None,
     type: Any = None,
@@ -208,7 +226,9 @@ def loads_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
     threads: int | None,
+    where: _Where | None = None,
     fields: None = None,
     type: type[_T],
 ) -> list[_T]: ...
@@ -218,19 +238,41 @@ def loads_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
     threads: int | None,
+    where: _Where | None = None,
     fields: _Fields | None = None,
     default: Any = None,
     type: Any = None,
 ) -> list[Any]: ...
 @overload
 def parse_many(
-    data: _Input, *, format: _Format = "whitespace", batch_size: int = ...
+    data: _Input,
+    *,
+    format: _Format = "whitespace",
+    batch_size: int = ...,
+    compressed: bool = False,
+    where: _Where | None = None,
 ) -> Iterator[Any]: ...
 @overload
 def parse_many(
-    data: _Input, *, format: _Format = "whitespace", batch_size: int = ..., threads: int | None
+    data: _Input,
+    *,
+    format: _Format = "whitespace",
+    batch_size: int = ...,
+    compressed: bool = False,
+    threads: int | None,
+    where: _Where | None = None,
 ) -> list[Any]: ...
+def count_many(
+    data: _Input,
+    *,
+    format: _Format = "whitespace",
+    batch_size: int = ...,
+    compressed: bool = False,
+    threads: int | None = None,
+    where: _Where | None = None,
+) -> int: ...
 def map_many(
     fn: Callable[[Any], _R],
     data: _Input,
@@ -238,8 +280,10 @@ def map_many(
     *,
     format: _Format = "whitespace",
     batch_size: int = ...,
+    compressed: bool = False,
     threads: int | None = None,
     lazy: bool = False,
+    where: _Where | None = None,
     fields: _Fields | None = None,
     default: Any = None,
     type: Any = None,
@@ -255,6 +299,7 @@ def loads_arrow(
     block_size: int = 1048576,
     error_on_unknown_fields: bool = False,
     validate_skipped: bool = True,
+    compressed: bool = False,
     threads: int | None = None,
 ) -> ArrowStream: ...
 def load_arrow_file(
@@ -271,7 +316,13 @@ def dumpb_arrow(data: Any, /, *, write_nulls: bool = True, threads: int | None =
 
 # MessagePack.
 def json_to_msgpack(
-    data: _Input, /, *, ndjson: bool = False, block_size: int = 1048576, threads: int | None = None
+    data: _Input,
+    /,
+    *,
+    ndjson: bool = False,
+    block_size: int = 1048576,
+    compressed: bool = False,
+    threads: int | None = None,
 ) -> bytes: ...
 def msgpack_to_json(
     data: ReadableBuffer,

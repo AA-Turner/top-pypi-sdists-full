@@ -22,7 +22,7 @@ from ..delivery.outbox.drain.credentials import (
     CredentialSource,
     credential_fingerprint)
 from ..delivery.journal.journal import Journal, warn_if_on_network_drive
-from ..delivery.status_fields import StatusField
+from ..delivery.status_fields import has_work_to_send
 from ..delivery.outbox.drainer import (
     SANDBOX_EXPORT_INTERVAL_SECONDS,
     DrainerKind,
@@ -430,7 +430,7 @@ class CoreMixin:
             # now, not at the first write (plan 1.5). One status read; only a non-empty queue is kicked.
             try:
                 waiting = Journal.read_status(self.journal.dir, should_follow_pause=False) or {}
-                if int(waiting.get(StatusField.PENDING) or 0) or int(waiting.get(StatusField.WAITING) or 0):
+                if has_work_to_send(waiting):
                     if is_own_sender:
                         self._drainer.wake()
                     else:
@@ -444,7 +444,7 @@ class CoreMixin:
                     # This client queues in its credential's own queue (#2035) and may deliver it
                     # in-process; the shared queue's backlog is the shared worker's, which any process may start.
                     shared = Journal.read_status(root, credential_queues=False, should_follow_pause=False) or {}
-                    if int(shared.get(StatusField.PENDING) or 0) or int(shared.get(StatusField.WAITING) or 0):
+                    if has_work_to_send(shared):
                         from ..delivery import outbox as outbox_worker
 
                         # Asked on a thread: a start of the service is never the training loop's wait.

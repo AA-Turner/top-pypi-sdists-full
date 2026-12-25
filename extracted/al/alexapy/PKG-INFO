@@ -1,15 +1,13 @@
 Metadata-Version: 2.4
 Name: AlexaPy
-Version: 1.40.2
+Version: 1.40.3
 Summary: Python API to control Amazon Echo Devices Programmatically.
-License: Apache-2.0
-License-File: AUTHORS.md
+License-Expression: Apache-2.0
 License-File: LICENSE
 Keywords: amazon,alexa,homeassistant
 Author: Keaton Taylor
 Author-email: keatonstaylor@gmail.com
 Requires-Python: >=3.11,<4
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12

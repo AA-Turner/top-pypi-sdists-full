@@ -24,6 +24,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -178,6 +179,24 @@ struct EncodedKey {
   char text[ENCODED_KEY_MAX];
 };
 
+// An entry of a dict that dumpb sorts by key (OPT_SORT_KEYS): the start of
+// the key, as an integer in the order of the keys, decides most comparisons.
+struct SortEntry {
+  uint64_t prefix;
+  PyObject *key; // an exact str
+  PyObject *value;
+};
+
+// Memory that each call to dumpb would otherwise allocate: the start of the
+// output (a small one is copied from here to a bytes object of its size),
+// and the entries of small sorted dicts.
+struct DumpScratch {
+  static constexpr size_t OUT_SIZE = 4096;
+  static constexpr size_t MAX_ENTRIES = 64;
+  char out[OUT_SIZE];
+  SortEntry entries[MAX_ENTRIES];
+};
+
 struct ThreadParser {
   parser *ptr = nullptr;
   simdjson::dom::document *spare = nullptr;
@@ -196,6 +215,11 @@ struct ThreadParser {
   // fresh large allocation is mapped again and faults on every page.
   char *spare_out = nullptr;
   size_t spare_out_cap = 0;
+  DumpScratch *dump_scratch = nullptr; // see ScratchLease
+  void free_dump_scratch() {
+    delete dump_scratch;
+    dump_scratch = nullptr;
+  }
   void free_spare_out() {
     free(spare_out);
     spare_out = nullptr;
@@ -226,6 +250,7 @@ struct ThreadParser {
     delete spare;
     spare = nullptr;
     free_spare_out();
+    free_dump_scratch();
     if (caches_can_decref()) {
       clear_cache(key_cache);
       clear_cache(value_cache);
@@ -252,6 +277,7 @@ void release_thread_state() {
   delete g_thread_parser.spare;
   g_thread_parser.spare = nullptr;
   g_thread_parser.free_spare_out();
+  g_thread_parser.free_dump_scratch();
   clear_cache(g_thread_parser.key_cache);
   clear_cache(g_thread_parser.value_cache);
   g_thread_parser.clear_encoded_keys();
@@ -283,6 +309,30 @@ FSJ_NOINLINE void register_thread_cleanup_slow() {
   }
   Py_XDECREF(capsule);
 }
+
+// The thread's DumpScratch, for the time of a call. A nested call (from
+// default) finds none and allocates its own; one of them is kept.
+struct ScratchLease {
+  DumpScratch *ptr;
+  ScratchLease() {
+    ThreadParser &t = g_thread_parser;
+    ptr = t.dump_scratch;
+    t.dump_scratch = nullptr;
+    if (FSJ_UNLIKELY(ptr == nullptr)) {
+      ptr = new (std::nothrow) DumpScratch; // may be nullptr: done without
+    }
+  }
+  ScratchLease(const ScratchLease &) = delete;
+  ScratchLease &operator=(const ScratchLease &) = delete;
+  ~ScratchLease() {
+    ThreadParser &t = g_thread_parser;
+    if (FSJ_UNLIKELY(t.dump_scratch != nullptr)) {
+      delete ptr;
+    } else {
+      t.dump_scratch = ptr;
+    }
+  }
+};
 
 inline void register_thread_cleanup() {
   if (!g_thread_parser.cleanup_registered) {
@@ -845,8 +895,11 @@ PyObject *parse_buffer(const char *buf, size_t len, PyObject *original) {
 }
 
 // ---------------------------------------------------------------------------
-// Compressed input (src/compressed.h). Every function that reads JSON from a
-// buffer (not a str) decompresses gzip or zstd input first.
+// Compressed input (src/compressed.h). The functions that read JSON from a
+// buffer (not a str) decompress gzip or zstd input first with
+// compressed=True, and those that take the path of a file always do. Without
+// it, such input is invalid JSON: the caller may not expect a few bytes to
+// become gigabytes.
 // ---------------------------------------------------------------------------
 
 // The format of the bytes of arg, from their first bytes: codec::none for a
@@ -869,6 +922,26 @@ compressed::codec input_codec(PyObject *arg) {
                                            view.len < 4 ? size_t(view.len) : 4);
   PyBuffer_Release(&view);
   return c;
+}
+
+// The format of the bytes of arg in *c. When they are compressed but the
+// caller did not ask for it: false, with a JSONDecodeError.
+bool accept_codec(PyObject *arg, bool allowed, compressed::codec *c) {
+  *c = input_codec(arg);
+  if (*c == compressed::codec::none || allowed) {
+    return true;
+  }
+  PyObject *exc = PyObject_CallFunction(
+      JSONDecodeError, "ssn",
+      *c == compressed::codec::gzip
+          ? "Expecting value (the data is compressed with gzip: pass compressed=True to read it)"
+          : "Expecting value (the data is compressed with zstd: pass compressed=True to read it)",
+      "", Py_ssize_t(0));
+  if (exc != nullptr) {
+    PyErr_SetObject(JSONDecodeError, exc);
+    Py_DECREF(exc);
+  }
+  return false;
 }
 
 // The bytes of arg decompressed (gzip or zstd: a new bytes object) on up to
@@ -955,14 +1028,15 @@ PyObject *decompressed_private(PyObject *, PyObject *args) {
 }
 
 // Calls Parse on the bytes of arg (bytes, str, bytearray or memoryview),
-// decompressed first if they are gzip or zstd.
+// decompressed first if they are gzip or zstd and `allowed` (compressed=).
 template <class F>
-PyObject *with_input_f(PyObject *arg, F &&Parse) {
+PyObject *with_input_f(PyObject *arg, F &&Parse, bool allowed) {
   if (PyBytes_Check(arg) ? compressed::detect(PyBytes_AS_STRING(arg),
                                               size_t(PyBytes_GET_SIZE(arg))) !=
                                compressed::codec::none
                          : !PyUnicode_Check(arg) && input_codec(arg) != compressed::codec::none) {
-    PyObject *d = decompressed_input(arg, 1);
+    compressed::codec c;
+    PyObject *d = accept_codec(arg, allowed, &c) ? decompressed_input(arg, 1) : nullptr;
     if (d == nullptr) {
       return nullptr;
     }
@@ -1012,8 +1086,33 @@ PyObject *with_input_f(PyObject *arg, F &&Parse) {
 }
 
 template <PyObject *(*Parse)(const char *, size_t, PyObject *)>
-PyObject *with_input(PyObject *arg) {
-  return with_input_f(arg, Parse);
+PyObject *with_input(PyObject *arg, bool allowed) {
+  return with_input_f(arg, Parse, allowed);
+}
+
+// The arguments of a function of one positional argument whose only keyword
+// is compressed=.
+bool take_compressed(const char *fname, Py_ssize_t nargs, PyObject *const *args,
+                     PyObject *kwnames, bool *allowed) {
+  *allowed = false;
+  if (nargs != 1) {
+    PyErr_Format(PyExc_TypeError, "%s() takes exactly one positional argument (%zd given)",
+                 fname, nargs);
+    return false;
+  }
+  for (Py_ssize_t k = 0; kwnames != nullptr && k < PyTuple_GET_SIZE(kwnames); k++) {
+    PyObject *name = PyTuple_GET_ITEM(kwnames, k);
+    if (PyUnicode_CompareWithASCIIString(name, "compressed") != 0) {
+      PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", fname, name);
+      return false;
+    }
+    int truth = PyObject_IsTrue(args[nargs + k]);
+    if (truth < 0) {
+      return false;
+    }
+    *allowed = truth != 0;
+  }
+  return true;
 }
 
 // loads(data, type=T): the document as an instance of T.
@@ -1053,9 +1152,10 @@ PyObject *parse_typed(const char *buf, size_t len, PyObject *original, PyObject 
 
 // The type= keyword of a function that takes one positional argument: a
 // new reference to the plan of the type, Py_None for type=None or no
-// type, nullptr after an error.
+// type, nullptr after an error. And compressed= in *allowed, unless nullptr
+// (the function does not have it).
 PyObject *take_type(const char *fname, Py_ssize_t nargs, PyObject *const *args,
-                    PyObject *kwnames) {
+                    PyObject *kwnames, bool *allowed) {
   if (nargs != 1) {
     PyErr_Format(PyExc_TypeError, "%s() takes exactly one positional argument (%zd given)",
                  fname, nargs);
@@ -1065,6 +1165,14 @@ PyObject *take_type(const char *fname, Py_ssize_t nargs, PyObject *const *args,
   if (kwnames != nullptr) {
     for (Py_ssize_t k = 0; k < PyTuple_GET_SIZE(kwnames); k++) {
       PyObject *name = PyTuple_GET_ITEM(kwnames, k);
+      if (allowed != nullptr && PyUnicode_CompareWithASCIIString(name, "compressed") == 0) {
+        int truth = PyObject_IsTrue(args[nargs + k]);
+        if (truth < 0) {
+          return nullptr;
+        }
+        *allowed = truth != 0;
+        continue;
+      }
       if (PyUnicode_CompareWithASCIIString(name, "type") != 0) {
         PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", fname,
                      name);
@@ -1078,13 +1186,16 @@ PyObject *take_type(const char *fname, Py_ssize_t nargs, PyObject *const *args,
 
 // Parses data (a new reference, or nullptr after an error) with the plan
 // (Py_None: no type), then releases both.
-PyObject *typed_parse_and_release(PyObject *data, PyObject *plan) {
+PyObject *typed_parse_and_release(PyObject *data, PyObject *plan, bool allowed) {
   PyObject *r = nullptr;
   if (data != nullptr) {
-    r = plan == Py_None ? with_input_f(data, parse_buffer)
-                        : with_input_f(data, [plan](const char *b, size_t n, PyObject *o) {
-                            return parse_typed(b, n, o, plan);
-                          });
+    r = plan == Py_None ? with_input_f(data, parse_buffer, allowed)
+                        : with_input_f(
+                              data,
+                              [plan](const char *b, size_t n, PyObject *o) {
+                                return parse_typed(b, n, o, plan);
+                              },
+                              allowed);
   }
   Py_XDECREF(data);
   Py_DECREF(plan);
@@ -1093,13 +1204,14 @@ PyObject *typed_parse_and_release(PyObject *data, PyObject *plan) {
 
 PyObject *loads(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
   if (nargs == 1 && kwnames == nullptr) {
-    return with_input<parse_buffer>(args[0]);
+    return with_input<parse_buffer>(args[0], false);
   }
-  PyObject *plan = take_type("loads", nargs, args, kwnames);
+  bool allowed = false;
+  PyObject *plan = take_type("loads", nargs, args, kwnames, &allowed);
   if (plan == nullptr) {
     return nullptr;
   }
-  return typed_parse_and_release(Py_NewRef(args[0]), plan);
+  return typed_parse_and_release(Py_NewRef(args[0]), plan, allowed);
 }
 
 // ---------------------------------------------------------------------------
@@ -1346,7 +1458,7 @@ bool compile_pointer(PyObject *arg, std::vector<FieldStep> &path) {
   const char *p = PyUnicode_Check(arg) ? PyUnicode_AsUTF8AndSize(arg, &plen) : nullptr;
   if (p == nullptr) {
     if (!PyErr_Occurred()) {
-      PyErr_Format(PyExc_TypeError, "fields must be JSON pointers (str), not %.200s",
+      PyErr_Format(PyExc_TypeError, "JSON pointers must be str, not %.200s",
                    Py_TYPE(arg)->tp_name);
     }
     return false;
@@ -1383,6 +1495,46 @@ bool compile_pointer(PyObject *arg, std::vector<FieldStep> &path) {
       return false;
     }
     path.push_back(FieldStep{std::move(token), digits ? k : SIZE_MAX, name});
+  }
+  return true;
+}
+
+// Adds the pointer `path`, numbered id, to the tree.
+void tree_add(FieldNode &root, const std::vector<FieldStep> &path, size_t id) {
+  FieldNode *node = &root;
+  for (const FieldStep &step : path) {
+    FieldNode *next = nullptr;
+    for (FieldNode &k : node->kids) {
+      if (k.key == step.key) {
+        next = &k;
+        break;
+      }
+    }
+    if (next == nullptr) {
+      node->kids.emplace_back();
+      next = &node->kids.back();
+      next->key = step.key;
+      next->index = step.index;
+      node->index_kids += step.index != SIZE_MAX;
+    }
+    node = next;
+  }
+  node->ends.push_back(id);
+}
+
+// Whether the On-Demand walk applies to the complete tree: no pointer is
+// the whole document or leads into the value of another.
+bool tree_on_demand(const FieldNode &root) {
+  std::vector<const FieldNode *> todo{&root};
+  while (!todo.empty()) {
+    const FieldNode *node = todo.back();
+    todo.pop_back();
+    if (!node->ends.empty() && (!node->kids.empty() || node == &root)) {
+      return false;
+    }
+    for (const FieldNode &k : node->kids) {
+      todo.push_back(&k);
+    }
   }
   return true;
 }
@@ -1428,39 +1580,10 @@ Fields *compile_fields(PyObject *spec, PyObject *dflt) {
     }
     f->shared.push_back(common);
     f->depth = std::max(f->depth, path.size());
-    FieldNode *node = &f->root;
-    for (const FieldStep &step : path) {
-      FieldNode *next = nullptr;
-      for (FieldNode &k : node->kids) {
-        if (k.key == step.key) {
-          next = &k;
-          break;
-        }
-      }
-      if (next == nullptr) {
-        node->kids.emplace_back();
-        next = &node->kids.back();
-        next->key = step.key;
-        next->index = step.index;
-        node->index_kids += step.index != SIZE_MAX;
-      }
-      node = next;
-    }
-    node->ends.push_back(size_t(n));
+    tree_add(f->root, path, size_t(n));
   }
   Py_DECREF(seq);
-  // Checked once the tree is complete (kids move while it grows).
-  std::vector<const FieldNode *> todo{&f->root};
-  while (!todo.empty()) {
-    const FieldNode *node = todo.back();
-    todo.pop_back();
-    if (!node->ends.empty() && (!node->kids.empty() || node == &f->root)) {
-      f->on_demand = false;
-    }
-    for (const FieldNode &k : node->kids) {
-      todo.push_back(&k);
-    }
-  }
+  f->on_demand = tree_on_demand(f->root);
   return f;
 }
 
@@ -1569,6 +1692,735 @@ PyObject *extract_fields_py(PyObject *value, const Fields &f) {
     PyTuple_SET_ITEM(tuple, Py_ssize_t(p), v);
   }
   return tuple;
+}
+
+// --- where= -------------------------------------------------------------------
+// loads_many, parse_many, map_many and count_many(data, where=...): only the
+// documents that satisfy a condition, checked on the tape before any Python
+// object is made. where is a dict {pointer: condition} whose conditions must
+// all hold, or a list of such dicts, one of which must hold. A condition is
+// a value (equality), an (operator, operand) tuple or a list of such tuples
+// (all must hold). Values compare as in JSON: true is not 1, a number never
+// equals a string; ints and floats compare exactly. A missing value fails
+// every condition but ("exists", False).
+
+struct WhereValue {
+  enum Kind : uint8_t { null, boolean, i64, u64, dbl, str } kind = null;
+  bool b = false;
+  int64_t i = 0;
+  uint64_t u = 0;
+  double d = 0;
+  // An int beyond 64 bits is d, its nearest double, and the sign of d - int:
+  // a double of the tape equal to d compares as this sign.
+  int round_sign = 0;
+  std::string digits; // an int: its decimal digits (with '-'), for bigints of the tape
+  std::string s;
+  PyObject *py = nullptr; // the operand, for documents that json decoded
+};
+
+struct WhereCond {
+  enum Op : uint8_t { eq, ne, lt, le, gt, ge, in, not_in, exists, startswith } op = eq;
+  WhereValue v;
+  std::vector<WhereValue> set; // in, not in
+};
+
+struct WhereClause {
+  std::vector<FieldStep> path;
+  std::vector<WhereCond> conds;
+};
+
+struct Filter {
+  std::vector<std::vector<WhereClause>> any; // any of these, all of each
+  std::vector<const WhereClause *> clauses;  // all of them, numbered
+  // On-Demand (see od_walk): the pointers of the fields (numbered from 0)
+  // and of the clauses (numbered from nfields), in one tree.
+  FieldNode od_root;
+  size_t nfields = 0;
+  bool on_demand = false;
+
+  ~Filter() {
+    for (auto &all : any) {
+      for (auto &c : all) {
+        for (auto &s : c.path) {
+          Py_XDECREF(s.name);
+        }
+        for (auto &k : c.conds) {
+          Py_XDECREF(k.v.py);
+          for (auto &v : k.set) {
+            Py_XDECREF(v.py);
+          }
+        }
+      }
+    }
+  }
+};
+
+bool where_value(PyObject *o, WhereValue &v) {
+  v.py = Py_NewRef(o);
+  if (o == Py_None) {
+    v.kind = WhereValue::null;
+  } else if (PyBool_Check(o)) {
+    v.kind = WhereValue::boolean;
+    v.b = o == Py_True;
+  } else if (PyLong_Check(o)) {
+    PyObject *str = PyObject_Str(o);
+    const char *ds = str == nullptr ? nullptr : PyUnicode_AsUTF8(str);
+    if (ds == nullptr) {
+      Py_XDECREF(str);
+      return false;
+    }
+    v.digits = ds;
+    Py_DECREF(str);
+    int overflow;
+    long long x = PyLong_AsLongLongAndOverflow(o, &overflow);
+    if (x == -1 && PyErr_Occurred()) {
+      return false;
+    }
+    if (overflow == 0) {
+      v.kind = WhereValue::i64;
+      v.i = x;
+    } else {
+      unsigned long long y = overflow > 0 ? PyLong_AsUnsignedLongLong(o) : 0;
+      if (overflow > 0 && !(y == (unsigned long long)-1 && PyErr_Occurred())) {
+        v.kind = WhereValue::u64;
+        v.u = y;
+      } else {
+        // Beyond 64 bits: past every integer of the tape, and compared with
+        // its doubles exactly (see round_sign).
+        PyErr_Clear();
+        v.kind = WhereValue::dbl;
+        v.d = PyLong_AsDouble(o);
+        if (v.d == -1.0 && PyErr_Occurred()) {
+          PyErr_Clear(); // beyond the doubles
+          v.d = overflow > 0 ? HUGE_VAL : -HUGE_VAL;
+          v.round_sign = overflow > 0 ? 1 : -1;
+        } else {
+          PyObject *f = PyFloat_FromDouble(v.d);
+          int gt = f == nullptr ? -1 : PyObject_RichCompareBool(f, o, Py_GT);
+          int lt = gt < 0 ? -1 : PyObject_RichCompareBool(f, o, Py_LT);
+          Py_XDECREF(f);
+          if (lt < 0) {
+            return false;
+          }
+          v.round_sign = gt ? 1 : lt ? -1 : 0;
+        }
+      }
+    }
+  } else if (PyFloat_Check(o)) {
+    v.kind = WhereValue::dbl;
+    v.d = PyFloat_AS_DOUBLE(o);
+    if (std::isfinite(v.d) && std::trunc(v.d) == v.d) {
+      // Its exact digits, for the bigints of the tape (another float is
+      // never equal to one, nor between two).
+      PyObject *n = PyLong_FromDouble(v.d);
+      PyObject *str = n == nullptr ? nullptr : PyObject_Str(n);
+      Py_XDECREF(n);
+      const char *ds = str == nullptr ? nullptr : PyUnicode_AsUTF8(str);
+      if (ds == nullptr) {
+        Py_XDECREF(str);
+        return false;
+      }
+      v.digits = ds;
+      Py_DECREF(str);
+    }
+  } else if (PyUnicode_Check(o)) {
+    Py_ssize_t n;
+    const char *p = PyUnicode_AsUTF8AndSize(o, &n);
+    if (p == nullptr) {
+      return false;
+    }
+    v.kind = WhereValue::str;
+    v.s.assign(p, size_t(n));
+  } else {
+    PyErr_Format(PyExc_TypeError,
+                 "where operands must be None, bool, int, float or str, not %.200s",
+                 Py_TYPE(o)->tp_name);
+    return false;
+  }
+  return true;
+}
+
+bool where_cond(PyObject *o, WhereCond &c) {
+  if (!PyTuple_Check(o)) {
+    c.op = WhereCond::eq;
+    return where_value(o, c.v);
+  }
+  if (PyTuple_GET_SIZE(o) != 2 || !PyUnicode_Check(PyTuple_GET_ITEM(o, 0))) {
+    PyErr_SetString(PyExc_TypeError, "a where condition must be (operator, operand)");
+    return false;
+  }
+  static const std::pair<const char *, WhereCond::Op> ops[] = {
+      {"==", WhereCond::eq},     {"!=", WhereCond::ne},         {"<", WhereCond::lt},
+      {"<=", WhereCond::le},     {">", WhereCond::gt},          {">=", WhereCond::ge},
+      {"in", WhereCond::in},     {"not in", WhereCond::not_in}, {"exists", WhereCond::exists},
+      {"startswith", WhereCond::startswith}};
+  const char *name = PyUnicode_AsUTF8(PyTuple_GET_ITEM(o, 0));
+  if (name == nullptr) {
+    return false;
+  }
+  bool found = false;
+  for (auto &[n, op] : ops) {
+    if (strcmp(n, name) == 0) {
+      c.op = op;
+      found = true;
+    }
+  }
+  if (!found) {
+    PyErr_Format(PyExc_ValueError, "unknown where operator %R", PyTuple_GET_ITEM(o, 0));
+    return false;
+  }
+  PyObject *arg = PyTuple_GET_ITEM(o, 1);
+  if (c.op == WhereCond::in || c.op == WhereCond::not_in) {
+    if (PyUnicode_Check(arg) || PyBytes_Check(arg) || PyDict_Check(arg)) {
+      PyErr_SetString(PyExc_TypeError, "the operand of 'in' must be a list, tuple or set");
+      return false;
+    }
+    PyObject *seq = PySequence_Fast(arg, "the operand of 'in' must be a list, tuple or set");
+    if (seq == nullptr) {
+      return false;
+    }
+    Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+    c.set.resize(size_t(n));
+    for (Py_ssize_t k = 0; k < n; k++) {
+      if (!where_value(PySequence_Fast_GET_ITEM(seq, k), c.set[size_t(k)])) {
+        Py_DECREF(seq);
+        return false;
+      }
+    }
+    Py_DECREF(seq);
+    return true;
+  }
+  if (c.op == WhereCond::exists && !PyBool_Check(arg)) {
+    PyErr_SetString(PyExc_TypeError, "the operand of 'exists' must be True or False");
+    return false;
+  }
+  if (c.op == WhereCond::startswith && !PyUnicode_Check(arg)) {
+    PyErr_SetString(PyExc_TypeError, "the operand of 'startswith' must be a str");
+    return false;
+  }
+  return where_value(arg, c.v);
+}
+
+bool where_all_dict(PyObject *dict, std::vector<WhereClause> &all);
+
+// all: the clauses of the mapping m (a dict, or another mapping).
+bool where_all(PyObject *m, std::vector<WhereClause> &all) {
+  if (PyDict_Check(m)) {
+    return where_all_dict(m, all);
+  }
+  int has_keys = 0;
+  if (!PyUnicode_Check(m) && !PyList_Check(m) && !PyTuple_Check(m)) {
+    PyObject *keys = PyObject_GetAttrString(m, "keys");
+    has_keys = keys != nullptr ? 1 : PyErr_ExceptionMatches(PyExc_AttributeError) ? 0 : -1;
+    if (has_keys == 0) {
+      PyErr_Clear();
+    }
+    Py_XDECREF(keys);
+  }
+  if (has_keys <= 0) {
+    if (has_keys == 0) {
+      PyErr_Format(PyExc_TypeError,
+                   "where must be a mapping of JSON pointers to conditions, or a list of "
+                   "them, not %.200s",
+                   Py_TYPE(m)->tp_name);
+    }
+    return false;
+  }
+  PyObject *dict = PyDict_New();
+  if (dict == nullptr || PyDict_Update(dict, m) < 0) {
+    Py_XDECREF(dict);
+    return false;
+  }
+  bool ok = where_all_dict(dict, all);
+  Py_DECREF(dict);
+  return ok;
+}
+
+bool where_all_dict(PyObject *dict, std::vector<WhereClause> &all) {
+  Py_ssize_t pos = 0;
+  PyObject *key, *val;
+  while (PyDict_Next(dict, &pos, &key, &val)) {
+    all.emplace_back();
+    WhereClause &c = all.back();
+    if (!compile_pointer(key, c.path)) {
+      return false;
+    }
+    if (PyList_Check(val)) {
+      Py_ssize_t n = PyList_GET_SIZE(val);
+      if (n == 0) {
+        PyErr_SetString(PyExc_ValueError, "an empty list of where conditions");
+        return false;
+      }
+      c.conds.resize(size_t(n));
+      for (Py_ssize_t k = 0; k < n; k++) {
+        PyObject *item = PyList_GET_ITEM(val, k);
+        if (!PyTuple_Check(item)) {
+          PyErr_SetString(PyExc_TypeError,
+                          "a list of where conditions holds (operator, operand) tuples");
+          return false;
+        }
+        if (!where_cond(item, c.conds[size_t(k)])) {
+          return false;
+        }
+      }
+    } else {
+      c.conds.resize(1);
+      if (!where_cond(val, c.conds[0])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// The filter of `spec`, or nullptr with an exception.
+Filter *compile_where(PyObject *spec) {
+  Filter *f = new (std::nothrow) Filter();
+  if (f == nullptr) {
+    PyErr_NoMemory();
+    return nullptr;
+  }
+  bool ok = true;
+  if (PyList_Check(spec) || PyTuple_Check(spec)) {
+    PyObject *seq = PySequence_Tuple(spec);
+    ok = seq != nullptr;
+    for (Py_ssize_t n = 0; ok && n < PyTuple_GET_SIZE(seq); n++) {
+      f->any.emplace_back();
+      ok = where_all(PyTuple_GET_ITEM(seq, n), f->any.back());
+    }
+    Py_XDECREF(seq);
+  } else {
+    f->any.emplace_back();
+    ok = where_all(spec, f->any.back());
+  }
+  if (!ok) {
+    delete f;
+    return nullptr;
+  }
+  for (const auto &all : f->any) {
+    for (const WhereClause &c : all) {
+      f->clauses.push_back(&c);
+    }
+  }
+  return f;
+}
+
+// The tree of the On-Demand walk, for the fields (or none) and the clauses.
+void where_on_demand(Filter *f, const Fields *fields) {
+  f->nfields = fields != nullptr ? fields->paths.size() : 0;
+  for (size_t k = 0; k < f->nfields; k++) {
+    tree_add(f->od_root, fields->paths[k], k);
+  }
+  for (size_t k = 0; k < f->clauses.size(); k++) {
+    tree_add(f->od_root, f->clauses[k]->path, f->nfields + k);
+  }
+  f->on_demand = tree_on_demand(f->od_root);
+}
+
+// -1, 0 or 1 as a < b, a == b or a > b; 2 if unordered (NaN).
+int cmp_i_d(int64_t a, double b) {
+  if (std::isnan(b)) {
+    return 2;
+  }
+  if (b >= 9223372036854775808.0) {
+    return -1;
+  }
+  if (b < -9223372036854775808.0) {
+    return 1;
+  }
+  double t = std::trunc(b);
+  int64_t ti = int64_t(t);
+  if (a != ti) {
+    return a < ti ? -1 : 1;
+  }
+  return b > t ? -1 : b < t ? 1 : 0;
+}
+
+int cmp_u_d(uint64_t a, double b) {
+  if (std::isnan(b)) {
+    return 2;
+  }
+  if (b < 0) {
+    return 1;
+  }
+  if (b >= 18446744073709551616.0) {
+    return -1;
+  }
+  double t = std::trunc(b);
+  uint64_t tu = uint64_t(t);
+  if (a != tu) {
+    return a < tu ? -1 : 1;
+  }
+  return b > t ? -1 : b < t ? 1 : 0;
+}
+
+int cmp_d_d(double a, double b) {
+  return a < b ? -1 : a > b ? 1 : a == b ? 0 : 2;
+}
+
+int cmp_i_u(int64_t a, uint64_t b) {
+  return a < 0 || uint64_t(a) < b ? -1 : uint64_t(a) > b ? 1 : 0;
+}
+
+// A value of a document, as the conditions read it: from the tape, or from
+// On-Demand.
+struct WhereRead {
+  // n: null, b: bool, l: int64, u: uint64, d: double, s: string, Z: an
+  // integer beyond 64 bits (its digits in s), c: an object or an array
+  char k = 'c';
+  bool b = false;
+  int64_t i = 0;
+  uint64_t u = 0;
+  double d = 0;
+  const char *s = nullptr;
+  size_t len = 0;
+};
+
+// The value at tape index i.
+WhereRead read_tape(const uint64_t *tape, const uint8_t *strings, size_t i) {
+  WhereRead x;
+  uint8_t type = uint8_t(tape[i] >> 56);
+  switch (type) {
+  case 'n':
+    x.k = 'n';
+    break;
+  case 't':
+  case 'f':
+    x.k = 'b';
+    x.b = type == 't';
+    break;
+  case 'l':
+    x.k = 'l';
+    memcpy(&x.i, &tape[i + 1], 8);
+    break;
+  case 'u':
+    x.k = 'u';
+    x.u = tape[i + 1];
+    break;
+  case 'd':
+    x.k = 'd';
+    memcpy(&x.d, &tape[i + 1], 8);
+    break;
+  case '"':
+  case 'Z': {
+    x.k = type == '"' ? 's' : 'Z';
+    size_t idx = size_t(tape[i] & simdjson::internal::JSON_VALUE_MASK);
+    uint32_t l;
+    memcpy(&l, strings + idx, sizeof(l));
+    x.s = reinterpret_cast<const char *>(strings + idx + sizeof(uint32_t));
+    x.len = l;
+    break;
+  }
+  default:
+    x.k = 'c';
+  }
+  return x;
+}
+
+// Compares two integers written in decimal (an optional '-', then digits
+// without leading zeros).
+int cmp_decimal(const char *a, size_t al, const char *b, size_t bl) {
+  bool na = al > 0 && a[0] == '-', nb = bl > 0 && b[0] == '-';
+  if (na != nb) {
+    return na ? -1 : 1;
+  }
+  a += na, al -= na, b += nb, bl -= nb;
+  int r = al != bl ? (al < bl ? -1 : 1) : memcmp(a, b, al);
+  r = r < 0 ? -1 : r > 0 ? 1 : 0;
+  return na ? -r : r;
+}
+
+// Compares the number x with the operand v (a number): -1, 0, 1, or 2 if
+// unordered.
+int cmp_number(const WhereRead &x, const WhereValue &v) {
+  if (x.k == 'Z') {
+    if (!v.digits.empty()) { // an int, or a float with an integer value: exactly
+      return cmp_decimal(x.s, x.len, v.digits.data(), v.digits.size());
+    }
+    // Another float: NaN, an infinity, or one with a fraction, so smaller
+    // than 2^53 in magnitude, while x is at least 2^63. (As a double, an
+    // integer of 309 digits or more would be infinite, and equal to inf.)
+    if (std::isnan(v.d)) {
+      return 2;
+    }
+    if (std::isinf(v.d)) {
+      return v.d > 0 ? -1 : 1;
+    }
+    return x.len > 0 && x.s[0] == '-' ? -1 : 1;
+  }
+  int r;
+  if (x.k == 'l') {
+    r = v.kind == WhereValue::i64   ? (x.i < v.i ? -1 : x.i > v.i ? 1 : 0)
+        : v.kind == WhereValue::u64 ? cmp_i_u(x.i, v.u)
+                                    : cmp_i_d(x.i, v.d);
+  } else if (x.k == 'u') {
+    r = v.kind == WhereValue::i64   ? -cmp_i_u(v.i, x.u)
+        : v.kind == WhereValue::u64 ? (x.u < v.u ? -1 : x.u > v.u ? 1 : 0)
+                                    : cmp_u_d(x.u, v.d);
+  } else {
+    int s = v.kind == WhereValue::i64   ? cmp_i_d(v.i, x.d)
+            : v.kind == WhereValue::u64 ? cmp_u_d(v.u, x.d)
+                                        : 3;
+    r = s == 3 ? cmp_d_d(x.d, v.d) : s == 2 ? 2 : -s;
+  }
+  // An int beyond 64 bits that rounded to this double.
+  return r == 0 && v.kind == WhereValue::dbl ? v.round_sign : r;
+}
+
+// The value x against v: -1, 0, 1, or 2 when they do not compare
+// (different kinds, NaN, or a container).
+int cmp_read(const WhereRead &x, const WhereValue &v) {
+  switch (x.k) {
+  case 'n':
+    return v.kind == WhereValue::null ? 0 : 2;
+  case 'b':
+    if (v.kind != WhereValue::boolean) {
+      return 2;
+    }
+    return x.b == v.b ? 0 : x.b ? 1 : -1;
+  case 'l':
+  case 'u':
+  case 'd':
+  case 'Z':
+    if (v.kind != WhereValue::i64 && v.kind != WhereValue::u64 && v.kind != WhereValue::dbl) {
+      return 2;
+    }
+    return cmp_number(x, v);
+  case 's': {
+    if (v.kind != WhereValue::str) {
+      return 2;
+    }
+    // UTF-8 bytes order strings by code point, as Python does.
+    int r = memcmp(x.s, v.s.data(), std::min(x.len, v.s.size()));
+    if (r != 0) {
+      return r < 0 ? -1 : 1;
+    }
+    return x.len < v.s.size() ? -1 : x.len > v.s.size() ? 1 : 0;
+  }
+  default:
+    return 2;
+  }
+}
+
+// Whether the condition holds for r, the result of the comparison (see
+// cmp_read) of the value with the operand.
+inline bool holds(WhereCond::Op op, int r) {
+  switch (op) {
+  case WhereCond::eq:
+    return r == 0;
+  case WhereCond::ne:
+    return r != 0;
+  case WhereCond::lt:
+    return r == -1;
+  case WhereCond::le:
+    return r == -1 || r == 0;
+  case WhereCond::gt:
+    return r == 1;
+  case WhereCond::ge:
+    return r == 1 || r == 0;
+  default:
+    return false;
+  }
+}
+
+// Whether the condition holds for x (nullptr: missing).
+bool cond_holds(const WhereRead *x, const WhereCond &c) {
+  if (x == nullptr) {
+    return c.op == WhereCond::exists && !c.v.b;
+  }
+  switch (c.op) {
+  case WhereCond::exists:
+    return c.v.b;
+  case WhereCond::in:
+  case WhereCond::not_in: {
+    bool found = false;
+    for (const WhereValue &v : c.set) {
+      if (cmp_read(*x, v) == 0) {
+        found = true;
+        break;
+      }
+    }
+    return found == (c.op == WhereCond::in);
+  }
+  case WhereCond::startswith:
+    return x->k == 's' && x->len >= c.v.s.size() && memcmp(x->s, c.v.s.data(), c.v.s.size()) == 0;
+  default:
+    return holds(c.op, cmp_read(*x, c.v));
+  }
+}
+
+// Whether all the conditions of the clause hold for x (nullptr: missing).
+bool clause_holds(const WhereRead *x, const WhereClause &c) {
+  for (const WhereCond &k : c.conds) {
+    if (!cond_holds(x, k)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Tape index of the value at path from the root (index 1), or 0.
+size_t tape_at(const uint64_t *tape, const uint8_t *strings, const std::vector<FieldStep> &path) {
+  size_t i = 1;
+  for (const FieldStep &s : path) {
+    uint8_t type = uint8_t(tape[i] >> 56);
+    if (type == '{') {
+      i = find_key_in(tape, strings, i, s.key.data(), s.key.size());
+    } else if (type == '[' && s.index != SIZE_MAX) {
+      i = walk_to(tape, i + 1, 0, s.index, close_of(tape, i));
+    } else {
+      i = 0;
+    }
+    if (i == 0) {
+      break;
+    }
+  }
+  return i;
+}
+
+// Whether the document on the tape satisfies the filter. No Python object
+// is made: callable on a detached thread.
+bool where_match(const document &doc, const Filter &f) {
+  const uint64_t *tape = doc.tape.get();
+  const uint8_t *strings = doc.string_buf.get();
+  for (const auto &all : f.any) {
+    bool ok = true;
+    for (const WhereClause &c : all) {
+      size_t i = tape_at(tape, strings, c.path);
+      WhereRead x;
+      if (i != 0) {
+        x = read_tape(tape, strings, i);
+      }
+      if (!clause_holds(i != 0 ? &x : nullptr, c)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The kind (as WhereValue::Kind, numbers as dbl) of a json-decoded value,
+// or -1 for a container.
+int py_kind(PyObject *o) {
+  if (o == Py_None) {
+    return WhereValue::null;
+  }
+  if (PyBool_Check(o)) {
+    return WhereValue::boolean;
+  }
+  if (PyLong_Check(o) || PyFloat_Check(o)) {
+    return WhereValue::dbl;
+  }
+  if (PyUnicode_Check(o)) {
+    return WhereValue::str;
+  }
+  return -1;
+}
+
+// As cmp_tape, for a value that json decoded; -3 with an exception.
+int cmp_py(PyObject *o, const WhereValue &v) {
+  int k = py_kind(o);
+  int vk = v.kind == WhereValue::i64 || v.kind == WhereValue::u64 ? int(WhereValue::dbl)
+                                                                  : int(v.kind);
+  if (k < 0 || k != vk) {
+    return 2;
+  }
+  if (k == WhereValue::null) {
+    return 0;
+  }
+  int lt = PyObject_RichCompareBool(o, v.py, Py_LT);
+  int gt = lt < 0 ? -1 : PyObject_RichCompareBool(o, v.py, Py_GT);
+  int eq = gt < 0 ? -1 : PyObject_RichCompareBool(o, v.py, Py_EQ);
+  if (eq < 0) {
+    return -3;
+  }
+  return lt ? -1 : gt ? 1 : eq ? 0 : 2;
+}
+
+// 1 if the condition holds for o (nullptr: missing), 0 if not, -1 with an
+// exception.
+int cond_on_py(PyObject *o, const WhereCond &c) {
+  if (o == nullptr) {
+    return c.op == WhereCond::exists && !c.v.b;
+  }
+  switch (c.op) {
+  case WhereCond::exists:
+    return c.v.b;
+  case WhereCond::in:
+  case WhereCond::not_in: {
+    bool found = false;
+    for (const WhereValue &v : c.set) {
+      int r = cmp_py(o, v);
+      if (r == -3) {
+        return -1;
+      }
+      if (r == 0) {
+        found = true;
+        break;
+      }
+    }
+    return found == (c.op == WhereCond::in);
+  }
+  case WhereCond::startswith: {
+    if (!PyUnicode_Check(o)) {
+      return 0;
+    }
+    Py_ssize_t r = PyUnicode_Tailmatch(o, c.v.py, 0, PY_SSIZE_T_MAX, -1);
+    return r < 0 ? -1 : int(r);
+  }
+  default: {
+    int r = cmp_py(o, c.v);
+    return r == -3 ? -1 : holds(c.op, r);
+  }
+  }
+}
+
+// Whether a document that json decoded satisfies the filter: 1, 0, or -1
+// with an exception.
+int where_match_py(PyObject *value, const Filter &f) {
+  for (const auto &all : f.any) {
+    bool ok = true;
+    for (const WhereClause &c : all) {
+      PyObject *v = value; // borrowed
+      for (const FieldStep &s : c.path) {
+        if (PyDict_Check(v)) {
+          v = PyDict_GetItemWithError(v, s.name);
+          if (v == nullptr && PyErr_Occurred()) {
+            return -1;
+          }
+        } else if (PyList_Check(v) && s.index != SIZE_MAX &&
+                   s.index < size_t(PyList_GET_SIZE(v))) {
+          v = PyList_GET_ITEM(v, Py_ssize_t(s.index));
+        } else {
+          v = nullptr;
+        }
+        if (v == nullptr) {
+          break;
+        }
+      }
+      for (const WhereCond &k : c.conds) {
+        int r = cond_on_py(v, k);
+        if (r < 0) {
+          return -1;
+        }
+        if (r == 0) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) {
+        break;
+      }
+    }
+    if (ok) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 // --- Document ---------------------------------------------------------------
@@ -1759,8 +2611,11 @@ PyObject *array_subscript(PyObject *self, PyObject *key) {
     if (list == nullptr) {
       return nullptr;
     }
-    for (Py_ssize_t j = 0, k = start; j < n; j++, k += step) {
-      PyObject *v = array_item(self, k);
+    // In the order of the array, whatever the sign of step: array_item goes on
+    // from the last element read, but going back starts over from the first.
+    for (Py_ssize_t i = 0; i < n; i++) {
+      Py_ssize_t j = step > 0 ? i : n - 1 - i;
+      PyObject *v = array_item(self, start + j * step);
       if (v == nullptr) {
         Py_DECREF(list);
         return nullptr;
@@ -1918,8 +2773,12 @@ PyObject *parse_lazy_buffer(const char *buf, size_t len, PyObject *original) {
   return view_of(d);
 }
 
-PyObject *parse(PyObject *, PyObject *arg) {
-  return with_input<parse_lazy_buffer>(arg);
+PyObject *parse(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+  bool allowed;
+  if (!take_compressed("parse", nargs, args, kwnames, &allowed)) {
+    return nullptr;
+  }
+  return with_input<parse_lazy_buffer>(args[0], allowed);
 }
 
 // ---------------------------------------------------------------------------
@@ -1962,6 +2821,12 @@ struct OutBuf {
   bool as_bytes = false;
   PyObject *bytes = nullptr;
   explicit OutBuf(bool b = false) : as_bytes(b) {}
+  // Starts (as_bytes, nothing written) in memory of the caller, n bytes that
+  // outlive the output; larger outputs move to a bytes object.
+  void start_in(char *p, size_t n) {
+    buf = p;
+    cap = n;
+  }
   OutBuf(const OutBuf &) = delete;
   OutBuf &operator=(const OutBuf &) = delete;
   // A buffer up to this size goes to the thread's spare when it is freed.
@@ -1995,13 +2860,18 @@ struct OutBuf {
     }
     // As orjson: a bytes object of one page, doubled as needed (the sizes
     // matter to glibc, which may move a large buffer at each growth).
-    size_t c = cap == 0 ? 4096 - sizeof(PyBytesObject) : cap;
-    while (c < len + n + 1) {
+    size_t c = cap == 0 || (as_bytes && bytes == nullptr) ? 4096 - sizeof(PyBytesObject) : cap;
+    while (c < len + n + 1 || c < cap) {
       c *= 2;
     }
     if (as_bytes) {
       if (bytes == nullptr) {
         bytes = PyBytes_FromStringAndSize(nullptr, Py_ssize_t(c));
+        if (bytes != nullptr && buf != nullptr) {
+          // From start_in: all of it, as a resize keeps the bytes past len
+          // (encode_non_ascii_str has text there).
+          memcpy(PyBytes_AS_STRING(bytes), buf, cap);
+        }
       } else if (_PyBytes_Resize(&bytes, Py_ssize_t(c)) < 0) {
         bytes = nullptr;
       }
@@ -2021,7 +2891,7 @@ struct OutBuf {
   // The bytes written (as_bytes only); the buffer gives it up.
   PyObject *take_bytes() {
     if (bytes == nullptr) {
-      return PyBytes_FromStringAndSize(nullptr, 0);
+      return PyBytes_FromStringAndSize(buf, Py_ssize_t(len)); // empty, or from start_in
     }
     if (len >= cap / 2) {
       // At least half full: keep the allocation, as orjson does. Shrinking a
@@ -3331,9 +4201,92 @@ inline size_t first_escape(const char *s, size_t n) {
   return i;
 }
 
+inline uint64_t byteswap64(uint64_t x) {
+#ifdef _MSC_VER
+  return _byteswap_uint64(x);
+#else
+  return __builtin_bswap64(x);
+#endif
+}
+
+// The first 8 bytes of the compact ASCII str s as a big-endian integer,
+// zero-padded: in the order of the strings, or equal.
+inline uint64_t key_prefix(PyObject *s) {
+  const char *p = static_cast<const char *>(PyUnicode_DATA(s));
+  size_t n = size_t(PyUnicode_GET_LENGTH(s));
+#if FSJ_LITTLE_ENDIAN
+  // Under 8 bytes: one load ending with the terminating NUL (see encode_str).
+  return byteswap64(n >= 8 ? load_u64(p) : load_u64(p + n - 7) >> (8 * (7 - n)));
+#else
+  uint64_t v = 0;
+  for (size_t i = 0; i < 8; i++) {
+    v = (v << 8) | (i < n ? uint8_t(p[i]) : 0);
+  }
+  return v;
+#endif
+}
+
+// The same for any str: its first two code points. UTF-8 sorts as the code
+// points do.
+inline uint64_t code_point_prefix(PyObject *s) {
+  Py_ssize_t n = PyUnicode_GET_LENGTH(s);
+  int kind = PyUnicode_KIND(s);
+  const void *data = PyUnicode_DATA(s);
+  uint64_t a = n > 0 ? PyUnicode_READ(kind, data, 0) : 0;
+  uint64_t b = n > 1 ? PyUnicode_READ(kind, data, 1) : 0;
+  return (a << 32) | b;
+}
+
+// Whether the exact str s holds a surrogate, which UTF-8 cannot represent.
+inline bool has_surrogate(PyObject *s) {
+  int kind = PyUnicode_KIND(s);
+  if (kind == PyUnicode_1BYTE_KIND) {
+    return false;
+  }
+  const void *data = PyUnicode_DATA(s);
+  for (Py_ssize_t i = 0, n = PyUnicode_GET_LENGTH(s); i < n; i++) {
+    if ((PyUnicode_READ(kind, data, i) & 0xFFFFF800) == 0xD800) {
+      return true;
+    }
+  }
+  return false;
+}
+
+inline bool operator<(const SortEntry &a, const SortEntry &b) {
+  if (a.prefix != b.prefix) {
+    return a.prefix < b.prefix;
+  }
+  if (!PyUnicode_IS_COMPACT_ASCII(a.key) || !PyUnicode_IS_COMPACT_ASCII(b.key)) {
+    return PyUnicode_Compare(a.key, b.key) < 0; // by code point
+  }
+  size_t na = size_t(PyUnicode_GET_LENGTH(a.key)), nb = size_t(PyUnicode_GET_LENGTH(b.key));
+  int c = memcmp(PyUnicode_DATA(a.key), PyUnicode_DATA(b.key), std::min(na, nb));
+  return c != 0 ? c < 0 : na < nb;
+}
+
+// The keys of a dict are distinct: no need for a stable sort.
+inline void sort_entries(SortEntry *e, size_t n) {
+  if (n > 24) {
+    std::sort(e, e + n);
+    return;
+  }
+  for (size_t i = 1; i < n; i++) {
+    SortEntry x = e[i];
+    size_t j = i;
+    for (; j > 0 && x < e[j - 1]; j--) {
+      e[j] = e[j - 1];
+    }
+    e[j] = x;
+  }
+}
+
 struct OrjsonEncoder {
   OutBuf out{true};
-  EncodedKey *keys = g_thread_parser.encoded_keys; // fetched once: TLS is slow
+  DumpScratch *scratch = nullptr; // borrowed; for the entries of sorted dicts
+  size_t scratch_used = 0;        // entries used by the dicts being encoded
+  // The thread's key cache: its address is fetched once (TLS is slow), but
+  // not the pointer, as default may call release(), which frees the cache.
+  EncodedKey *&keys = g_thread_parser.encoded_keys;
   PyObject *default_fn = nullptr; // borrowed
   unsigned long opts = 0;
   int depth = 0;         // containers being encoded
@@ -3505,8 +4458,8 @@ struct OrjsonEncoder {
     return 0;
   }
 
-  // A dict entry without OPT_NON_STR_KEYS or OPT_SORT_KEYS: the key must be
-  // an exact str (not a subclass, as with orjson).
+  // A dict entry without OPT_NON_STR_KEYS: the key must be an exact str (not
+  // a subclass, as with orjson).
   FSJ_ALWAYS_INLINE int encode_entry(PyObject *key, PyObject *value, bool first) {
     if (!PyUnicode_CheckExact(key)) {
       return fail("Dict key must be str");
@@ -3671,6 +4624,66 @@ struct OrjsonEncoder {
     return 0;
   }
 
+  // With OPT_SORT_KEYS, a dict (or the snapshot of its items) whose keys are
+  // all exact str: sorts references to the entries, not copies of the keys,
+  // which are then written through the cache. Returns 1, having done nothing,
+  // when there is another key, or one with surrogates (an error).
+  FSJ_NOINLINE int encode_dict_sorted(PyObject *o, PyObject *items) {
+    size_t n = size_t(items != nullptr ? PyList_GET_SIZE(items) : PyDict_GET_SIZE(o));
+    struct Entries { // from the scratch if they fit
+      OrjsonEncoder &enc;
+      size_t used;
+      std::unique_ptr<SortEntry[]> own;
+      SortEntry *ptr;
+      Entries(OrjsonEncoder &e, size_t count) : enc(e), used(e.scratch_used) {
+        if (e.scratch != nullptr && count <= DumpScratch::MAX_ENTRIES - used) {
+          ptr = e.scratch->entries + used;
+          e.scratch_used += count;
+        } else {
+          own.reset(new SortEntry[count]);
+          ptr = own.get();
+        }
+      }
+      ~Entries() { enc.scratch_used = used; }
+    } entries(*this, n);
+    SortEntry *e = entries.ptr;
+    Py_ssize_t pos = 0;
+    bool ascii = true;
+    for (size_t i = 0; i < n; i++) {
+      PyObject *key, *value;
+      if (items != nullptr) {
+        PyObject *pair = PyList_GET_ITEM(items, Py_ssize_t(i));
+        key = PyTuple_GET_ITEM(pair, 0);
+        value = PyTuple_GET_ITEM(pair, 1);
+      } else if (!PyDict_Next(o, &pos, &key, &value)) {
+        n = i;
+        break;
+      }
+      if (!PyUnicode_CheckExact(key)) {
+        return 1;
+      }
+      if (!PyUnicode_IS_COMPACT_ASCII(key)) {
+        if (has_surrogate(key)) {
+          return 1;
+        }
+        ascii = false;
+      }
+      e[i] = {ascii ? key_prefix(key) : 0, key, value};
+    }
+    if (!ascii) {
+      for (size_t i = 0; i < n; i++) {
+        e[i].prefix = code_point_prefix(e[i].key);
+      }
+    }
+    sort_entries(e, n);
+    for (size_t i = 0; i < n; i++) {
+      if (encode_entry(e[i].key, e[i].value, i == 0) < 0) {
+        return -1;
+      }
+    }
+    return 0;
+  }
+
   // With OPT_NON_STR_KEYS or OPT_SORT_KEYS: the text of every key first (so
   // its errors come before those of the values, as with orjson), sorted by
   // UTF-8 with OPT_SORT_KEYS.
@@ -3823,7 +4836,7 @@ struct OrjsonEncoder {
     }
     if (keys == nullptr) {
       register_thread_cleanup();
-      keys = g_thread_parser.encoded_keys = new (std::nothrow) EncodedKey[ENCODED_KEY_CACHE_SIZE];
+      keys = new (std::nothrow) EncodedKey[ENCODED_KEY_CACHE_SIZE];
     }
     int rc = 0;
 #ifdef Py_GIL_DISABLED
@@ -3842,7 +4855,10 @@ struct OrjsonEncoder {
       return -1;
     }
     if (opts & (OPT_NON_STR_KEYS | OPT_SORT_KEYS)) {
-      rc = encode_dict_collected(o, items);
+      rc = (opts & OPT_SORT_KEYS) ? encode_dict_sorted(o, items) : 1;
+      if (rc == 1) {
+        rc = encode_dict_collected(o, items);
+      }
     } else if (items != nullptr) {
       for (Py_ssize_t i = 0; rc == 0 && i < PyList_GET_SIZE(items); i++) {
         PyObject *pair = PyList_GET_ITEM(items, i);
@@ -3997,6 +5013,14 @@ bool orjson_options(PyObject *option, unsigned long *opts) {
   return true;
 }
 
+// The names of the arguments, interned, as those of calls in Python code are.
+PyObject *str_default = nullptr;
+PyObject *str_option = nullptr;
+
+inline bool is_name(PyObject *name, PyObject *interned, const char *text) {
+  return name == interned || PyUnicode_CompareWithASCIIString(name, text) == 0;
+}
+
 // dumpb(obj, /, default=None, option=None), as orjson.dumps.
 PyObject *dumpb(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
   PyObject *obj = nullptr, *dflt = nullptr, *option = nullptr;
@@ -4010,16 +5034,21 @@ PyObject *dumpb(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *k
   option = nargs > 2 ? args[2] : nullptr;
   for (Py_ssize_t i = 0; i < nkw; i++) {
     PyObject *name = PyTuple_GET_ITEM(kwnames, i);
-    if (PyUnicode_CompareWithASCIIString(name, "default") == 0 && dflt == nullptr) {
+    if (is_name(name, str_default, "default") && dflt == nullptr) {
       dflt = args[nargs + i];
-    } else if (PyUnicode_CompareWithASCIIString(name, "option") == 0 && option == nullptr) {
+    } else if (is_name(name, str_option, "option") && option == nullptr) {
       option = args[nargs + i];
     } else {
       PyErr_Format(PyExc_TypeError, "dumpb() got an unexpected keyword argument '%U'", name);
       return nullptr;
     }
   }
+  ScratchLease scratch; // outlives e
   OrjsonEncoder e;
+  if (scratch.ptr != nullptr) {
+    e.scratch = scratch.ptr;
+    e.out.start_in(scratch.ptr->out, DumpScratch::OUT_SIZE);
+  }
   if (dflt != nullptr) {
     // Any object, as orjson: calling one that is not callable (even None)
     // fails, and becomes the __cause__ of the error.
@@ -4177,31 +5206,33 @@ PyObject *read_file(PyObject *path) {
   return data;
 }
 
-// Parses data, a new reference (or nullptr after an error), and releases it.
+// Parses data (the bytes of a file), a new reference (or nullptr after an
+// error), and releases it.
 template <PyObject *(*Parse)(const char *, size_t, PyObject *)>
 PyObject *parse_and_release(PyObject *data) {
   if (data == nullptr) {
     return nullptr;
   }
-  PyObject *r = with_input<Parse>(data);
+  PyObject *r = with_input<Parse>(data, true);
   Py_DECREF(data);
   return r;
 }
 
 PyObject *load(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-  PyObject *plan = take_type("load", nargs, args, kwnames);
+  bool allowed = false;
+  PyObject *plan = take_type("load", nargs, args, kwnames, &allowed);
   if (plan == nullptr) {
     return nullptr;
   }
-  return typed_parse_and_release(PyObject_CallMethod(args[0], "read", nullptr), plan);
+  return typed_parse_and_release(PyObject_CallMethod(args[0], "read", nullptr), plan, allowed);
 }
 
 PyObject *load_file(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-  PyObject *plan = take_type("load_file", nargs, args, kwnames);
+  PyObject *plan = take_type("load_file", nargs, args, kwnames, nullptr);
   if (plan == nullptr) {
     return nullptr;
   }
-  return typed_parse_and_release(read_file(args[0]), plan);
+  return typed_parse_and_release(read_file(args[0]), plan, true);
 }
 
 PyObject *parse_file(PyObject *, PyObject *path) {
@@ -4218,6 +5249,9 @@ using simdjson::dom::document_stream;
 
 PyTypeObject *StreamType = nullptr;
 PyObject *json_raw_decode = nullptr; // json._default_decoder.raw_decode
+// raw_decode of a json decoder that keeps the first value of a repeated key,
+// as fields= and where= read them (see _first_keys).
+PyObject *json_first_raw_decode = nullptr;
 
 struct StreamObject {
   PyObject_HEAD
@@ -4238,6 +5272,10 @@ struct StreamObject {
   size_t close;
   PyObject *text;  // the input as str, built on the error path
   size_t text_len; // bytes of buf that `text` covers (len, or more for a chunk)
+  size_t seen_bytes;     // an offset in buf and its index in `text`, from which
+  Py_ssize_t seen_chars; // stream_char_index counts
+  size_t region;     // after a fallback: size of the next region (see stream_start)
+  size_t region_end; // end of the running stream, if it is a region (else 0)
   bool no_fallback;   // a chunk of a parallel run: do not call json (see run_chunk)
   bool need_fallback; // set instead of calling json, with no_fallback
   bool borrowed_parser; // p is this thread's chunk parser (not deleted)
@@ -4246,6 +5284,8 @@ struct StreamObject {
   bool on_demand;       // fields= read with On-Demand (see od_next), until a switch
   bool chunk;           // a chunk of a parallel run
   bool zstd_frames;     // buf is still zstd: run_stream reads it in blocks, or inflates it
+  bool count_only;      // count_many: a document is True, not built (see stream_value)
+  Filter *where;        // where=: the documents that satisfy it (owned as fields)
   struct OnDemand *od;  // the On-Demand stream, once started
   PyObject *plan;       // type=: the capsule of the type's plan (owned by the whole stream)
   parser *p;
@@ -4312,6 +5352,20 @@ PyObject *stream_text(StreamObject *s) {
   return s->text;
 }
 
+// Index in the text (already built) of the byte offset pos. Successive calls
+// count from the last offset, so that many fallbacks read the input once.
+Py_ssize_t stream_char_index(StreamObject *s, size_t pos) {
+  if (PyUnicode_IS_ASCII(s->text)) {
+    return Py_ssize_t(pos);
+  }
+  if (pos < s->seen_bytes) {
+    return char_index(s->buf, pos);
+  }
+  s->seen_chars += char_index(s->buf + s->seen_bytes, pos - s->seen_bytes);
+  s->seen_bytes = pos;
+  return s->seen_chars;
+}
+
 // Raises JSONDecodeError at byte offset pos of the input.
 void stream_error(StreamObject *s, const char *msg, size_t pos) {
   PyObject *text = stream_text(s);
@@ -4319,12 +5373,46 @@ void stream_error(StreamObject *s, const char *msg, size_t pos) {
     return;
   }
   PyObject *exc = PyObject_CallFunction(JSONDecodeError, "sOn", msg, text,
-                                        char_index(s->buf, pos));
+                                        stream_char_index(s, pos));
   if (exc != nullptr) {
     PyErr_SetObject(JSONDecodeError, exc);
     Py_DECREF(exc);
   }
 }
+
+// The first offset, at least `size` bytes after `at` (the start of a
+// document), that is between two documents; or `end`. It only has to be right
+// for valid documents: json decides at the first invalid one.
+size_t region_cut(const StreamObject *s, size_t at, size_t size, size_t end) {
+  using simdjson::stream_format;
+  char sep = s->format == stream_format::json_sequence ? '\x1e'
+             : s->format == stream_format::comma_delimited ||
+                     s->format == stream_format::comma_delimited_array
+                 ? ','
+                 : 0; // white space, or nothing after an object or array
+  size_t depth = 0;
+  for (size_t i = at; i < end; i++) {
+    char c = s->buf[i];
+    if (c == '"') {
+      for (i++; i < end && s->buf[i] != '"'; i++) {
+        i += s->buf[i] == '\\';
+      }
+    } else if (c == '[' || c == '{') {
+      depth++;
+    } else if (c == ']' || c == '}') {
+      depth -= depth > 0;
+      if (depth == 0 && sep == 0 && i + 1 - at >= size) {
+        return i + 1;
+      }
+    } else if (depth == 0 && i - at >= size && (sep == 0 ? json_space(c) : c == sep)) {
+      return i;
+    }
+  }
+  return end;
+}
+
+// Size of the first region after a fallback.
+constexpr size_t kFirstRegion = 1024;
 
 bool stream_start(StreamObject *s, size_t at) {
   delete s->stream;
@@ -4349,8 +5437,27 @@ bool stream_start(StreamObject *s, size_t at) {
       at = skip_separators(s, at);
     }
   }
+  // Starting indexes a whole batch (all the input, with separators), and may
+  // start a thread. After a fallback, there may be another one soon: read the
+  // input by regions of whole documents, each four times as large as the last
+  // one, until they reach the size of a batch.
+  size_t batch_size = s->batch_size;
+  s->region_end = 0;
+  if (s->region != 0) {
+    size_t from = skip_separators(s, at);
+    if (s->region < batch_size && from < end && s->region < end - from) {
+      size_t cut = region_cut(s, from, s->region, end);
+      if (cut < end) {
+        s->region_end = end = cut;
+        batch_size = cut - at; // in one batch
+      }
+    } else {
+      s->region = 0;
+    }
+  }
+  s->p->threaded = !s->chunk && s->region_end == 0;
   auto r = s->p->parse_many(reinterpret_cast<const uint8_t *>(s->buf) + at,
-                            at < end ? end - at : 0, s->batch_size, fmt);
+                            at < end ? end - at : 0, batch_size, fmt);
   simdjson::error_code err = std::move(r).get(*s->stream);
   if (err) {
     stream_error(s, simdjson::error_message(err), at);
@@ -4420,6 +5527,9 @@ void free_copy(document *d) {
 }
 
 PyObject *stream_value(StreamObject *s) {
+  if (s->count_only) {
+    Py_RETURN_TRUE;
+  }
   if (s->fields != nullptr) {
     return extract_fields_gc_paused(s->p->doc, *s->fields);
   }
@@ -4433,15 +5543,21 @@ PyObject *stream_value(StreamObject *s) {
   return d == nullptr ? PyErr_NoMemory() : view_of(d, true);
 }
 
+// Returned by stream_fallback for a document that where= leaves out; never
+// leaves stream_next_locked.
+char skipped_tag;
+PyObject *const kSkipped = reinterpret_cast<PyObject *>(&skipped_tag);
+
 // simdjson rejected the document after last_end. json decides, as in loads:
-// return the value it accepts and resume after it, or raise its error.
+// return the value it accepts and resume after it, or raise its error (or
+// kSkipped, for a document that where= leaves out).
 PyObject *stream_fallback(StreamObject *s) {
   size_t at = skip_separators(s, s->last_end);
   PyObject *text = stream_text(s);
   if (text == nullptr) {
     return nullptr;
   }
-  Py_ssize_t start = char_index(s->buf, at);
+  Py_ssize_t start = stream_char_index(s, at);
   PyObject *r = PyObject_CallFunction(json_raw_decode, "On", text, start);
   if (r == nullptr) {
     reraise_decode_error(); // as in loads
@@ -4473,11 +5589,37 @@ PyObject *stream_fallback(StreamObject *s) {
     return nullptr;
   }
   s->active = false; // resume with simdjson after this document
+  s->region = kFirstRegion;
+  PyObject *keyed = nullptr; // where= and fields=: the first of repeated keys
+  if (s->where != nullptr || s->fields != nullptr) {
+    PyObject *k = PyObject_CallFunction(json_first_raw_decode, "On", text, start);
+    if (k == nullptr) {
+      Py_DECREF(value);
+      reraise_decode_error();
+      return nullptr;
+    }
+    keyed = Py_NewRef(PyTuple_GET_ITEM(k, 0));
+    Py_DECREF(k);
+  }
+  if (s->where != nullptr) {
+    int m = where_match_py(keyed, *s->where);
+    if (m <= 0) {
+      Py_DECREF(value);
+      Py_DECREF(keyed);
+      return m < 0 ? nullptr : kSkipped;
+    }
+  }
+  if (s->count_only) {
+    Py_XDECREF(keyed);
+    return value;
+  }
   if (s->fields != nullptr) {
-    PyObject *v = extract_fields_py(value, *s->fields);
+    PyObject *v = extract_fields_py(keyed, *s->fields);
     Py_DECREF(value);
+    Py_DECREF(keyed);
     return v;
   }
+  Py_XDECREF(keyed);
   if (s->plan != nullptr) {
     PyObject *v = typed_convert(value, s->plan);
     Py_DECREF(value);
@@ -4536,6 +5678,10 @@ void od_free(StreamObject *s) {
 struct OdWalk {
   PyObject **out;     // a new reference per field found
   bool py_error = false;
+  // where=: res[k] for clause k: 0 if its value is missing, else 1 + whether
+  // its conditions hold. The ends of the tree from nfields are clauses.
+  const Filter *where = nullptr;
+  uint8_t *res = nullptr;
 };
 
 // An object or array at a pointer: built by the DOM from its text, as the
@@ -4626,23 +5772,133 @@ PyObject *od_value(sjod::value v, OdWalk &w) {
   return r;
 }
 
-// Stores the value v of the fields that end at `node`.
-bool od_found(sjod::value v, const FieldNode &node, OdWalk &w) {
-  PyObject *r = od_value(v, w);
-  if (r == nullptr) {
+// The value v read for the clauses of where= (*x), and as a Python object
+// if `py`; false for the DOM path to decide (w.py_error with an exception).
+bool od_read(sjod::value v, WhereRead *x, bool py, PyObject **r, OdWalk &w) {
+  sjod::json_type t;
+  if (v.type().get(t)) {
     return false;
   }
-  for (size_t k = 0; k < node.ends.size(); k++) {
-    w.out[node.ends[k]] = k == 0 ? r : Py_NewRef(r);
+  switch (t) {
+  case sjod::json_type::string: {
+    std::string_view str;
+    if (v.get_string().get(str)) {
+      return false;
+    }
+    x->k = 's';
+    x->s = str.data();
+    x->len = str.size();
+    if (py) {
+      *r = make_value_str(g_thread_parser.value_cache, str.data(), str.size());
+    }
+    break;
+  }
+  case sjod::json_type::number: {
+    sjod::number n;
+    if (v.get_number().get(n)) {
+      return false; // a big integer, among others
+    }
+    switch (n.get_number_type()) {
+    case sjod::number_type::signed_integer:
+      x->k = 'l';
+      x->i = n.get_int64();
+      *r = py ? PyLong_FromLongLong(x->i) : nullptr;
+      break;
+    case sjod::number_type::unsigned_integer:
+      x->k = 'u';
+      x->u = n.get_uint64();
+      *r = py ? PyLong_FromUnsignedLongLong(x->u) : nullptr;
+      break;
+    case sjod::number_type::floating_point_number:
+      x->k = 'd';
+      x->d = n.get_double();
+      *r = py ? PyFloat_FromDouble(x->d) : nullptr;
+      break;
+    default:
+      return false;
+    }
+    break;
+  }
+  case sjod::json_type::boolean:
+    if (v.get_bool().get(x->b)) {
+      return false;
+    }
+    x->k = 'b';
+    *r = py ? Py_NewRef(x->b ? Py_True : Py_False) : nullptr;
+    break;
+  case sjod::json_type::null: {
+    bool is_null;
+    if (v.is_null().get(is_null) || !is_null) {
+      return false;
+    }
+    x->k = 'n';
+    *r = py ? Py_NewRef(Py_None) : nullptr;
+    break;
+  }
+  default: { // object or array: skipped by the walk, unless a field wants it
+    x->k = 'c';
+    if (py) {
+      std::string_view text;
+      if (v.raw_json().get(text)) {
+        return false;
+      }
+      *r = od_build_text(text);
+    }
+    break;
+  }
+  }
+  if (py && *r == nullptr) {
+    w.py_error = PyErr_Occurred() != nullptr;
+    return false;
   }
   return true;
 }
 
-template <typename V> bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool root);
+// Stores the value v of the fields that end at `node`, and the result of
+// the clauses that end there. Filtered: with where=, or count_many; false for
+// fields= alone, whose loop over the documents is compiled without the rest.
+template <bool Filtered> bool od_found(sjod::value v, const FieldNode &node, OdWalk &w) {
+  size_t nfields = SIZE_MAX;
+  bool clauses = false, py = false;
+  if constexpr (Filtered) {
+    nfields = w.where != nullptr ? w.where->nfields : SIZE_MAX;
+    for (size_t e : node.ends) {
+      (e < nfields ? py : clauses) = true;
+    }
+  }
+  if (!clauses) {
+    PyObject *r = od_value(v, w);
+    if (r == nullptr) {
+      return false;
+    }
+    for (size_t k = 0; k < node.ends.size(); k++) {
+      w.out[node.ends[k]] = k == 0 ? r : Py_NewRef(r);
+    }
+    return true;
+  }
+  WhereRead x;
+  PyObject *r = nullptr;
+  if (!od_read(v, &x, py, &r, w)) {
+    return false;
+  }
+  for (size_t e : node.ends) {
+    if (e < nfields) {
+      w.out[e] = r != nullptr && w.out[e] == nullptr ? Py_NewRef(r) : w.out[e];
+    } else {
+      w.res[e - nfields] = 1 + clause_holds(&x, *w.where->clauses[e - nfields]);
+    }
+  }
+  Py_XDECREF(r);
+  return true;
+}
+
+template <bool Filtered, typename V>
+bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool root);
 
 // Visits the kid of `node` reached by the value v.
+template <bool Filtered>
 inline bool od_step(sjod::value v, const FieldNode &kid, OdWalk &w) {
-  return kid.ends.empty() ? od_walk(v, kid, w, false) : od_found(v, kid, w);
+  return kid.ends.empty() ? od_walk<Filtered>(v, kid, w, false) : od_found<Filtered>(v, kid, w);
 }
 
 // A scalar that the walk reaches (a document, or a step of a pointer):
@@ -4677,7 +5933,8 @@ template <typename V> bool od_check_scalar(V &&v, sjod::json_type t) {
 // bracket, separators, completeness) is checked, so that a malformed or
 // incomplete document cannot move where the next one starts. The values
 // that no pointer reaches are skipped without being checked.
-template <typename V> bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool root) {
+template <bool Filtered, typename V>
+bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool root) {
   sjod::json_type t;
   if (v.type().get(t)) {
     return false;
@@ -4719,7 +5976,7 @@ template <typename V> bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool
       for (size_t k = 0; k < n; k++) {
         if (!taken(k) && node.kids[k].key == key) {
           take(k);
-          if (!od_step(f.value(), node.kids[k], w)) {
+          if (!od_step<Filtered>(f.value(), node.kids[k], w)) {
             return false;
           }
           left--;
@@ -4745,7 +6002,7 @@ template <typename V> bool od_walk(V &&v, const FieldNode &node, OdWalk &w, bool
       for (size_t k = 0; k < n; k++) {
         if (node.kids[k].index == i && !taken(k)) {
           take(k);
-          if (!od_step(e, node.kids[k], w)) {
+          if (!od_step<Filtered>(e, node.kids[k], w)) {
             return false;
           }
           left--;
@@ -4765,7 +6022,7 @@ enum class OdStep { value, end, error, dom };
 
 // The fields of the next document (*out), the end, a Python error, or dom:
 // continue on the DOM path from last_end.
-OdStep od_next(StreamObject *s, PyObject **out) {
+template <bool Filtered> OdStep od_next(StreamObject *s, PyObject **out) {
   if (s->od == nullptr) {
     s->od = new (std::nothrow) OnDemand();
     if (s->od == nullptr) {
@@ -4804,45 +6061,92 @@ OdStep od_next(StreamObject *s, PyObject **out) {
     o.base = at;
     o.active = true;
   }
-  if (!(o.it != o.stream.end())) {
-    // An incomplete last document: the DOM path reports it.
-    return o.stream.truncated_bytes() > 0 ? OdStep::dom : OdStep::end;
-  }
-  sjod::document_reference doc;
-  if ((*o.it).get(doc)) {
-    return OdStep::dom;
-  }
-  const Fields &f = *s->fields;
-  size_t n = f.paths.size();
-  std::fill(out, out + n, nullptr);
-  OdWalk w{out};
-#ifndef Py_GIL_DISABLED
-  int gc_was_enabled = PyGC_Disable();
-#endif
-  bool ok = od_walk(doc, f.root, w, true);
-#ifndef Py_GIL_DISABLED
-  if (gc_was_enabled) {
-    PyGC_Enable();
-  }
-#endif
-  if (!ok) {
-    for (size_t k = 0; k < n; k++) {
-      Py_CLEAR(out[k]);
+  const Filter *where = nullptr;
+  const FieldNode *root;
+  size_t n = 0;
+  size_t nc = 0;
+  uint8_t res_stack[64];
+  uint8_t *res = res_stack;
+  std::conditional_t<Filtered, std::vector<uint8_t>, char> res_heap{};
+  if constexpr (Filtered) {
+    static const FieldNode no_fields;
+    where = s->where;
+    root = where != nullptr       ? &where->od_root
+           : s->fields != nullptr ? &s->fields->root
+                                  : &no_fields;
+    n = s->fields != nullptr ? s->fields->paths.size() : 0;
+    nc = where != nullptr ? where->clauses.size() : 0;
+    if (nc > 64) {
+      res_heap.resize(nc);
+      res = res_heap.data();
     }
-    return w.py_error ? OdStep::error : OdStep::dom;
+  } else {
+    root = &s->fields->root;
+    n = s->fields->paths.size();
+    (void)res_heap;
   }
-  ++o.it;
-  // last_end: where the next document starts (only separators before it).
-  s->last_end = o.it != o.stream.end() ? o.base + o.it.current_index()
-                                       : s->len - o.stream.truncated_bytes();
-  return OdStep::value;
+  for (;;) {
+    if (!(o.it != o.stream.end())) {
+      // An incomplete last document: the DOM path reports it.
+      return o.stream.truncated_bytes() > 0 ? OdStep::dom : OdStep::end;
+    }
+    sjod::document_reference doc;
+    if ((*o.it).get(doc)) {
+      return OdStep::dom;
+    }
+    std::fill(out, out + n, nullptr);
+    OdWalk w{out};
+    if constexpr (Filtered) {
+      std::fill(res, res + nc, uint8_t(0));
+      w.where = where;
+      w.res = res;
+    }
+#ifndef Py_GIL_DISABLED
+    int gc_was_enabled = n > 0 ? PyGC_Disable() : 0;
+#endif
+    bool ok = od_walk<Filtered>(doc, *root, w, true);
+#ifndef Py_GIL_DISABLED
+    if (gc_was_enabled) {
+      PyGC_Enable();
+    }
+#endif
+    bool keep = ok;
+    if (Filtered && ok && where != nullptr) {
+      keep = false;
+      size_t k = 0;
+      for (const auto &all : where->any) {
+        bool holds_all = true;
+        for (const WhereClause &c : all) {
+          uint8_t r = res[k++];
+          if (holds_all && (r == 0 ? !clause_holds(nullptr, c) : r == 1)) {
+            holds_all = false;
+          }
+        }
+        keep = keep || holds_all;
+      }
+    }
+    if (!keep) {
+      for (size_t k = 0; k < n; k++) {
+        Py_CLEAR(out[k]);
+      }
+      if (!ok) {
+        return w.py_error ? OdStep::error : OdStep::dom;
+      }
+    }
+    ++o.it;
+    // last_end: where the next document starts (only separators before it).
+    s->last_end = o.it != o.stream.end() ? o.base + o.it.current_index()
+                                         : s->len - o.stream.truncated_bytes();
+    if (keep) {
+      return OdStep::value;
+    }
+  }
 }
 
 // The next document read with On-Demand, as stream_value builds it; or
 // nullptr with *dom set: continue on the DOM path.
 PyObject *od_stream_next(StreamObject *s, bool *dom) {
-  const Fields &f = *s->fields;
-  size_t n = f.paths.size();
+  size_t n = s->fields != nullptr ? s->fields->paths.size() : 0;
   PyObject *stack[16];
   std::vector<PyObject *> heap;
   PyObject **out = stack;
@@ -4850,7 +6154,8 @@ PyObject *od_stream_next(StreamObject *s, bool *dom) {
     heap.resize(n);
     out = heap.data();
   }
-  switch (od_next(s, out)) {
+  bool filtered = s->where != nullptr || s->fields == nullptr;
+  switch (filtered ? od_next<true>(s, out) : od_next<false>(s, out)) {
   case OdStep::end:
     return nullptr;
   case OdStep::error:
@@ -4863,6 +6168,13 @@ PyObject *od_stream_next(StreamObject *s, bool *dom) {
   case OdStep::value:
     break;
   }
+  if (s->count_only) {
+    for (size_t k = 0; k < n; k++) {
+      Py_XDECREF(out[k]);
+    }
+    Py_RETURN_TRUE;
+  }
+  const Fields &f = *s->fields;
   for (size_t k = 0; k < n; k++) {
     if (out[k] == nullptr) {
       out[k] = Py_NewRef(f.dflt);
@@ -4903,14 +6215,31 @@ PyObject *stream_next_locked(StreamObject *s) {
       }
     }
     if (!(s->it != s->stream->end())) {
+      if (s->region_end != 0 && skip_separators(s, s->last_end) >= s->region_end) {
+        s->region *= 4; // the next region
+        s->active = false;
+        continue;
+      }
       // Anything but separators after the last document is an incomplete
       // document: let json report it.
-      return skip_separators(s, s->last_end) < s->len ? stream_fallback_or_stop(s) : nullptr;
+      if (skip_separators(s, s->last_end) >= s->len) {
+        return nullptr;
+      }
+      PyObject *v = stream_fallback_or_stop(s);
+      if (v == kSkipped) {
+        continue;
+      }
+      return v;
     }
     simdjson::dom::element el;
     simdjson::error_code err = (*s->it).get(el);
     if (!err) {
       size_t end = s->base + s->it.current_index() + s->it.source().size();
+      if (s->where != nullptr && !where_match(s->p->doc, *s->where)) {
+        s->last_end = end;
+        ++s->it;
+        continue;
+      }
       PyObject *v = stream_value(s);
       if (v != nullptr) {
         s->last_end = end;
@@ -4924,7 +6253,11 @@ PyObject *stream_next_locked(StreamObject *s) {
       s->active = false;
       continue;
     }
-    return stream_fallback_or_stop(s);
+    PyObject *v = stream_fallback_or_stop(s);
+    if (v == kSkipped) {
+      continue;
+    }
+    return v;
   }
 }
 
@@ -4958,6 +6291,7 @@ void stream_dealloc(PyObject *self) {
   }
   if (s->owns_fields) {
     delete s->fields;
+    delete s->where;
     Py_XDECREF(s->plan);
   }
   delete s->copy;
@@ -5075,14 +6409,15 @@ bool stream_inflate(StreamObject *s, size_t threads) {
 // run_stream then reads its frames in blocks, or decompresses it all.
 PyObject *make_stream(PyObject *args, PyObject *kwargs, bool lazy, size_t threads = 1,
                       bool defer_zstd = false) {
-  static const char *kwlist[] = {"data", "format", "batch_size", nullptr};
+  static const char *kwlist[] = {"data", "format", "batch_size", "compressed", nullptr};
   PyObject *data;
   OwnedRef decompressed; // the decompressed input, if it was compressed
   const char *format = "whitespace";
   Py_ssize_t batch_size = Py_ssize_t(simdjson::dom::DEFAULT_BATCH_SIZE);
-  if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|$sn",
+  int allowed = 0; // compressed=
+  if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|$snp",
                                    const_cast<char **>(kwlist), &data, &format,
-                                   &batch_size)) {
+                                   &batch_size, &allowed)) {
     return nullptr;
   }
   simdjson::stream_format fmt;
@@ -5107,7 +6442,11 @@ PyObject *make_stream(PyObject *args, PyObject *kwargs, bool lazy, size_t thread
     return nullptr;
   }
   bool zstd_frames = false;
-  if (compressed::codec c = input_codec(data); c != compressed::codec::none) {
+  compressed::codec c;
+  if (!accept_codec(data, allowed != 0, &c)) {
+    return nullptr;
+  }
+  if (c != compressed::codec::none) {
     zstd_frames = defer_zstd && c == compressed::codec::zstd &&
                   (fmt == simdjson::stream_format::whitespace_delimited ||
                    fmt == simdjson::stream_format::newline_delimited);
@@ -5169,6 +6508,8 @@ PyObject *make_stream(PyObject *args, PyObject *kwargs, bool lazy, size_t thread
   s->active = false;
   s->base = 0;
   s->last_end = 0;
+  s->seen_bytes = s->region = s->region_end = 0;
+  s->seen_chars = 0;
   s->no_fallback = s->need_fallback = s->borrowed_parser = s->running = false;
   s->fields = nullptr;
   s->owns_fields = false;
@@ -5176,6 +6517,8 @@ PyObject *make_stream(PyObject *args, PyObject *kwargs, bool lazy, size_t thread
   s->od = nullptr;
   s->plan = nullptr;
   s->zstd_frames = zstd_frames;
+  s->count_only = false;
+  s->where = nullptr;
   PyObject *self = reinterpret_cast<PyObject *>(s);
   if (must_copy) {
     PyObject *b = PyBytes_FromObject(data);
@@ -5263,6 +6606,8 @@ StreamObject *stream_over(StreamObject *whole, size_t from, size_t to, bool chun
   s->active = false;
   s->base = 0;
   s->last_end = from;
+  s->seen_bytes = s->region = s->region_end = 0;
+  s->seen_chars = 0;
   s->prefix = block != nullptr ? prefix : whole->prefix;
   s->open = whole->open;
   s->close = whole->close;
@@ -5274,6 +6619,8 @@ StreamObject *stream_over(StreamObject *whole, size_t from, size_t to, bool chun
   s->zstd_frames = false;
   s->od = nullptr;
   s->plan = whole->plan;
+  s->count_only = whole->count_only;
+  s->where = whole->where;
   if (chunk && !g_thread_parser.chunk_parser_busy) {
     if (g_thread_parser.chunk_parser == nullptr) {
       register_thread_cleanup();
@@ -5316,6 +6663,7 @@ struct ParallelRun : PoolTask {
   StreamObject *whole;
   PyObject *fn; // borrowed, or nullptr
   bool drop_none = false; // map_many(drop_none=True): fn's None results are not kept
+  bool counting = false;  // count_many: the documents are counted, not kept
   char delimiter = '\n';
   bool snap_after = true; // false: the next slice starts on the delimiter
   // zstd input (whole->zstd_frames): chunk i is block i of these frames,
@@ -5330,6 +6678,7 @@ struct ParallelRun : PoolTask {
     PyObject *exc = nullptr;   // the exception fn raised, if it did
     size_t resume_at = 0;      // where the one-thread run goes on
     size_t size = 0;           // frames: the bytes of the decompressed block
+    size_t count = 0;          // counting: the documents read
   };
   std::vector<Chunk> chunks;
   // Block b holds the slices [next, end) not yet claimed. Padded to 64 bytes
@@ -5460,6 +6809,11 @@ struct ParallelRun : PoolTask {
           break;
         }
         c.resume_at = st->last_end;
+        if (counting) {
+          Py_DECREF(v);
+          c.count++;
+          continue;
+        }
         if (fn != nullptr) {
           PyObject *r = PyObject_CallOneArg(fn, v);
           Py_DECREF(v);
@@ -5768,12 +7122,15 @@ void pool_after_fork() {
 // does not end with a line feed), the input is decompressed in full and the
 // calling thread goes on from the same place: the results and errors are
 // those of the uncompressed input.
+// The list of the documents of whole (or of fn's results), or with
+// whole->count_only, their number (an int).
 PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool drop_none) {
   PyObject *result = PyList_New(0);
   if (result == nullptr) {
     return nullptr;
   }
   size_t resume_at = 0;
+  size_t counted = 0;
 #ifdef Py_GIL_DISABLED
   compressed::Blocks frames;
   bool use_frames = false;
@@ -5796,6 +7153,7 @@ PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool dro
     run.whole = whole;
     run.fn = fn;
     run.drop_none = drop_none;
+    run.counting = whole->count_only;
     // json_seq snaps onto the record separator so the next slice starts with
     // it. Stage 1 finds a scalar value from that separator; a slice that
     // started after it would drop the separator and mis-parse the scalar.
@@ -5812,6 +7170,7 @@ PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool dro
     size_t total = 0;
     for (size_t i = 0; i < run.chunks.size() && i <= f; i++) {
       total += run.chunks[i].items.size();
+      counted += run.chunks[i].count;
     }
     PyObject *exc = nullptr;
     int rc = 0;
@@ -5851,6 +7210,10 @@ PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool dro
       return nullptr;
     }
     if (f == SIZE_MAX) {
+      if (whole->count_only) {
+        Py_DECREF(result);
+        return PyLong_FromSize_t(counted);
+      }
       return result;
     }
     if (use_frames) {
@@ -5883,6 +7246,11 @@ PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool dro
     if (v == nullptr) {
       break;
     }
+    if (whole->count_only) {
+      Py_DECREF(v);
+      counted++;
+      continue;
+    }
     if (fn != nullptr) {
       PyObject *r = PyObject_CallOneArg(fn, v);
       Py_DECREF(v);
@@ -5905,6 +7273,10 @@ PyObject *run_stream(StreamObject *whole, PyObject *fn, size_t threads, bool dro
   if (PyErr_Occurred()) {
     Py_DECREF(result);
     return nullptr;
+  }
+  if (whole->count_only) {
+    Py_DECREF(result);
+    return PyLong_FromSize_t(counted);
   }
   return result;
 }
@@ -5971,12 +7343,25 @@ PyObject *pop_keyword(PyObject *kwargs, const char *name) {
 // all results instead. With fields (not for parse_many), the values at the
 // fields' pointers come instead of the documents.
 PyObject *stream_or_list(PyObject *args, PyObject *kwargs, bool lazy, PyObject *fn,
-                         bool force_list, bool allow_fields, bool drop_none = false) {
+                         bool force_list, bool allow_fields, bool drop_none = false,
+                         bool count_only = false) {
   Py_ssize_t threads;
   bool given;
   PyObject *rest = take_threads(kwargs, &threads, &given);
   if (rest == nullptr && PyErr_Occurred()) {
     return nullptr;
+  }
+  Filter *where = nullptr;
+  {
+    PyObject *spec = pop_keyword(rest, "where");
+    if (!PyErr_Occurred() && spec != nullptr && spec != Py_None) {
+      where = compile_where(spec);
+    }
+    Py_XDECREF(spec);
+    if (PyErr_Occurred()) {
+      Py_XDECREF(rest);
+      return nullptr;
+    }
   }
   Fields *fields = nullptr;
   PyObject *plan = nullptr;
@@ -6010,6 +7395,7 @@ PyObject *stream_or_list(PyObject *args, PyObject *kwargs, bool lazy, PyObject *
     if (PyErr_Occurred()) {
       Py_XDECREF(rest);
       delete fields;
+      delete where;
       Py_XDECREF(plan);
       return nullptr;
     }
@@ -6023,15 +7409,24 @@ PyObject *stream_or_list(PyObject *args, PyObject *kwargs, bool lazy, PyObject *
   Py_XDECREF(rest);
   if (self == nullptr) {
     delete fields;
+    delete where;
     Py_XDECREF(plan);
     return nullptr;
   }
   StreamObject *st = reinterpret_cast<StreamObject *>(self);
   st->fields = fields;
   st->plan = plan;
+  st->where = where;
+  st->count_only = count_only;
   st->owns_fields = true;
-  // On-Demand splits documents on white space, like these two formats.
-  st->on_demand = fields != nullptr && fields->on_demand &&
+  // On-Demand splits documents on white space, like these two formats. It
+  // makes the fields, or counts (count_many), and checks where= on the way;
+  // documents built whole take the DOM path.
+  if (where != nullptr) {
+    where_on_demand(where, fields);
+  }
+  st->on_demand = (fields != nullptr || count_only) &&
+                  (where != nullptr ? where->on_demand : fields == nullptr || fields->on_demand) &&
                   (st->format == simdjson::stream_format::whitespace_delimited ||
                    st->format == simdjson::stream_format::newline_delimited);
   if (!given && !force_list) {
@@ -6054,6 +7449,22 @@ PyObject *stream_or_list(PyObject *args, PyObject *kwargs, bool lazy, PyObject *
 
 PyObject *loads_many(PyObject *, PyObject *args, PyObject *kwargs) {
   return stream_or_list(args, kwargs, false, nullptr, false, true);
+}
+
+// count_many(data, *, where, format, batch_size, threads): the number of
+// documents of data (that satisfy where), with no Python object made for
+// them.
+PyObject *count_many(PyObject *, PyObject *args, PyObject *kwargs) {
+  if (kwargs != nullptr) {
+    for (const char *name : {"fields", "default", "type"}) {
+      if (PyDict_GetItemString(kwargs, name) != nullptr) {
+        PyErr_Format(PyExc_TypeError, "count_many() got an unexpected keyword argument '%s'",
+                     name);
+        return nullptr;
+      }
+    }
+  }
+  return stream_or_list(args, kwargs, false, nullptr, true, false, false, true);
 }
 
 PyObject *parse_many(PyObject *, PyObject *args, PyObject *kwargs) {
@@ -6174,6 +7585,8 @@ struct DumpRun : PoolTask {
       c.e.reset(new OrjsonEncoder()); // uses this thread's key cache
       c.e->default_fn = dflt;
       c.e->opts = opts;
+      ScratchLease scratch;
+      c.e->scratch = scratch.ptr;
       size_t records = bounds[i + 1] - bounds[i];
       size_t seen = done_records.load(std::memory_order_relaxed);
       if (seen > 0) {
@@ -6181,6 +7594,7 @@ struct DumpRun : PoolTask {
         c.e->out.reserve(per_record * records + per_record * records / 8);
       }
       failed = encode_lines(*c.e, items, bounds[i], bounds[i + 1]) < bounds[i + 1];
+      c.e->scratch = nullptr; // c.e outlives scratch
       if (!failed) {
         done_bytes.fetch_add(c.e->out.len, std::memory_order_relaxed);
         done_records.fetch_add(records, std::memory_order_relaxed);
@@ -6311,7 +7725,9 @@ PyObject *dumpb_many(PyObject *, PyObject *args, PyObject *kwargs) {
 #else
   (void)given;
 #endif
+  ScratchLease scratch;
   OrjsonEncoder e;
+  e.scratch = scratch.ptr;
   e.default_fn = dflt;
   e.opts = opts;
   try {
@@ -6549,6 +7965,7 @@ bool arrow_schema_argument(PyObject *arg, simdjson_arrow::field *out) {
 struct ArrowReadArguments {
   simdjson_arrow::field schema;
   bool infer = true;
+  bool compressed = false; // gzip and zstd data are decompressed
   simdjson_arrow::ndjson_options options;
 };
 
@@ -6562,16 +7979,24 @@ bool arrow_read_arguments(const char *function, PyObject *args, PyObject *kwargs
   if (rest == nullptr && PyErr_Occurred()) {
     return false;
   }
-  static const char *kwlist[] = {"",           "schema", "block_size", "error_on_unknown_fields",
-                                 "validate_skipped", nullptr};
+  // compressed= is for loads_arrow: load_arrow_file always reads compressed files.
+  bool from_file = strcmp(function, "load_arrow_file") == 0;
+  static const char *names[] = {"",           "schema", "block_size", "error_on_unknown_fields",
+                                "validate_skipped", "compressed", nullptr};
+  const char *kwlist[7];
+  std::copy(names, names + 7, kwlist);
+  int compressed = from_file;
+  if (from_file) {
+    kwlist[5] = nullptr;
+  }
   PyObject *schema = Py_None;
   Py_ssize_t block_size = Py_ssize_t(out->options.block_size);
   int error_on_unknown_fields = 0, validate_skipped = 1;
-  std::string format = std::string("O|O$npp:") + function;
+  std::string format = std::string(from_file ? "O|O$npp:" : "O|O$nppp:") + function;
   int ok = PyArg_ParseTupleAndKeywords(args, rest, format.c_str(),
                                        const_cast<char **>(kwlist), first, &schema,
                                        &block_size, &error_on_unknown_fields,
-                                       &validate_skipped);
+                                       &validate_skipped, &compressed);
   Py_XDECREF(rest);
   if (!ok) {
     return false;
@@ -6580,6 +8005,7 @@ bool arrow_read_arguments(const char *function, PyObject *args, PyObject *kwargs
     PyErr_SetString(PyExc_ValueError, "block_size must be positive");
     return false;
   }
+  out->compressed = compressed != 0;
   out->options.block_size = size_t(block_size);
   out->options.threads = given ? size_t(threads) : 1;
   out->options.error_on_unknown_fields = error_on_unknown_fields != 0;
@@ -6708,7 +8134,11 @@ PyObject *read_arrow_frames(const char *in, size_t n, ArrowReadArguments &a) {
 // read it without the GIL. We read a copy of a bytearray or a memoryview,
 // whose bytes another thread could change meanwhile.
 PyObject *read_arrow_input(PyObject *data, ArrowReadArguments &a) {
-  if (input_codec(data) == compressed::codec::zstd) {
+  compressed::codec c;
+  if (!accept_codec(data, a.compressed, &c)) {
+    return nullptr;
+  }
+  if (c == compressed::codec::zstd) {
     // A single pass over the frames, if the data allows it. bytes and an mmap
     // are read in place; a bytearray or a memoryview could change meanwhile.
     PyObject *source = PyByteArray_Check(data) || PyMemoryView_Check(data)
@@ -6729,7 +8159,7 @@ PyObject *read_arrow_input(PyObject *data, ArrowReadArguments &a) {
       return r;
     }
   }
-  if (input_codec(data) != compressed::codec::none) {
+  if (c != compressed::codec::none) {
     PyObject *d = decompressed_input(data, a.options.threads);
     if (d == nullptr) {
       return nullptr;
@@ -7123,13 +8553,14 @@ PyObject *json_to_msgpack(PyObject *, PyObject *args, PyObject *kwargs) {
   if (rest == nullptr && PyErr_Occurred()) {
     return nullptr;
   }
-  static const char *kwlist[] = {"", "ndjson", "block_size", nullptr};
+  static const char *kwlist[] = {"", "ndjson", "block_size", "compressed", nullptr};
   PyObject *data;
-  int ndjson = 0;
+  int ndjson = 0, allowed = 0;
   simdjson_msgpack::msgpack_options options;
   Py_ssize_t block_size = Py_ssize_t(options.block_size);
-  int ok = PyArg_ParseTupleAndKeywords(args, rest, "O|$pn:json_to_msgpack",
-                                       const_cast<char **>(kwlist), &data, &ndjson, &block_size);
+  int ok = PyArg_ParseTupleAndKeywords(args, rest, "O|$pnp:json_to_msgpack",
+                                       const_cast<char **>(kwlist), &data, &ndjson, &block_size,
+                                       &allowed);
   Py_XDECREF(rest);
   if (!ok) {
     return nullptr;
@@ -7141,7 +8572,11 @@ PyObject *json_to_msgpack(PyObject *, PyObject *args, PyObject *kwargs) {
   options.threads = given ? size_t(threads) : 1;
   options.block_size = size_t(block_size);
   OwnedRef decompressed;
-  if (ndjson && input_codec(data) == compressed::codec::zstd) {
+  compressed::codec c;
+  if (!accept_codec(data, allowed != 0, &c)) {
+    return nullptr;
+  }
+  if (ndjson && c == compressed::codec::zstd) {
     // A single pass over the frames, if the data allows it (as loads_arrow).
     PyObject *source = PyByteArray_Check(data) || PyMemoryView_Check(data)
                            ? PyBytes_FromObject(data)
@@ -7161,7 +8596,7 @@ PyObject *json_to_msgpack(PyObject *, PyObject *args, PyObject *kwargs) {
       return r;
     }
   }
-  if (input_codec(data) != compressed::codec::none) {
+  if (c != compressed::codec::none) {
     decompressed.p = decompressed_input(data, options.threads);
     if (decompressed.p == nullptr) {
       return nullptr;
@@ -7301,9 +8736,16 @@ void raise_minify_error(PyObject *original, PyObject *copy, const char *msg) {
 // bytes and str are immutable, so minify reads them in place. A bytearray or
 // memoryview can be written by another thread once the GIL is released, so
 // those are copied first.
-PyObject *minify(PyObject *, PyObject *arg) {
+PyObject *minify(PyObject *, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+  bool allowed;
+  compressed::codec c;
+  if (!take_compressed("minify", nargs, args, kwnames, &allowed) ||
+      !accept_codec(args[0], allowed, &c)) {
+    return nullptr;
+  }
+  PyObject *arg = args[0];
   OwnedRef decompressed;
-  if (input_codec(arg) != compressed::codec::none) {
+  if (c != compressed::codec::none) {
     decompressed.p = decompressed_input(arg, 1);
     if (decompressed.p == nullptr) {
       return nullptr;
@@ -7392,14 +8834,17 @@ PyMethodDef methods[] = {
     {"_parse_only", parse_only, METH_O, "Parse without building objects."},
     {"loads", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(loads)),
      METH_FASTCALL | METH_KEYWORDS,
-     "loads(data, /, *, type=None)\n--\n\n"
+     "loads(data, /, *, type=None, compressed=False)\n--\n\n"
      "Deserialize JSON to Python objects. With type (a dataclass, TypedDict, NamedTuple, "
      "enum, container, union, literal or scalar type), the document as an instance of the "
-     "type, checked: ValidationError otherwise."},
-    {"minify", minify, METH_O,
-     "minify(data, /)\n--\n\n"
+     "type, checked: ValidationError otherwise. With compressed, gzip or zstd data is "
+     "decompressed first; without, it is invalid JSON."},
+    {"minify", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(minify)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "minify(data, /, *, compressed=False)\n--\n\n"
      "Remove insignificant whitespace from JSON and return bytes. "
-     "Does not parse or validate the document. An unterminated string raises JSONDecodeError."},
+     "Does not parse or validate the document. An unterminated string raises JSONDecodeError. "
+     "compressed as in loads."},
     {"dumps", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(dumps)),
      METH_VARARGS | METH_KEYWORDS,
      "Serialize obj to a JSON str. Same arguments and output as json.dumps."},
@@ -7411,21 +8856,30 @@ PyMethodDef methods[] = {
      "Serialize obj as JSON to fp (a file with a write method), like json.dump."},
     {"load", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(load)),
      METH_FASTCALL | METH_KEYWORDS,
-     "load(fp, /, *, type=None)\n--\n\n"
-     "Deserialize JSON from fp (a file with a read method), like json.load; type as in loads."},
+     "load(fp, /, *, type=None, compressed=False)\n--\n\n"
+     "Deserialize JSON from fp (a file with a read method), like json.load; type and "
+     "compressed as in loads."},
     {"load_file", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(load_file)),
      METH_FASTCALL | METH_KEYWORDS,
-     "load_file(path, /, *, type=None)\n--\n\nDeserialize the JSON file at path, like loads."},
+     "load_file(path, /, *, type=None)\n--\n\nDeserialize the JSON file at path, like "
+     "loads. A gzip or zstd file is decompressed."},
     {"parse_file", parse_file, METH_O,
-     "parse_file(path, /)\n--\n\nParse the JSON file at path lazily, like parse."},
+     "parse_file(path, /)\n--\n\nParse the JSON file at path lazily, like parse. "
+     "A gzip or zstd file is decompressed."},
     {"loads_many", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(loads_many)),
      METH_VARARGS | METH_KEYWORDS,
      "Iterate over the JSON documents of data (NDJSON, JSON Lines, ...), like loads; "
      "with threads=N, the list of the documents, built by N threads; with type=T, "
-     "the documents as instances of T (see loads)."},
+     "the documents as instances of T (see loads); compressed as in loads."},
     {"parse_many", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(parse_many)),
      METH_VARARGS | METH_KEYWORDS,
-     "Iterate over the JSON documents of data lazily, like parse."},
+     "Iterate over the JSON documents of data lazily, like parse; compressed as in loads."},
+    {"count_many", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(count_many)),
+     METH_VARARGS | METH_KEYWORDS,
+     "count_many(data, *, where=None, format, batch_size, compressed=False, threads): the "
+     "number of JSON documents of data (NDJSON, JSON Lines, ...) that satisfy where, "
+     "checked without making Python objects. where is a dict of JSON pointers to "
+     "conditions (all must hold), or a list of such dicts (one must hold)."},
 #ifdef Py_GIL_DISABLED
     {"_stop_pool", stop_pool, METH_NOARGS, "Stop the worker threads (at exit)."},
 #endif
@@ -7437,14 +8891,16 @@ PyMethodDef methods[] = {
     {"loads_arrow", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(loads_arrow)),
      METH_VARARGS | METH_KEYWORDS,
      "loads_arrow(data, /, schema=None, *, block_size=1048576, error_on_unknown_fields=False, "
-     "validate_skipped=True, threads=None)\n--\n\n"
-     "Read NDJSON into Arrow record batches (an ArrowStream), given a schema or inferring it."},
+     "validate_skipped=True, compressed=False, threads=None)\n--\n\n"
+     "Read NDJSON into Arrow record batches (an ArrowStream), given a schema or inferring it. "
+     "compressed as in loads."},
     {"load_arrow_file",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(load_arrow_file)),
      METH_VARARGS | METH_KEYWORDS,
      "load_arrow_file(path, /, schema=None, *, block_size=1048576, "
      "error_on_unknown_fields=False, validate_skipped=True, threads=None)\n--\n\n"
-     "Read the NDJSON file at path into Arrow record batches, like loads_arrow."},
+     "Read the NDJSON file at path into Arrow record batches, like loads_arrow. "
+     "A gzip or zstd file is decompressed."},
     {"dumpb_arrow", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(dumpb_arrow)),
      METH_VARARGS | METH_KEYWORDS,
      "dumpb_arrow(data, /, *, write_nulls=True, threads=None)\n--\n\n"
@@ -7452,9 +8908,10 @@ PyMethodDef methods[] = {
     {"json_to_msgpack",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(json_to_msgpack)),
      METH_VARARGS | METH_KEYWORDS,
-     "json_to_msgpack(data, /, *, ndjson=False, block_size=1048576, threads=None)\n--\n\n"
+     "json_to_msgpack(data, /, *, ndjson=False, block_size=1048576, compressed=False, threads=None)\n--\n\n"
      "JSON (bytes, bytearray, memoryview or str) as MessagePack bytes, in the most compact "
-     "encoding. With ndjson, each document of the input becomes one MessagePack value."},
+     "encoding. With ndjson, each document of the input becomes one MessagePack value. "
+     "compressed as in loads."},
     {"msgpack_to_json",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(msgpack_to_json)),
      METH_VARARGS | METH_KEYWORDS,
@@ -7465,12 +8922,13 @@ PyMethodDef methods[] = {
     {"map_many", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(map_many)),
      METH_VARARGS | METH_KEYWORDS,
      "map_many(fn, data, *, format, batch_size, threads, lazy, fields, default, type, "
-     "drop_none=False): the list of fn(doc) for the documents of data, with fn called in "
+     "drop_none=False, compressed=False): the list of fn(doc) for the documents of data, with fn called in "
      "the threads; with drop_none, the results that are None are left out."},
-    {"parse", parse, METH_O,
-     "parse(data, /)\n--\n\n"
+    {"parse", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(parse)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "parse(data, /, *, compressed=False)\n--\n\n"
      "Parse JSON lazily: objects and arrays are returned as read-only views "
-     "(Object, Array) whose values are converted on access."},
+     "(Object, Array) whose values are converted on access. compressed as in loads."},
     {"decompress", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(decompress)),
      METH_VARARGS | METH_KEYWORDS,
      "decompress(data, /, *, max_size=None, threads=None)\n--\n\n"
@@ -7552,6 +9010,13 @@ int exec_fastsimdjson(PyObject *module) {
       Py_CLEAR(json_JSONEncoder);
       Py_CLEAR(json_raw_decode);
       Py_CLEAR(io_open);
+      return -1;
+    }
+  }
+  if (str_option == nullptr) {
+    str_default = PyUnicode_InternFromString("default");
+    str_option = str_default ? PyUnicode_InternFromString("option") : nullptr;
+    if (str_option == nullptr) {
       return -1;
     }
   }
@@ -7642,12 +9107,26 @@ int exec_fastsimdjson(PyObject *module) {
   // fetch and load_url: a few lines of Python over urllib.request, which is
   // imported on the first call, not with the module.
   static const char url_source[] = R"PY(
+def _first_keys(pairs):
+    """An object of json with the first value of a repeated key, as fields=
+    and where= read them (simdjson and at_pointer do too)."""
+    d = {}
+    for k, v in pairs:
+        d.setdefault(k, v)
+    return d
+
+def _first_keys_decoder():
+    import json
+    return json.JSONDecoder(object_pairs_hook=_first_keys)
+
+_first_keys_decoder = _first_keys_decoder()
+
 def fetch(url, *, headers=None, timeout=None, max_size=None):
     """fetch(url, *, headers=None, timeout=None, max_size=None)
 
 Download url (a str or a urllib.request.Request) with urllib.request, asking
 for zstd or gzip (Accept-Encoding: zstd, gzip), and return the body as sent:
-every function of this module reads the compressed bytes. headers are added
+the functions of this module read it with compressed=True. headers are added
 to the request and may replace Accept-Encoding. ValueError if the server
 uses another Content-Encoding, or if the body exceeds max_size bytes."""
     import urllib.request
@@ -7690,6 +9169,12 @@ both the bytes downloaded and the decompressed bytes."""
       return -1;
     }
     Py_DECREF(r);
+    PyObject *decoder = PyDict_GetItemString(globals, "_first_keys_decoder"); // borrowed
+    json_first_raw_decode =
+        decoder != nullptr ? PyObject_GetAttrString(decoder, "raw_decode") : nullptr;
+    if (json_first_raw_decode == nullptr) {
+      return -1;
+    }
   }
   // isinstance(x, Mapping) / isinstance(x, Sequence) hold for the views.
   if (register_abc("Mapping", ObjectType) < 0 || register_abc("Sequence", ArrayType) < 0 ||

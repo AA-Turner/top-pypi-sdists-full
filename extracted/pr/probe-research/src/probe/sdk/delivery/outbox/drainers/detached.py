@@ -245,6 +245,7 @@ def _request_own_drain(journal, directory: str | None, credential_env: dict | No
     from ..drain.lanes import _multipart_pending_count
 
     uploads = _multipart_pending_count(journal)
+    from ...journal.row_log.row_log import has_orphan_rows
     from ...journal.spill.spill import count_orphans
     from ..held import has_due_held
 
@@ -258,6 +259,8 @@ def _request_own_drain(journal, directory: str | None, credential_env: dict | No
         and not has_due_held(journal.dir)
         # Writes a busy lock spilled, given up by a close (T20): only a drain lands them.
         and not count_orphans(journal.dir)
+        # Rows a gone process logged (T12): only a drain puts them in line.
+        and not has_orphan_rows(journal.dir)
     ) or status.get(StatusField.PAUSED):
         return None
     if _auth_block_is_fresh(status.get(StatusField.AUTH_BLOCKED_SINCE)) and not waiting:

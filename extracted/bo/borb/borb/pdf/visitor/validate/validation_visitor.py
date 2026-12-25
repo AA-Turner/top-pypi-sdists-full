@@ -1,19 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-A visitor implementation for validating a PDF document against its declared conformance level.
-
-This class operates within the Visitor Pattern and is responsible for:
-- Determining the conformance level of the PDF document (e.g., PDF/A, PDF/UA, etc.).
-- Gathering all relevant `ConformanceCheck` instances using `ConformanceChecks`.
-- Traversing the document structure and executing checks on applicable PDF nodes.
-- Reporting violations and optionally interacting with a root visitor.
-
-This visitor is intended to be applied once per document and tracks its usage to prevent reuse.
-
-It integrates with the `NodeVisitor` hierarchy and is designed to be composable with other visitors,
-using delegation to a `root` visitor when necessary.
-"""
+"""Run applicable PDF conformance checks and report violations."""
 
 import typing
 
@@ -25,20 +12,7 @@ from borb.pdf.visitor.validate.conformance_checks import ConformanceChecks
 
 
 class ValidationVisitor(NodeVisitor):
-    """
-    A visitor implementation for validating a PDF document against its declared conformance level.
-
-    This class operates within the Visitor Pattern and is responsible for:
-    - Determining the conformance level of the PDF document (e.g., PDF/A, PDF/UA, etc.).
-    - Gathering all relevant `ConformanceCheck` instances using `ConformanceChecks`.
-    - Traversing the document structure and executing checks on applicable PDF nodes.
-    - Reporting violations and optionally interacting with a root visitor.
-
-    This visitor is intended to be applied once per document and tracks its usage to prevent reuse.
-
-    It integrates with the `NodeVisitor` hierarchy and is designed to be composable with other visitors,
-    using delegation to a `root` visitor when necessary.
-    """
+    """Run applicable PDF conformance checks and report violations."""
 
     #
     # CONSTRUCTOR
@@ -95,9 +69,11 @@ class ValidationVisitor(NodeVisitor):
         import warnings
 
         warnings.warn(
-            f"Conformance {', '.join(c.name for c in c.get_conformance())} — "
-            f"Clause {c.get_clause()}, Test {c.get_test_number()}: {c.get_description()} "
-            f"(Object: {ref_str})",
+            (
+                f"PDF conformance ({', '.join(c.name for c in c.get_conformance())}), "
+                f"clause {c.get_clause()}, test {c.get_test_number()}: {c.get_description()} "
+                f"(object: {ref_str})"
+            ),
             category=UserWarning,
             stacklevel=2,
         )
@@ -112,17 +88,10 @@ class ValidationVisitor(NodeVisitor):
     #
 
     def visit(self, node: typing.Any) -> typing.Optional[typing.Any]:
-        """
-        Traverse the PDF document tree using the visitor pattern.
+        """Run the configured conformance checks once for a Document.
 
-        This method is called when a node does not have a specialized handler.
-        Subclasses can override this method to provide default behavior or logging
-        for unsupported nodes. If any operation is performed on the node (e.g.,
-        writing or persisting), the method returns `True`. Otherwise, it returns
-        `False` to indicate that the visitor did not process the node.
-
-        :param node:    the node (PDFType) to be processed
-        :return:        True if the visitor processed the node False otherwise
+        Return True when the checks ran, whether or not violations were found.
+        Return False for other objects or after the visitor has been used.
         """
         if not isinstance(node, Document):
             return False

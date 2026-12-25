@@ -13,8 +13,10 @@ location + demand above location capacities), soft = -(direct assignment cost
 (constraint_info()); the problem carries none.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, ClassVar, Literal, NamedTuple
+
+from optimaru.moves import MoveLibrary
 
 class Score:
     @property
@@ -131,7 +133,7 @@ class AcceptorType:
     def value(self) -> int: ...
 
 class SolverConfig:
-    """The solver settings, by stage of the solve: ``stop``, ``acceptance``, ``run``.
+    """The solver settings, by stage of the solve: ``stop``, ``custom_moves``, ``acceptance``, ``run``.
 
     Read and write a setting as ``config.<group>.<name>``, or give whole groups when making it:
     ``SolverConfig(stop={"time_limit_seconds": 10})``. See `optimaru._config`."""
@@ -140,6 +142,7 @@ class SolverConfig:
         self,
         *,
         stop: dict[str, object] | None = None,
+        custom_moves: dict[str, object] | None = None,
         acceptance: dict[str, object] | None = None,
         run: dict[str, object] | None = None,
     ) -> None: ...
@@ -183,6 +186,19 @@ class SolverConfig:
     stop: Stop
     """When the search stops: the first limit reached."""
 
+    class CustomMoves:
+        """``config.custom_moves``: A step's move: your own moves in C++ (`optimaru.moves`), by their share of all steps."""
+
+        libraries: Sequence[MoveLibrary]
+        """Moves of your own in C++: what `optimaru.moves.build` and `optimaru.moves.load`
+        return. None by default. See docs/move-libraries.md."""
+        library_share: float
+        """The part of all steps, 0 to 1, that the libraries' moves take together (0.1); the
+        other moves share the rest as they would without a library."""
+
+    custom_moves: CustomMoves
+    """A step's move: your own moves in C++ (`optimaru.moves`), by their share of all steps."""
+
     class Acceptance:
         """``config.acceptance``: Whether the candidate becomes the current solution."""
 
@@ -191,7 +207,8 @@ class SolverConfig:
         late_acceptance_size: int
         """LATE_ACCEPTANCE: 0 = auto: clamp(8 * facility count, 400, 3200). The first stage's length: the search restarts with
         a doubled history when it stalls and the next stage fits in the budget. A solve that starts
-        from a given solution keeps this one length."""
+        from a given solution keeps this one length.
+        The automatic length ends on a descent, which takes the last tenth of the limit; one of your own does not."""
         entity_tabu_size: int
         """ENTITY_TABU: for how many steps a moved facility stays tabu (7 by default; >= 0).
         ENTITY_TABU accepts only non-worsening swaps (sideways ones blocked on tabu facilities),
@@ -224,7 +241,7 @@ class SolverConfig:
 
         random_seed: int
         parallel_solver_count: int
-        """Independent starts (seed + i each); ignored by solve_with_constraints."""
+        """Independent starts (seed + i each); the best wins."""
         full_assert: bool
         on_new_best: Callable[[int, Score], None] | None
 
@@ -243,7 +260,7 @@ class Solver:
     ) -> None:
         """Score the same solve with a caller-chosen constraint set
         (see optimaru.quadratic_assignment.constraints). The given list replaces the
-        default set; None keeps the default set. Single start. A name may be picked
+        default set; None keeps the default set. A name may be picked
         several times: each pick is its own instance with its own knobs (its level
         included), and the instances add up. There is no medium level:
         level="medium" raises ValueError."""

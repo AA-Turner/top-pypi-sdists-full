@@ -988,6 +988,53 @@ hold_then_retune_resumes_exact (void)
   return fails;
 }
 
+/* reset() gives a new Dll's state, whatever the loop was doing: held and
+ * coasting, with an error sum nobody took (doppler#3972). The whole blob is
+ * compared, and then the output and the blob after the same input. The
+ * control is the blob before the reset, which must differ. Sabotage: the
+ * hold, the error sum or the period buffers left out of the reset -> red. */
+static void
+reset_is_create (size_t segments)
+{
+  uint8_t code[31];
+  make_code (code, 31, 3972u);
+  float _Complex rx[620], oa[96], ob[96];
+  dp_dll_state_t *d[2];
+  for (int i = 0; i < 2; i++)
+    {
+      d[i] = dp_dll_create (code, 31, 2, 3.0, 0.01, 0.707, 0.5, segments);
+      DP_CHECK (d[i] != NULL);
+      if (segments > 1)
+        DP_CHECK (dp_dll_set_symbol_period (d[i], 8.0) == DP_OK);
+    }
+  for (size_t i = 0; i < 620; i++)
+    rx[i] = CMPLXF (cosf (0.3f * (float)i), sinf (0.7f * (float)i));
+  (void)dp_dll_steps (d[0], rx, 500, oa, 96); /* ends inside a period */
+  dp_dll_hold_here (d[0]);
+  (void)dp_dll_steps (d[0], rx, 310, oa, 96);
+  dp_dll_set_coast (d[0], 1);
+
+  const size_t   nb = dp_dll_state_bytes (d[0]);
+  unsigned char *a = malloc (nb), *b = malloc (nb);
+  DP_CHECK (nb == dp_dll_state_bytes (d[1]));
+  dp_dll_get_state (d[0], a);
+  dp_dll_get_state (d[1], b);
+  DP_CHECK (memcmp (a, b, nb) != 0); /* the control */
+  dp_dll_reset (d[0]);
+  dp_dll_get_state (d[0], a);
+  DP_CHECK_MSG (memcmp (a, b, nb) == 0, "reset() gives a new Dll's state");
+  const size_t na = dp_dll_steps (d[0], rx, 620, oa, 96);
+  const size_t nn = dp_dll_steps (d[1], rx, 620, ob, 96);
+  dp_dll_get_state (d[0], a);
+  dp_dll_get_state (d[1], b);
+  DP_CHECK (na == nn && na > 0 && memcmp (oa, ob, na * sizeof *oa) == 0);
+  DP_CHECK (memcmp (a, b, nb) == 0);
+  free (a);
+  free (b);
+  dp_dll_destroy (d[0]);
+  dp_dll_destroy (d[1]);
+}
+
 /* The coast-first orders resume bit-for-bit (doppler#2103). A hold, then one
  * of three orders of operations, then a round trip, must coast, uncoast and
  * step exactly as the object that was never serialized. order 0: a bandwidth
@@ -1346,26 +1393,268 @@ _test_window_sum_is_the_look_back (void)
   return 0;
 }
 
-/* The block correlate (dll_block) against the per-sample path it stands in
- * for. A block is two samples or more, so a stream pushed one sample a call
- * never takes it: dp_chunk_inv.h's single-sample partition IS the
- * per-sample path, and every other partition moves where the blocks start
- * and end. Three paths, one answer, to the bit:
+/* Every tap of the correlate, for equality, at the first and last phase
+ * words of every grid point and between them, so at both ends of the table
+ * and across the period's wrap.
  *
- *   the per-sample path   (pulls of one sample)
- *   blocks over rtab       (a create()d Dll, its table)
- *   blocks without it      (the same Dll with rtab dropped: dp_dll_init's
- *                           case, the taps through dll_replica_word)
+ * One sample of 1 + 2j into cleared sums leaves each tap's replica value as
+ * the sum itself. Nothing rounds: a value is a sign plus a 24-bit weight
+ * times 0 or +-2, and the products are by 1 and 2. So each tap has exactly
+ * one right answer:
  *
- * at segments 4 (blocks stop four words short of each partial's close) and
- * 1 (at the wrap), at 2.2 samples a chip so the phase word is never on the
- * grid. Puts across the wrap both ways arrive mid-stream at fixed SAMPLES,
- * whatever the partition, so wrap_pending and wrap_await are crossed by the
- * partitions too; the run asserts it put each at least once.
+ *   prompt, noise   dll_replica_word() at the tap's own phase word
+ *   early, late     the same at `spacing` either side; at half a chip, the
+ *                   prompt's neighbors on the grid at the prompt's weight.
+ *                   The spacing's word is truncated, so that is up to one
+ *                   phase word from where it would read: at most sf / 2^30
+ *                   in the replica, 1e-6 at 1,023 chips
  *
- * Sabotage, each red: a block one sample longer than dll_block_len allows
- * (it swallows the sample that closes a partial or wraps: 60 partitions
- * disagree); the block loop's early and late taps swapped (58).
+ * with the table and without it. A spacing one part in 1e5 off half a chip
+ * must read its own words, which is the control on how the form is chosen:
+ * the two answers differ there, and the run asserts they do.
+ *
+ * Sabotage, each red: the table without its leading entry's wrap (t[0] the
+ * sign of chip 0); its last two entries zero; early and late swapped; the
+ * neighbors read at every spacing; the words read at every spacing. */
+static float
+tap_at_grid (const uint8_t *code, size_t sf, size_t i, float mu)
+{
+  const float a = dll_chip_sign (code[(i % (2 * sf)) >> 1]);
+  const float b = dll_chip_sign (code[((i + 1) % (2 * sf)) >> 1]);
+  return a + mu * (b - a);
+}
+
+static int
+_test_taps_are_exact_at_every_grid_point (void)
+{
+  static const size_t sfs[]  = { 2, 3, 63, 1000, 1023 };
+  static const double spac[] = { 0.5, 0.500005, 0.25, 0.8 };
+  for (size_t fi = 0; fi < sizeof sfs / sizeof *sfs; fi++)
+    for (size_t pi = 0; pi < sizeof spac / sizeof *spac; pi++)
+      for (int table = 0; table < 2; table++)
+        {
+          const size_t sf   = sfs[fi];
+          uint8_t     *code = malloc (sf);
+          DP_REQUIRE (code);
+          uint32_t r = 77u + (uint32_t)sf;
+          for (size_t i = 0; i < sf; i++)
+            code[i] = (uint8_t)(dp_xs32 (&r) >> 31);
+          code[0]      = 0; /* the wrap changes sign */
+          code[sf - 1] = 1;
+          /* Eight samples a chip: a sample's advance is under the quarter
+             chip between the last grid point and the wrap, so every point
+             has phases that do not close the period. */
+          dp_dll_state_t *d
+              = dp_dll_create (code, sf, 8.0, 0.0, 0.01, 0.707, spac[pi], 1);
+          DP_REQUIRE (d && d->rtab);
+          if (!table)
+            {
+              free (d->rtab);
+              d->rtab = NULL;
+            }
+          const uint32_t inc = d->code_nco.phase_inc, sp = d->tap_spacing;
+          const int      half  = spac[pi] == 0.5;
+          size_t         wrong = 0, seen = 0, apart = 0, first = 0, last = 0;
+          for (size_t i = 0; i < 2 * sf; i++)
+            for (int q = 0; q < 5; q++)
+              {
+                /* Words of grid point i: its first, its second, two in
+                   between, its last. */
+                const uint64_t lo
+                    = (((uint64_t)i << 32) + 2 * sf - 1) / (2 * sf);
+                const uint64_t hi
+                    = (((uint64_t)(i + 1) << 32) + 2 * sf - 1) / (2 * sf) - 1;
+                const uint64_t at[5] = { lo, lo + 1, lo + (hi - lo) / 3,
+                                         lo + (hi - lo) / 5 * 4, hi };
+                const uint32_t w     = (uint32_t)at[q];
+                const uint32_t ph    = w + d->tap_grid - (inc >> 1);
+                if ((uint64_t)ph + inc >= (uint64_t)1 << 32)
+                  continue; /* closes the period: the sums are taken */
+                d->code_nco.phase = ph;
+                d->tap_off        = dp_xs32 (&r);
+                d->acc_p = d->acc_e = d->acc_l = d->acc_o = 0.0f;
+                DP_REQUIRE (dll_tap_base (d) == w);
+                const float _Complex x = 1.0f + 2.0f * I;
+                float _Complex y;
+                DP_REQUIRE (dp_dll_steps (d, &x, 1, &y, 1) == 0);
+                uint32_t     frac;
+                const size_t g
+                    = nco_word_to_grid (w, (uint32_t)(2 * sf), &frac);
+                DP_REQUIRE (g == i);
+                const float mu = nco_frac_to_weight (frac);
+                const float ne = tap_at_grid (code, sf, i + 1, mu);
+                const float nl = tap_at_grid (code, sf, i + 2 * sf - 1, mu);
+                const float we = dll_replica_word (d, w + sp);
+                const float wl = dll_replica_word (d, w - sp);
+                const float want[4]
+                    = { dll_replica_word (d, w), half ? ne : we,
+                        half ? nl : wl, dll_replica_word (d, w + d->tap_off) };
+                const float _Complex got[4]
+                    = { d->acc_p, d->acc_e, d->acc_l, d->acc_o };
+                for (int k = 0; k < 4; k++)
+                  wrong += crealf (got[k]) != want[k]
+                           || cimagf (got[k]) != 2.0f * want[k];
+                wrong += d->code_nco.phase != ph + inc;
+                apart += ne != we || nl != wl;
+                seen++;
+                first += i == 0;
+                last += i == 2 * sf - 1;
+              }
+          DP_CHECK_MSG (wrong == 0, "every tap is its one exact value");
+          DP_CHECK (first > 0 && last > 0 && seen > 6 * sf);
+          DP_CHECK_MSG (half || apart > 0,
+                        "the neighbors are not the answer off half a chip");
+          dp_dll_destroy (d);
+          free (code);
+        }
+  return 0;
+}
+
+/* The correlate against a model that shares nothing with it: an unwrapped
+ * 64-bit count of phase words, and each tap's sum in double, its replica
+ * the straight line between chip signs at the tap's own position. A Dll
+ * that coasts holds its rate, so the model needs no loop: at each close it
+ * takes the NCO's step for the next period, which must be the held rate's
+ * phase words a sample, rounded one way or the other (the remainder is
+ * carried).
+ *
+ *   phase, closes   exact: the steps' sum, and one output each time that
+ *                   passes a multiple of 2^32
+ *   the sums        within what float arithmetic and the 32-bit words allow:
+ *                   each of k additions rounds by at most 2^-24 of the sum of
+ *                   magnitudes so far, a value's weight has 24 bits, and at
+ *                   most four truncated words place a tap
+ *
+ * read after calls of drawn lengths, so mid-epoch as well as at a close.
+ * The control: the late model against the early tap breaks the same bound. */
+static double
+model_tap (const uint8_t *code, size_t sf, double pos)
+{
+  const double n = floor (pos), g = 2.0 * (double)sf;
+  const size_t i = (size_t)fmod (n + g, g), j = (i + 1) % (2 * sf);
+  const double a = code[i >> 1] ? -1.0 : 1.0, b = code[j >> 1] ? -1.0 : 1.0;
+  return a + (pos - n) * (b - a);
+}
+
+static int
+_test_correlate_against_an_integer_model (void)
+{
+  enum
+  {
+    SF = 1023,
+    N  = 60000
+  };
+  uint8_t code[SF];
+  make_code (code, SF, 1618u);
+  float _Complex *x = malloc (N * sizeof *x);
+  float _Complex *y = malloc (N * sizeof *y);
+  DP_REQUIRE (x && y);
+  uint32_t r = 5772u;
+  for (size_t i = 0; i < N; i++)
+    {
+      const float re = (float)(dp_xs32 (&r) >> 8) / 8388608.0f - 1.0f;
+      const float im = (float)(dp_xs32 (&r) >> 8) / 8388608.0f - 1.0f;
+      x[i]           = re + I * im;
+    }
+  static const double spac[2] = { 0.5, 0.3 };
+  for (int pi = 0; pi < 2; pi++)
+    {
+      dp_dll_state_t *d
+          = dp_dll_create (code, SF, 3.42, 100.25, 0.01, 0.707, spac[pi], 1);
+      DP_REQUIRE (d);
+      dp_dll_set_coast (d, 1);
+      /* To the first close, where the held rate becomes the NCO's. */
+      size_t pre = 0;
+      while (pre < N && dp_dll_steps (d, x + pre, 1, y, N) == 0)
+        pre++;
+      DP_REQUIRE (pre < N);
+      uint64_t     w = d->code_nco.phase, inc = d->code_nco.phase_inc;
+      const double rate = 4294967296.0 / (SF * 3.42);
+      const double grid = 2.0 * SF, word = grid / 4294967296.0;
+      double _Complex m[3] = { 0.0, 0.0, 0.0 }; /* late, prompt, early */
+      double mag = 0.0, worst = 0.0;
+      size_t k = 0, closes = 0, got = 0, over = 0, apart = 0;
+      for (size_t n = 0; n < N;)
+        {
+          size_t c = 1 + dp_xs32 (&r) % 700;
+          if (c > N - n)
+            c = N - n;
+          const size_t e = dp_dll_steps (d, x + n, c, y + got, N - got);
+          for (size_t i = 0; i < c; i++, n++)
+            {
+              /* the middle of the sample, a quarter chip back */
+              const double at
+                  = ((double)(w & 0xffffffffu) + 0.5 * (double)inc) * word
+                    - 0.5;
+              for (int t = 0; t < 3; t++)
+                m[t] += (double _Complex)x[n]
+                        * model_tap (code, SF, at + (t - 1) * 2.0 * spac[pi]);
+              mag += cabs ((double _Complex)x[n]);
+              k++;
+              const uint64_t was = w;
+              w += inc;
+              if ((was >> 32) == (w >> 32))
+                continue;
+              /* a call is shorter than a period: this is its one close */
+              inc = d->code_nco.phase_inc;
+              DP_CHECK (fabs ((double)inc - rate) < 1.0);
+              const double b = mag * ((double)(k + 2) / 16777216.0 + 8 * word);
+              const double err
+                  = cabs ((double _Complex)y[closes] * (SF * 3.42) - m[1]);
+              over += closes >= got + e || err > b;
+              worst = fmax (worst, err / b);
+              closes++;
+              m[0] = m[1] = m[2] = 0.0;
+              mag                = 0.0;
+              k                  = 0;
+            }
+          got += e;
+          DP_CHECK (got == closes);
+          DP_CHECK (d->code_nco.phase == (uint32_t)w);
+          const float _Complex tap[3] = { d->acc_l, d->acc_p, d->acc_e };
+          const double b = mag * ((double)(k + 2) / 16777216.0 + 8 * word);
+          for (int t = 0; t < 3; t++)
+            {
+              const double err = cabs ((double _Complex)tap[t] - m[t]);
+              over += err > b;
+              worst = k ? fmax (worst, err / b) : worst;
+            }
+          apart += cabs ((double _Complex)d->acc_e - m[0]) > b;
+        }
+      DP_CHECK_MSG (over == 0, "every sum is within its rounding bound");
+      DP_CHECK (closes > 10);
+      DP_CHECK_MSG (apart > 20, "the late model is not the early tap");
+      printf ("  correlate against the model, spacing %.1f: %zu closes, the "
+              "worst sum at %.2f of its bound\n",
+              spac[pi], closes, worst);
+      dp_dll_destroy (d);
+    }
+  free (x);
+  free (y);
+  return 0;
+}
+
+/* One stream, one answer to the bit, however it is split. A run of samples
+ * that close nothing is one call of the correlate and a sample that closes
+ * something is a call of one, so dp_chunk_inv.h's single-sample partition
+ * is every sample on its own and every other partition moves where the
+ * runs start and end:
+ *
+ *   one sample a call      (pulls of one sample)
+ *   runs over rtab         (a create()d Dll, its table)
+ *   runs without it        (the same Dll with rtab dropped, as after an
+ *                           allocation that failed)
+ *
+ * at half a chip and at 0.3, the correlate's two forms, at segments 4 (runs
+ * stop four words short of each partial's close) and 1 (at the wrap), at 2.2
+ * samples a chip so the phase word is never on the grid. Puts across the wrap
+ * both ways arrive mid-stream at fixed SAMPLES, whatever the partition, so
+ * wrap_pending and wrap_await are crossed by the partitions too; the run
+ * asserts it put each at least once.
+ *
+ * Sabotage, red: a run one sample longer than dll_block_len allows (it
+ * swallows the sample that closes a partial or wraps); a run's correlate
+ * kept as two sums added at its end.
  *
  * And the table is no part of the state: the blob of a create()d Dll is
  * the blob with rtab dropped, set_state keeps the live table, and a Dll
@@ -1383,6 +1672,7 @@ typedef struct
 {
   const uint8_t *code;
   size_t         segments;
+  double         spacing;
   int            table;
   const size_t  *put_at; /* BLK_NPUT absolute sample indices, ascending */
   int           *saw_pending, *saw_await;
@@ -1403,7 +1693,7 @@ blk_create (void *arg)
   if (!o)
     return NULL;
   o->c = c;
-  o->d = dp_dll_create (c->code, BLK_SF, 2.2, 3.0, 0.01, 0.707, 0.5,
+  o->d = dp_dll_create (c->code, BLK_SF, 2.2, 3.0, 0.01, 0.707, c->spacing,
                         c->segments);
   if (!o->d)
     {
@@ -1469,7 +1759,7 @@ blk_process (void *obj, const void *in, size_t n, void *out, size_t cap)
 }
 
 static int
-_test_block_correlate_is_the_per_sample_path (void)
+_test_correlate_is_one_answer_by_every_split (void)
 {
   uint8_t         code[BLK_SF];
   const size_t    n = (size_t)((double)(BLK_SF * BLK_NPER) * 2.2);
@@ -1495,11 +1785,13 @@ _test_block_correlate_is_the_per_sample_path (void)
     put_at[k] = (k + 1) * (n / (BLK_NPUT + 1)) + 7 * k;
 
   const size_t segs[2] = { 4, 1 };
-  for (size_t si = 0; si < 2; si++)
+  for (size_t sc = 0; sc < 4; sc++)
     {
+      const size_t si   = sc & 1u;
+      const double spac = sc < 2 ? 0.5 : 0.3;
       int          pend = 0, wait = 0;
-      blk_cfg_t    ct   = { code, segs[si], 1, put_at, &pend, &wait };
-      blk_cfg_t    cn   = { code, segs[si], 0, put_at, &pend, &wait };
+      blk_cfg_t    ct   = { code, segs[si], spac, 1, put_at, &pend, &wait };
+      blk_cfg_t    cn   = { code, segs[si], spac, 0, put_at, &pend, &wait };
       dp_ci_spec_t spec = { .name     = "dp_dll (table)",
                             .create   = blk_create,
                             .destroy  = blk_destroy,
@@ -1510,11 +1802,11 @@ _test_block_correlate_is_the_per_sample_path (void)
                             .out_cap  = n,
                             .frame_n  = (size_t)(BLK_SF * 2.2) };
       DP_CHECK_MSG (dp_chunk_invariance (&spec, x, n) == 0,
-                    "blocks over the table give the per-sample bits");
+                    "runs over the table give the per-sample bits");
       spec.name = "dp_dll (no table)";
       spec.arg  = &cn;
       DP_CHECK_MSG (dp_chunk_invariance (&spec, x, n) == 0,
-                    "blocks without the table give the per-sample bits");
+                    "runs without the table give the per-sample bits");
       /* The two one-shots, table against none. */
       void *ot = blk_create (&ct), *on = blk_create (&cn);
       DP_REQUIRE (ot && on);
@@ -1526,9 +1818,9 @@ _test_block_correlate_is_the_per_sample_path (void)
       blk_destroy (ot);
       blk_destroy (on);
       DP_CHECK_MSG (pend && wait, "the puts crossed the wrap both ways");
-      printf ("  block correlate, segments %zu: %zu outputs, one answer by "
-              "every partition, table or not\n",
-              segs[si], kt);
+      printf ("  correlate, segments %zu, spacing %.1f: %zu outputs, one "
+              "answer by every partition, table or not\n",
+              segs[si], spac, kt);
     }
 
   /* The table is no part of the state. */
@@ -1550,9 +1842,11 @@ _test_block_correlate_is_the_per_sample_path (void)
                   "a create()d Dll's blob is its blob without the table");
     DP_CHECK (dp_dll_set_state (d, b1) == DP_OK);
     DP_CHECK_MSG (d->rtab == keep, "set_state keeps the live table");
-    /* Resume mid-stream into a fresh create()d Dll, its own table. */
+    /* Resume mid-stream into a fresh create()d Dll, its own table, and
+       created at another spacing: the blob's half chip is what it must run,
+       in the form half a chip takes. */
     dp_dll_state_t *e
-        = dp_dll_create (code, BLK_SF, 2.2, 0.0, 0.01, 0.707, 0.5, 4);
+        = dp_dll_create (code, BLK_SF, 2.2, 0.0, 0.01, 0.707, 0.3, 4);
     DP_REQUIRE (e && e->rtab && e->rtab != keep);
     DP_CHECK (dp_dll_set_state (e, b1) == DP_OK);
     const size_t nd = dp_dll_steps (d, x + half, n - half, a + na, n - na);
@@ -2240,7 +2534,9 @@ main (void)
   DP_CHECK (replica_terms_follow_transitions () == 0);
   DP_CHECK (_test_window_noise_is_the_window_sums () == 0);
   DP_CHECK (_test_window_sum_is_the_look_back () == 0);
-  DP_CHECK (_test_block_correlate_is_the_per_sample_path () == 0);
+  DP_CHECK (_test_taps_are_exact_at_every_grid_point () == 0);
+  DP_CHECK (_test_correlate_against_an_integer_model () == 0);
+  DP_CHECK (_test_correlate_is_one_answer_by_every_split () == 0);
 
   /* ---------------------------------------------------------------- *
    * 1. Lifecycle, NULL-code guard, init==create parity               *
@@ -2271,11 +2567,18 @@ main (void)
        keeping the levels configure_lock derived. */
     {
       const dp_lockdet_rule_t r0 = dp_dll_get_lock_rule (c);
+      DP_CHECK (dp_lockdet_set_rates (&c->lock, 0.01, 0.02, 1e-3) == DP_OK);
       DP_CHECK (dp_dll_set_lock_verify (c, 4, 7) == DP_OK);
       const dp_lockdet_rule_t r = dp_dll_get_lock_rule (c);
       DP_CHECK (r.n_up == 4 && r.n_down == 7);
       DP_CHECK (r.up_thresh == r0.up_thresh && r.up_thresh > 0.0);
       DP_CHECK (r.down_thresh == r0.down_thresh);
+      /* The rates belong to the levels, so new counts keep them and a new
+         rule does not. */
+      DP_CHECK (c->lock.interval == 0.01 && c->lock.p_miss == 0.02);
+      dp_dll_state_t d = *c;
+      DP_CHECK (dp_dll_configure_lock (&d, 1e-3, 20, 0.0) == DP_OK);
+      DP_CHECK (d.lock.interval == 0.0 && d.lock.p_miss == 0.0);
     }
     DP_CHECK (c->lf.kp > 0.0 && c->lf.ki > 0.0);
     DP_CHECK (c->sf == 31 && c->sps == 2);
@@ -3434,6 +3737,93 @@ main (void)
   }
 
   /* ---------------------------------------------------------------- *
+   * 8c. The first period's level, wherever a data transition falls     *
+   *     (doppler#4044)                                                 *
+   * ---------------------------------------------------------------- */
+  /* The first period has no previous one to borrow from, so its own level
+     is the largest |first k partials - the rest|, the plain sum with them.
+     A transition lies within half a partial of some k (or of an end), and
+     being off by x of a period costs 2x: the level is at least 1 - 1/K of
+     the signal's, noiseless, for any place it falls. Every chip of the code
+     is tried. The partials close on whole samples, one short or long at the
+     most, which the slack allows for. And for ANY input a partial is half
+     the difference of two of the candidates, so none leaves over K: tried on
+     noise. The control: the plain sum's own level, what the first period was
+     divided by before, is under 1% of the signal's at a half-way
+     transition. Sabotage: drop the search -> the level reads that, and a
+     partial leaves hundreds of times too large; red. */
+  {
+    /* A chip past the period: its last partial closes on the code's wrap,
+       which a rounded phase step can put a sample late. */
+    const size_t sf = 1023, sps = 2, te = sf * sps, nx = te + sps;
+    uint8_t     *code = malloc (sf);
+    make_code (code, sf, 31u);
+    float _Complex *rx = malloc (nx * sizeof *rx);
+    DP_REQUIRE (code && rx);
+    const size_t segs[2] = { 4, 10 };
+    for (size_t si = 0; si < 2; si++)
+      {
+        const size_t K = segs[si];
+        float _Complex out[32];
+        dp_dll_state_t *d
+            = dp_dll_create (code, sf, sps, 0.0, 0.005, 0.707, 0.5, K);
+        DP_REQUIRE (d != NULL);
+        double lo = INFINITY, hi = 0.0, big = 0.0, plain_lo = INFINITY;
+        for (size_t at = 0; at <= sf; at++)
+          {
+            double plain = 0.0;
+            for (size_t i = 0; i < nx; i++)
+              {
+                const size_t c = i / sps;
+                const float  b = c < at ? 0.25f : -0.25f;
+                rx[i]          = b * (code[c % sf] & 1u ? -1.0f : 1.0f);
+                plain += i < te ? (double)b : 0.0;
+              }
+            plain = fabs (plain) / (0.25 * (double)te);
+            if (plain < plain_lo)
+              plain_lo = plain;
+            dp_dll_reset (d);
+            const size_t n = dp_dll_steps (d, rx, nx, out, 32);
+            DP_REQUIRE (n == K);
+            const double lvl = d->out_level / 0.25;
+            lo               = fmin (lo, lvl);
+            hi               = fmax (hi, lvl);
+            for (size_t i = 0; i < n; i++)
+              big = fmax (big, (double)cabsf (out[i]));
+          }
+        printf ("  first period, %zu partials, a transition at every chip: "
+                "level %.4f to %.4f of the signal's (plain sum from %.4f), "
+                "largest partial %.3f\n",
+                K, lo, hi, plain_lo, big);
+        const double slack = 2.0 * 2.0 / (double)te;
+        DP_CHECK_MSG (plain_lo < 0.01, "the control: a transition cancels "
+                                       "the plain sum");
+        DP_CHECK_MSG (lo >= 1.0 - 1.0 / (double)K - slack,
+                      "the first period's level holds 1 - 1/K");
+        DP_CHECK_MSG (hi <= 1.0 + slack, "and never exceeds the signal's");
+        /* Any input: noise, 2,000 first periods. */
+        uint32_t rng = 0x4044u;
+        double   top = 0.0;
+        for (int t = 0; t < 2000; t++)
+          {
+            for (size_t i = 0; i < nx; i++)
+              rx[i] = dp_cgauss (&rng);
+            dp_dll_reset (d);
+            const size_t n = dp_dll_steps (d, rx, nx, out, 32);
+            for (size_t i = 0; i < n; i++)
+              top = fmax (top, (double)cabsf (out[i]));
+          }
+        printf ("  first period, %zu partials, noise: largest partial %.3f\n",
+                K, top);
+        DP_CHECK_MSG (top <= (double)K * (1.0 + 1e-6),
+                      "no partial of a first period leaves over K");
+        dp_dll_destroy (d);
+      }
+    free (rx);
+    free (code);
+  }
+
+  /* ---------------------------------------------------------------- *
    * 9. The coasting read: every steer sums into dp_dll_take_error()     *
    *    on BOTH correlation paths (the one steer, doppler#1280)        *
    * ---------------------------------------------------------------- */
@@ -3604,6 +3994,8 @@ main (void)
   DP_CHECK (tap_words_track_their_inputs () == 0);
   DP_CHECK (hold_then_retune_resumes_exact () == 0);
   DP_CHECK (steer_telemetry_reports_the_steer_and_moves_nothing () == 0);
+  reset_is_create (1);
+  reset_is_create (4);
   DP_CHECK (coast_order_resumes_exact (0) == 0);
   DP_CHECK (coast_order_resumes_exact (1) == 0);
   DP_CHECK (coast_order_resumes_exact (2) == 0);

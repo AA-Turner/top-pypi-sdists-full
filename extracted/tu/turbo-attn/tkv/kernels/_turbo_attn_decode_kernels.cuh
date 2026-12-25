@@ -368,32 +368,54 @@ inline TqDecodeKernels tq_decode_kernel_table()
 #if TQ_BLOCK_M > 1
     using Policy = OutputPolicy_MTP<TQ_BLOCK_M, MTP_ROW_TILE>;
 #if TQ_TABLE_CODEC
-    if constexpr (tq_verify_streamk_gqa_on<TkvDecodeLoader>())
+    if constexpr (tq_verify_streamk_gqa_on<TkvDecodeLoader>()) {
         t.k[kTqMtpAttendCodec] = (const void*)
             tq_verify_streamk_gqa_kernel<TkvDecodeLoader, ActiveRangePolicy, Policy>;
-    else
+        t.k[kTqMtpAttendCodecSwa] = (const void*)
+            tq_verify_streamk_gqa_kernel<TkvDecodeLoader, RangePolicy_SWA, Policy>;
+    } else {
         t.k[kTqMtpAttendCodec] = (const void*)
             tq_decode_unified_splitk_mtp_kernel<TkvDecodeLoader, ActiveRangePolicy, Policy>;
-    if constexpr (tq_verify_mma_wide_on<TkvDecodeLoader>() && EMIT_AGING_SCORES)
+        t.k[kTqMtpAttendCodecSwa] = (const void*)
+            tq_decode_unified_splitk_mtp_kernel<TkvDecodeLoader, RangePolicy_SWA, Policy>;
+    }
+    if constexpr (tq_verify_mma_wide_on<TkvDecodeLoader>() && EMIT_AGING_SCORES) {
         t.k[kTqMtpAgingSum] = (const void*)tq_verify_wide_aging_sum<ActiveRangePolicy, TQ_BLOCK_M>;
+        t.k[kTqMtpAgingSumSwa] = (const void*)tq_verify_wide_aging_sum<RangePolicy_SWA, TQ_BLOCK_M>;
+    }
 #endif
 #if TQ_TABLE_BYPASS
     t.k[kTqMtpAttendBypass] = (const void*)
         tq_decode_unified_splitk_mtp_kernel<BypassDecodeLoader, ActiveRangePolicy, Policy>;
+    t.k[kTqMtpAttendBypassSwa] = (const void*)
+        tq_decode_unified_splitk_mtp_kernel<BypassDecodeLoader, RangePolicy_SWA, Policy>;
 #endif
 #if TQ_TABLE_MLA
     // Verify rows run through the stream-K body as packed (row, head) columns.
-    if constexpr (tq_decode_streamk_on<MlaDecodeLoader>())
+    if constexpr (tq_decode_streamk_on<MlaDecodeLoader>()) {
         t.k[kTqMtpAttendMla] =
             (const void*)tq_decode_streamk_kernel<MlaDecodeLoader, ActiveRangePolicy>;
-    else
+        t.k[kTqMtpAttendMlaSwa] =
+            (const void*)tq_decode_streamk_kernel<MlaDecodeLoader, RangePolicy_SWA>;
+    } else {
         t.k[kTqMtpAttendMla] = (const void*)
             tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, ActiveRangePolicy, Policy>;
+        t.k[kTqMtpAttendMlaSwa] = (const void*)
+            tq_decode_unified_splitk_mtp_kernel<MlaDecodeLoader, RangePolicy_SWA, Policy>;
+    }
 #endif
     t.k[kTqMtpReduce] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, false>;
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 1, false>;
     t.k[kTqMtpReduceLse] =
-        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, REDUCE_NWARPS, true>;
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 1, true>;
+    t.k[kTqMtpReduce4] =
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 4, false>;
+    t.k[kTqMtpReduce4Lse] =
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 4, true>;
+    t.k[kTqMtpReduce8] =
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 8, false>;
+    t.k[kTqMtpReduce8Lse] =
+        (const void*)tq_splitk_reduce_kernel_split_mtp<TQ_HEAD_DIM, 8, true>;
 #if TQ_TABLE_CODEC
     t.k[kTqOscarRows] = (const void*)tq_oscar_rotate_rows_kernel<TQ_HEAD_DIM>;
     if constexpr (TQ_HEAD_DIM <= 256)

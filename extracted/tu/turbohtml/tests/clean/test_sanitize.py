@@ -4,6 +4,7 @@ import gc
 import json
 import re
 import weakref
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from html import escape
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Final, assert_type, cast
 import pytest
 from bench.operations import INPUTS
 
-from turbohtml import Comment, Document, DocumentFragment, Element, parse, parse_fragment, parse_xml
+from turbohtml import Comment, Document, DocumentFragment, Element, Namespace, parse, parse_fragment, parse_xml
 from turbohtml.build import E
 from turbohtml.clean import (
     DEFAULT_ATTRIBUTES,
@@ -37,7 +38,7 @@ from turbohtml.clean import (
 from turbohtml.migration.bleach import clean
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Sequence
     from types import ModuleType
     from typing import Never
 
@@ -135,6 +136,148 @@ def test_nested_escapes_move_text_once(work_steps: WorkSteps) -> None:
 
     work_steps.assert_linear(lambda depth: partial(sanitize_report, markup(depth)), (64, 256))
     assert sanitize_report(markup(64)) == (escape(markup(64)), [Removed("section", None)] * 64)
+
+
+_XLINK: Final[str] = "http://www.w3.org/1999/xlink"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(f'<svg xmlns:xlink="{_XLINK}"><a xlink:href="javascript:x">x</a></svg>', id="standard"),
+        pytest.param(f'<svg xmlns:y="{_XLINK}"><a y:href="javascript:x">x</a></svg>', id="short"),
+        pytest.param(f'<svg xmlns:xl="{_XLINK}"><a xl:href="javascript:x">x</a></svg>', id="alias"),
+        pytest.param('<svg xmlns:y="urn:test"><a y:href="javascript:x">x</a></svg>', id="other"),
+        pytest.param('<svg><a y:href="javascript:x">x</a></svg>', id="unbound"),
+        pytest.param(f'<svg xmlns:y="{_XLINK}"><a xmlns:y="urn:test" y:href="javascript:x">x</a></svg>', id="shadowed"),
+    ],
+)
+def test_xml_prefixed_href_checks_url(source: str) -> None:
+    policy = Policy(tags=frozenset({"svg", "a"}), attributes={"*": frozenset({"*"})}, xml=True)
+    assert "javascript:" not in sanitize(source, policy)
+
+
+def test_xml_prefixed_href_checks_url_when_strip_unshadows() -> None:
+    policy = Policy(
+        tags=frozenset({"svg", "a"}),
+        attributes={"*": frozenset({"*"})},
+        xml=True,
+        on_disallowed_tag=OnDisallowed.STRIP,
+    )
+    tree = parse_xml(f'<svg xmlns:y="{_XLINK}"><g xmlns:y="urn:test"><a y:href="javascript:x">x</a></g></svg>')
+    assert sanitize(tree, policy) == f'<svg xmlns:y="{_XLINK}"><a>x</a></svg>'
+
+
+def test_xml_prefixed_href_checks_url_when_declaration_dropped() -> None:
+    policy = Policy(
+        tags=frozenset({"svg", "a"}), attributes={"svg": frozenset({"*"}), "a": frozenset({"y:href"})}, xml=True
+    )
+    source = f'<svg xmlns:y="{_XLINK}"><a y:href="javascript:x" xmlns:y="urn:test">x</a></svg>'
+    assert sanitize(source, policy) == f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:y="{_XLINK}"><a>x</a></svg>'
+
+
+def test_prefixed_href_checks_url_in_html_mode_tree() -> None:
+    policy = Policy(tags=frozenset({"svg", "a"}), attributes={"*": frozenset({"*"})})
+    tree = parse_fragment(f'<svg xmlns:y="{_XLINK}"><a y:href="javascript:x">x</a></svg>')
+    assert "javascript:" not in sanitize_node(tree, policy).inner_xml
+
+
+def test_xml_prefixed_href_keeps_allowed_url_and_declaration() -> None:
+    policy = Policy(tags=frozenset({"svg", "a"}), attributes={"*": frozenset({"*"})}, xml=True)
+    source = '<svg xmlns:href="custom:ns" xmlns:y="urn:test"><a y:href="https://example.com/">x</a></svg>'
+    assert sanitize(source, policy) == (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:href="custom:ns" xmlns:y="urn:test">'
+        '<a y:href="https://example.com/">x</a></svg>'
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("<div><svg/><math/></div>", id="html-output"),
+        pytest.param('<div><svg xmlns="http://www.w3.org/2000/svg"/><math/></div>', id="html-with-namespace"),
+    ],
+)
+def test_xml_input_respects_disabled_html_namespaces(source: str) -> None:
+    policy = Policy(tags=frozenset({"div", "svg", "math"}), allow_svg=False, allow_mathml=False)
+    result = sanitize(parse_xml(source), policy)
+    assert parse_fragment(result).select("svg, math") == []
+    assert "<div>" in result
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('<svg xmlns="http://www.w3.org/2000/svg"/>', id="svg"),
+        pytest.param('<math xmlns="http://www.w3.org/1998/Math/MathML"/>', id="math"),
+        pytest.param('<s:g id="s" data-id="1" xmlns:t="urn:t" xmlns:s="http://www.w3.org/2000/svg"/>', id="qualified"),
+    ],
+)
+def test_xml_output_respects_disabled_namespaces(source: str) -> None:
+    policy = Policy(tags=frozenset({"div", "svg", "math", "s:g"}), allow_svg=False, allow_mathml=False, xml=True)
+    assert sanitize(parse_xml(f"<div>{source}</div>"), policy).startswith("<div>&lt;")
+
+
+def test_xml_profile_disables_only_mathml() -> None:
+    policy = Policy(tags=frozenset({"div", "math"}), allow_mathml=False, xml=True)
+    source = (
+        '<div title="hello" xmlns="http://www.w3.org/2000/abc"><math xmlns="http://www.w3.org/1998/Math/MathML"/></div>'
+    )
+    assert sanitize(parse_xml(source), policy).startswith("<div>&lt;math")
+
+
+def test_xml_profile_keeps_only_svg_elements() -> None:
+    policy = Policy(tags=frozenset({"div", "svg", "g"}), attributes={"*": frozenset({"*"})}, allow_html=False, xml=True)
+    source = '<svg xmlns="http://www.w3.org/2000/svg"><g id="x"/></svg>'
+    assert sanitize(parse_xml(source), policy) == source
+
+
+@pytest.mark.parametrize(
+    ("source", "attributes", "expected"),
+    [
+        pytest.param(
+            '<r xmlns:s="http://www.w3.org/2000/svg"><x xmlns:s="urn:o"><s:g/></x></r>',
+            {"r": frozenset({"xmlns:s"})},
+            '<r xmlns:s="http://www.w3.org/2000/svg"><x>&lt;s:g&gt;</x></r>',
+            id="removed-declaration-unshadows",
+        ),
+        pytest.param(
+            '<r xmlns:s="http://www.w3.org/2000/svg"><x xmlns:s="urn:o"><s:g/></x></r>',
+            {"*": frozenset({"xmlns:s"})},
+            '<r xmlns:s="http://www.w3.org/2000/svg"><x xmlns:s="urn:o"><s:g/></x></r>',
+            id="kept-declaration-shadows",
+        ),
+        pytest.param(
+            '<r xmlns:s="http://www.w3.org/2000/xyz" xmlns="http://www.w3.org/1998/Math/XXXXXX"><s:g/><math/></r>',
+            {"*": frozenset({"xmlns", "xmlns:s"})},
+            '<r xmlns:s="http://www.w3.org/2000/xyz" xmlns="http://www.w3.org/1998/Math/XXXXXX"><s:g/><math/></r>',
+            id="same-length-uris",
+        ),
+    ],
+)
+def test_xml_output_resolves_namespaces_in_scope(
+    source: str, attributes: dict[str, frozenset[str]], expected: str
+) -> None:
+    policy = Policy(
+        tags=frozenset({"r", "x", "s:g", "math"}), attributes=attributes, allow_svg=False, allow_mathml=False, xml=True
+    )
+    assert sanitize(parse_xml(source), policy) == expected
+
+
+def test_xml_output_resolves_namespaces_above_an_element_root() -> None:
+    root = parse_xml('<r xmlns:s="http://www.w3.org/2000/svg"><s:g/></r>').find("r")
+    assert root is not None
+    assert sanitize(root, Policy(tags=frozenset({"s:g"}), allow_svg=False, xml=True)) == "&lt;s:g&gt;"
+
+
+def test_xml_namespace_lookup_stays_linear(work_steps: WorkSteps) -> None:
+    attributes = " ".join(f'a{index}="1"' for index in range(30))
+    policy = Policy(tags=frozenset({"r", "a"}), attributes={"*": frozenset({"*"})}, allow_svg=False, xml=True)
+
+    def markup(depth: int) -> str:
+        return f'<r xmlns:s="urn:s">{f"<a {attributes}>" * depth}x{"</a>" * depth}</r>'
+
+    work_steps.assert_linear(lambda depth: partial(sanitize, parse_xml(markup(depth)), policy), (500, 2_000))
 
 
 def test_nested_escapes_keep_final_heading_balance() -> None:
@@ -1029,6 +1172,16 @@ def test_style_double_quoted_css_string() -> None:
         pytest.param("width: EXPRESSION(alert(1))", False, id="expression-uppercase"),
         pytest.param("width: expression (alert(1))", False, id="expression-space-before-paren"),
         pytest.param("color: url(javascript:alert(1))", False, id="url-javascript"),
+        pytest.param("color: image-set('javascript:x' 1x)", False, id="image-string"),
+        pytest.param("color: -WEBKIT-IMAGE-SET(url(x), 'javascript:x' 2x)", False, id="webkit-image-string"),
+        pytest.param(r"color: image-\73 et('java\73 c\72 ipt:x')", False, id="escaped-image-string"),
+        pytest.param("color: image-set('x' type('javascript:x'))", True, id="image-type"),
+        pytest.param("color: image-set(image-set('x'))", False, id="nested-image-set"),
+        pytest.param("color: image-set('x') 'javascript:x'", True, id="string-after-image-set"),
+        pytest.param("color: image-set", True, id="image-set-name"),
+        pytest.param("color: image-set x", True, id="image-set-not-function"),
+        pytest.param("color: var(--foreground-tone)", True, id="seventeen-character-name"),
+        pytest.param("color: var(--foreground-color)", True, id="longer-than-function-name"),
         pytest.param("color: url('javascript:alert(1)')", False, id="url-javascript-single-quote"),
         pytest.param("color: url( javascript:x )", False, id="url-javascript-spaced"),
         pytest.param("color: url/* c */(javascript:x)", False, id="url-comment-before-paren"),
@@ -1064,10 +1217,22 @@ def test_style_double_quoted_css_string() -> None:
         pytest.param("cursor: url('https://example.com/\fpath')", False, id="form-feed-in-quoted-url"),
     ],
 )
-def test_style_value_rejects_expression_and_bad_url_scheme(style: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_style_value_rejects_expression_and_bad_url_scheme(style: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     # a kept property still has its value scrubbed: expression() and url(disallowed-scheme) drop the whole declaration
     out = sanitize(f'<p style="{style}">x</p>', _style_policy())
     assert ("style=" in out) is kept
+
+
+def test_image_set_obeys_custom_scheme_policy() -> None:
+    policy = Policy(
+        tags=frozenset({"p"}),
+        attributes={"p": frozenset({"style"})},
+        css_properties=frozenset({"background-image"}),
+        url_schemes=frozenset({"cid"}),
+        allow_relative_urls=False,
+    )
+    html = """<p style='background-image:image-set("cid:x" 1x, "https://example.org/img" 2x)'>x</p>"""
+    assert sanitize(html, policy) == "<p>x</p>"
 
 
 @pytest.mark.parametrize(
@@ -1305,9 +1470,18 @@ def test_allowed_styles_empty_is_a_noop() -> None:
         pytest.param("a{color:red}b{width:5px}", "a{color:red;}b{width:5px;}", id="two-rules"),
         pytest.param("@media screen{p{color:red;position:fixed}}", "@media screen{p{color:red;}}", id="nested-at-rule"),
         pytest.param('@import "evil";p{color:red}', "p{color:red;}", id="at-statement-dropped"),
+        pytest.param('@import "x.css" all,[{}', "", id="import-open-bracket"),
+        pytest.param('@import "x.css" all,(]{}', "", id="mismatched-paren"),
+        pytest.param('@import "x.css" all,[){}', "", id="mismatched-bracket"),
+        pytest.param('@import "x.css" all,([)]{}', "", id="crossed-brackets"),
+        pytest.param("a:is([href]){color:red}", "a:is([href]){color:red;}", id="nested-brackets"),
+        pytest.param("u+a{(]}p{color:red}", "", id="skip-unclosed-paren"),
+        pytest.param("p[{}]{color:red}", "", id="braces-inside-brackets"),
+        pytest.param("u+a{[}]p{color:red}}b{color:red}", "b{color:red;}", id="skip-brackets-in-dropped-block"),
         pytest.param("p{color:expression(a)}", "p{}", id="expression-value-dropped"),
         pytest.param("p{color:url(javascript:x)}", "p{}", id="url-bad-scheme-dropped"),
         pytest.param("p{color:url(http://ok)}", "p{color:url(http://ok);}", id="url-allowed-scheme-kept"),
+        pytest.param("p{color:image-set('x'){width:1px}}", "p{}", id="image-string-in-prelude"),
         pytest.param("p{color:rgb(1,2,3)}", "p{color:rgb(1,2,3);}", id="parenthesised-value-kept"),
         pytest.param("p{color:red", "p{color:red;}", id="unclosed-block-balanced"),
         pytest.param("}p{color:red}", "p{color:red;}", id="stray-close-brace-dropped"),
@@ -1471,7 +1645,7 @@ def test_style_element_transformed_from_text_keeps_end_tag_inert() -> None:
         pytest.param("a{color:red;content:x((", "a{color:red;}", id="open-parens-after-declaration"),
         pytest.param("@media screen{a{color:red(", "@media screen{a{}}", id="open-paren-in-nested-block"),
         pytest.param("a{color:red(;}b{color:red}", "a{}", id="open-paren-swallows-later-rules"),
-        pytest.param("a{color:red[", "a{color:red[;}", id="open-bracket"),
+        pytest.param("a{color:red[", "a{}", id="open-bracket"),
         pytest.param("a{color:red{", "a{color:red{}}", id="open-brace"),
     ],
 )
@@ -1584,6 +1758,24 @@ def test_style_element_at_parsed_integration_point_is_kept() -> None:
     assert sanitize_node(svg, policy).html == html
 
 
+@pytest.mark.parametrize("tag", [pytest.param("svg", id="svg"), pytest.param("math", id="math")])
+def test_sanitize_fragment_retains_foreign_context(tag: str) -> None:
+    policy = Policy(tags=frozenset({"style"}))
+    element = Element(tag)
+    source = "<style>p{color:red}</style>"
+    element.set_inner_html(source)
+    assert sanitize_node(parse_fragment(source, context=tag), policy).html == sanitize_node(element, policy).html
+
+
+@pytest.mark.parametrize(("tag", "child"), [("svg", "circle"), ("math", "mi")])
+def test_sanitize_named_html_fragment(tag: str, child: str) -> None:
+    source = f"<{child}>x</{child}>"
+    fragment = parse_fragment(source, context=tag)
+    assert fragment.namespace is Namespace.HTML
+    policy = Policy(tags=frozenset({tag, child}))
+    assert sanitize_node(fragment, policy).html == f"<{tag}>{source}</{tag}>"
+
+
 _STYLE_IN_SELECT: Final[str] = "<style></select><br></style>"
 _STYLE_IN_SELECT_TAGS: Final[frozenset[str]] = frozenset({
     "select",
@@ -1694,7 +1886,7 @@ def test_style_element_inside_dropped_select_is_kept(policy: Policy, expected: s
         pytest.param("java\x7fscript:alert(1)", False, id="del-byte-in-scheme"),
     ],
 )
-def test_url_scheme_allowlist(url: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # kept is the pytest expectation, not a flag
+def test_url_scheme_allowlist(url: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # kept is the pytest expectation, not a flag
     out = sanitize(f'<a href="{url}">x</a>')
     assert ("href=" in out) is kept
 
@@ -1703,6 +1895,21 @@ def test_url_scheme_allowlist(url: str, kept: bool) -> None:  # ruff:ignore[bool
 def test_every_url_attribute_is_scheme_checked(attr: str) -> None:
     policy = _allow_all({"x"}, {attr})
     assert sanitize(f'<x {attr}="javascript:alert(1)">t</x>', policy) == "<x>t</x>"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("https://a/ /x", "<a>x</a>", id="relative"),
+        pytest.param("https://a/\thttp://b/", "<a>x</a>", id="scheme"),
+        pytest.param("https://a/ https://b/", '<a ping="https://a/ https://b/">x</a>', id="both-allowed"),
+        pytest.param("", "<a>x</a>", id="empty"),
+        pytest.param("   ", "<a>x</a>", id="blank"),
+    ],
+)
+def test_ping_checks_each_url(value: str, expected: str) -> None:
+    policy = Policy(attributes={"a": frozenset({"ping"})}, url_schemes=frozenset({"https"}), allow_relative_urls=False)
+    assert sanitize(f'<a ping="{value}">x</a>', policy) == expected
 
 
 @pytest.mark.parametrize("attr", ["srcset", "imagesrcset"])
@@ -1726,15 +1933,17 @@ def test_every_url_attribute_is_scheme_checked(attr: str) -> None:
         pytest.param("hero.jpg x),vbscript:msgbox(2) 1x", False, id="script-after-stray-close-paren"),
         pytest.param("hero.jpg (w,vbscript:msgbox 1x", True, id="unclosed-parens-are-one-descriptor"),
         pytest.param("hero.jpg 1w 2w, vbscript:msgbox(3) 1x", False, id="script-after-invalid-candidate"),
-        pytest.param("vbscript:msgbox(3) 1w 2w", True, id="invalid-candidate-script-not-loaded"),
+        pytest.param("vbscript:msgbox(3) 1w 2w", False, id="invalid-candidate"),
         pytest.param("hero.jpg 2h, vbscript:msgbox(3) 1x", False, id="script-after-height-without-width"),
         pytest.param("hero.jpg 1x 2x, https://ok/a.jpg 1x", True, id="allowed-after-invalid-candidate"),
-        pytest.param("vbscript:msgbox(3) 0w", True, id="zero-width-script-not-loaded"),
+        pytest.param("vbscript:msgbox(3) 0w", False, id="zero-width"),
+        pytest.param("vbscript:msgbox(3) -1e-400x", False, id="density-rounds-to-zero"),
+        pytest.param("vbscript:msgbox(3) -1x", False, id="negative-density"),
         pytest.param("vbscript:msgbox(3) 0x", False, id="zero-density-script-loaded"),
         pytest.param("hero.jpg 2x 1x , vbscript:msgbox(3) 1x", False, id="script-after-two-densities"),
     ],
 )
-def test_srcset_candidate_schemes_are_checked(attr: str, value: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_srcset_candidate_schemes_are_checked(attr: str, value: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     # a srcset is a comma-separated list of "URL descriptor" candidates; every candidate's scheme is
     # checked and the whole attribute is dropped if any candidate carries a disallowed scheme.
     out = sanitize(f'<img {attr}="{value}">', _allow_all({"img"}, {attr}))
@@ -1906,14 +2115,19 @@ def test_refresh_content_is_checked_after_set_attributes_writes_refresh() -> Non
 
 
 def test_refresh_decision_propagates_a_failing_prefix_check() -> None:
-    # the disallowed http-equiv is checked against the prefixes while the content's refresh decision is made
-    policy = replace(
-        _refresh_policy(),
-        attributes={"meta": frozenset({"content"})},
-        attribute_prefixes=frozenset({"\ud800"}),
+    # the disallowed http-equiv is checked against the prefixes while the content's refresh decision is made; a
+    # surrogate prefix fails the build, so it joins the mutable set afterwards
+    prefixes: Final[set[str]] = set()
+    sanitizer: Final[Sanitizer] = Sanitizer(
+        replace(
+            _refresh_policy(),
+            attributes={"meta": frozenset({"content"})},
+            attribute_prefixes=cast("frozenset[str]", prefixes),
+        )
     )
+    prefixes.add("\ud800")
     with pytest.raises(UnicodeEncodeError, match="surrogates not allowed"):
-        sanitize_node(_refresh_root(f'<r><meta content="{_REFRESH_URL}" http-equiv="refresh"/></r>'), policy)
+        sanitizer.sanitize_node(_refresh_root(f'<r><meta content="{_REFRESH_URL}" http-equiv="refresh"/></r>'))
 
 
 def test_eleven_char_non_srcset_attribute_is_not_url_checked() -> None:
@@ -2341,6 +2555,14 @@ def test_style_element_inside_foreign_select_root_is_not_kept(root: str, expecte
     assert sanitize_node(node, _FOREIGN_SELECT_STYLE_POLICY).inner_html == expected
 
 
+def test_sanitize_uses_the_output_context_for_foreign_children() -> None:
+    article = parse("<math><article><svg><mi><style><p>text</p>{}</style></mi></svg></article></math>").find("article")
+    assert article is not None
+    result = sanitize(article, Policy(tags=frozenset({"svg", "mi", "style"})))
+    assert "<style>" not in result
+    assert "text" in result
+
+
 def test_style_element_inside_foreign_select_is_not_kept() -> None:
     assert sanitize(_FOREIGN_SELECT_STYLE, _FOREIGN_SELECT_STYLE_POLICY) == (
         "<svg><select><foreignObject>&lt;style&gt;p{color:red}&lt;/style&gt;</foreignObject></select></svg>"
@@ -2386,6 +2608,337 @@ def test_non_set_policy_field_raises_typeerror(field: str, value: list[str] | st
         sanitize("<b>x", policy)
 
 
+@pytest.mark.parametrize(
+    ("attributes", "message"),
+    [
+        pytest.param({"a": ["href"]}, r"Policy\.attributes values must be a set or frozenset, got list", id="list"),
+        pytest.param({"a": "href"}, r"Policy\.attributes values must be a set or frozenset, got str", id="str"),
+        pytest.param({"a": 5}, r"Policy\.attributes values must be a set or frozenset, got int", id="int"),
+        pytest.param(5, "'int' object is not iterable", id="not-a-mapping"),
+    ],
+)
+def test_non_set_policy_attributes_value_raises_typeerror(
+    attributes: dict[str, list[str] | str | int] | int, message: str
+) -> None:
+    policy = Policy(attributes=cast("dict[str, frozenset[str]]", attributes))
+    with pytest.raises(TypeError, match=message):
+        sanitize("<a href=x>l</a>", policy)
+
+
+class _Items(Mapping[str, str]):
+    # a Mapping whose items() hands back whatever it was given, pairs or not
+    def __init__(self, items: list[tuple[str] | int]) -> None:
+        self._items = items
+
+    def __getitem__(self, key: str) -> str:
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def items(self) -> list[tuple[str] | int]:  # ty: ignore[incompatible-method-override]  # the lie is the point
+        return self._items
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        pytest.param(
+            {"set_attributes": {"a": {"rel": 5}}},
+            r"Policy\.set_attributes attribute values must be str, got int",
+            id="set-attributes-int-value",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": {"rel": b"x"}}},
+            r"Policy\.set_attributes attribute values must be str, got bytes",
+            id="set-attributes-bytes-value",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": {5: "x"}}},
+            r"Policy\.set_attributes attribute names must be str, got int",
+            id="set-attributes-int-name",
+        ),
+        pytest.param(
+            {"set_attributes": {5: {"rel": "x"}}},
+            r"Policy\.set_attributes keys must be str, got int",
+            id="set-attributes-int-tag",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": 5}},
+            r"Policy\.set_attributes values must be a mapping, got int",
+            id="set-attributes-int-table",
+        ),
+        pytest.param(
+            {"set_attributes": 5}, r"Policy\.set_attributes must be a mapping, got int", id="set-attributes-int"
+        ),
+        pytest.param(
+            {"set_attributes": _Items([("a",)])},
+            r"Policy\.set_attributes items\(\) must yield \(key, value\) pairs, got tuple",
+            id="set-attributes-one-tuple",
+        ),
+        pytest.param(
+            {"set_attributes": _Items([5])},
+            r"Policy\.set_attributes items\(\) must yield \(key, value\) pairs, got int",
+            id="set-attributes-int-item",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": _Items([5])}},
+            r"Policy\.set_attributes items\(\) must yield \(key, value\) pairs, got int",
+            id="set-attributes-inner-int-item",
+        ),
+        pytest.param(
+            {"attribute_values": _Items([("a",)])},
+            r"Policy\.attribute_values items\(\) must yield \(key, value\) pairs, got tuple",
+            id="attribute-values-one-tuple",
+        ),
+        pytest.param(
+            {"attribute_values": {"a": {"title": [5]}}},
+            r"Policy\.attribute_values allowed values must be str, got int",
+            id="attribute-values-int-value",
+        ),
+        pytest.param(
+            {"attribute_values": {"a": {"title": "safe"}}},
+            r"Policy\.attribute_values allowed values must be a collection, not str",
+            id="attribute-values-str",
+        ),
+        pytest.param(
+            {"allowed_styles": _Items([("p",)])},
+            r"Policy\.allowed_styles items\(\) must yield \(key, value\) pairs, got tuple",
+            id="allowed-styles-one-tuple",
+        ),
+        pytest.param(
+            {"allowed_styles": {"p": {"color": [5]}}},
+            r"Policy\.allowed_styles patterns must be str or re\.Pattern\[str\], got int",
+            id="allowed-styles-int-pattern",
+        ),
+        pytest.param(
+            {"allowed_styles": {"p": {"color": [re.compile(rb"red")]}}},
+            r"Policy\.allowed_styles patterns must be str or re\.Pattern\[str\], got re\.Pattern\[bytes\]",
+            id="allowed-styles-bytes-pattern",
+        ),
+        pytest.param(
+            {"allowed_styles": {"p": {"color": "red"}}},
+            r"Policy\.allowed_styles pattern lists must be a collection, not str",
+            id="allowed-styles-str",
+        ),
+        pytest.param(
+            {"allowed_styles": {"p": {5: ["red"]}}},
+            r"Policy\.allowed_styles property names must be str, got int",
+            id="allowed-styles-int-property",
+        ),
+        pytest.param(
+            {"attributes": {5: frozenset({"href"})}},
+            r"Policy\.attributes keys must be str, got int",
+            id="attributes-int-tag",
+        ),
+        pytest.param(
+            {"transform_tags": _Items([("b",)])},
+            r"Policy\.transform_tags items\(\) must yield \(key, value\) pairs, got tuple",
+            id="transform-one-tuple",
+        ),
+        pytest.param(
+            {"transform_tags": {5: "i"}}, r"Policy\.transform_tags keys must be str, got int", id="transform-int-source"
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i", {"c": 5})}},  # ty: ignore[invalid-argument-type]  # the guard
+            r"Policy\.transform_tags attribute values must be str, got int",
+            id="transform-int-attribute-value",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i", {5: "x"})}},  # ty: ignore[invalid-argument-type]  # the guard
+            r"Policy\.transform_tags attribute names must be str, got int",
+            id="transform-int-attribute-name",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i", 5)}},  # ty: ignore[invalid-argument-type]  # the guard
+            r"Policy\.transform_tags attributes must be a mapping, got int",
+            id="transform-int-attributes",
+        ),
+    ],
+)
+def test_mistyped_policy_mapping_raises_typeerror(
+    fields: dict[str, object],  # simplint: ignore[imprecise-annotation]  # each case mistypes a different field
+    message: str,
+) -> None:
+    # these shapes once crashed the interpreter, raised SystemError, or wrote bytes into an attribute value
+    with pytest.raises(TypeError, match=message):
+        Sanitizer(Policy(**fields))  # ty: ignore[invalid-argument-type]  # the wrong type is what the guard rejects
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        pytest.param(b"safe", r"^Policy\.attribute_values allowed values must be a collection, not bytes$", id="bytes"),
+        pytest.param(
+            bytearray(b"safe"),
+            r"^Policy\.attribute_values allowed values must be a collection, not bytearray$",
+            id="bytearray",
+        ),
+        pytest.param(5, r"^'int' object is not iterable$", id="int"),
+    ],
+)
+def test_attribute_values_that_are_no_collection_raise_typeerror(value: bytes | bytearray | int, message: str) -> None:
+    with pytest.raises(TypeError, match=message):
+        Sanitizer(Policy(attribute_values={"a": {"title": value}}))  # ty: ignore[invalid-argument-type]  # the guard
+
+
+class _UnreadableItems(_Items):
+    def items(self) -> list[tuple[str] | int]:  # ruff:ignore[unused-self]  # it raises instead of reading
+        msg = "unreadable"
+        raise LookupError(msg)
+
+
+class _UnreadableSet(set[str]):
+    def __iter__(self) -> Iterator[str]:
+        msg = "unreadable"
+        raise LookupError(msg)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"set_attributes": _UnreadableItems([])}, id="set-attributes-items"),
+        pytest.param({"add_link_rel": _UnreadableSet({"noopener"})}, id="add-link-rel-iteration"),
+    ],
+)
+def test_a_policy_read_error_propagates(fields: dict[str, _Items | set[str]]) -> None:
+    with pytest.raises(LookupError, match=r"^unreadable$"):
+        Sanitizer(Policy(**fields))  # ty: ignore[invalid-argument-type]  # one field per case, each well typed
+
+
+def test_transform_tags_read_while_a_transform_empties_its_items() -> None:
+    items: list[tuple[str, Transform | str]] = []
+
+    class EmptyingTransform(Transform):
+        def __getattribute__(self, name: str) -> str | Mapping[str, str]:
+            items.clear()
+            return super().__getattribute__(name)
+
+    assert (len(_Items([("b",)])), "b" in _Items([("b",)]), [*_Items([("b",)])]) == (1, False, [])
+    items.extend([("b", EmptyingTransform("strong")), ("i", "em")])
+    sanitizer = Sanitizer(Policy(transform_tags=_Items(cast("list[tuple[str] | int]", items))))
+    assert sanitizer.sanitize("<b>x</b><i>y</i>") == "<strong>x</strong><em>y</em>"
+    assert items == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"set_attributes": {"a": {"\ud800": "x"}}}, id="set-attributes-name"),
+        pytest.param({"transform_tags": {"b": "i\ud800"}}, id="transform-target"),
+        pytest.param({"transform_tags": {"b": Transform("i", {"\ud800": "x"})}}, id="transform-attribute-name"),
+        pytest.param({"attribute_prefixes": frozenset({"data-", "d\ud800"})}, id="attribute-prefix"),
+        pytest.param({"attribute_prefixes": {"d\ud800"}}, id="attribute-prefix-mutable"),
+    ],
+)
+def test_a_policy_name_that_cannot_encode_is_rejected_up_front(
+    fields: dict[str, dict[str, dict[str, str]] | dict[str, str | Transform] | frozenset[str] | set[str]],
+) -> None:
+    with pytest.raises(UnicodeEncodeError):
+        Sanitizer(Policy(**fields))  # ty: ignore[invalid-argument-type]  # one field per case, each well typed
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        pytest.param(
+            {"set_attributes": {"a": {"x onclick": "d"}}},
+            r"^Policy\.set_attributes attribute name 'x onclick' contains an invalid character: ' '",
+            id="set-attributes-space",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": {"": "d"}}},
+            r"^Policy\.set_attributes attribute name must not be empty$",
+            id="set-attributes-empty",
+        ),
+        pytest.param(
+            {"set_attributes": {"a": {"x=y": "d"}}},
+            r"^Policy\.set_attributes attribute name 'x=y' contains an invalid character: '='",
+            id="set-attributes-equals",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i", {"": "d"})}},
+            r"^Policy\.transform_tags attribute name must not be empty$",
+            id="transform-attribute-empty",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i", {"x>y": "d"})}},
+            r"^Policy\.transform_tags attribute name 'x>y' contains an invalid character: '>'",
+            id="transform-attribute-greater-than",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": "i onclick=alert(1)"}},
+            r"^Policy\.transform_tags tag name 'i onclick=alert\(1\)' contains an invalid character: ' '",
+            id="transform-target-space",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": Transform("i/b")}},
+            r"^Policy\.transform_tags tag name 'i/b' contains an invalid character: '/'",
+            id="transform-target-solidus",
+        ),
+        pytest.param(
+            {"transform_tags": {"b": "1a"}},
+            r"^Policy\.transform_tags tag '1a' must start with an ASCII letter$",
+            id="transform-target-digit",
+        ),
+    ],
+)
+def test_a_policy_name_the_output_would_not_reparse_is_rejected(
+    fields: dict[str, dict[str, dict[str, str]] | dict[str, str | Transform]], message: str
+) -> None:
+    # written verbatim, `x onclick` reparses as an onclick handler, and an empty name hung the walk
+    with pytest.raises(ValueError, match=message):
+        Sanitizer(Policy(**fields))  # ty: ignore[invalid-argument-type]  # one field per case, each well typed
+
+
+def test_names_the_output_reparses_unchanged_are_written() -> None:
+    policy = Policy(
+        tags=frozenset({"i", "svg"}),
+        attributes={"i": frozenset({"data-x", "aria-label", 'x"y', "é"}), "svg": frozenset({"xlink:href", "xml:lang"})},
+        set_attributes={"svg": {"xlink:href": "#a", "xml:lang": "en"}},
+        transform_tags={"b": Transform("I", {"data-x": "1", "aria-label": "l", 'x"y': "q", "é": "e"})},
+    )
+    once = sanitize("<b>t</b><svg></svg>", policy)
+    assert (once, parse_fragment(once).inner_html) == (
+        '<i data-x="1" aria-label="l" x"y="q" é="e">t</i><svg xlink:href="#a" xml:lang="en"></svg>',
+        '<i data-x="1" aria-label="l" x"y="q" é="e">t</i><svg xlink:href="#a" xml:lang="en"></svg>',
+    )
+
+
+def test_a_transform_target_isinstance_error_propagates() -> None:
+    with pytest.raises(LookupError):
+        Sanitizer(Policy(transform_tags={"b": _ClassLookupFails()}))  # ty: ignore[invalid-argument-type]  # the guard
+
+
+class _ClassLookupFails:
+    @property
+    def __class__(self) -> type:  # isinstance reads it and must see it fail
+        raise LookupError(self)
+
+
+def test_policy_keys_and_values_are_read_as_plain_str() -> None:
+    # a str subclass reaching the walk would run its own comparison there; the compiled policy holds plain copies
+    policy = Policy(
+        tags=frozenset({"a", "b", "i"}),
+        attributes={_Raising("a"): frozenset({"href", "rel"})},
+        set_attributes={_Raising("a"): {_Raising("rel"): _Raising("nofollow")}},
+        attribute_values={_Raising("a"): {_Raising("href"): frozenset({_Raising("/x")})}},
+        transform_tags={_Raising("b"): Transform(_Raising("i"), {_Raising("title"): _Raising("t")})},
+    )
+    assert sanitize('<a href="/x">t</a><b>u</b>', policy) == '<a href="/x" rel="nofollow">t</a><i>u</i>'
+
+
+class _Raising(str):  # ruff:ignore[subclass-builtin]  # the policy must copy a str subclass out of its keys
+    __slots__ = ()
+    __hash__ = str.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        raise AssertionError(other)
+
+
 class _TagSet(set[str]):
     pass
 
@@ -2406,6 +2959,28 @@ class _TagFrozenSet(frozenset[str]):
 def test_set_and_frozenset_tags_are_accepted(tags: frozenset[str]) -> None:
     # every set-like type (including subclasses) passes the type guard and sanitizes normally
     assert sanitize("<b>x</b>", Policy(tags=tags)) == "<b>x</b>"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(_TagSet({"href"}), id="set-subclass"),
+        pytest.param(_TagFrozenSet({"href"}), id="frozenset-subclass"),
+    ],
+)
+def test_set_subclass_attribute_names_are_accepted(names: frozenset[str]) -> None:
+    assert sanitize('<a href="x" title="t">l</a>', Policy(attributes={"a": names})) == '<a href="x">l</a>'
+
+
+def test_an_attribute_name_comparison_error_propagates() -> None:
+    with pytest.raises(AssertionError, match="href"):
+        sanitize('<a href="x">l</a>', Policy(attributes={"a": frozenset({_Raising("href")})}))
+
+
+@pytest.mark.parametrize("disposition", [pytest.param("escape", id="str"), pytest.param(None, id="none")])
+def test_on_disallowed_tag_must_be_an_enum_member(disposition: str | None) -> None:
+    with pytest.raises(TypeError, match=r"Policy\.on_disallowed_tag must be an OnDisallowed, got"):
+        Sanitizer(Policy(on_disallowed_tag=disposition))  # ty: ignore[invalid-argument-type]  # the guard is the point
 
 
 def test_escape_propagates_a_child_filter_error() -> None:
@@ -2537,23 +3112,19 @@ def test_attribute_prefix_mutation_from_callback() -> None:
 
 
 @pytest.mark.parametrize(
-    "prefixes",
-    [pytest.param(frozenset({"\ud800"}), id="frozen"), pytest.param({"\ud800"}, id="mutable")],
-)
-@pytest.mark.parametrize(
     "attributes",
     [pytest.param({"a": frozenset({"href"})}, id="exact-rules"), pytest.param({}, id="no-exact-rules")],
 )
 @pytest.mark.parametrize("count", [pytest.param(1, id="single"), pytest.param(32, id="compacted")])
-def test_attribute_prefix_surrogate_raises(
-    prefixes: frozenset[str] | set[str], attributes: dict[str, frozenset[str]], count: int
-) -> None:
-    policy: Final[Policy] = Policy(
-        tags=frozenset({"a"}), attributes=attributes, attribute_prefixes=cast("frozenset[str]", prefixes)
+def test_attribute_prefix_surrogate_added_after_build_raises(attributes: dict[str, frozenset[str]], count: int) -> None:
+    prefixes: Final[set[str]] = set()
+    sanitizer: Final[Sanitizer] = Sanitizer(
+        Policy(tags=frozenset({"a"}), attributes=attributes, attribute_prefixes=cast("frozenset[str]", prefixes))
     )
+    prefixes.add("\ud800")
     html: Final[str] = f"""<a {" ".join(f'data-{index}="1"' for index in range(count))}>x</a>"""
     with pytest.raises(UnicodeEncodeError, match="surrogates not allowed"):
-        sanitize(html, policy)
+        sanitizer.sanitize(html)
 
 
 def test_attribute_prefix_empty_string_raises_valueerror() -> None:
@@ -2571,7 +3142,7 @@ def test_attribute_prefix_non_string_raises_typeerror() -> None:
     ("value", "kept"),
     [pytest.param("_blank", True, id="allowed"), pytest.param("_top", False, id="disallowed")],
 )
-def test_attribute_value_allowlist_restricts_target(value: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_attribute_value_allowlist_restricts_target(value: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     out = sanitize(f'<a href="http://x" target="{value}">y</a>', _value_policy())
     assert (f'target="{value}"' in out) is kept
 
@@ -2641,7 +3212,7 @@ def _media_policy(hosts: frozenset[str], *, extra_attrs: frozenset[str] = frozen
         pytest.param("https:/x", False, id="allowed-scheme-one-slash"),
     ],
 )
-def test_media_host_allowlist_gates_src(src: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_media_host_allowlist_gates_src(src: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     out = sanitize(f'<video src="{src}">', _media_policy(frozenset({"youtube.com"})))
     assert ("src=" in out) is kept
 
@@ -2697,7 +3268,7 @@ def test_media_host_default_policy_leaves_src_unrestricted() -> None:
         pytest.param("https://user@[dead::beef]/x", False, id="ipv6-with-userinfo-blocked"),
     ],
 )
-def test_media_host_allowlist_host_confusion(src: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_media_host_allowlist_host_confusion(src: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     # host-confusion parity: userinfo tricks resolve to the real host (the last '@' wins), a suffixed or
     # whitespace-obfuscated host never masquerades as the listed one, and an IPv6 literal is always rejected
     out = sanitize(f'<video src="{src}">', _media_policy(frozenset({"youtube.com", "youtube.com."})))
@@ -2885,12 +3456,17 @@ def test_attribute_compaction_report_interleaves(policy: Policy) -> None:
         pytest.param(Policy(), id="report"),
         pytest.param(Policy(attribute_filter=lambda _tag, _name, value: value), id="attribute-filter"),
         pytest.param(Policy(custom_element_check=lambda tag: tag == "x-card"), id="custom-element-check"),
+        pytest.param(Policy(custom_attribute_check=lambda _tag, _name: True), id="custom-attribute-check"),
     ],
 )
 def test_attribute_compaction_report_matches_sanitize(policy: Policy, callbacks: Policy) -> None:
-    attribute_filter, custom_element_check = callbacks.attribute_filter, callbacks.custom_element_check
     sanitizer: Final[Sanitizer] = Sanitizer(
-        replace(policy, attribute_filter=attribute_filter, custom_element_check=custom_element_check)
+        replace(
+            policy,
+            attribute_filter=callbacks.attribute_filter,
+            custom_element_check=callbacks.custom_element_check,
+            custom_attribute_check=callbacks.custom_attribute_check,
+        )
     )
     attributes: Final[str] = "".join(f' bad-{index}="x"' for index in range(4_096))
     html: Final[str] = f'<a{attributes} href="/safe">x</a>'
@@ -3674,6 +4250,30 @@ def test_foreign_child_moved_under_a_point_is_a_mutation(
     root = target.parent
     assert root is not None
     assert sanitize_node(root, _MUTATION_POLICY).html == expected
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        pytest.param("mi", id="identifier"),
+        pytest.param("mtext", id="text"),
+        pytest.param("annotation-xml", id="annotation"),
+    ],
+)
+def test_foreign_content_does_not_close_an_outer_anchor(point: str) -> None:
+    source = (
+        "<math><mtext><a><x><span><math>"
+        f'<{point} encoding="text/html"><a>inner</a></{point}></math></span></x></a></mtext></math>'
+    )
+    result = sanitize(
+        source,
+        Policy(
+            tags=frozenset({"a", "math", "span", "mtext", point}),
+            attributes={"annotation-xml": frozenset({"encoding"})},
+        ),
+    )
+    assert result.count("<a>") == 1
+    assert parse_fragment(result).inner_html == result
 
 
 def test_xml_tree_keeps_mathml_children_of_an_annotation_xml() -> None:
@@ -4928,6 +5528,29 @@ def test_escaped_table_parts_keep_document_order(source: str, tags: frozenset[st
     assert (sanitize(source, policy), sanitize_node(parse_fragment(source), policy).inner_html) == (expected, expected)
 
 
+def test_table_parts_cannot_borrow_an_outer_table_across_a_cell() -> None:
+    policy = Policy(tags=frozenset({"p", "table", "tbody", "tr", "td"}))
+    source = "<table><tr><td><p><object><table><tr><td>inner</td></tr></table></object></p>after</td></tr></table>"
+    result = sanitize(source, policy)
+    assert parse_fragment(result).inner_html == result
+    assert result.count("<td>") == 1
+
+
+@pytest.mark.parametrize(
+    ("tag", "part"),
+    [
+        pytest.param("th", E.tbody(E.tr(E.th(E.section(E.td("x"))))), id="heading"),
+        pytest.param("td", E.tbody(E.tr(E.td(E.section(E.td("x"))))), id="cell"),
+        pytest.param("caption", E.caption(E.section(E.td("x"))), id="caption"),
+    ],
+)
+def test_escaped_wrapper_does_not_move_cell_to_outer_row(tag: str, part: Element) -> None:
+    tree = E.div(E.table(part))
+    result = sanitize_node(tree, Policy(tags=frozenset({"div", "table", "tbody", "tr", "td", tag}))).html
+    assert f"<{tag}>&lt;section&gt;&lt;td&gt;x&lt;/td&gt;&lt;/section&gt;</{tag}>" in result
+    assert parse_fragment(result).inner_html == result
+
+
 _TABLE_CONTENT_CASES: Final[list[pytest.ParameterSet]] = [
     pytest.param(
         lambda: E.div(E.table(E.tbody(E.td("a"), Comment("c"), E.td("b")))),
@@ -4996,6 +5619,21 @@ def test_comment_hoisted_into_a_table_stays_in_the_table() -> None:
     policy = Policy(tags=frozenset({"table", "tr", "td"}), on_disallowed_tag=OnDisallowed.STRIP, strip_comments=False)
     once = sanitize("<table><tbody><!--c--><tr><td>x</td></tr></tbody></table>", policy)
     assert once == "<table><!--c--><tr><td>x</td></tr></table>"
+
+
+@pytest.mark.parametrize(
+    "clean",
+    [
+        pytest.param(sanitize_node, id="node"),
+        pytest.param(lambda node, policy: sanitize_report_node(node, policy)[0], id="report"),
+    ],
+)
+def test_xml_policy_allows_html_serialization_of_a_returned_node(clean: Callable[[Node, Policy], Node]) -> None:
+    policy = Policy(tags=frozenset({"p", "style", "math", "mtext", "mglyph"}), xml=True)
+    source = "<math><mtext><p><object><p></p></object><mglyph><style>p{}</style></mglyph></p></mtext></math>"
+    result = clean(parse_fragment(source), policy).inner_html
+    assert parse_fragment(result).inner_html == result
+    assert "&lt;object&gt;" in result
 
 
 def test_xml_output_keeps_a_nesting_only_html_reparsing_changes() -> None:
@@ -5198,7 +5836,7 @@ def test_javascript_scheme_dropped_from_style_element_even_when_allowlisted() ->
 
 
 @pytest.mark.parametrize(("url", "kept"), _SCHEME_PARITY)
-def test_scheme_allowlist_parity(url: str, kept: bool) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]  # the parametrized flag selects the expected outcome
+def test_scheme_allowlist_parity(url: str, kept: bool) -> None:  # ruff:ignore[boolean-annotated-positional-parameter]  # the parametrized flag selects the expected outcome
     assert ("href=" in sanitize(f'<a href="{url}">x</a>', Policy())) is kept
 
 
@@ -5327,8 +5965,34 @@ def test_templates_attribute_value(value: str, expected: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "marker",
+    [pytest.param("{{x}}", id="braces"), pytest.param("${x}", id="dollar"), pytest.param("<%x%", id="percent")],
+)
+def test_templates_in_attribute_names(marker: str) -> None:
+    policy = Policy(attribute_prefixes=frozenset({"data-"}), strip_template_markers=True)
+    assert sanitize(f'<b data-{marker}="x" data-{{%="y">ok</b>', policy) == '<b data-{%="y">ok</b>'
+
+
+def test_templates_in_comments() -> None:
+    assert sanitize("<!--a{{x}}b-->", Policy(strip_template_markers=True, strip_comments=False)) == "<!--a b-->"
+
+
 def test_templates_valueless_attribute_survives() -> None:
     assert sanitize("<input disabled>", _SANITIZER_TEMPLATES_ON) == '<input disabled="">'
+
+
+@pytest.mark.parametrize(
+    ("css", "expected"),
+    [
+        ('<%/*%>@import "x";/* */p{color:red}', "/* */p{color:red;}"),
+        ("p$ {color:red}", "p "),
+        ("a{ {color:red}}", "a "),
+    ],
+)
+def test_templates_in_stylesheets(css: str, expected: str) -> None:
+    policy = Policy(tags=frozenset({"style"}), css_properties=frozenset({"color"}), strip_template_markers=True)
+    assert sanitize(f"<style>{css}</style>", policy) == f"<style>{expected}</style>"
 
 
 def test_templates_off_by_default_keeps_markers() -> None:
@@ -5350,6 +6014,17 @@ def test_templates_off_by_default_keeps_markers() -> None:
 )
 def test_transform_renames(fragment: str, transform: dict[str, Transform | str], tags: set[str], expected: str) -> None:
     assert sanitize(fragment, Policy(tags=frozenset(tags), transform_tags=transform)) == expected
+
+
+@pytest.mark.parametrize("tag", [pytest.param("p", id="paragraph"), pytest.param("li", id="list-item")])
+def test_renamed_elements_balance(tag: str) -> None:
+    policy = Policy(tags=frozenset({tag}), transform_tags={"div": tag})
+    source = "<div><div>inner</div>outer</div>"
+    assert (
+        sanitize(source, policy)
+        == sanitize(parse_fragment(source), policy)
+        == (f"<{tag}>&lt;{tag}&gt;inner&lt;/{tag}&gt;outer</{tag}>")
+    )
 
 
 def test_transform_nests_and_recurses() -> None:
@@ -6313,3 +6988,38 @@ def test_predicate_rejections_do_not_change_reconstructed_elements() -> None:
         '<p><b lang="en">one</b></p><b title="x" lang="en">two</b>',
         [("title", "x"), ("lang", "en"), ("title", "x"), ("lang", "en")],
     )
+
+
+@pytest.mark.parametrize(
+    "attribute", [pytest.param("size", id="size"), pytest.param("face", id="face"), pytest.param("color", id="color")]
+)
+def test_forced_font_attribute_does_not_end_foreign_content(attribute: str) -> None:
+    policy = Policy(tags=frozenset({"math", "font"}), set_attributes={"font": {attribute: "2"}})
+    result = sanitize("<math><font>x</font></math>", policy)
+    assert "<font" not in result
+    assert parse_fragment(result).inner_html == result
+
+
+def test_foreign_font_without_presentation_attributes_stays_in_math() -> None:
+    source = "<math><font>x</font></math>"
+    assert sanitize(source, Policy(tags=frozenset({"math", "font"}))) == source
+
+
+def test_renamed_foreign_element_cannot_break_out() -> None:
+    root = parse_fragment("<svg><g>x</g></svg>")
+    root.select("g")[0].tag = "div"
+    result = sanitize(root, Policy(tags=frozenset({"svg", "div"})))
+    assert "<div>" not in result
+    assert parse_fragment(result).inner_html == result
+
+
+def test_unwrapped_font_cannot_move_svg_out_of_mathml() -> None:
+    body = parse(
+        "<math><annotation-xml><font><svg><mi><style>p{}<p><i id=x></i>{}</style></mi></svg></font></annotation-xml>"
+        "</math>"
+    ).find("body")
+    assert body is not None
+    body.strip_tags("font")
+    result = sanitize(body, Policy(tags=DEFAULT_TAGS | {"math", "annotation-xml", "mi", "svg", "style"}))
+    assert parse_fragment(result).find("i") is None
+    assert parse_fragment(result).inner_html == result

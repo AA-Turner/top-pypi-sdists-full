@@ -19,7 +19,7 @@ from django.utils.translation import gettext_lazy as _
 from esi.decorators import token_required
 from esi.models import Token
 from eveuniverse.core import eveimageserver
-from eveuniverse.models import EveType, EveTypeDogmaAttribute
+from eveuniverse.models import EveEntity, EveType, EveTypeDogmaAttribute
 
 from allianceauth.authentication.models import CharacterOwnership
 from allianceauth.eveonline.models import EveCharacter, EveCorporationInfo
@@ -122,6 +122,7 @@ def structure_list(request: HttpRequest):
     data_export = add_common_data_export(_construct_data_export(request, tags))
 
     context = {
+        "page_title": _("Structure List"),
         "active_tags": tags,
         "tags_filter_form": form,
         "tags_exist": StructureTag.objects.exists(),
@@ -580,6 +581,16 @@ def add_structure_owner(request: HttpRequest, token: Token):
                 "However, character %s is neither. "
             )
             % token_char.character_name,
+        )
+        return redirect("structures:index")
+    if EveEntity.is_npc_id(token_char.corporation_id):
+        messages.error(
+            request,
+            _(
+                "%(corporation)s can not be added, because it is an NPC corporation. "
+                "Please use a character from a player corporation."
+            )
+            % {"corporation": token_char.corporation_name},
         )
         return redirect("structures:index")
     try:

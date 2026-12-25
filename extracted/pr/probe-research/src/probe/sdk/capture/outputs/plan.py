@@ -95,6 +95,19 @@ class SweepPlan:
         same = {rel: facts for rel, facts in self.files.items() if self.is_same(root, rel) or self.has_grown(root, rel)}
         return same, [rel for rel in self.files if rel not in same]
 
+    def list_unsent(self, run_id: str) -> list[str]:
+        """The files that nobody has queued yet, by the run's ledger."""
+        ledger = _Ledger(run_id)
+        return [rel for rel, facts in self.files.items() if not ledger.unchanged(rel, *facts)]
+
+    def list_unseen(self, root: str, unsent: list[str]) -> list[str]:
+        """Of ``unsent``, the ones that ``root`` does not show to this container, which may not have the job's folder at
+        all, or another one in its place: a file that is missing or has other bytes proves the folder only while each file
+        of the plan is there and one is as it was."""
+        now = {rel: self._get_facts(root, rel) for rel in self.files}
+        same = {rel for rel, facts in now.items() if facts == self.files[rel] or self.has_grown(root, rel)}
+        return [] if same and None not in now.values() else [rel for rel in unsent if rel not in same]
+
     @staticmethod
     def _get_facts(root: str, rel: str) -> tuple[int, int] | None:
         try:
@@ -147,4 +160,5 @@ def _find_path(fd: int) -> str | None:
         return None
 
 
+from probe.sdk.capture.outputs.queue import _Ledger  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.sweep import _shallow_first_key  # noqa: E402 -- pieces need each other; the front door loads this one first

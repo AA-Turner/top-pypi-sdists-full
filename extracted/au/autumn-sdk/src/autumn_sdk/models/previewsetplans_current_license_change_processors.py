@@ -1648,6 +1648,7 @@ class PreviewSetPlansUpsertLicenseResponseTypedDict(TypedDict):
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[
         Nullable[PreviewSetPlansPlanChangeUpsertLicenseCustomizeTypedDict]
@@ -1662,6 +1663,8 @@ class PreviewSetPlansUpsertLicenseResponse(BaseModel):
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[PreviewSetPlansPlanChangeUpsertLicenseCustomize] = UNSET
@@ -1671,7 +1674,14 @@ class PreviewSetPlansUpsertLicenseResponse(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)
@@ -3127,6 +3137,8 @@ class PreviewSetPlansLicenseChangePreviousAttributes1TypedDict(TypedDict):
     r"""Version slug of the license-plan row this link points at."""
     included: NotRequired[float]
     r"""Number of license assignments included with this plan for free."""
+    unlimited: NotRequired[bool]
+    r"""Whether this plan allows unlimited license assignments."""
     prepaid_only: NotRequired[bool]
     r"""Assignments are capped at the included quantity. Must be true for now; overflow billing (false) is not yet available."""
 
@@ -3141,12 +3153,17 @@ class PreviewSetPlansLicenseChangePreviousAttributes1(BaseModel):
     included: Optional[float] = None
     r"""Number of license assignments included with this plan for free."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this plan allows unlimited license assignments."""
+
     prepaid_only: Optional[bool] = None
     r"""Assignments are capped at the included quantity. Must be true for now; overflow billing (false) is not yet available."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["version", "version_slug", "included", "prepaid_only"])
+        optional_fields = set(
+            ["version", "version_slug", "included", "unlimited", "prepaid_only"]
+        )
         serialized = handler(self)
         m = {}
 

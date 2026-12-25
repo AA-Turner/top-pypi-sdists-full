@@ -5,6 +5,7 @@ Per-run entries: an flock (SDK, `probe exec`) or a lease (bare `run start`/`run 
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import threading
@@ -501,6 +502,17 @@ def any_live(directory: Path | None = None) -> bool:
         except Exception:  # noqa: BLE001 -- one bad entry must not read as "all clear"
             return True
     return False
+
+
+def is_run_held(run_id: str) -> bool:
+    """Whether a process holds the run now (the flock tier: SDK, `probe exec`), so the run is still going. A lease says
+    nothing: it outlives the process that made it. Never raises."""
+    try:
+        directory, name = runs_dir(), _to_safe_name(run_id)
+        entries = [directory / f"{name}{FLOCK_SUFFIX}", *directory.glob(f"{glob.escape(name)}@*{FLOCK_SUFFIX}")]
+        return any(entry.exists() and _flock_is_held(entry) for entry in entries)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def live_runs() -> list[str]:

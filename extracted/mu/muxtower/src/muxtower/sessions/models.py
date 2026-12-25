@@ -1,11 +1,12 @@
 """API schemas for sessions (what clients see)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from muxtower.runtimes.errors import ErrorKind
 from muxtower.runtimes.models import APPROVABLE_STATES, AgentState, Option, PendingQuestion, Queue
@@ -264,6 +265,11 @@ class Capabilities(BaseModel):
         default=None,
         description="Opaque current thread key for /side-chat, absent if unavailable",
     )
+    side_chat_cost_note: bool | None = Field(
+        default=None,
+        description="a side question runs on this session's own account and reads its whole conversation, so the "
+        "first one on a long conversation costs more: to say before asking. Absent: nothing to say",
+    )
 
 
 class ResumeBlock(BaseModel):
@@ -392,6 +398,16 @@ class Session(BaseModel):
         "ends, its state as its hooks report it. It takes no message, key or answer, and cannot be started again; "
         "archiving it stops the running agent (SIGTERM, then SIGKILL)",
     )
+    may_be_blocked: bool = Field(
+        default=False,
+        description="started again here by the background service, in a folder macOS may block to it (Documents, "
+        "Desktop, Downloads, iCloud Drive): `muxtower run` in a terminal there has the terminal's access",
+    )
+    login_terminal: bool = Field(
+        default=False,
+        description="no agent runs in it, only its CLI's sign-in, which waits for the owner's code: nothing from an "
+        "agent goes in there",
+    )
     suggestion: str | None = Field(
         default=None,
         description="the prompt its agent suggests in its empty input line after a turn (Claude Code's faint "
@@ -405,7 +421,9 @@ class Session(BaseModel):
     )
     held_inputs: list[HeldInputView] = Field(default_factory=list, description="the owner's messages held for a dialog")
 
-    login_input_notice_id: str | None = Field(default=None, description="identifies a login discard notice")
+    login_input_notice_id: str | None = Field(
+        default=None, description="identifies the notice that messages held during a login were not sent"
+    )
     held_not_sent: int = Field(
         default=0,
         description="an archived session's: how many of the owner's held messages (`held_inputs`) were waiting when "
@@ -592,6 +610,11 @@ class CreateSession(BaseModel):
     cwd: str | None = Field(
         default=None, description="its folder; none: the machine's default ([sessions] default_cwd)"
     )
+    create_cwd: bool | None = Field(
+        default=None,
+        description="create `cwd` when it is missing (only under the machine's home or default folder), after asking "
+        "the owner: without it the start is refused with `directory_missing`",
+    )
     name: SessionName | None = None
     args: list[str] = Field(default_factory=list, description="extra arguments for the agent binary")
     prompt: str | None = Field(
@@ -606,6 +629,14 @@ class CreateSession(BaseModel):
     )  # fmt: skip
     headless: bool = Field(
         default=False, description="run it without a terminal, where the runtime can (`RuntimeInfo.headless`)"
+    )
+    terminal_server: bool | None = Field(
+        default=None,
+        description="`muxtower run`'s, on a Mac: start it in the tmux server the owner's terminal started, which has "
+        "the terminal's access to folders macOS may block to what this daemon starts. This daemon never starts that "
+        "server: 409 `terminal_server_missing` when it sees none. With `cwd` in full (not checked: in one that is "
+        "not there tmux starts the agent in the home folder, while the session names the folder asked for); not with "
+        "`node`, `headless` or `create_cwd`",
     )
     node: str | None = Field(default=None, description="start it on this node instead of here (GET /v1/nodes)")
     permission_mode: str | None = Field(
@@ -628,6 +659,14 @@ class CreateSession(BaseModel):
     def _message_fits(self) -> "CreateSession":
         if self.images and len(self.prompt or "") > MAX_TEXT:
             raise ValueError(f"a first message with pictures is at most {MAX_TEXT} characters")
+        return self
+
+    @model_validator(mode="after")
+    def _terminal_server_is_here(self) -> "CreateSession":
+        if self.terminal_server and (self.node or self.headless or self.create_cwd):
+            raise ValueError("terminal_server goes with neither node, headless nor create_cwd")
+        if self.terminal_server and not (self.cwd or "").startswith("/"):
+            raise ValueError("terminal_server needs cwd, a path in full")
         return self
 
 
@@ -664,6 +703,8 @@ class ConversationItemKind(StrEnum):
     QUESTION = "question"  # a question to the owner and how it ended
     RESULT = "result"  # the end of a turn
     NEXT_STEP = "next_step"  # the agent's closing recap, its question and replies to pick (Claude desktop)
+    # what the agent thought (`thoughts.py`): `text` one short line of it; only for a client that asks for them
+    THINKING = "thinking"
     SHARED = "shared"  # a file the agent shared with the owner (`share_file`): `shared`, its caption as `text`
 
 
@@ -761,6 +802,11 @@ class ConversationItem(BaseModel):
     actions: list[NextStepAction] = Field(
         default_factory=list, description="next_step: replies to pick, each sent as the owner's message"
     )
+    thought: str | None = Field(
+        default=None,
+        description="thinking: its id, for GET /v1/sessions/{id}/items/{seq}/thinking, which has all of it. `text` is "
+        "its first line, cut short; while `status` is running, its latest",
+    )
     images: list[str] = Field(
         default_factory=list,
         description="absolute paths of the images it shows, for GET /v1/sessions/{id}/image (older apps; `media` "
@@ -821,15 +867,29 @@ class Conversation(BaseModel):
         "in memory and rebuilt after a restart, or a long transcript read from its end): a seq means another item "
         "under another numbering; null: not known to change",
     )
+    # Beside the items, for `with_thoughts` alone: neither sent nor in the contract.
+    thoughts: SkipJsonSchema[list[ConversationItem]] = Field(default_factory=list, exclude=True)
+
+    def with_thoughts(self) -> "Conversation":
+        """As a client that asks for them gets it: the thoughts among the items, in order."""
+        items = sorted([*self.items, *self.thoughts], key=lambda i: i.seq)
+        return self.model_copy(update={"items": items, "thoughts": []})
 
 
 @dataclass(frozen=True)
 class ConversationNews:
     """What the bus carries on `conversation:<session id>`, from every source: new or changed items, and the thread
-    they are of (`Conversation.thread`; None where the source names none)."""
+    they are of (`Conversation.thread`; None where the source names none). Thoughts among them are set apart
+    (`thoughts`), whoever publishes them: only who looks for them there sees any."""
 
     items: list[ConversationItem]
     thread: str | None = None
+    thoughts: list[ConversationItem] = field(init=False)
+
+    def __post_init__(self) -> None:
+        thinking = ConversationItemKind.THINKING
+        object.__setattr__(self, "thoughts", [i for i in self.items if i.kind == thinking])
+        object.__setattr__(self, "items", [i for i in self.items if i.kind != thinking])
 
 
 class InterruptResult(BaseModel):

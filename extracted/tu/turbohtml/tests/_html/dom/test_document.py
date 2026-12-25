@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Final, NoReturn, cast
 
 import pytest
 
-from turbohtml import Document, DocumentFragment, Element, Text, parse
+from turbohtml import CData, Comment, Document, DocumentFragment, Element, Text, parse
 from turbohtml._html import _reconstruct, _reconstruct_tree
 
 if TYPE_CHECKING:
@@ -50,6 +50,54 @@ def test_reconstruct_propagates_a_construction_failure() -> None:
         _reconstruct(kind, ("div", 123), [])
 
 
+_DOCTYPE: Final[Node] = parse("<!DOCTYPE html>").children[0]
+
+
+@pytest.mark.parametrize(
+    ("node", "data", "message"),
+    [
+        pytest.param(Text("x"), None, "pickled node data must be a str, not NoneType", id="text-none"),
+        pytest.param(Comment("x"), 5, "pickled node data must be a str, not int", id="comment-int"),
+        pytest.param(CData("x"), ("x",), "pickled node data must be a str, not tuple", id="cdata-tuple"),
+        pytest.param(
+            Element("div"),
+            None,
+            r"a pickled element must be a \(tag, attrs\[, ns\]\) tuple, not NoneType",
+            id="element-none",
+        ),
+        pytest.param(
+            Element("div"),
+            ["div", {}],
+            r"a pickled element must be a \(tag, attrs\[, ns\]\) tuple, not list",
+            id="element-list",
+        ),
+        pytest.param(Element("div"), (5, {}), "argument 1 must be str, not int", id="element-int-tag"),
+        pytest.param(
+            _DOCTYPE, "html", r"a pickled doctype must be a \(name, public_id, system_id\) tuple", id="doctype-str"
+        ),
+        pytest.param(
+            _DOCTYPE,
+            (5, None, None),
+            r"a pickled doctype must be a \(name, public_id, system_id\) tuple",
+            id="doctype-int-name",
+        ),
+        pytest.param(
+            _DOCTYPE, ("html", {}, None), "a pickled doctype identifier must be a str or None", id="doctype-dict-public"
+        ),
+        pytest.param(
+            _DOCTYPE, ("html", None, 99), "a pickled doctype identifier must be a str or None", id="doctype-int-system"
+        ),
+    ],
+)
+def test_reconstruct_rejects_node_data_of_another_type(
+    node: Node,
+    data: str | int | list[str | dict[str, str]] | tuple[str | int | dict[str, str] | None, ...] | None,
+    message: str,
+) -> None:
+    with pytest.raises(TypeError, match=message):
+        _reconstruct(_kind(node), data, [])
+
+
 @pytest.mark.parametrize(
     ("records", "error", "message"),
     [
@@ -71,30 +119,128 @@ def test_reconstruct_propagates_a_construction_failure() -> None:
             "Document cannot be inserted",
             id="unlinkable-child",
         ),
+        pytest.param([("unknown", 0, 0)], ValueError, "unknown pickled node kind 8", id="unknown-root"),
+        pytest.param(
+            [("element", ("div", {}), 1), ("unknown", 0, 0)],
+            ValueError,
+            "unknown pickled node kind 8",
+            id="unknown-child",
+        ),
+        pytest.param(
+            [("text", "x", 1), ("element", ("b", {}), 0)],
+            ValueError,
+            "only a pickled element, document or fragment can have children",
+            id="text-with-child",
+        ),
+        pytest.param(
+            [("doctype", ("html", None, None), 1), ("text", "x", 0)],
+            ValueError,
+            "only a pickled element, document or fragment can have children",
+            id="doctype-with-child",
+        ),
+        pytest.param(
+            [("element", ("div", {}), 1), ("doctype", ("html", None, None), 0)],
+            ValueError,
+            "a doctype can only be a child of a Document",
+            id="doctype-under-element",
+        ),
+        pytest.param(
+            [("document", 0, 1), ("text", "x", 0)], ValueError, "cannot hold a Text", id="text-under-document"
+        ),
+        pytest.param(
+            [("document", 0, 2), ("element", ("a", {}), 0), ("element", ("b", {}), 0)],
+            ValueError,
+            "only one element",
+            id="two-document-elements",
+        ),
+        pytest.param(
+            [("document", 0, 2), ("element", ("a", {}), 0), ("doctype", ("html", None, None), 0)],
+            ValueError,
+            "doctype must come before its element",
+            id="doctype-after-element",
+        ),
+        pytest.param([("fragment", 7, 0)], TypeError, "must be None, a str or a tuple, not int", id="fragment-data"),
     ],
 )
 def test_reconstruct_tree_rejects_malformed_records(
-    records: list[tuple[str, tuple[str, dict[str, str] | int] | int, int]], error: type[Exception], message: str
+    records: list[tuple[str, tuple[str, dict[str, str] | int | None] | int | str, int]],
+    error: type[Exception],
+    message: str,
 ) -> None:
-    kinds = {"element": _kind(Element("div")), "document": _kind(parse(""))}
+    kinds = {
+        "element": _kind(Element("div")),
+        "document": _kind(parse("")),
+        "text": _kind(Text("x")),
+        "doctype": _kind(_DOCTYPE),
+        "fragment": _kind(DocumentFragment()),
+        "unknown": 8,
+    }
     with pytest.raises(error, match=message):
         _reconstruct_tree([(kinds[name], data, count) for name, data, count in records], 0)
+
+
+def test_reconstruct_tree_reads_records_a_converting_kind_empties() -> None:
+    # the stub types record data as object, and a list of a narrower type would not match it
+    records: list[tuple[int, object, int]] = [  # simplint: ignore[imprecise-annotation]
+        (_kind(Element("div")), ("div", {}), 2)
+    ]
+    records.extend([(cast("int", _EmptyingKind(records, _kind(Text("x")))), "x", 0), (_kind(Text("y")), "y", 0)])
+    rebuilt = _reconstruct_tree(records, 0)
+    assert isinstance(rebuilt, Element)
+    assert rebuilt.text == "xy"
+    assert records == []
+
+
+class _EmptyingKind:
+    def __init__(self, records: list[tuple[int, object, int]], kind: int) -> None:
+        self._records = records
+        self._kind = kind
+
+    def __index__(self) -> int:
+        self._records.clear()
+        return self._kind
+
+
+def test_reconstruct_tree_rejects_a_shared_node_as_the_root() -> None:
+    # a pickle always records the pickled node itself, so a live node first would hand back a foreign tree
+    with pytest.raises(ValueError, match="one tree"):
+        _reconstruct_tree([parse("<p>x</p>")], 0)  # ty: ignore[invalid-argument-type]  # a list
+
+
+@pytest.mark.parametrize("kind", [pytest.param(-1, id="negative"), pytest.param(8, id="past-the-last")])
+def test_reconstruct_rejects_an_unknown_kind(kind: int) -> None:
+    with pytest.raises(ValueError, match=f"unknown pickled node kind {kind}"):
+        _reconstruct(kind, None, [])
+
+
+def test_reconstruct_rejects_children_under_a_leaf() -> None:
+    with pytest.raises(ValueError, match="only a pickled element, document or fragment can have children"):
+        _reconstruct(_kind(Comment("x")), "x", [Element("b")])
 
 
 @pytest.mark.parametrize(
     ("records", "message"),
     [
         pytest.param("x", "list", id="records-not-a-list"),
-        pytest.param(["x"], "argument must be", id="record-not-a-triple"),
+        pytest.param(["x"], "a pickled record must be a tuple, not str", id="record-not-a-triple"),
+        # a list record could drop the data it lends out while its child count converts
+        pytest.param([[0, "x", 0]], "a pickled record must be a tuple, not list", id="record-a-list"),
+        pytest.param([(0, "x")], "of length 3, not 2", id="record-a-pair"),
     ],
 )
-def test_reconstruct_tree_rejects_a_malformed_payload_shape(records: str | list[str], message: str) -> None:
+def test_reconstruct_tree_rejects_a_malformed_payload_shape(
+    records: str | list[str] | list[list[int | str]] | list[tuple[int, str]], message: str
+) -> None:
     with pytest.raises(TypeError, match=message):
         _reconstruct_tree(records, 0)  # ty: ignore[invalid-argument-type]  # crafted payloads on purpose
 
 
-def test_reconstruct_accepts_a_legacy_markup_document() -> None:
-    node = _reconstruct(_kind(parse("")), "<p>x</p>", [])
+@pytest.mark.parametrize(
+    "pickled", [pytest.param(parse(""), id="document"), pytest.param(DocumentFragment(), id="fragment")]
+)
+def test_reconstruct_accepts_legacy_markup(pickled: Node) -> None:
+    # a pickle made before structural pickling holds markup, which loads as a Document whatever node was pickled
+    node = _reconstruct(_kind(pickled), "<p>x</p>", [])
     assert isinstance(node, Document)
     assert node.html == "<html><head></head><body><p>x</p></body></html>"
 

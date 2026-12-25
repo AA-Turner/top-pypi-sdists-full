@@ -92,14 +92,11 @@ async def failed_section_from_core(
                 sections[plural] = value
     if sections:
         try:
-            result = await client.send_websocket_message(
+            verdicts = await client.run_ws_command(
                 {"type": "validate_config", **sections}
             )
         except HomeAssistantError as exc:
-            logger.debug("validate_config got no answer: %s", exc)
-            return None
-        verdicts = result.get("result") if result.get("success") else None
-        if not isinstance(verdicts, dict):
+            logger.debug("validate_config gave no verdict: %s", exc)
             return None
         for section in sections:
             if (verdicts.get(section) or {}).get("valid") is False:
@@ -229,6 +226,30 @@ def text_suggestions(core_text: str, config: dict[str, Any]) -> list[str]:
     return suggestions
 
 
+def _misplaced_key_suggestions(
+    core_text: str, errors: list[Any], config: dict[str, Any], domain: str
+) -> list[str]:
+    """Hints for an automation holding a key of a script or of this tool, once
+    Core refused that key."""
+    if domain != "automation":
+        return []
+    refused = {rejected_key(core_text)}
+    refused |= {e["path"][0] for e in errors if isinstance(e, dict) and e.get("path")}
+    hints = []
+    if "sequence" in refused and not {"actions", "action"} & config.keys():
+        hints += [
+            "Did you mean ha_config_set_script? Scripts use 'sequence' directly.",
+            "For an automation, use 'triggers' and 'actions' instead of 'sequence'.",
+        ]
+    if "enabled" in refused:
+        remove = (
+            "Remove 'enabled' from config and pass enabled=True or False to "
+            "ha_config_set_automation; enabled=None leaves the current state"
+        )
+        hints += [remove]
+    return hints
+
+
 async def raise_core_rejection(
     client: Any,
     core_text: str,
@@ -242,6 +263,9 @@ async def raise_core_rejection(
     """Raise VALIDATION_FAILED with Core's text and the hints it supports."""
     error_context: dict[str, Any] = {**context, "failed_section": failed_section}
     suggestions = text_suggestions(core_text, config)
+    suggestions += _misplaced_key_suggestions(
+        core_text, context.get("errors", []), config, domain
+    )
     # Core's message names its first error only; its list names each.
     texts = [core_text] + [
         e["message"]

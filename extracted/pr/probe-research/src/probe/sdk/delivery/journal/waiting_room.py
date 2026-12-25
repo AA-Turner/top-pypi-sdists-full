@@ -60,6 +60,7 @@ class WaitingRoomMixin:
                         "unstaged_reason": None}
         record, _, data, lock = self._waiting_paths(op["op_id"])
 
+        follow = follow_rows(self, op, is_bounded=False)  # logged rows go ahead of an upload that waits here too
         read: list[bytes] = []  # the source's bytes, read once: a retry keeps what the first try read
 
         def enqueue() -> int:
@@ -69,7 +70,11 @@ class WaitingRoomMixin:
                 # this upload must still sort after it. So is the producer's sequence: its promoter
                 # is someone else.
                 with file_lock(self.append_lock):
-                    op["queue_filename"] = self._op_filename(op["op_id"])
+                    op.pop("queue_filename", None)
+                    if follow is not None:
+                        follow()
+                    if not op.get("queue_filename"):  # `follow` took the place when rows go ahead
+                        op["queue_filename"] = self._op_filename(op["op_id"])
                     self._stamp_producer_locked(op)
                     if self.key_keeper is not None:
                         self.key_keeper()
@@ -408,6 +413,7 @@ from probe.sdk.delivery.journal.item_locks import _item_lock  # noqa: E402 -- pi
 from probe.sdk.delivery.journal.item_locks import _retire_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _write_new_private, _write_private  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import follow_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, get_refusal_reason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

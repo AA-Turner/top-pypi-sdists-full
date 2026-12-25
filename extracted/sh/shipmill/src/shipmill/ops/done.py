@@ -5,8 +5,8 @@ result type declares the fields it prints and wraps its `Done` (4.2); until then
 
 from dataclasses import dataclass
 
-from shipmill.domain.change import CHANGES, Change
 from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.change import CHANGES, Change
 from shipmill.domain.reference import ItemRef
 
 
@@ -30,3 +30,7 @@ def checked(wrote: object, what: str) -> tuple[Change, ...]:
     if not isinstance(wrote, tuple) or not all(isinstance(change, CHANGES) for change in wrote):
         raise ShipmillError(f"{what} holds model.Changes alone, not {wrote!r}")
     return wrote
+
+
+NOTHING = Done(touched=())
+"""What an operation that wrote nothing did"""

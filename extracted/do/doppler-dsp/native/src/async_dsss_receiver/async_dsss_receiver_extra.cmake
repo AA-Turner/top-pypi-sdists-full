@@ -6,8 +6,11 @@
 # on-air rows. Linked onto the bench alone: a bare `depends_on` would also
 # inject their headers into the receiver's public one and link them into
 # the core and every composer of it.
+# timing_core: the clock that paces the bench's thread sweep (#4024).
 target_link_libraries(bench_async_dsss_receiver_core PRIVATE awgn_core
-                                                             wfm_synth_core)
+                                                             wfm_synth_core
+                                                             timing_core
+                                                             dp_interrupt_guard_core)
 
 # awgn_core and wfm_synth_core: the hand-over tests' specification-point
 # emitter is the library's continuous DSSS synth with its code-only window,
@@ -38,7 +41,7 @@ target_link_libraries(test_adr_telemetry_oom PRIVATE
     wfm_dsp_core gold_core snr_core ber_core correlator_core fft2d_core
     fft_core detection_core dp_tlm_core cvt_core carrier_acq_core psd_core
     spectral_core acc_trace_core correlator_core dll_core
-    loop_filter_core lockdet_core costas_core carrier_nda_core boxcar_core ppe_core
+    loop_filter_core lock_combine_core lockdet_core carrier_nda_core boxcar_core ppe_core
     state_filter_core lo_core
     RateConverter_core
     resamp_core hbdecim_core cic_core fir_core resample_core agc_core
@@ -60,3 +63,24 @@ add_test(NAME test_adr_telemetry_oom COMMAND test_adr_telemetry_oom)
 # receiver on the stimulus it is certified on rather than a private copy.
 target_include_directories(bench_async_dsss_receiver_core
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/tests)
+
+# The 415.1-B-1 create at every carrier of its band (doppler#3601). The
+# defect it holds off is a create that never returns, so its own TIMEOUT is
+# part of the test, and it is its own program so the bound is about these
+# creates alone.
+add_executable(test_ccsds415_band
+    ${CMAKE_SOURCE_DIR}/native/tests/async_dsss_receiver/test_ccsds415_band.c)
+target_link_libraries(test_ccsds415_band PRIVATE doppler_lib_static
+                                                 ${JM_MATH_LIBRARY})
+target_include_directories(test_ccsds415_band PRIVATE
+    ${CMAKE_SOURCE_DIR}/native/inc
+    ${CMAKE_SOURCE_DIR}/native/inc/doppler/async_dsss_receiver
+    ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_ccsds415_band COMMAND test_ccsds415_band)
+set_tests_properties(test_ccsds415_band PROPERTIES TIMEOUT 300)
+
+# wfm_draw_core: native/tests/dp_s415_test.h draws where the emitter's signal
+# starts with the composer's ranged draw (doppler#4047), so whatever builds
+# that emitter needs it, at -O0 even where the start is fixed.
+target_link_libraries(bench_async_dsss_receiver_core PRIVATE wfm_draw_core)
+target_link_libraries(test_async_dsss_receiver_core PRIVATE wfm_draw_core)

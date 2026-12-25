@@ -14,15 +14,17 @@ import pytest
 from shipmill.errors import ReleaseError
 from shipmill.gate import ERROR, TICK, Finding, StateRead, WatchState, parse_findings, state_dir
 from shipmill.gitrepo import Git
-from shipmill.state import watch
 from shipmill.walk import Changes
 
+from . import watch_out as watch
 from .test_gate import checkout
 from .test_gate_tick import tick
 from .test_sweep_reads import printed, upgrade_host
 from .test_watch_tiers import FAKE_GH, HEAD, NOW, known, pr
 from .test_watch_tiers import checkout as tier_checkout
 from .test_watch_tiers import tier as child_tier
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 __all__ = ["checkout"]  # the fixture, imported for the tests below
 
@@ -145,9 +147,9 @@ def test_s148_11_a_tier_read_that_raises_fails_the_tick_naming_the_tier_and_is_r
     assert str(record["reason"]).startswith("watch_state.py --tier 3 failed (exit 2): ")
 
 
-def test_s148_11_a_refused_read_is_a_failed_read_with_its_exit_code_not_the_gates_exit() -> None:
+def test_s148_11_a_refused_read_is_a_failed_read_with_its_exit_code_not_the_gates_exit(tmp_path: Path) -> None:
     with pytest.raises(watch.GateReadFailed) as caught:
-        watch.gate_read(["o/r", "--repo-dir", "/nonexistent/x", "--json", "--tier", "1"], known={"bad": 1})
+        watch.gate_read(["o/r", "--repo-dir", str(tmp_path), "--json", "--tier", "1"], known={"bad": 1})
     assert caught.value.code == 2 and "the change check's read" in caught.value.stderr
 
 
@@ -168,12 +170,13 @@ def test_s148_13_the_rule_is_recorded_in_two_places_and_the_310_rule_holds_the_s
 
 def test_s148_12_base_reds_gh_calls_in_an_in_process_read_get_the_reads_env() -> None:
     """Tier 2's base_red reads run in the watch's process (in_process_read), their gh calls
-    through pr_gate.api, which builds their env: the place's, the tick's read token"""
-    from shipmill.scripts import gh_call, pr_gate  # noqa: PLC0415 - the module under test
+    through gate_gh.api, which builds their env: the place's, the tick's read token"""
+    from shipmill.forge import gate_gh  # noqa: PLC0415 - the module under test
+    from shipmill.scripts import gh_call  # noqa: PLC0415 - the module under test
 
     with gh_call.environment({"GH_TOKEN": "read-token", "PATH": "/read/path"}):
-        _, env = pr_gate.api(["repos/{owner}/{repo}"], "o/r")
+        _, env = gate_gh.api(["repos/{owner}/{repo}"], "o/r")
     assert env is not None
     assert (env.get("GH_TOKEN"), env["PATH"], env["GH_REPO"]) == ("read-token", "/read/path", "o/r")
-    _, own = pr_gate.api(["repos/{owner}/{repo}"], "o/r")
+    _, own = gate_gh.api(["repos/{owner}/{repo}"], "o/r")
     assert own is not None and own.get("GH_TOKEN") == os.environ.get("GH_TOKEN")

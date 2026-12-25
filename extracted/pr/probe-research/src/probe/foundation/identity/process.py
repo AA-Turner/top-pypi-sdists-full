@@ -12,6 +12,7 @@ import os
 import socket
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
 
@@ -35,6 +36,25 @@ def get_pid_namespace(pid: int | None = None) -> str | None:
     from probe.foundation.service_api import procid
 
     return procid.get_pid_namespace(pid)
+
+
+def get_mount_namespace() -> str | None:
+    """Which files this process sees: `mnt:[<inode>]` and the start of its pid 1. None when that cannot be told.
+
+    The kernel gives the number of an ended namespace to the next one, so the number alone may be another container's.
+    While pid 1 lives in it, its start makes it unique. In a namespace that pid 1 is not in (`apptainer exec`, a pod with
+    `shareProcessNamespace`), nothing does."""
+    if not sys.platform.startswith("linux"):
+        return sys.platform  # it has none: every process sees the same files
+    from probe.foundation.service_api import procid
+
+    try:
+        roots = [Path(f"/proc/{who}/mountinfo").read_bytes().split(b" ", 1)[0] for who in ("self", "1")]
+        name = os.readlink("/proc/self/ns/mnt")
+    except OSError:
+        return None
+    start = procid.start_time(1)
+    return f"{name} {start}" if start and roots[0] == roots[1] else None  # no two mounts share an id
 
 
 @dataclass(frozen=True)

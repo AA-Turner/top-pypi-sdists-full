@@ -7,19 +7,17 @@ import zoneinfo
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
+
 from ical.exceptions import CalendarParseError
 
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
-from ical.component import ComponentModel
-from ical.exceptions import RecurrenceError
+from ical.compat.recurrence_id_compat import enable_recurrence_id_compat
 from ical.event import Event
-from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
 from ical.parsing.component import parse_content
-from ical.timeline import Timeline
-from ical.todo import Todo
-from ical.types.recur import Frequency, Recur, RecurrenceId, Weekday, WeekdayValue
-from ical.recurrence import Recurrences
+from ical.types.recur import Frequency, Recur, RecurrenceId
+from ical.recurrence import Recurrences, normalize_recurrence_ids
 from ical.types import Period
 
 
@@ -59,7 +57,7 @@ def test_from_contentlines_rdate() -> None:
     ]
     component = parse_content("\n".join(content))
     assert component
-    orig_recurrences = Recurrences.model_validate(component[0].as_dict())
+    Recurrences.model_validate(component[0].as_dict())
     recurrences = Recurrences.from_basic_contentlines(lines)
     assert recurrences.rrule == [
         Recur(
@@ -236,8 +234,8 @@ def test_as_rrule_without_date() -> None:
         list(recurrences.as_rrule())
 
 
-def test_rrule_failure() -> None:
-    """Test parsing a recurrence rule from a string."""
+def test_naive_exdate_aligned_with_aware_dtstart() -> None:
+    """Naive EXDATE is aligned to a timezone-aware DTSTART."""
     recurrences = Recurrences.from_basic_contentlines(
         [
             "DTSTART:20220802T060000Z",
@@ -245,8 +243,15 @@ def test_rrule_failure() -> None:
             "EXDATE:20220803T060000",
         ]
     )
-    with pytest.raises(RecurrenceError, match="can't compare offset-naive"):
-        list(recurrences.as_rrule())
+    assert list(recurrences.as_rrule()) == [
+        datetime.datetime(2022, 8, 2, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 4, 6, 0, 0, tzinfo=datetime.UTC),
+    ]
+    assert recurrences.ics() == [
+        "DTSTART:20220802T060000Z",
+        "RRULE:FREQ=DAILY;COUNT=3",
+        "EXDATE:20220803T060000Z",
+    ]
 
 
 def test_ics() -> None:
@@ -266,7 +271,7 @@ def test_ics() -> None:
 
 
 def test_mismatch_date_and_datetime_types() -> None:
-    """Test parsing a recurrence rule from a string."""
+    """DATE RDATE values are aligned to a DATE-TIME DTSTART."""
     recurrences = Recurrences.from_basic_contentlines(
         [
             "DTSTART:20220801T060000Z",
@@ -275,8 +280,108 @@ def test_mismatch_date_and_datetime_types() -> None:
             "RDATE:20220805",
         ]
     )
-    with pytest.raises(RecurrenceError):
-        list(recurrences.as_rrule())
+    assert list(recurrences.as_rrule()) == [
+        datetime.datetime(2022, 8, 1, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 3, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 4, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 5, 6, 0, 0, tzinfo=datetime.UTC),
+    ]
+
+
+def test_as_rrule_explicit_dtstart_aligns_without_mutating() -> None:
+    """Passing dtstart to as_rrule() aligns naive UNTIL/EXDATE/RDATE without mutating self."""
+    recurrences = Recurrences.from_basic_contentlines(
+        [
+            "RRULE:FREQ=DAILY;UNTIL=20220804T060000",
+            "EXDATE:20220803T060000",
+            "RDATE:20220806T060000",
+        ]
+    )
+    dtstart = datetime.datetime(2022, 8, 2, 6, 0, 0, tzinfo=datetime.UTC)
+    assert list(recurrences.as_rrule(dtstart)) == [
+        datetime.datetime(2022, 8, 2, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 4, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 6, 6, 0, 0, tzinfo=datetime.UTC),
+    ]
+    # Original model fields remain unmodified
+    assert recurrences.dtstart is None
+    assert recurrences.rrule[0].until == datetime.datetime(2022, 8, 4, 6, 0, 0)
+    assert recurrences.exdate == [datetime.datetime(2022, 8, 3, 6, 0, 0)]
+    assert recurrences.rdate == [datetime.datetime(2022, 8, 6, 6, 0, 0)]
+
+
+def test_multiple_rrules_until_aligned_with_dtstart() -> None:
+    """Every RRULE in Recurrences.rrule has its UNTIL aligned to DTSTART."""
+    recurrences = Recurrences.from_basic_contentlines(
+        [
+            "DTSTART;TZID=America/New_York:20250501T090000",
+            "RRULE:FREQ=DAILY;UNTIL=20250502T090000",
+            "RRULE:FREQ=WEEKLY;UNTIL=20250508",
+        ]
+    )
+    assert recurrences.rrule[0].until == datetime.datetime(
+        2025, 5, 2, 13, 0, 0, tzinfo=datetime.UTC
+    )
+    assert recurrences.rrule[1].until == datetime.datetime(
+        2025, 5, 9, 3, 59, 59, tzinfo=datetime.UTC
+    )
+    tz = zoneinfo.ZoneInfo("America/New_York")
+    assert list(recurrences.as_rrule()) == [
+        datetime.datetime(2025, 5, 1, 9, 0, 0, tzinfo=tz),
+        datetime.datetime(2025, 5, 2, 9, 0, 0, tzinfo=tz),
+        datetime.datetime(2025, 5, 8, 9, 0, 0, tzinfo=tz),
+    ]
+
+
+def test_assigning_dtstart_aligns_recurrence_fields() -> None:
+    """Assigning dtstart after construction aligns UNTIL, EXDATE, and RDATE."""
+    recurrences = Recurrences.from_basic_contentlines(
+        [
+            "RRULE:FREQ=DAILY;UNTIL=20220804T060000",
+            "EXDATE:20220803T060000",
+            "RDATE:20220806T060000",
+        ]
+    )
+    recurrences.dtstart = datetime.datetime(2022, 8, 2, 6, 0, 0, tzinfo=datetime.UTC)
+    assert recurrences.rrule[0].until == datetime.datetime(
+        2022, 8, 4, 6, 0, 0, tzinfo=datetime.UTC
+    )
+    assert recurrences.exdate == [
+        datetime.datetime(2022, 8, 3, 6, 0, 0, tzinfo=datetime.UTC)
+    ]
+    assert recurrences.rdate == [
+        datetime.datetime(2022, 8, 6, 6, 0, 0, tzinfo=datetime.UTC)
+    ]
+    assert list(recurrences.as_rrule()) == [
+        datetime.datetime(2022, 8, 2, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 4, 6, 0, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2022, 8, 6, 6, 0, 0, tzinfo=datetime.UTC),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("contentlines", "dtstart"),
+    [
+        pytest.param(
+            ["RRULE:FREQ=DAILY;UNTIL=20250503T090000Z"],
+            datetime.datetime(2025, 5, 1, 9, 0, 0),
+            id="floating-dtstart-utc-until",
+        ),
+        pytest.param(
+            ["RDATE;VALUE=PERIOD:20250503T090000/PT1H"],
+            datetime.date(2025, 5, 1),
+            id="date-dtstart-period-rdate",
+        ),
+    ],
+)
+def test_as_rrule_explicit_dtstart_rejects_invalid_combinations(
+    contentlines: list[str],
+    dtstart: datetime.date | datetime.datetime,
+) -> None:
+    """Passing an incompatible dtstart to as_rrule() raises ValueError."""
+    recurrences = Recurrences.from_basic_contentlines(contentlines)
+    with pytest.raises(ValueError):
+        list(recurrences.as_rrule(dtstart))
 
 
 @pytest.mark.parametrize(
@@ -285,19 +390,19 @@ def test_mismatch_date_and_datetime_types() -> None:
         (
             "WKST=MO",
             [
-                datetime.datetime(1997, 8, 5, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 10, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 19, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 24, 0, 0, tzinfo=datetime.timezone.utc),
+                datetime.datetime(1997, 8, 5, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 10, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 19, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 24, 0, 0, tzinfo=datetime.UTC),
             ],
         ),
         (
             "WKST=SU",
             [
-                datetime.datetime(1997, 8, 5, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 17, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 19, 0, 0, tzinfo=datetime.timezone.utc),
-                datetime.datetime(1997, 8, 31, 0, 0, tzinfo=datetime.timezone.utc),
+                datetime.datetime(1997, 8, 5, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 17, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 19, 0, 0, tzinfo=datetime.UTC),
+                datetime.datetime(1997, 8, 31, 0, 0, tzinfo=datetime.UTC),
             ],
         ),
     ],
@@ -431,10 +536,197 @@ def test_rdate_with_datetime_objects() -> None:
     recurrences = Recurrences(
         dtstart=datetime.datetime(2022, 8, 3, 6, 0, 0),
         rdate=[
-            datetime.datetime(2022, 8, 5, 6, 0, 0, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2022, 8, 5, 6, 0, 0, tzinfo=datetime.UTC),
             datetime.date(2022, 8, 6),
         ],
     )
     assert len(recurrences.rdate) == 2
     assert isinstance(recurrences.rdate[0], datetime.datetime)
     assert isinstance(recurrences.rdate[1], datetime.date)
+
+
+def test_normalize_recurrence_ids_handles_malformed_exdate() -> None:
+    """Malformed EXDATE on an aware series does not crash normalize_recurrence_ids."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    master = Event.model_construct(
+        uid="bad-exdate",
+        dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=ny),
+        dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=ny),
+        rrule=Recur.from_rrule("FREQ=DAILY;COUNT=3"),
+        rdate=[],
+        exdate=[datetime.datetime(2025, 5, 2, 9, 0)],
+        recurrence_id=None,
+    )
+    override = Event.model_construct(
+        uid="bad-exdate",
+        dtstart=datetime.datetime(2025, 5, 2, 11, 0, tzinfo=ny),
+        dtend=datetime.datetime(2025, 5, 2, 12, 0, tzinfo=ny),
+        rrule=None,
+        rdate=[],
+        exdate=[],
+        recurrence_id=RecurrenceId("20250502T000000", tzinfo=ny),
+    )
+    normalize_recurrence_ids([master, override])
+    assert override.recurrence_id == "20250502T000000"
+
+
+@pytest.mark.parametrize(
+    "rrule_str",
+    [
+        pytest.param("FREQ=MONTHLY;BYDAY=53MO;COUNT=1", id="monthly-byday-53"),
+        pytest.param("FREQ=MONTHLY;BYDAY=-6MO;COUNT=1", id="monthly-byday-neg-6"),
+        pytest.param(
+            "FREQ=YEARLY;BYMONTH=2;BYDAY=53MO;COUNT=1", id="yearly-bymonth-byday-53"
+        ),
+        pytest.param(
+            "FREQ=YEARLY;BYMONTH=12;BYDAY=-6FR;COUNT=1", id="yearly-bymonth-byday-neg-6"
+        ),
+    ],
+)
+def test_impossible_monthly_byday_occurrence_rejected(rrule_str: str) -> None:
+    """Monthly BYDAY ordinals outside -5..5 are rejected cleanly instead of crashing dateutil."""
+    with pytest.raises(ValidationError, match="Monthly BYDAY occurrence"):
+        Recur.from_rrule(rrule_str)
+
+    ics = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//EN\n"
+        "BEGIN:VEVENT\nUID:1\nDTSTART:20250101T090000Z\nDTEND:20250101T100000Z\n"
+        f"RRULE:{rrule_str}\nSUMMARY:Bad\nEND:VEVENT\nEND:VCALENDAR"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+@pytest.mark.parametrize(
+    "until_str",
+    [
+        pytest.param("99991231", id="date-until-year-9999"),
+        pytest.param("99991231T230000", id="floating-until-year-9999"),
+    ],
+)
+def test_until_utc_conversion_overflow_raises_parse_error(until_str: str) -> None:
+    """UNTIL overflowing datetime.max when converted to UTC raises CalendarParseError."""
+    ics = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//EN\n"
+        "BEGIN:VEVENT\nUID:1\n"
+        "DTSTART;TZID=America/New_York:99991231T230000\n"
+        "DTEND;TZID=America/New_York:99991231T233000\n"
+        f"RRULE:FREQ=DAILY;UNTIL={until_str}\n"
+        "SUMMARY:Edge\nEND:VEVENT\nEND:VCALENDAR"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_year_9999_negative_offset_event_raises_parse_error() -> None:
+    """Event with year-9999 negative-offset datetime fails validation cleanly with CalendarParseError."""
+    ics = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//EN\n"
+        "BEGIN:VEVENT\nUID:1\n"
+        "DTSTART;TZID=America/New_York:99991231T230000\n"
+        "DTEND;TZID=America/New_York:99991231T233000\n"
+        "SUMMARY:Edge\nEND:VEVENT\nEND:VCALENDAR"
+    )
+    with pytest.raises(CalendarParseError):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_observance_extreme_until_clamps_without_overflow() -> None:
+    """VTIMEZONE observance with UNTIL at year 9999 clamps cleanly without OverflowError."""
+    ics = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//EN\n"
+        "BEGIN:VTIMEZONE\nTZID:Custom/Extreme\n"
+        "BEGIN:STANDARD\nDTSTART:20200101T000000\nTZOFFSETFROM:+0500\nTZOFFSETTO:+0500\n"
+        "RRULE:FREQ=YEARLY;UNTIL=99991231T230000Z\nEND:STANDARD\n"
+        "END:VTIMEZONE\n"
+        "BEGIN:VEVENT\nUID:1\nDTSTART;TZID=Custom/Extreme:20250101T090000\n"
+        "DTEND;TZID=Custom/Extreme:20250101T100000\nSUMMARY:Test\nEND:VEVENT\n"
+        "END:VCALENDAR"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    assert len(list(cal.timeline)) == 1
+
+
+def test_normalize_recurrence_ids_handles_unconstructible_rrule() -> None:
+    """An unconstructible RRULE (build_rrule raising RecurrenceError) is skipped cleanly."""
+    master = Event.model_construct(
+        uid="bad-build",
+        dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+        dtend=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+        rrule=Recur.from_rrule("FREQ=HOURLY;INTERVAL=4;BYHOUR=2"),
+        rdate=[],
+        exdate=[],
+        recurrence_id=None,
+    )
+    override = Event.model_construct(
+        uid="bad-build",
+        dtstart=datetime.datetime(2025, 5, 2, 11, 0, tzinfo=datetime.UTC),
+        dtend=datetime.datetime(2025, 5, 2, 12, 0, tzinfo=datetime.UTC),
+        rrule=None,
+        rdate=[],
+        exdate=[],
+        recurrence_id=RecurrenceId("20250502T000000Z", tzinfo=datetime.UTC),
+    )
+    normalize_recurrence_ids([master, override])
+    assert override.recurrence_id == "20250502T000000Z"
+
+
+def test_normalize_recurrence_ids_unknown_tzid_ignores_default_tzinfo() -> None:
+    """An exception with an unrecognized TZID is not promoted via X-WR-TIMEZONE."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "VERSION:2.0\n"
+        "PRODID:-//Test//EN\n"
+        "X-WR-TIMEZONE:America/New_York\n"
+        "BEGIN:VEVENT\n"
+        "UID:unknown-tz@example.com\n"
+        "DTSTART;TZID=America/New_York:20261029T080000\n"
+        "DURATION:PT30M\n"
+        "RRULE:FREQ=DAILY;COUNT=3\n"
+        "SUMMARY:Original\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "UID:unknown-tz@example.com\n"
+        "RECURRENCE-ID;TZID=Invalid/NonExistent:20261030T000000\n"
+        "DTSTART;TZID=America/New_York:20261030T100000\n"
+        "DURATION:PT30M\n"
+        "SUMMARY:Exception\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR"
+    )
+    with enable_recurrence_id_compat():
+        calendar = IcsCalendarStream.calendar_from_ics(ics)
+    rid = calendar.events[1].recurrence_id
+    assert rid == "20261030T000000"
+    assert rid is not None
+    assert rid.tzinfo is None
+    assert len(list(calendar.timeline)) == 4
+
+
+def test_normalize_recurrence_ids_leaves_inline_param_instance_intact() -> None:
+    """Directly constructed RecurrenceId instances with inline params are not stripped."""
+    chicago = zoneinfo.ZoneInfo("America/Chicago")
+    raw_rid = "TZID=America/Chicago;RANGE=THISANDFUTURE:20261030T000000"
+    master = Event(
+        uid="inline-rid@example.com",
+        summary="Original",
+        dtstart=datetime.datetime(2026, 10, 29, 8, 0, tzinfo=chicago),
+        duration=datetime.timedelta(minutes=30),
+        rrule=Recur.from_rrule("FREQ=DAILY;COUNT=3"),
+    )
+    override = Event(
+        uid="inline-rid@example.com",
+        summary="Exception",
+        dtstart=datetime.datetime(2026, 10, 30, 10, 0, tzinfo=chicago),
+        duration=datetime.timedelta(minutes=30),
+        recurrence_id=RecurrenceId(raw_rid),
+    )
+    normalize_recurrence_ids([master, override])
+    assert override.recurrence_id == raw_rid
+    calendar = Calendar(events=[master, override])
+    assert [(str(e.start), e.summary) for e in calendar.timeline] == [
+        ("2026-10-29 08:00:00-05:00", "Original"),
+        ("2026-10-30 08:00:00-05:00", "Original"),
+        ("2026-10-30 10:00:00-05:00", "Exception"),
+        ("2026-10-31 08:00:00-05:00", "Original"),
+    ]

@@ -38,7 +38,8 @@ class GetJobResponse200Type0FlowStatus:
         preprocessor_module (Union[Unset, GetJobResponse200Type0FlowStatusPreprocessorModule]):
         retry (Union[Unset, GetJobResponse200Type0FlowStatusRetry]):
         continued_on_error (Union[Unset, List['GetJobResponse200Type0FlowStatusContinuedOnErrorItem']]): On a root flow,
-            the steps at any depth that failed and that the flow went past because of continue_on_error (at most 100).
+            the steps at any depth that failed and that the flow went past because of continue_on_error, or whose error a
+            trycatch step caught (at most 100).
         test_subflows (Union[Unset, GetJobResponse200Type0FlowStatusTestSubflows]): In a flow test run, deployed subflow
             path -> the flow value with the test's step overrides applied, run in place of the deployed subflow.
     """

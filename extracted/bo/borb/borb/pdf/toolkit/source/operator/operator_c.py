@@ -1,18 +1,8 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-The 'C' operator: Append a cubic Bézier curve to the current path.
+"""Handle the 'c' PDF operator.
 
-The 'C' operator is used to append a cubic Bézier curve to the current path in a PDF content stream.
-The curve is defined by three points: the current point (which serves as the starting point),
-the two control points (x1, y1) and (x2, y2), and the endpoint (x3, y3). The curve is drawn from
-the current point to the point (x3, y3), using the control points to shape the curve.
-
-After this operator is executed, the current point is updated to the endpoint (x3, y3).
-
-Note:
-    Refer to PDF specification section 8.5.2.2, "Cubic Bézier Curves", for more details on how
-    Bézier curves are calculated and rendered.
+The operands specify two control points and an endpoint.
 """
 
 import typing
@@ -29,19 +19,9 @@ from borb.pdf.toolkit.source.operator.source import (
 
 
 class Operatorc(Operator):
-    """
-    The 'C' operator: Append a cubic Bézier curve to the current path.
+    """Handler for the 'c' PDF operator.
 
-    The 'C' operator is used to append a cubic Bézier curve to the current path in a PDF content stream.
-    The curve is defined by three points: the current point (which serves as the starting point),
-    the two control points (x1, y1) and (x2, y2), and the endpoint (x3, y3). The curve is drawn from
-    the current point to the point (x3, y3), using the control points to shape the curve.
-
-    After this operator is executed, the current point is updated to the endpoint (x3, y3).
-
-    Note:
-        Refer to PDF specification section 8.5.2.2, "Cubic Bézier Curves", for more details on how
-        Bézier curves are calculated and rendered.
+    Append a cubic Bézier curve with two explicit control points.
     """
 
     #
@@ -51,6 +31,14 @@ class Operatorc(Operator):
     #
     # PRIVATE
     #
+
+    @staticmethod
+    def __apply_transformation_matrix(
+        x: float, y: float, matrix: typing.List[typing.List[float]]
+    ) -> typing.Tuple[float, float]:
+        x_transformed: float = x * matrix[0][0] + y * matrix[1][0] + matrix[2][0]
+        y_transformed: float = x * matrix[0][1] + y * matrix[1][1] + matrix[2][1]
+        return x_transformed, y_transformed
 
     @staticmethod
     def __bezier(
@@ -90,17 +78,7 @@ class Operatorc(Operator):
         page: Page,
         source: Source,
     ) -> None:
-        """
-        Apply the operator's logic to the given `Page`.
-
-        This method executes the operator using the provided operands, applying its
-        effects to the specified `Page` via the `Source` processor. Subclasses should
-        override this method to implement specific operator behavior.
-
-        :param page: The `Page` object to which the operator is applied.
-        :param source: The `Source` object managing the content stream.
-        :param operands: A list of `PDFType` objects representing the operator's operands.
-        """
+        """Append a cubic Bézier curve with two explicit control points."""
         assert isinstance(operands[0], float) or isinstance(operands[0], int)
         assert isinstance(operands[1], float) or isinstance(operands[1], int)
         assert isinstance(operands[2], float) or isinstance(operands[2], int)
@@ -113,6 +91,13 @@ class Operatorc(Operator):
         y2: typing.Union[float, int] = operands[3]
         x3: typing.Union[float, int] = operands[4]
         y3: typing.Union[float, int] = operands[5]
+
+        # transform
+        matrix: typing.List[typing.List[float]] = source.transformation_matrix
+        x1, y1 = Operatorc.__apply_transformation_matrix(x1, y1, matrix)
+        x2, y2 = Operatorc.__apply_transformation_matrix(x2, y2, matrix)
+        x3, y3 = Operatorc.__apply_transformation_matrix(x3, y3, matrix)
+
         last_shape: ShapeType = source.path[-1]
         last_line: LineType = last_shape[-1]
         last_point: PointType = last_line[-1]
@@ -121,23 +106,9 @@ class Operatorc(Operator):
         )
 
     def get_name(self) -> str:
-        """
-        Retrieve the name of the operator.
-
-        The name is a string identifier that corresponds to the operator
-        in a PDF content stream (e.g., "BT" for Begin Text or "q" for Save Graphics State).
-
-        :return: The name of the operator as a string.
-        """
+        """Return the operator token 'c'."""
         return "c"
 
     def get_number_of_operands(self) -> int:
-        """
-        Retrieve the expected number of operands for this operator.
-
-        The number of operands varies depending on the operator's purpose. For example,
-        some operators might require no operands, while others may require multiple.
-
-        :return: The number of operands expected by this operator as an integer.
-        """
+        """Return 6; this operator takes six operands."""
         return 6

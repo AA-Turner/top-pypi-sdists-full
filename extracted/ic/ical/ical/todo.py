@@ -12,25 +12,33 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import datetime
-import enum
-from typing import Annotated, Any, Optional, Self, Union
+from typing import Any, Self
 import logging
 
-from pydantic import BeforeValidator, Field, field_serializer, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic.fields import FieldInfo
 
+from ical.parse_context import get_parse_context
+from ical.parsing.component import ParsedComponent
 from ical.parsing.property import ParsedProperty
-from ical.types.data_types import serialize_field
 
 from .alarm import Alarm
 from .component import (
     ComponentModel,
+    DateOrDateTime,
+    ExDateList,
+    RDateList,
+    add_rdate_period_value_param,
+    validate_component_list,
     validate_duration_unit,
+    validate_uid_non_empty,
+    validate_uid_present,
     validate_until_dtstart,
     validate_recurrence_dates,
 )
-from .exceptions import CalendarParseError, ParameterValueError
-from .iter import RulesetIterable, as_rrule
+from .location import Location
+from .exceptions import ParameterValueError
+from ._iter_rrule import as_rrule
 from .timespan import Timespan
 from .types import (
     Attachment,
@@ -47,14 +55,13 @@ from .types import (
     RequestStatus,
     Uri,
     RelatedTo,
-    Period,
 )
 from .util import (
+    add_elapsed_duration,
+    disambiguate_fall_back_end,
     dtstamp_factory,
+    elapsed_duration,
     normalize_datetime,
-    parse_date_and_datetime,
-    parse_date_and_datetime_list,
-    parse_rdate_list,
     uid_factory,
     local_timezone,
 )
@@ -77,9 +84,7 @@ class TodoStatus(CaseInsensitiveEnum):
 class Todo(ComponentModel):
     """A calendar todo component."""
 
-    dtstamp: Union[datetime.date, datetime.datetime] = Field(
-        default_factory=dtstamp_factory
-    )
+    dtstamp: DateOrDateTime = Field(default_factory=lambda: dtstamp_factory())
     """Specifies the date and time the item was created."""
 
     uid: str = Field(default_factory=lambda: uid_factory())
@@ -95,7 +100,7 @@ class Todo(ComponentModel):
     type of item.
     """
 
-    classification: Optional[Classification] = Field(alias="class", default=None)
+    classification: Classification | None = Field(alias="class", default=None)
     """An access classification for a calendar to-do item.
 
     This provides a method of capturing the scope of access of a calendar, in
@@ -105,39 +110,31 @@ class Todo(ComponentModel):
     comment: list[str] = Field(default_factory=list)
     """Specifies a comment to the calendar user."""
 
-    completed: Optional[datetime.datetime] = None
+    completed: datetime.datetime | None = None
 
     contacts: list[str] = Field(alias="contact", default_factory=list)
     """Contact information associated with the item."""
 
-    created: Optional[datetime.datetime] = None
+    created: datetime.datetime | None = None
 
-    description: Optional[str] = None
+    description: str | None = None
     """A more complete description of the item than provided by the summary."""
 
     # Has alias of 'start'
-    dtstart: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = None
+    dtstart: DateOrDateTime | None = None
     """The start time or start day of the item."""
 
-    due: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = None
+    due: DateOrDateTime | None = None
 
-    duration: Optional[datetime.timedelta] = None
+    duration: datetime.timedelta | None = None
     """The duration of the item as an alternative to an explicit end date/time."""
 
-    geo: Optional[Geo] = None
+    geo: Geo | None = None
     """Specifies a latitude and longitude global position for the activity."""
 
-    last_modified: Optional[datetime.datetime] = Field(
-        alias="last-modified", default=None
-    )
+    last_modified: datetime.datetime | None = Field(alias="last-modified", default=None)
 
-    color: Optional[str] = None
+    color: str | None = None
     """Specifies a color associated with the todo.
 
     The value MUST be a case-insensitive color name defined in CSS3-Color (e.g., "blue" or "turquoise")
@@ -150,18 +147,18 @@ class Todo(ComponentModel):
     conference: list[Conference] = Field(default_factory=list)
     """Specifies one or more conferences associated with the todo."""
 
-    location: Optional[str] = None
+    location: str | None = None
     """Defines the intended venue for the activity defined by this item."""
 
-    organizer: Optional[CalAddress] = None
+    organizer: CalAddress | None = None
     """The organizer of a group-scheduled calendar entity."""
 
-    percent: Optional[int] = None
+    percent: int | None = None
 
-    priority: Optional[Priority] = None
+    priority: Priority | None = None
     """Defines the relative priority of the todo item."""
 
-    recurrence_id: Optional[RecurrenceId] = Field(default=None, alias="recurrence-id")
+    recurrence_id: RecurrenceId | None = Field(default=None, alias="recurrence-id")
     """Defines a specific instance of a recurring item.
 
     The full range of items specified by a recurrence set is referenced
@@ -177,7 +174,7 @@ class Todo(ComponentModel):
         default_factory=list,
     )
 
-    rrule: Optional[Recur] = None
+    rrule: Recur | None = None
     """A recurrence rule specification.
 
     Defines a rule for specifying a repeated event. The recurrence set is the complete
@@ -190,10 +187,7 @@ class Todo(ComponentModel):
     sure all instances have the same start time regardless of time zone changing.
     """
 
-    rdate: Annotated[
-        list[Union[datetime.date, datetime.datetime, Period]],
-        BeforeValidator(parse_rdate_list),
-    ] = Field(default_factory=list)
+    rdate: RDateList = Field(default_factory=list)
     """Defines the list of date/time values for recurring events.
 
     Can appear along with the rrule property to define a set of repeating occurrences of the
@@ -202,10 +196,7 @@ class Todo(ComponentModel):
     and rdate properties then excluding any times specified by exdate.
     """
 
-    exdate: Annotated[
-        list[Union[datetime.date, datetime.datetime]],
-        BeforeValidator(parse_date_and_datetime_list),
-    ] = Field(default_factory=list)
+    exdate: ExDateList = Field(default_factory=list)
     """Defines the list of exceptions for recurring events.
 
     The exception dates are used in computing the recurrence set. The recurrence set is
@@ -214,7 +205,7 @@ class Todo(ComponentModel):
     then excluding any times specified by exdate.
     """
 
-    sequence: Optional[int] = None
+    sequence: int | None = None
     """The revision sequence number in the calendar component.
 
     When an event is created, its sequence number is 0. It is monotonically incremented
@@ -222,17 +213,17 @@ class Todo(ComponentModel):
     the calendar event.
     """
 
-    status: Optional[TodoStatus] = None
+    status: TodoStatus | None = None
     """Defines the overall status or confirmation of the event.
 
     In a group-scheduled calendar, used by the organizer to provide a confirmation
     of the event to attendees.
     """
 
-    summary: Optional[str] = None
+    summary: str | None = None
     """Defines a short summary or subject for the event."""
 
-    url: Optional[Uri] = None
+    url: Uri | None = None
     """Defines a url associated with the item.
 
     May convey a location where a more dynamic rendition of the item can be found.
@@ -243,6 +234,22 @@ class Todo(ComponentModel):
 
     alarms: list[Alarm] = Field(alias="valarm", default_factory=list)
 
+    @field_validator("alarms", mode="before")
+    @classmethod
+    def _isolate_alarms(cls, value: Any) -> Any:
+        """Skip invalid VALARM subcomponents when partial parsing is enabled."""
+        if (
+            not get_parse_context().skip_invalid_components
+            or not isinstance(value, list)
+            or not value
+            or not isinstance(value[0], dict)
+        ):
+            return value
+        return validate_component_list(Alarm, value, "VALARM")
+
+    locations: list[Location] = Field(alias="vlocation", default_factory=list)
+    """Structured locations associated with the todo (RFC 9073 §7.2)."""
+
     extras: list[ExtraProperty] = Field(default_factory=list)
 
     def __init__(self, **data: Any) -> None:
@@ -250,6 +257,12 @@ class Todo(ComponentModel):
         if "start" in data:
             data["dtstart"] = data.pop("start")
         super().__init__(**data)
+
+    def __encode_component__(self, name: str) -> ParsedComponent:
+        """Encode todo component with VALUE=PERIOD on Period RDATE entries."""
+        return add_rdate_period_value_param(
+            super().__encode_component__(name), self.rdate
+        )
 
     @property
     def start(self) -> datetime.datetime | datetime.date | None:
@@ -261,7 +274,7 @@ class Todo(ComponentModel):
         """Return the todos start as a datetime."""
         if not self.dtstart:
             return None
-        return normalize_datetime(self.dtstart).astimezone(tz=datetime.timezone.utc)
+        return normalize_datetime(self.dtstart).astimezone(tz=datetime.UTC)
 
     @property
     def end(self) -> datetime.datetime | datetime.date | None:
@@ -274,9 +287,8 @@ class Todo(ComponentModel):
 
         if self.due:
             return self.due
-        if self.duration is not None:
-            assert self.dtstart is not None
-            return self.dtstart + self.duration
+        if self.duration is not None and self.dtstart is not None:
+            return add_elapsed_duration(self.dtstart, self.duration)
         if type(self.dtstart) is datetime.date:
             return self.dtstart + datetime.timedelta(days=1)
 
@@ -292,9 +304,8 @@ class Todo(ComponentModel):
         and the result is zero."""
         if self.duration is not None:
             return self.duration
-        if self.dtstart:
-            assert self.end
-            return self.end - self.dtstart
+        if self.dtstart is not None and (end := self.end) is not None:
+            return elapsed_duration(self.dtstart, end)
         return datetime.timedelta(days=1)
 
     def is_due(self, tzinfo: datetime.tzinfo | None = None) -> bool:
@@ -322,15 +333,13 @@ class Todo(ComponentModel):
                 dtstart = datetime.datetime.now(tzinfo).date()
                 dtend = dtstart + datetime.timedelta(days=1)
             else:
-                # Component with a DTSTART but no DUE date will be sorted next
+                # Component with a DUE date but no DTSTART will be sorted next
                 # to the due date.
                 dtstart = dtend
         elif dtend is None:
-            # Component with a DTSTART but not DUE date will be sorted next to the start date
+            # Component with a DTSTART but no DUE date will be sorted next to the start date
             dtend = dtstart
-        return Timespan.of(
-            normalize_datetime(dtstart, tzinfo), normalize_datetime(dtend, tzinfo)
-        )
+        return Timespan.of(dtstart, dtend, tzinfo)
 
     @property
     def recurring(self) -> bool:
@@ -341,9 +350,7 @@ class Todo(ComponentModel):
         to expand and copy the event to multiple places on the timeline
         using `as_rrule`.
         """
-        if self.rrule or self.rdate:
-            return True
-        return False
+        return bool(self.rrule or self.rdate)
 
     def as_rrule(self) -> Iterable[datetime.datetime | datetime.date] | None:
         """Return an iterable containing the occurrences of a recurring todo.
@@ -352,16 +359,14 @@ class Todo(ComponentModel):
         data model has a single todo item, but the timeline evaluates the recurrence
         to expand and copy the item to multiple places on the timeline.
 
-        This is only valid for events where `recurring` is True.
+        This is only valid for todos where `recurring` is True.
         """
-        if not self.rrule and not self.rdate:
-            return None
-        if self.due is None and self.duration is None:
-            raise CalendarParseError(
-                "Event must have a due date or duration to be recurring"
-            )
         return as_rrule(self.rrule, self.rdate, self.exdate, self.dtstart)
 
+    _validate_uid_present = model_validator(mode="before")(validate_uid_present)
+    _validate_uid_non_empty = field_validator("uid", mode="after")(
+        validate_uid_non_empty
+    )
     _validate_duration_unit = model_validator(mode="after")(validate_duration_unit)
 
     @model_validator(mode="after")
@@ -392,18 +397,20 @@ class Todo(ComponentModel):
                     dtstart,
                     due,
                 )
-                self.dtstart = datetime.datetime.combine(
-                    dtstart, datetime.time.min, tzinfo=due.tzinfo
+                self._set_field_unvalidated(
+                    "dtstart",
+                    datetime.datetime.combine(
+                        dtstart, datetime.time.min, tzinfo=due.tzinfo
+                    ),
                 )
-        elif isinstance(due, datetime.date):
-            if isinstance(dtstart, datetime.datetime):
-                _LOGGER.debug(
-                    "Repairing unexpected dtstart value '%s' as date with due value '%s' as datetime",
-                    dtstart,
-                    due,
-                )
-                self.dtstart = dtstart.date()
-                _LOGGER.debug("values=%s", self)
+        elif isinstance(due, datetime.date) and isinstance(dtstart, datetime.datetime):
+            _LOGGER.debug(
+                "Repairing unexpected dtstart value '%s' as datetime with due value '%s' as date",
+                dtstart,
+                due,
+            )
+            self._set_field_unvalidated("dtstart", dtstart.date())
+            _LOGGER.debug("values=%s", self)
         return self
 
     @model_validator(mode="after")
@@ -427,13 +434,18 @@ class Todo(ComponentModel):
         """Validate that the due property is later than dtstart."""
         if not (due := self.due) or not (dtstart := self.dtstart):
             return self
-        if due < dtstart:
+        if (fixed_due := disambiguate_fall_back_end(dtstart, due)) is not due:
+            due = fixed_due
+            self._set_field_unvalidated("due", due)
+        # Compare elapsed UTC duration rather than wall-clock `due < dtstart`,
+        # which ignores PEP 495 fold when both datetimes share the same tzinfo.
+        if elapsed_duration(dtstart, due) < datetime.timedelta(0):
             _LOGGER.debug(
                 "Due date %s is earlier than start date %s, adjusting start date",
                 due,
                 dtstart,
             )
-            self.dtstart = due - datetime.timedelta(days=1)
+            self._set_field_unvalidated("dtstart", due - datetime.timedelta(days=1))
         return self
 
     _validate_until_dtstart = model_validator(mode="after")(validate_until_dtstart)
@@ -455,5 +467,3 @@ class Todo(ComponentModel):
                 )
                 return None
             raise err
-
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]

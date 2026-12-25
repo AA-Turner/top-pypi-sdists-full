@@ -66,6 +66,14 @@ pub fn transpose_i(m: &MatI) -> MatI {
     ]
 }
 
+pub fn transpose_d(m: &MatD) -> MatD {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
 pub fn negate_i(m: &MatI) -> MatI {
     [
         [-m[0][0], -m[0][1], -m[0][2]],
@@ -84,6 +92,25 @@ pub fn det_d(m: &MatD) -> f64 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+/// Inverse matrix, or `None` when the determinant is exactly zero.
+pub fn inverse_d(m: &MatD) -> Option<MatD> {
+    let d = det_d(m);
+    if d == 0.0 {
+        return None;
+    }
+    let mut c = [[0.0; 3]; 3];
+    c[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / d;
+    c[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / d;
+    c[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / d;
+    c[0][1] = (m[2][1] * m[0][2] - m[2][2] * m[0][1]) / d;
+    c[1][1] = (m[2][2] * m[0][0] - m[2][0] * m[0][2]) / d;
+    c[2][1] = (m[2][0] * m[0][1] - m[2][1] * m[0][0]) / d;
+    c[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / d;
+    c[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / d;
+    c[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / d;
+    Some(c)
 }
 
 /// Returns `a * b`.  Aliasing-safe (returned by value).

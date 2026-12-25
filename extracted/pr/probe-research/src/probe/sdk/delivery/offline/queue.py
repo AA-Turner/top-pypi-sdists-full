@@ -11,6 +11,7 @@ from ....foundation.durable.durable import file_lock, now_iso, read_plain_file, 
 from ..journal.journal import Journal
 from ....foundation.outbox_root import get_shared_outbox_root
 from ..journal.paths import default_root  # noqa: F401 -- the front door's name for it
+from ..journal.row_log.row_log import count_unlanded_rows
 from ..journal.spill.spill import count_spilled
 
 OFFLINE_DIRNAME = "offline"
@@ -108,7 +109,8 @@ def describe(directory: Path) -> dict:
     manifest = read_manifest(directory) or {}
     journal = Journal(directory)
     # A write a busy lock spilled is not in the queue yet, and not delivered either (Codex on #6809).
-    pending = len(journal.pending()) + len(journal.waiting()) + count_spilled(directory)
+    # The rows first: they move into `ops/`.
+    pending = count_unlanded_rows(directory) + len(journal.pending()) + len(journal.waiting()) + count_spilled(directory)
     failed = len(journal.failed())
     # An entry with no id (a create a person discarded, `ops/awaited.set_aside_waiters`) made no run.
     mapped = (read_mapping(directory).get(str(manifest.get("creation_key"))) or {}).get("id")

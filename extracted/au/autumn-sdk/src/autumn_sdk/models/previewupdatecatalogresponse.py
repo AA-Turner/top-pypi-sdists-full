@@ -3740,6 +3740,7 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[
         Nullable[
@@ -3758,6 +3759,8 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[
@@ -3769,7 +3772,14 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)
@@ -4042,6 +4052,8 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
     r"""Previous included / prepaid_only / version. Null when created or removed, or when no row scalar changed."""
     version_slug: NotRequired[str]
     r"""Version slug of the license-plan row this link points at."""
+    unlimited: NotRequired[bool]
+    r"""Whether this plan allows unlimited license assignments."""
     metadata: NotRequired[Dict[str, Any]]
     r"""Arbitrary key-value metadata defined by you on this link."""
     plan: NotRequired[PlanTypedDict]
@@ -4076,6 +4088,9 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
     version_slug: Optional[str] = None
     r"""Version slug of the license-plan row this link points at."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this plan allows unlimited license assignments."""
+
     metadata: Optional[Dict[str, Any]] = None
     r"""Arbitrary key-value metadata defined by you on this link."""
 
@@ -4088,7 +4103,9 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["version_slug", "metadata", "plan", "plan_change"])
+        optional_fields = set(
+            ["version_slug", "unlimited", "metadata", "plan", "plan_change"]
+        )
         nullable_fields = set(["previous_attributes", "plan_change"])
         serialized = handler(self)
         m = {}
@@ -4506,6 +4523,8 @@ class PreviewUpdateCatalogResponsePlansItemLicensesItemTypedDict(TypedDict):
     r"""Number of license assignments included with this plan for free."""
     version_slug: NotRequired[str]
     r"""Version slug of the license-plan row this link points at."""
+    unlimited: NotRequired[bool]
+    r"""Whether this plan allows unlimited license assignments."""
     metadata: NotRequired[Dict[str, Any]]
     r"""Arbitrary key-value metadata defined by you on this link."""
     plan: NotRequired[PlanTypedDict]
@@ -4524,6 +4543,9 @@ class PreviewUpdateCatalogResponsePlansItemLicensesItem(BaseModel):
     version_slug: Optional[str] = None
     r"""Version slug of the license-plan row this link points at."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this plan allows unlimited license assignments."""
+
     metadata: Optional[Dict[str, Any]] = None
     r"""Arbitrary key-value metadata defined by you on this link."""
 
@@ -4531,7 +4553,7 @@ class PreviewUpdateCatalogResponsePlansItemLicensesItem(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["version_slug", "metadata", "plan"])
+        optional_fields = set(["version_slug", "unlimited", "metadata", "plan"])
         serialized = handler(self)
         m = {}
 

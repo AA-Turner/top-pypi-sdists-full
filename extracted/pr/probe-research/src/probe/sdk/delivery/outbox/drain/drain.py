@@ -18,6 +18,12 @@ from ...ops.awaited import skip_held_slug_checks_in
 from ...uploader_slot import mark_queued_sends, settle_slots
 
 
+#: The report's error when another drain kept the drain lock past the wait (`DrainReport.lock_busy`).
+LOCK_BUSY = "another drain holds the lock"
+#: How long a run's own pass waits for another process that is putting logged rows in line.
+LAND_WAIT_SECONDS = 2.0
+
+
 @skip_held_slug_checks_in  # it binds and settles held creates itself
 def drain(
     journal: Journal,
@@ -39,6 +45,7 @@ def drain(
     senders: "SenderClients | None" = None,
     should_take_unreported: bool = False,
     should_use_kept_keys: bool = False,
+    limits: "DrainLimits | None" = None,
     _include_receipts: bool = True,
 ) -> DrainReport:
     """Deliver queued ops, FIFO within each run and runs round-robin (plan 1.6); one pass per
@@ -55,6 +62,7 @@ def drain(
     ``should_take_unreported``: the worker's passes only (D1): count and clear the waiting room's and torn
     files' dead letters, since only the worker sends `outbox.drained`. ``should_use_kept_keys``: `probe outbox drain`
     only: a credential queue's writes go with the key it keeps (D6.2, `get_kept_env`), never put in `os.environ`.
+    ``limits``: that command's too: what it may still start, and the keys refused since it began.
     ``senders``: the worker's `SenderClients`, kept across passes (I13); without one a pass builds
     its own and closes them at its end. ``client_factory``: tests. ``on_error`` may raise to keep
     the op as it was; ``on_delivered`` runs after a delivery is durable and cannot fail it.
@@ -81,6 +89,7 @@ def drain(
                 senders=senders,
                 should_take_unreported=should_take_unreported,
                 should_use_kept_keys=should_use_kept_keys,
+                limits=limits,
             )
     options = DrainOptions(
         run_ref=run_ref,
@@ -99,6 +108,7 @@ def drain(
         senders=senders,
         should_take_unreported=should_take_unreported,
         should_use_kept_keys=should_use_kept_keys,
+        limits=limits,
     )
     report = DrainPass(journal, options).run()
     kept = KeptKey.find(journal.dir) if not report.remaining else None
@@ -127,6 +137,7 @@ def _drain_namespaces(
     senders=None,
     should_take_unreported=False,
     should_use_kept_keys=False,
+    limits=None,
 ) -> DrainReport:
     """One pass per namespace (the root queue and its credential queues), reports summed."""
     combined = DrainReport()
@@ -162,6 +173,7 @@ def _drain_namespaces(
             senders=senders,
             should_take_unreported=should_take_unreported,
             should_use_kept_keys=should_use_kept_keys,
+            limits=limits,
             _include_receipts=False,
         )
         _add_part_report(combined, part)
@@ -198,7 +210,7 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.stopped_transient |= part.stopped_transient
     combined.held_back += part.held_back
     combined.credential_held += part.credential_held
-    combined.errors.extend(part.errors)
+    combined.errors.extend([error for error in part.errors if error not in combined.errors])  # each queue says `wal/`'s
     combined.deadline_reached |= part.deadline_reached
     combined.lock_busy |= part.lock_busy
     combined.unreachable |= part.unreachable
@@ -262,9 +274,11 @@ class DrainOptions:
     senders: "SenderClients | None" = None
     should_take_unreported: bool = False
     should_use_kept_keys: bool = False
+    limits: "DrainLimits | None" = None
 
 
 if TYPE_CHECKING:
+    from probe.sdk.delivery.outbox.drain.run_drain import DrainLimits
     from probe.sdk.delivery.outbox.drain.window import CollectWindow
     from probe.sdk.delivery.outbox.drain.settle import DrainSettleMixin
     from probe.sdk.delivery.outbox.drain.senders import DrainSendersMixin
@@ -332,9 +346,16 @@ class DrainPass(_DrainPassParts):
         if not journal.receipt_enabled:
             # Writes a busy lock spilled in a process that is gone join the queue first (T20).
             move_orphans(journal)
+            # Then every process's logged rows, in the order they were logged (T12). A run's own pass waits a little
+            # for another process doing it; any other goes on, and the next finds them in line.
+            timeout = LAND_WAIT_SECONDS if self.options.run_ref is not None else 0.0
+            landing = queue_rows(journal, lock_timeout=timeout)
+            self.report.errors += landing.describe()
+            if landing.is_busy and self.options.limits is not None:
+                self.options.limits.is_landing_busy = True
         if journal.paused:
-            self.report.remaining = journal._count_dir(journal.ops_dir)[0]
-            self.report.spilled = count_spilled(journal.dir)
+            self.report.spilled = _count_not_in_line(journal)  # before the folder it moves to
+            self.report.remaining = self._count_waiting()
             return False
         if os.path.lexists(journal.paused_file):
             # A copied pause whose source resumed (`copy_pause_from`): writers go by the marker alone, so the
@@ -353,6 +374,11 @@ class DrainPass(_DrainPassParts):
                 pass
         return True
 
+    def _count_waiting(self) -> int:
+        """What a pass that never read the queue leaves in it, the large files in their own queue too."""
+        parts = 0 if self.journal.receipt_enabled else _multipart_pending_count(self.journal)
+        return self.journal._count_dir(self.journal.ops_dir)[0] + parts
+
     def _take_lock(self) -> bool:
         """The drain lock, or a `lock_busy` report when another drain keeps it past the wait."""
         journal = self.journal
@@ -367,12 +393,12 @@ class DrainPass(_DrainPassParts):
             want=journal.drain_want if urgent and not journal.receipt_enabled else None,
         ):
             self.lock_handle.close()
-            self.report.remaining = journal._count_dir(journal.ops_dir)[0]
-            self.report.spilled = count_spilled(journal.dir)
+            self.report.spilled = _count_not_in_line(journal)  # before the folder it moves to
+            self.report.remaining = self._count_waiting()
             self.report.lock_busy = True
-            self.report.errors.append("another drain holds the lock")
+            self.report.errors.append(LOCK_BUSY)
             return False
-        self.drain_hold = _DrainHold(journal, self.lock_handle, urgent=urgent)
+        self.drain_hold = _DrainHold(journal, self.lock_handle, urgent=urgent, limits=self.options.limits)
         return True
 
     # -- the queue ------------------------------------------------------------------------------
@@ -514,32 +540,56 @@ class DrainPass(_DrainPassParts):
             on_disk = previous.get(StatusField.REFUSED_FINGERPRINTS) or {}
             if not isinstance(on_disk, dict):
                 on_disk = {}
+            scope_on_disk = previous.get(StatusField.SCOPE_REFUSED_FINGERPRINTS) or {}
+            if not isinstance(scope_on_disk, dict):
+                scope_on_disk = {}
             # A held run the caller backs off is skipped next pass; not recounting its holds
             # wrote `held: 0` while they still waited and the stuck signal flickered. The last
             # count stands for the ops this pass did not look at.
             carried = min(_status_count(previous.get(StatusField.HELD)), report.skipped)
             carried_close = min(_status_count(previous.get(StatusField.CLOSE_HELD)), carried)
+            carried_scope = min(_status_count(previous.get(StatusField.SCOPE_HELD)), carried)
             cleared = set(self.cooling) - set(on_disk)
             if before is None or previous.get(StatusField.GENERATION) != before or _read_queue_marks(journal) != marks:
                 recounted = None  # written since the recount (an append): it may be missing; recount under the lock
-            report.spilled = count_spilled(journal.dir)
+            report.spilled = _count_not_in_line(journal)
+            refused_fingerprints = {
+                **{fp: at for fp, at in on_disk.items() if fp not in self.delivered_fps},
+                **{fp: at for fp, at in self.refused_now.items() if fp not in cleared},
+            }
+            scope_refused_fingerprints = {
+                **{
+                    fp: at
+                    for fp, at in scope_on_disk.items()
+                    if fp in refused_fingerprints and fp not in self.credential_refused_now
+                },
+                **{
+                    fp: at
+                    for fp, at in self.scope_refused_now.items()
+                    if fp in refused_fingerprints and fp not in cleared and fp not in self.credential_refused_now
+                },
+            }
             report.remaining = journal._write_status_locked(
                 known=self.known,
                 recounted=recounted,
                 auth_blocked_since=(now_iso() if report.queue_auth_stopped else None),
                 held=report.credential_held + report.credential_refused + report.close_held + carried,
                 close_held=report.close_held + carried_close,
+                scope_held=self.scope_held_count + carried_scope,
                 held_at=now_iso(),
-                refused_fingerprints={
-                    **{fp: at for fp, at in on_disk.items() if fp not in self.delivered_fps},
-                    **{fp: at for fp, at in self.refused_now.items() if fp not in cleared},
-                },
+                refused_fingerprints=refused_fingerprints,
+                scope_refused_fingerprints=scope_refused_fingerprints,
                 last_error=_get_last_error(report) or self.held_note,
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
                 discarded_delta=_count_refused_writes(report),
                 replaced_delta=report.replaced,
                 repeated_closes_delta=report.repeated_closes,
             )
+
+
+def _count_not_in_line(journal: Journal) -> int:
+    """Writes spilled past a busy lock and logged rows not in the queue yet: not delivered, and no pass's to send."""
+    return count_spilled(journal.dir) + count_unlanded_rows(journal.dir)
 
 
 def _count_refused_writes(report: DrainReport) -> int:
@@ -582,6 +632,8 @@ def _read_generation(journal: Journal) -> str | None:
 
 
 from probe.sdk.delivery.journal.spill.spill import count_spilled, move_orphans  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.landing import queue_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import count_unlanded_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts  # noqa: E402 -- pieces need each other; the front door loads this one first

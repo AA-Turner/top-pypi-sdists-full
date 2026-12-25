@@ -1,6 +1,7 @@
 import enum
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Callable, Generic, List, Optional, TypeVar
 
 from pycarlo.common import get_logger
@@ -32,6 +33,19 @@ ComparisonType = FilterType
 
 # Type variable for the filter class
 FilterRuleT = TypeVar("FilterRuleT", bound="FilterRule")
+
+
+@lru_cache(maxsize=1024)
+def _compile_regexp(pattern: str) -> Optional["re.Pattern[str]"]:
+    """
+    Returns None for an invalid pattern, so one bad filter doesn't fail the whole collection.
+    Cached so the warning isn't logged again for every element checked.
+    """
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error as e:
+        logger.warning(f"Invalid regexp in filter, nothing will match {pattern!r}: {e}")
+        return None
 
 
 @dataclass
@@ -72,7 +86,7 @@ class FilterRule(DataClassJsonMixin):
                 )
                 for condition in self.conditions or []
             )
-        except AttributeError:
+        except (AttributeError, TypeError):  # non-string values never match
             return False
 
     @classmethod
@@ -80,6 +94,16 @@ class FilterRule(DataClassJsonMixin):
         # Field not specified on this object, e.g. self.field=None, which matches everything
         if value is None:
             return False
+
+        # An f-string would turn a missing pattern into "None"
+        if condition.value is None:
+            return False
+
+        if force_regexp or condition.comparison_type == FilterType.REGEXP:
+            # Lowercasing a regexp would change its meaning, for example \D (not a digit) would
+            # become \d (a digit)
+            regexp = _compile_regexp(f"^{condition.value}$")
+            return regexp is not None and regexp.match(value) is not None
 
         # The comparison is performed case-insensitive (check BaseFilter._safe_match)
         # We can use LOWER here since it is part of standard SQL (like AND/OR/NOT), so including it
@@ -89,10 +113,7 @@ class FilterRule(DataClassJsonMixin):
         filter_value = condition.value.lower()
         value = value.lower()
 
-        if force_regexp or condition.comparison_type == FilterType.REGEXP:
-            regexp = f"^{filter_value}$"
-            return re.match(regexp, value) is not None
-        elif condition.comparison_type == FilterType.PREFIX:
+        if condition.comparison_type == FilterType.PREFIX:
             return value.startswith(filter_value)
         elif condition.comparison_type == FilterType.SUFFIX:
             return value.endswith(filter_value)

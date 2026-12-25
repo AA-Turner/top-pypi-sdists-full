@@ -11,7 +11,8 @@ from pydantic import BaseModel, ValidationError
 from muxtower.agents.account_login.service import AccountLogins
 from muxtower.auth.service import TokenService
 from muxtower.continuing.place import continuing_runtime, look
-from muxtower.errors import Invalid
+from muxtower.errors import Invalid, Unavailable
+from muxtower.folders.lister import FolderLister
 from muxtower.infra.audit import AuditLog
 from muxtower.nodes.attachments import NodeUploads
 from muxtower.nodes.direct import TOKEN_PREFIX
@@ -86,6 +87,7 @@ class NodeApi:
         self.archiver = archiver
         self.placements = placements
         self.audit = audit
+        self.folders = FolderLister()  # asked on the event loop (`session.py`), never through `handle`
 
     def sessions(self) -> list[dict[str, Any]]:
         """Everything it lists itself (not what its own nodes report: a node is no hub of the hub's)."""
@@ -96,15 +98,19 @@ class NodeApi:
 
     def running(self) -> list[dict[str, Any]]:
         """Its Claude Code processes with Remote Control on, which the hub lists itself (`processes.py`)."""
-        return report(self.processes.running(), self.directory.checkout, self.directory.folder_paths)
+        running = self.processes.running()
+        with self.directory.one_listing():
+            return report(running, self.directory.checkout, self.directory.folder_paths)
 
     def place(self, cwd: str) -> dict[str, str] | None:
         """The project a folder here belongs to, worked out as for this daemon's own sessions (git, cached):
-        {project, source}, or None when it is in no repository here."""
+        {project, source}, or None when it is in no repository here. Unavailable: git did not say."""
         folder = os.path.expanduser(cwd)
         if not os.path.isabs(folder):
             return None
-        found = (self.directory.checkout or checkout)(folder)
+        found = (self.directory.placed_in or checkout)(folder)
+        if not found.known:
+            raise Unavailable("git did not answer in that folder")
         return None if found.source == "folder" else {"project": found.project, "source": found.source}
 
     def _logins(self) -> AccountLogins:
@@ -121,7 +127,10 @@ class NodeApi:
             case "conversation":
                 around = params.get("around")
                 after, limit = int(params.get("after", 0)), int(params.get("limit", 100))
-                return _json(d.conversation(sid, after, limit, int(around) if around is not None else None))
+                said = d.conversation(sid, after, limit, int(around) if around is not None else None)
+                return _json(said.with_thoughts() if params.get("thinking") else said)
+            case "thinking":
+                return _json(d.thinking(sid, int(params.get("seq", 0)), str(params.get("thought", ""))))
             case "image":
                 image = d.image(sid, str(params.get("path", "")))
                 return {"media_type": image.media_type, "data": base64.b64encode(image.data).decode()}
@@ -262,6 +271,8 @@ class NodeApi:
                     launch = CreateRequest.model_validate(params)
                 except ValidationError as exc:
                     raise Invalid("invalid create request") from exc
+                if launch.request.create_cwd:
+                    self.audit.record("hub", "create_folder", detail=f"cwd={launch.request.cwd or 'default'}")
                 return _json(
                     self.launcher.create(
                         launch.request,

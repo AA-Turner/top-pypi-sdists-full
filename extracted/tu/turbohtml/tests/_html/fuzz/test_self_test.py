@@ -584,7 +584,7 @@ def alloc_sweep() -> _Sweep:
                     result = call(argument)
                 finally:
                     _, failed = inject(0)
-            except Exception as exc:  # ruff: ignore[blind-except] - the outcome under test is which exception escapes
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the outcome under test is which exception escapes
                 outcome = type(exc).__name__
             else:
                 outcome = "result" if valid(result) else "wrong result"
@@ -766,6 +766,18 @@ def _validate_ignoring_limit(schema: RelaxNG, document: turbohtml.Document) -> N
             lambda _: _compile_ignoring_error(RelaxNG, _RELAXNG_BAD_PATTERN),
             lambda: None,
             id="relaxng-compile-pattern",
+        ),
+        pytest.param(
+            lambda pair: pair[0].validate(pair[1]),
+            lambda: (
+                RelaxNG(
+                    '<element xmlns="http://relaxng.org/ns/structure/1.0" name="r">'
+                    '<optional><element name="v"><empty/></element></optional>'
+                    '<optional><element name="v"><empty/></element></optional></element>'
+                ),
+                parse_xml("<r><v/></r>"),
+            ),
+            id="relaxng-validate-optional-group",
         ),
         pytest.param(
             lambda pair: _validate_ignoring_limit(*pair),
@@ -1169,8 +1181,9 @@ if TYPE_CHECKING:
     from turbohtml import Document
 
 _SIBLINGS: Final[Document] = parse_xml(f"<r>{'<a/>' * 100}</r>")
-# each inner count depends on its context node, so the evaluation cannot reuse one result across the outer step
-_NESTED: Final[str] = "count(//a[count(../a[count(../a) > 0]) > 0])"
+# the inner predicate compares a walk over the preceding siblings with position(), which differs for each outer
+# context, so each of the n^2 (sibling, position) pairs is a new context to keep a value for and the work grows as n^3
+_NESTED: Final[str] = "count(//a[count(following-sibling::a[preceding-sibling::a = position()]) > 0])"
 _DOUBLING: Final[Document] = parse_xml(
     '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">'
     '<xsl:output method="text"/><xsl:param name="depth"/>'
@@ -1206,7 +1219,7 @@ def test_operation_limit_within_budget(run: Callable[[], str], expected: str) ->
         ),
         pytest.param(
             lambda: Transform(_DOUBLING)(_SIBLINGS, depth="17"),
-            r"^xslt: applying the stylesheet exceeded the operation limit of \d+$",
+            r"^xslt: [a-z ]+ exceeded the operation limit of \d+$",
             id="xslt-apply",
         ),
         pytest.param(

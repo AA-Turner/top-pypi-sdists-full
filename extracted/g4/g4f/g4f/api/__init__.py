@@ -16,7 +16,7 @@ import os.path
 import hashlib
 import base64
 from contextlib import asynccontextmanager
-from urllib.parse import quote_plus, unquote_plus, urlsplit
+from urllib.parse import parse_qsl, quote_plus, unquote_plus, urlencode, urlsplit
 from fastapi import FastAPI, Response, Request, UploadFile, Form, Depends, Header, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
     StreamingResponse,
@@ -86,7 +86,7 @@ else:
 
 
 from g4f.requests import has_cdp
-from g4f.requests.tracking import add_request_sink
+from g4f.requests.tracking import MAX_REQUEST_BODY_BYTES, add_request_sink
 from g4f.requests.pass_hop import PASS_HOP_HEADER, reset_pass_hop, set_pass_hop
 
 import g4f
@@ -407,14 +407,34 @@ def _sanitize_headers(headers: dict[str, Any]) -> dict[str, Any]:
 
 
 def _record_outgoing_request(entry: dict[str, Any]) -> None:
-    """Add an outgoing provider request to the /api/logs store.
-
-    Outgoing requests are tracked by ``g4f.requests.tracking`` and never
-    include request/response bodies, so the log stays small.
-    """
+    """Add an outgoing provider request to the /api/logs store."""
     global _log_id_counter
     url = str(entry.get("url") or "")
     parsed = urlsplit(url)
+    body = entry.get("request_body")
+    if isinstance(body, str):
+        body_bytes = body.encode("utf-8")
+        if len(body_bytes) > MAX_REQUEST_BODY_BYTES:
+            body = f"<request body exceeds {MAX_REQUEST_BODY_BYTES} bytes>"
+        else:
+            headers = entry.get("request_headers") or {}
+            content_type = next((str(v).lower() for k, v in headers.items()
+                                 if k.lower() == "content-type"), "")
+            if "application/x-www-form-urlencoded" in content_type:
+                body = urlencode([
+                    (key, _redact_sensitive_body({key: value})[key])
+                    for key, value in parse_qsl(body, keep_blank_values=True)
+                ])
+            else:
+                try:
+                    body = json.loads(body)
+                except json.JSONDecodeError:
+                    if "application/json" in content_type and body not in (
+                        f"<request body exceeds {MAX_REQUEST_BODY_BYTES} bytes>",
+                        "<binary request body not captured>",
+                    ):
+                        body = "<unparseable JSON request body>"
+    body = _redact_sensitive_body(body)
     _log_id_counter += 1
     log_entry: dict[str, Any] = {
         "id": _log_id_counter,
@@ -431,7 +451,7 @@ def _record_outgoing_request(entry: dict[str, Any]) -> None:
         "direction": "outgoing",
         "streaming": False,
         "request_headers": _sanitize_headers(entry.get("request_headers") or {}),
-        "request_body": None,
+        "request_body": body,
         "response_headers": _sanitize_headers(entry.get("response_headers") or {}),
         "response_body": None,
     }
@@ -443,7 +463,7 @@ def _record_outgoing_request(entry: dict[str, Any]) -> None:
         _save_har_entry(
             log_entry,
             url,
-            request_body=entry.get("request_body"),
+            request_body=body,
             response_body=None,
         )
     _request_log.append(log_entry)
@@ -1044,7 +1064,12 @@ def create_app() -> FastAPI:
 
         resp_headers_log = _sanitize_headers(dict(response.headers))
         if capture_body:
-            if not is_streaming:
+            # Mounted WSGI (GUI) responses can carry body_iterator=None
+            # under the native binary; iterating it raised
+            # "object of type NoneType is not async iterable" on /chat/.
+            if capture_body and getattr(response, "body_iterator", None) is None:
+                capture_body = False
+            if not is_streaming and capture_body:
                 chunks: list[bytes] = []
                 async for chunk in response.body_iterator:
                     chunks.append(chunk)
@@ -1065,7 +1090,7 @@ def create_app() -> FastAPI:
                     headers=resp_headers,
                     media_type=response.media_type,
                 )
-            else:
+            elif capture_body:
                 # Tee the streaming iterator: forward chunks to client AND accumulate for log
                 sse_chunks: list[bytes] = []
                 orig_iterator = response.body_iterator
@@ -3580,13 +3605,17 @@ def run_api(
     use_colors: Optional[bool] = None,
     **kwargs: Any,
 ) -> None:
+    # G4F_DEBUG=1 enables debug logging without the --debug flag
+    # (the native binary is usually started with no arguments).
+    debug = debug or g4f.debug.env_flag("G4F_DEBUG")
+    if debug:
+        g4f.debug.logging = True
+    use_colors = g4f.debug.resolve_use_colors(use_colors)
+    g4f.debug.configure_logging(debug, use_colors)
     print(
-        f"Starting server... [g4f v-{g4f.version.utils.current_version}]"
+        f"Starting server... [g4f v-{g4f.version.utils.current_version or 'unknown'}]"
         + (" (debug)" if debug else "")
     )
-
-    if use_colors is None:
-        use_colors = debug
 
     if bind is not None:
         host, port = bind.split(":")
@@ -3613,6 +3642,8 @@ def run_api(
         method = "create_app_debug" if debug else "create_app"
 
     uvicorn_options: dict[str, Any] = {
+        "log_level": "debug" if debug else "info",
+        "access_log": True,
         "timeout_keep_alive": 65,
         "backlog": 2048,
         # Avoid hanging forever on shutdown when a long-running request (e.g.

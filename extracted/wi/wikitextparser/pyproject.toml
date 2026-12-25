@@ -21,7 +21,7 @@ dependencies = [
     "regex >= 2022.9.11",
     "wcwidth",
 ]
-version = "4.0.2"
+version = "4.0.3"
 
 [[project.authors]]
 name = "5j9"
@@ -88,6 +88,7 @@ min-severity = "info"
 
 [tool.pyrefly.errors]
 incompatible-comparison = "warn"
+unused-type-ignore = "warn"
 
 [dependency-groups]
 dev = [

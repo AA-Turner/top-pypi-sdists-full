@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-from collections import deque
 import contextvars
 import os
+import queue
 import threading
 import time
 from typing import Any, Callable
@@ -37,33 +37,64 @@ class WriteAbandoned(BaseException):
 
 
 class JobState(StrEnum):
-    PENDING = "pending"
-    RUNNING = "running"
     #: Past its first write that cannot be undone: the caller no longer drops it.
     CLAIMED = "claimed"
+    #: The work came to its end.
     DONE = "done"
     #: Its caller gave up before the claim: it never writes.
     ABANDONED = "abandoned"
+    #: Its caller returned while it ran (a claimed write still landing): the helper counts as stuck.
+    LEFT = "left"
+    #: Its caller was interrupted (Ctrl-C) while it ran: a failure is told as for LEFT, but no bound has passed, so the
+    #: helper is not stuck and the job's last `log()` is taken.
+    INTERRUPTED = "interrupted"
 
 
 class _Job:
-    __slots__ = ("work", "context", "bound", "state", "result", "error", "queued_at", "started_at", "is_left",
-                 "on_late_error")
+    __slots__ = ("work", "context", "bound", "result", "error", "queued_at", "on_late_error", "done", "_fate", "_end")
 
     def __init__(self, work: Callable[[], Any], bound: float,
                  on_late_error: Callable[[BaseException], None] | None = None) -> None:
         self.work = work
-        #: Told when a write its caller left landing (`is_left`) fails after all: that caller counted it landed.
+        #: Told when a write its caller did not wait for fails after all: that caller counted it landed, or nothing.
         self.on_late_error = on_late_error
         self.context = contextvars.copy_context()  # the caller's run, session and call-writes scope
         self.bound = bound
-        self.state = JobState.PENDING
         self.result: Any = None
         self.error: BaseException | None = None
         self.queued_at = time.monotonic()
-        self.started_at: float | None = None
-        #: Its caller returned while it ran (a claimed write still landing): the helper counts as stuck.
-        self.is_left = False
+        #: Free once the helper is done with it. A bare lock: its caller is woken once, by this and nothing else.
+        self.done = threading.Lock()
+        self.done.acquire()
+        #: What the caller and the helper may both decide, the first to say it wins: one C call (`setdefault`), never a
+        #: lock. A signal handler that logs waits for the helper while the caller it interrupted keeps what it holds.
+        self._fate: dict[str, JobState] = {}
+        self._end: dict[str, JobState] = {}
+
+    def settle_fate(self, state: JobState) -> JobState:
+        """CLAIMED, ABANDONED, or DONE for work that ended with no claim: whichever was said first."""
+        return self._fate.setdefault("state", state)
+
+    def settle_end(self, state: JobState) -> JobState:
+        """How a claimed write and its caller part, DONE, LEFT or INTERRUPTED: whichever was said first."""
+        return self._end.setdefault("state", state)
+
+    def report_late_error(self) -> None:
+        """A claimed write failed with no caller to raise it to. Never raises: counting a loss stops nobody."""
+        if self.error is None or isinstance(self.error, WriteAbandoned) or self.on_late_error is None:
+            return
+        try:
+            self.on_late_error(self.error)
+        except BaseException:  # noqa: BLE001
+            pass
+
+    @property
+    def is_abandoned(self) -> bool:
+        return self._fate.get("state") is JobState.ABANDONED
+
+    @property
+    def is_left(self) -> bool:
+        return self._end.get("state") is JobState.LEFT
 
     def get_give_up_at(self) -> float:
         """When its caller stops waiting for it: one bound from the call, however long it queued."""
@@ -78,7 +109,8 @@ def claim_write() -> None:
     it. Raises `WriteAbandoned` when the caller already dropped it. A no-op off the helper thread."""
     job = getattr(_current, "job", None)
     if job is not None:
-        _current.helper._claim(job)
+        if job.settle_fate(JobState.CLAIMED) is not JobState.CLAIMED:
+            raise WriteAbandoned()
 
 
 def get_time_left() -> float | None:
@@ -91,12 +123,15 @@ def get_time_left() -> float | None:
 
 class AppendHelper:
     """The helper thread of one outbox: appends run on it one at a time, in order. While one runs past its caller's
-    patience (stuck), every new append is dropped at once (the circuit is open) rather than starting more threads."""
+    patience (stuck), every new append is dropped at once (the circuit is open) rather than starting more threads.
+    Every `log()` pays for this hand-off, so it costs one wake-up each way: a C queue there, the job's own lock back."""
 
     def __init__(self, directory: Any) -> None:
         self.directory = directory
-        self._changed = threading.Condition()
-        self._jobs: deque[_Job] = deque()
+        #: Guards the thread's start and end. Reentrant, and the helper never waits for it: a signal handler that logs may
+        #: interrupt a caller holding it, and then waits for the helper.
+        self._lock = threading.RLock()
+        self._jobs: queue.SimpleQueue[_Job] = queue.SimpleQueue()
         self._running: _Job | None = None
         self._thread: threading.Thread | None = None
 
@@ -107,57 +142,44 @@ class AppendHelper:
         `OutboxNotAnswering` when nothing was claimed in ``bound`` + `HAND_BACK_SECONDS`, or at once while the
         helper is stuck."""
         job = _Job(work, bound, on_late_error)
-        with self._changed:
+        with self._lock:
             if self._is_stuck():
                 raise OutboxNotAnswering(self.directory, bound)
-            if not self._start():
-                job = None
-            else:
-                self._jobs.append(job)
-                self._changed.notify_all()
-        if job is None:
+            has_thread = self._start()
+            if has_thread:
+                self._jobs.put(job)
+        if not has_thread:
             if can_skip:  # work its caller may go without never blocks this thread (`sink.run_on_home`)
                 raise OutboxNotAnswering(self.directory, bound)
             return work()  # no thread could start (the interpreter is exiting): as before, on this thread
         return self._wait_for(job, landing)
 
     def _wait_for(self, job: _Job, landing: Any) -> Any:
-        with self._changed:
-            try:
-                while job.state not in (JobState.DONE, JobState.ABANDONED):
-                    give_up_at = job.get_give_up_at()
-                    now = time.monotonic()
-                    if now < give_up_at:
-                        self._changed.wait(give_up_at - now)
-                        continue
-                    if job.state == JobState.CLAIMED:
-                        job.is_left = True
-                        return landing
-                    job.state = JobState.ABANDONED
-            except BaseException:
-                # Ctrl-C while waiting: an unclaimed write never lands behind the caller's back.
-                if job.state in (JobState.PENDING, JobState.RUNNING):
-                    job.state = JobState.ABANDONED
-                raise
-        if job.state == JobState.ABANDONED:
-            raise OutboxNotAnswering(self.directory, job.bound)
+        try:
+            is_done = job.done.acquire(True, max(0.0, job.get_give_up_at() - time.monotonic()))
+        except BaseException:
+            # Ctrl-C while waiting: it never lands behind the caller's back, nor fails there untold once claimed.
+            if (job.settle_fate(JobState.ABANDONED) is JobState.CLAIMED
+                    and job.settle_end(JobState.INTERRUPTED) is JobState.DONE):
+                job.report_late_error()  # it failed as the Ctrl-C came: the helper saw a caller still there to raise to
+            raise
+        if not is_done:
+            fate = job.settle_fate(JobState.ABANDONED)
+            if fate is JobState.ABANDONED:
+                raise OutboxNotAnswering(self.directory, job.bound)
+            if fate is JobState.CLAIMED and job.settle_end(JobState.LEFT) is JobState.LEFT:
+                return landing
         if job.error is not None:
             raise job.error
         return job.result
 
     def _is_stuck(self) -> bool:
         running = self._running
-        return running is not None and (running.is_left or running.state == JobState.ABANDONED
+        return running is not None and (running.is_left or running.is_abandoned
                                         or time.monotonic() >= running.get_give_up_at())
 
-    def _claim(self, job: _Job) -> None:
-        with self._changed:
-            if job.state == JobState.ABANDONED:
-                raise WriteAbandoned()
-            job.state = JobState.CLAIMED
-
     def _start(self) -> bool:
-        """The thread, started once (the caller holds `_changed`); False when none can start. A thread that died
+        """The thread, started once (the caller holds `_lock`); False when none can start. A thread that died
         is replaced: queued work never waits on a dead one."""
         if self._thread is not None and self._thread.is_alive():
             return True
@@ -170,20 +192,23 @@ class AppendHelper:
         return True
 
     def _run_jobs(self) -> None:
-        _current.helper = self
         while True:
-            with self._changed:
-                if not self._jobs:
-                    self._changed.wait(IDLE_EXIT_SECONDS)
-                if not self._jobs:
-                    self._thread = None  # `run` starts another under this lock when work comes
-                    return
-                job = self._jobs.popleft()
-                if job.state == JobState.ABANDONED:
-                    continue
-                job.state, job.started_at = JobState.RUNNING, time.monotonic()
-                self._running = job
-                self._changed.notify_all()  # a caller queued behind the last one waits on this one now
+            job = None  # the last one's work holds its client, which must not wait here for the next
+            try:
+                job = self._jobs.get(timeout=IDLE_EXIT_SECONDS)
+            except queue.Empty:
+                if self._lock.acquire(blocking=False):  # else a caller is handing work over
+                    try:
+                        if self._jobs.empty():
+                            self._thread = None  # `run` starts another under this lock when work comes
+                            return
+                    finally:
+                        self._lock.release()
+                continue
+            self._running = job
+            if job.is_abandoned:
+                self._running = None
+                continue
             _current.job = job
             try:
                 job.result = job.context.run(job.work)
@@ -191,17 +216,12 @@ class AppendHelper:
                 job.error = exc
             finally:
                 _current.job = None
-            with self._changed:
-                if job.state != JobState.ABANDONED:
-                    job.state = JobState.DONE
-                self._running = None
-                self._changed.notify_all()
-                is_lost_late = job.is_left and job.error is not None and not isinstance(job.error, WriteAbandoned)
-            if is_lost_late and job.on_late_error is not None:
-                try:
-                    job.on_late_error(job.error)
-                except BaseException:  # noqa: BLE001 -- counting a loss never stops the helper
-                    pass
+            job.settle_fate(JobState.DONE)
+            has_caller = job.settle_end(JobState.DONE) is JobState.DONE
+            self._running = None
+            job.done.release()
+            if not has_caller:
+                job.report_late_error()
 
 
 _HELPERS: dict[str, AppendHelper] = {}

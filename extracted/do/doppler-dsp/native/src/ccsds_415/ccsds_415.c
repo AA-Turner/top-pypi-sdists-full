@@ -6,7 +6,7 @@
  * does it (wfm_dsp.c): GCC by an optimize pragma around it, Clang and
  * clang-cl by a block-scope float_control. Measured before it was written:
  * under Clang's -ffast-math, start_hz / fc * 1e6 at 2.2 GHz came out one
- * ulp from the value the spec demo and its Python twin typed
+ * ulp from the value the 415 demo and its Python twin typed
  * (-0.0062500000000000003 against -0.0062499999999999995), and a carrier
  * read at run time may make fc * 31 / 21216 into fc * 31 * (1 / 21216),
  * one ulp off at 2.8 GHz. With fast math off every result equals the
@@ -40,17 +40,43 @@ dp_ccsds_415_cn0 (double esn0_db)
 }
 
 dp_ccsds_415_scene_t
-dp_ccsds_415_scene (double fc, double spc, double start_hz)
+dp_ccsds_415_scene (double fc, double spc, double start_hz, double sample_rate)
 {
 #if defined(__clang__)
 #pragma float_control(precise, on)
 #endif
   dp_ccsds_415_scene_t s;
   s.chip_rate  = dp_ccsds_415_chip_rate (fc);
-  s.ratio      = DP_CCSDS_415_FS / (spc * s.chip_rate);
+  s.ratio      = sample_rate / (spc * s.chip_rate);
   s.start_ppm  = start_hz / fc * 1e6;
   s.rate_ppm_s = DP_CCSDS_415_R_ENV_HZ_S / fc * 1e6;
   return s;
+}
+
+dp_ccsds_415_point_t
+dp_ccsds_415_point (double fc, double sample_rate)
+{
+#if defined(__clang__)
+#pragma float_control(precise, on)
+#endif
+  const double chip_rate = dp_ccsds_415_chip_rate (fc);
+  return (dp_ccsds_415_point_t){
+    .carrier_freq_hz     = fc,
+    .sample_rate         = sample_rate,
+    .chip_rate           = chip_rate,
+    .samples_per_chip    = sample_rate / chip_rate,
+    .symbol_rate         = DP_CCSDS_415_SYM,
+    .doppler_uncertainty = DP_CCSDS_415_SPAN_HZ,
+    .doppler_rate        = DP_CCSDS_415_R_ENV_HZ_S,
+    .floor_esn0_db       = DP_CCSDS_415_FLOOR_ESN0_DB,
+    .cn0_dbhz            = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB),
+    .code_only_s         = DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM,
+    .code_len            = DP_CCSDS_415_SF,
+    .frame_sym           = DP_CCSDS_415_FRAME_SYM,
+    .code_only_sym       = DP_CCSDS_415_CODE_ONLY_SYM,
+    .carrier_lo_hz       = DP_CCSDS_415_FC_LO,
+    .carrier_hi_hz       = DP_CCSDS_415_FC_HI,
+  };
 }
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -67,13 +93,16 @@ refuse (const char **why, const char *sentence)
 
 int
 dp_ccsds_415_rx (dp_ccsds_415_rx_t *a, size_t code_len, double carrier_freq_hz,
-                 double lost_confirm_s, bool refine, const char **why)
+                 double lost_confirm_s, bool refine, double sample_rate,
+                 const char **why)
 {
   if (code_len != DP_CCSDS_415_SF)
     return refuse (why, "the code must be 1,023 chips: the point's Gold "
                         "code length (the code is the mission's)");
   if (!isfinite (carrier_freq_hz))
     return refuse (why, "carrier_freq_hz must be finite");
+  if (!isfinite (sample_rate) || !(sample_rate > 0.0))
+    return refuse (why, "sample_rate must be finite and > 0");
   /* The two edges are the receiver's own conditions at the point's rates,
      symbol_rate x code_len <= chip_rate and chip_rate <= sample_rate,
      tested on the chip rate itself so the window is exactly the one
@@ -84,17 +113,16 @@ dp_ccsds_415_rx (dp_ccsds_415_rx_t *a, size_t code_len, double carrier_freq_hz,
                    "carrier_freq_hz is below DP_CCSDS_415_RX_FC_MIN (about "
                    "2.1004 GHz): its chip rate is under 1,023 x 3,000, so a "
                    "symbol is shorter than a code period");
-  if (!(chip_rate <= DP_CCSDS_415_FS))
-    return refuse (why,
-                   "carrier_freq_hz is above DP_CCSDS_415_RX_FC_MAX (about "
-                   "7.528 GHz): its chip rate passes the 11 MSa/s sample "
-                   "rate");
+  if (!(chip_rate <= sample_rate))
+    return refuse (why, "carrier_freq_hz is above DP_CCSDS_415_RX_FC_MAX "
+                        "(sample_rate x 21,216 / 31): its chip rate passes "
+                        "sample_rate, so a chip is shorter than a sample");
   if (!(lost_confirm_s >= 0.0))
     return refuse (why, "lost_confirm_s must be >= 0");
   *a = (dp_ccsds_415_rx_t){
     .chip_rate                 = chip_rate,
     .symbol_rate               = DP_CCSDS_415_SYM,
-    .sample_rate               = DP_CCSDS_415_FS,
+    .sample_rate               = sample_rate,
     .m                         = 2,
     .cn0_dbhz                  = dp_ccsds_415_cn0 (DP_CCSDS_415_FLOOR_ESN0_DB),
     .pfa                       = 1e-3,

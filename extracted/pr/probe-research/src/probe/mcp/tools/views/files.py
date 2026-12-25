@@ -26,10 +26,6 @@ _TRANSCRIPT_CONTEXT_MAX = 20
 #: `_MAX_INDEXED_ABSTRACT_CHARS` in app/knowledge/indexing/projections/projectors/paper.py:
 #: any passage a hint or search hit quotes is then inside the card.
 _PAPER_LEAF_CHARS = 20_000
-#: Items per digest list on a paper card. Twin of `_DIGEST_LIST_CAP` in
-#: app/generation/agent/expansion/verbs/artifact_content.py: the head of a list
-#: the digest already ordered by importance; the paper's page holds the rest.
-_PAPER_DIGEST_LIST_ITEMS = 8
 
 
 def _cap_leaves(value: Any, limit: int) -> tuple[Any, bool]:
@@ -45,21 +41,6 @@ def _cap_leaves(value: Any, limit: int) -> tuple[Any, bool]:
             cut for _, cut in capped.values()
         )
     return value, False
-
-
-def _cap_digest(digest: dict) -> dict:
-    """A paper digest with each list cut to its head and each text leaf capped;
-    `<key>_truncated` names every member that lost something."""
-    out: dict[str, Any] = {}
-    for key, value in digest.items():
-        is_list_cut = isinstance(value, list) and len(value) > _PAPER_DIGEST_LIST_ITEMS
-        if is_list_cut:
-            value = value[:_PAPER_DIGEST_LIST_ITEMS]
-        value, is_leaf_cut = _cap_leaves(value, _PAPER_LEAF_CHARS)
-        out[key] = value
-        if is_list_cut or is_leaf_cut:
-            out[f"{key}_truncated"] = True
-    return out
 
 
 def _satisfies(version: dict, requirement: str) -> bool:
@@ -212,21 +193,17 @@ class FileViewsMixin:
         return _ViewData(rows=rows, rows_key="papers", more_beyond=more)
 
     def _build_paper_card_view(self, entity: dict, request: _Req) -> _ViewData:
-        """One saved paper: its row and digest, bounded. Shaped IN PLACE, as
-        the sub-note card is, because the card projection reads the entity
-        after this runs. Every text leaf is capped (`<key>_truncated` says
-        which), digest lists keep their head, and the sessions list is cut to
-        the card's list size (`session_total` keeps the real count)."""
+        """One saved paper: its row, bounded. Shaped IN PLACE, as the
+        sub-note card is, because the card projection reads the entity after
+        this runs. Every text leaf is capped (`<key>_truncated` says which),
+        and the sessions list is cut to the card's list size (`session_total`
+        keeps the real count)."""
         entity.pop("extraction_metadata", None)
         for key, value in list(entity.items()):
-            if key == "digest":
-                continue
             capped, is_cut = _cap_leaves(value, _PAPER_LEAF_CHARS)
             entity[key] = capped
             if is_cut:
                 entity[f"{key}_truncated"] = True
-        if isinstance(entity.get("digest"), dict):
-            entity["digest"] = _cap_digest(entity["digest"])
         sessions = entity.get("agent_sessions")
         if isinstance(sessions, list) and len(sessions) > _CARD_LIST_ITEMS:
             entity["agent_sessions"] = sessions[:_CARD_LIST_ITEMS]

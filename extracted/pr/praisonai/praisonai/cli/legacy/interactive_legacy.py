@@ -15,6 +15,19 @@ from dotenv import load_dotenv
 from rich import print
 from praisonai.cli.legacy.subcommand_handlers import _load_cli_project_context
 
+
+def _initial_model(args, session) -> str:
+    """Return the --llm flag, the session's model, OPENAI_MODEL_NAME, then the SDK default."""
+    from .direct_prompt import _sdk_default_model
+
+    return (
+        getattr(args, 'llm', None)
+        or session.current_model
+        or os.environ.get('OPENAI_MODEL_NAME')
+        or _sdk_default_model()
+    )
+
+
 def _start_interactive_mode(self, args):
     """
     Start interactive TUI mode with streaming responses and tool support.
@@ -121,7 +134,7 @@ def _start_interactive_mode(self, args):
         # so the binder and the conversation share the exact same session.)
         
         # Set model from args or session
-        current_model = getattr(args, 'llm', None) or unified_session.current_model or os.environ.get('OPENAI_MODEL_NAME', 'gpt-4o-mini')
+        current_model = _initial_model(args, unified_session)
         unified_session.current_model = current_model
         
         # Session state (now backed by persistent UnifiedSession)
@@ -313,8 +326,10 @@ def _start_interactive_mode(self, args):
                             console.print(f"[dim]─── End Task #{task_id} ───[/dim]")
                         console.print()
                     
-                    # Check for error tasks to display
-                    if worker_state['error_tasks']:
+                    # Show buffered chunks before the failure that ended the stream.
+                    if worker_state['error_tasks'] and (
+                        stream_deltas is None or stream_deltas.empty()
+                    ):
                         task = worker_state['error_tasks'].pop(0)
                         error = task.get('error', '')
                         
@@ -1042,7 +1057,7 @@ def _handle_model_command(self, console, args, session_state):
         # Show current model
         console.print(f"[cyan]Current model: {session_state['current_model']}[/cyan]")
         console.print("\n[dim]Available models (examples):[/dim]")
-        console.print("  • gpt-6-luna, gpt-6.1-terra, gpt-4o, gpt-4o-mini")
+        console.print("  • gpt-6-luna, gpt-6.1-terra, gpt-6.2-sol")
         console.print("  • claude-sonnet-5-5, claude-haiku-4-5-20251001")
         console.print("  • gemini-3.8-flash, gemini-3.5-flash-lite")
         console.print("\n[dim]Usage: /model <model-name>[/dim]")
@@ -1227,6 +1242,7 @@ def _model_context_window(model):
         return 128000
     name = str(model).lower().split('/')[-1]
     try:
+        import praisonaiagents.agent  # noqa: F401  (applies the project .env rule before litellm loads a .env)
         import litellm  # type: ignore
         info = litellm.get_model_info(name)
         window = info.get('max_input_tokens') or info.get('max_tokens')
@@ -1335,8 +1351,9 @@ def _handle_context_command(self, console, args, session_state):
         # Get or create context manager
         context_manager = session_state.get("context_manager")
         if context_manager is None:
+            from .direct_prompt import _sdk_default_model
             context_manager = ContextManagerHandler(
-                model=session_state.get("current_model", "gpt-4o-mini"),
+                model=session_state.get("current_model") or _sdk_default_model(),
                 session_id=session_state.get("session_id", ""),
             )
             session_state["context_manager"] = context_manager
@@ -1865,15 +1882,15 @@ def _start_execution_worker(self, tools_list, console, session_state):
                                     if stream_deltas is not None:
                                         stream_deltas.put(chunk)
                             streamed = True
-                        except Exception:
-                            # If chunks were already emitted to the live display,
-                            # do NOT re-run the prompt via chat() — that would show
-                            # partial streamed tokens followed by a full second
-                            # answer. Keep the partial streamed text as-is and let
-                            # the display finalise it. Only fall back to the
-                            # non-streamed path when nothing streamed yet.
+                        except Exception as stream_exc:
+                            # A visible partial reply cannot be replayed or committed.
                             if response_str:
-                                streamed = True
+                                note = f"\n\n[The reply was cut off by an error: {type(stream_exc).__name__}]"
+                                if stream_deltas is not None:
+                                    stream_deltas.put(note)
+                                raise
+                            elif getattr(stream_exc, "_praisonai_tools_ran", False):
+                                raise  # a second run would repeat the finished tools
                             else:
                                 try:
                                     response = agent.chat(prompt, stream=False)
@@ -2083,14 +2100,14 @@ def _process_interactive_prompt(self, prompt, tools_list, console, show_profilin
             streamed = True
             if response_str:
                 console.print()  # Final newline
-        except Exception:
+        except Exception as stream_exc:
             if response_str:
-                # Chunks were already printed to the console — do NOT re-run the
-                # prompt via chat(), otherwise the user sees partial streamed
-                # output followed by a full second answer. Keep the partial
-                # streamed text and just terminate the line.
-                streamed = True
-                console.print()  # Final newline
+                # The partial reply is already visible. Leave it out of history.
+                note = f"\n\n[The reply was cut off by an error: {type(stream_exc).__name__}]"
+                console.print(note, markup=False)
+                return
+            elif getattr(stream_exc, "_praisonai_tools_ran", False):
+                raise  # a second run would repeat the finished tools
             else:
                 # Nothing streamed yet: fall back to the non-streamed path.
                 response = agent.chat(prompt, stream=False)

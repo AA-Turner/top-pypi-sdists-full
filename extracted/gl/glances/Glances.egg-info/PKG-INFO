@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: Glances
-Version: 5.0.0
+Version: 5.0.1
 Summary: An all-in-one system monitoring tool
 Author-email: Nicolas Hennion <nicolas@nicolargo.com>
 License-Expression: LGPL-3.0-only
@@ -565,7 +565,7 @@ Authors and Contributors 🔥
 
 Glances has been created by Nicolas Hennion (@nicolargo) <nicolas@nicolargo.com>
 
-and developed by a wonderfull contributors_ community.
+and developed by a wonderful contributors_ community.
 
 License 📜
 ==========

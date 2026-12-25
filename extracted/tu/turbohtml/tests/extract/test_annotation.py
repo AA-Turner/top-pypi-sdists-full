@@ -1,11 +1,41 @@
 from __future__ import annotations
 
+import sys
 from functools import partial
-from typing import Final
+from operator import length_hint
+from typing import TYPE_CHECKING, Final, cast
 
 import pytest
 
 from turbohtml import annotation_surface, annotation_tags, parse
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+
+def test_annotation_surface_limits_repeated_text() -> None:
+    text = "x" * 100_000
+    with pytest.raises(MemoryError, match="allowance"):
+        annotation_surface(text, [(0, len(text), "all")] * 480)
+
+
+def test_annotation_surface_preserves_nested_page_spans() -> None:
+    paragraph = "Paragraph i, with some ordinary prose text in it."
+    text, spans = parse("<div>" * 30 + f"<p>{paragraph}</p>" * 3000 + "</div>" * 30).to_annotated_text({
+        "div": ["block"],
+        "p": ["para"],
+    })
+    assert annotation_surface(text, spans) == {"block": [text] * 30, "para": [paragraph] * 3000}
+
+
+def test_annotation_surface_preserves_closed_spans() -> None:
+    text, spans = parse("<b>x</b>" * 480).to_annotated_text({"b": ["metric"]})
+    assert annotation_surface(text, spans) == {"metric": ["x"] * 480}
+
+
+def test_annotation_surface_accepts_long_input_with_short_spans() -> None:
+    assert annotation_surface("x" * 1_000_000, [(0, 1, "all")]) == {"all": ["x"]}
+
 
 _Spans = list[list[int | str] | tuple[int | str, ...]]
 
@@ -53,9 +83,54 @@ def test_accepts_any_iterable_of_spans() -> None:
     assert annotation_surface("ab", iter([(0, 1, "x"), (1, 2, "x")])) == {"x": ["a", "b"]}
 
 
+@pytest.mark.parametrize(
+    ("render", "expected"),
+    [
+        pytest.param(annotation_surface, {"x": ["a", "b"]}, id="surface"),
+        pytest.param(annotation_tags, "<x>a</x><x>b</x>", id="tags"),
+    ],
+)
+def test_accepts_spans_whose_iterator_claims_a_huge_length(
+    render: Callable[[str, Iterable[tuple[int, int, str]]], dict[str, list[str]] | str],
+    expected: dict[str, list[str]] | str,
+) -> None:
+    assert length_hint(_Overclaiming((0, 1, "x"))) == sys.maxsize
+    assert render("ab", _Overclaiming((0, 1, "x"), (1, 2, "x"))) == expected
+
+
+class _Overclaiming:
+    def __init__(self, *spans: tuple[int, int, str]) -> None:
+        self._spans = iter(spans)
+
+    def __iter__(self) -> _Overclaiming:
+        return self
+
+    def __next__(self) -> tuple[int, int, str]:
+        return next(self._spans)
+
+    def __length_hint__(self) -> int:
+        return sys.maxsize
+
+
 def test_accepts_spans_as_a_tuple() -> None:
     # a tuple (not a list) exercises the non-list branch of the PySequence_Fast access macros
     assert annotation_surface("ab", ((0, 1, "x"), (1, 2, "x"))) == {"x": ["a", "b"]}
+
+
+def test_reads_spans_a_converting_offset_empties() -> None:
+    spans: list[tuple[int, int, str]] = []
+    spans.extend([(cast("int", _EmptyingOffset(spans)), 1, "x"), (1, 2, "y")])
+    assert annotation_surface("ab", spans) == {"x": ["a"], "y": ["b"]}
+    assert spans == []
+
+
+class _EmptyingOffset:
+    def __init__(self, spans: list[tuple[int, int, str]]) -> None:
+        self._spans = spans
+
+    def __index__(self) -> int:
+        self._spans.clear()
+        return 0
 
 
 def test_round_trips_to_annotated_text() -> None:
@@ -200,7 +275,7 @@ def test_annotation_tags_owns_generator_labels(count: int) -> None:
             "<a>ab</a><b>cd</b>",
             id="adjacent-spans-close-before-open",
         ),
-        pytest.param("x", [(0, 1, "")], "<>x</>", id="empty-label"),
+        pytest.param("<a&b>", [(1, 4, "tag")], "&lt;<tag>a&amp;b</tag>&gt;", id="escape-text"),
     ],
 )
 def test_tags_weave_spans(text: str, spans: list[tuple[int, int, str]], expected: str) -> None:
@@ -220,3 +295,12 @@ def test_non_ascii_label_widens_ascii_text() -> None:
 def test_round_trips_nested_annotations_to_well_formed_markup() -> None:
     text, spans = parse("<p>a <b><i>both</i></b> c</p>").to_annotated_text({"b": ["bold"], "i": ["italic"]})
     assert annotation_tags(text, spans) == "a <italic><bold>both</bold></italic> c"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [pytest.param("", id="empty"), pytest.param("1x", id="digit"), pytest.param("x>y", id="angle")],
+)
+def test_annotation_tags_rejects_invalid_xml_names(label: str) -> None:
+    with pytest.raises(ValueError, match="annotation label must be an XML name"):
+        annotation_tags("abc", [(0, 1, label)])

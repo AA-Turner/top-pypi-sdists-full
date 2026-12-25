@@ -9,6 +9,8 @@ fn floating_message_corpus_matches_original_python_values() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     for row in include_str!("../tests/fixtures/python_float_messages.tsv").lines() {
         if row.starts_with('#') {
@@ -36,6 +38,8 @@ fn programmatic_names_use_the_original_n3_character_rendering_policy() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     for forbidden in "<>\" {}|\\^`".chars() {
         let lexical = format!("urn:invalid{forbidden}name");
@@ -75,6 +79,8 @@ fn distinct_blank_values_keep_identical_rendered_descriptions() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     assert_eq!(display.term(&head, false).unwrap(), "[ ex:note [ ], [ ] ]");
 }
@@ -113,6 +119,8 @@ fn completed_blank_descriptions_are_reused_on_deeper_shared_paths() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     assert_eq!(
         display
@@ -134,6 +142,8 @@ fn render(literal: Literal) -> String {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     display.term(&literal.into(), false).unwrap()
 }
@@ -203,7 +213,7 @@ fn collection_descriptions_keep_order_exact_terms_and_selected_context() {
          _:last rdf:first \"français\"@fr; rdf:rest rdf:nil. } \
          ex:other { _:head rdf:first \"WRONG\";rdf:rest rdf:nil. } \
          ex:aaa { _:inner rdf:first \"WRONG\";rdf:rest rdf:nil. }",
-        oxigraph::io::RdfFormat::TriG,
+        crate::RdfSyntax::TriG,
         None,
     )
     .unwrap();
@@ -218,6 +228,8 @@ fn collection_descriptions_keep_order_exact_terms_and_selected_context() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let head: Term = BlankNode::new("head").unwrap().into();
     assert_eq!(
@@ -232,13 +244,15 @@ fn malformed_and_cyclic_collection_descriptions_fail_before_partial_output() {
         "_:head <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <urn:p>.",
         "_:head <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <urn:p>; <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:head.",
     ] {
-        let graph = parse(source, oxigraph::io::RdfFormat::Turtle, None).unwrap();
+        let graph = parse(source, crate::RdfSyntax::Turtle, None).unwrap();
         let display = Display {
             shape_namespaces: Vec::new(),
             data_namespaces: Vec::new(),
             data: &graph,
             shapes: &graph,
             shape_terms: Default::default(),
+            finished_shapes: Default::default(),
+            finished_data: Default::default(),
         };
         let head: Term = BlankNode::new("head").unwrap().into();
         assert!(display.term(&head, false).is_err(), "{source}");
@@ -264,6 +278,8 @@ fn collection_descriptions_bound_deep_blank_items_with_reference_sentinel() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let text = display.term(&head, false).unwrap();
     assert!(text.contains("<http://recursion.too.deep>"));
@@ -279,6 +295,8 @@ fn empty_blank_description_has_one_interior_space() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let empty: Term = BlankNode::new("empty").unwrap().into();
     assert_eq!(display.term(&empty, false).unwrap(), "empty");
@@ -289,7 +307,7 @@ fn empty_blank_description_has_one_interior_space() {
 fn generic_self_cycle_uses_bounded_reference_description_frames() {
     let graph = parse(
         "_:head <urn:example:back> _:head.",
-        oxigraph::io::RdfFormat::Turtle,
+        crate::RdfSyntax::Turtle,
         None,
     )
     .unwrap();
@@ -299,6 +317,8 @@ fn generic_self_cycle_uses_bounded_reference_description_frames() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let head: Term = BlankNode::new("head").unwrap().into();
     let expected = format!(
@@ -337,6 +357,8 @@ fn deep_and_cyclic_blank_descriptions_share_the_reference_frame_limit() {
                 data: &graph,
                 shapes: &graph,
                 shape_terms: Default::default(),
+                finished_shapes: Default::default(),
+                finished_data: Default::default(),
             };
             let (frames, tail) = if !cyclic && length == 1 {
                 (0, "n0")
@@ -365,7 +387,7 @@ fn recursive_collection_items_use_the_reference_description_limit() {
         "_:head <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> _:head; \
          <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> \
          <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.",
-        oxigraph::io::RdfFormat::Turtle,
+        crate::RdfSyntax::Turtle,
         None,
     )
     .unwrap();
@@ -375,6 +397,8 @@ fn recursive_collection_items_use_the_reference_description_limit() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let head: Term = BlankNode::new("head").unwrap().into();
     let expected = format!(
@@ -403,6 +427,8 @@ fn absent_data_blank_uses_identity_but_shapes_keep_empty_description() {
         data: &data,
         shapes: &shapes,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     assert_eq!(display.term(&absent, false).unwrap(), "absent-focus");
     assert_eq!(display.term(&absent, true).unwrap(), "[ ]");
@@ -425,6 +451,8 @@ fn shape_descriptions_are_rendered_once_and_data_descriptions_never_cached() {
         data: &graph,
         shapes: &graph,
         shape_terms: Default::default(),
+        finished_shapes: Default::default(),
+        finished_data: Default::default(),
     };
     let first = display.term(&shape, true).unwrap();
     assert_eq!(first, "[ ex:path ex:name ]");

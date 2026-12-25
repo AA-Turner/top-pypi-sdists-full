@@ -34,7 +34,7 @@ def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | Non
         client,
         op,
         save,
-        deadline=time.monotonic() + SLICE_SECONDS,
+        deadline=min(time.monotonic() + SLICE_SECONDS, get_last_start()),
         wait_for_verify=until != "verifying",
         should_hash_inline=is_drain_fenced(),
         journal=journal,
@@ -74,5 +74,6 @@ def _check_server_takes_parts(client: Any, op: dict) -> None:
         raise errors.ValidationError(f"this team does not upload files in parts ({team_feature})", status=422)
 
 
+from probe.sdk.artifact.storage_handlers.multipart.parts import get_last_start  # noqa: E402 -- as below
 from probe.sdk.artifact.storage_handlers.multipart.repoint import resume_from_source  # noqa: E402 -- as below
 from probe.sdk.artifact.storage_handlers.multipart.multipart import ANCHORED_FEATURE, FEATURE, advance  # noqa: E402 -- pieces need each other; the front door loads this one first

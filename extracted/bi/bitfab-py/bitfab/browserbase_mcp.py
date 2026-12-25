@@ -57,7 +57,12 @@ from bitfab.redact_text import (
     redacted_error,
     redacted_value,
 )
-from bitfab.sandbox import SandboxSession, current_session, sandbox_state
+from bitfab.sandbox import (
+    SandboxSession,
+    current_session,
+    leaves_calls_to_the_service,
+    sandbox_state,
+)
 from bitfab.service_calls import (
     ServiceCallHeldBackError,
     _alive_clients,
@@ -490,6 +495,11 @@ def _seen(record: StepRecord, redact: Callable[[str], str]) -> dict[str, Any]:
     return seen
 
 
+def _page_already_recorded() -> bool:
+    contexts = getattr(get_current_span(), "_context", {}).get("contexts") or []
+    return any("browser" in context for context in contexts)
+
+
 async def _record(
     client: Any,
     options: BrowserbaseSandboxOptions,
@@ -583,7 +593,7 @@ async def _record(
             else:
                 recorded["webData"] = ended.web_data
                 seen = _seen(ended, redact)
-                if seen:
+                if seen and not _page_already_recorded():
                     get_current_span().add_context({"browser": seen})
 
     return await _traced(
@@ -685,7 +695,9 @@ def _replay_turn() -> _ReplayTurn | None:
     if context is None or session is None:
         return None
     sandbox = session.find_named(BROWSERBASE_SANDBOX_NAME)
-    if not isinstance(sandbox, BrowserbaseSandbox):
+    if not isinstance(sandbox, BrowserbaseSandbox) or leaves_calls_to_the_service(
+        sandbox
+    ):
         return None
     turn = context.get(_REPLAY_KEY)
     if not isinstance(turn, _ReplayTurn):

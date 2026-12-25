@@ -208,6 +208,8 @@ class NotificationWebhookPayloadType(StrEnum):
     MARKETPLACE_SALE_LINK_GUARANTEE_STRIKE = "marketplace_sale.link_guarantee_strike"
     MARKETPLACE_SALE_LINK_REPLACED = "marketplace_sale.link_replaced"
     MARKETPLACE_SALE_LINK_REPLACEMENT_DUE = "marketplace_sale.link_replacement_due"
+    MARKETPLACE_SALE_MONITORED_LINK_DOWN = "marketplace_sale.monitored_link_down"
+    MARKETPLACE_SALE_MONITORED_LINK_DOWN_SELLER = "marketplace_sale.monitored_link_down_seller"
     MARKETPLACE_SALE_PLACED = "marketplace_sale.placed"
     MARKETPLACE_SALE_REQUIREMENTS_MISSING = "marketplace_sale.requirements_missing"
     MARKETPLACE_SALE_REVISION_REQUESTED = "marketplace_sale.revision_requested"

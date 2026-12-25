@@ -1,12 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Represents a sequence of characters on a single line.
-
-Chunks correspond to continuous text that does not wrap across multiple lines. The text
-in a `Chunk` starts and ends within the same line in a PDF document, making it the
-smallest unit of text within a layout.
-"""
+"""Styled run of text measured and drawn as a single line."""
 
 import functools
 import typing
@@ -23,13 +17,7 @@ from borb.pdf.primitives import name
 
 
 class Chunk(LayoutElement):
-    """
-    Represents a sequence of characters on a single line.
-
-    Chunks correspond to continuous text that does not wrap across multiple lines. The text
-    in a `Chunk` starts and ends within the same line in a PDF document, making it the
-    smallest unit of text within a layout.
-    """
+    """Styled run of text measured and drawn as a single line."""
 
     #
     # CONSTRUCTOR
@@ -66,38 +54,37 @@ class Chunk(LayoutElement):
         vertical_alignment: LayoutElement.VerticalAlignment = LayoutElement.VerticalAlignment.TOP,
         word_spacing: float = 0,
     ):
-        """
-        Initialize a Chunk object representing a segment of text.
+        """Initialize a Chunk object representing a segment of text.
 
         The `Chunk` class encapsulates a chunk of text with customizable properties such as background color,
         font, font size, and alignment.
 
-        :param text:                    The text content of the chunk.
-        :param background_color:        The background color of the chunk. Defaults to None.
-        :param font:                    The font used for the text. Defaults to None.
-        :param font_color:              The color of the font. Defaults to X11Color.BLACK.
-        :param font_size:               The size of the font in points. Defaults to 12.
-        :param border_color:            The color of the border around the chunk. Defaults to None.
-        :param border_dash_pattern:     A list defining the dash pattern for the border. Defaults to an empty list.
-        :param border_dash_phase:       The phase of the dash pattern. Defaults to 0.
-        :param border_radius_bottom_left:   Radius of the bottom left border of the element.
-        :param border_radius_bottom_right:  Radius of the bottom right border of the element.
-        :param border_radius_top_left:      Radius of the top left border of the element.
-        :param border_radius_top_right:     Radius of the top right border of the element.
-        :param border_width_bottom:     Width of the bottom border in pixels. Defaults to 0.
-        :param border_width_left:       Width of the left border in pixels. Defaults to 0.
-        :param border_width_right:      Width of the right border in pixels. Defaults to 0.
-        :param border_width_top:        Width of the top border in pixels. Defaults to 0.
-        :param horizontal_alignment:    Horizontal alignment of the text within the chunk. Defaults to LayoutElement.HorizontalAlignment.LEFT.
-        :param margin_bottom:           Bottom margin in pixels. Defaults to 0.
-        :param margin_left:             Left margin in pixels. Defaults to 0.
-        :param margin_right:            Right margin in pixels. Defaults to 0.
-        :param margin_top:              Top margin in pixels. Defaults to 0.
-        :param padding_bottom:          Bottom padding in pixels. Defaults to 0.
-        :param padding_left:            Left padding in pixels. Defaults to 0.
-        :param padding_right:           Right padding in pixels. Defaults to 0.
-        :param padding_top:             Top padding in pixels. Defaults to 0.
-        :param vertical_alignment:      Vertical alignment of the text within the chunk. Defaults to LayoutElement.VerticalAlignment.BOTTOM.
+        :param text: The text content of the chunk.
+        :param background_color: The background color of the chunk. Defaults to None.
+        :param font: The font used for the text. Defaults to None.
+        :param font_color: The color of the font. Defaults to X11Color.BLACK.
+        :param font_size: The size of the font in points. Defaults to 12.
+        :param border_color: The color of the border around the chunk. Defaults to None.
+        :param border_dash_pattern: A list defining the dash pattern for the border. Defaults to an empty list.
+        :param border_dash_phase: The phase of the dash pattern. Defaults to 0.
+        :param border_radius_bottom_left: Radius of the bottom left border of the element.
+        :param border_radius_bottom_right: Radius of the bottom right border of the element.
+        :param border_radius_top_left: Radius of the top left border of the element.
+        :param border_radius_top_right: Radius of the top right border of the element.
+        :param border_width_bottom: Width of the bottom border in points. Defaults to 0.
+        :param border_width_left: Width of the left border in points. Defaults to 0.
+        :param border_width_right: Width of the right border in points. Defaults to 0.
+        :param border_width_top: Width of the top border in points. Defaults to 0.
+        :param horizontal_alignment: Horizontal alignment of the text within the chunk. Defaults to LayoutElement.HorizontalAlignment.LEFT.
+        :param margin_bottom: Bottom margin in points. Defaults to 0.
+        :param margin_left: Left margin in points. Defaults to 0.
+        :param margin_right: Right margin in points. Defaults to 0.
+        :param margin_top: Top margin in points. Defaults to 0.
+        :param padding_bottom: Bottom padding in points. Defaults to 0.
+        :param padding_left: Left padding in points. Defaults to 0.
+        :param padding_right: Right padding in points. Defaults to 0.
+        :param padding_top: Top padding in points. Defaults to 0.
+        :param vertical_alignment: Vertical alignment of the text within the chunk. Defaults to LayoutElement.VerticalAlignment.TOP.
         """
         super().__init__(
             border_color=border_color,
@@ -187,7 +174,7 @@ class Chunk(LayoutElement):
         for c in s:
             c1: int = font.get_character_code(c)
             if c1 is None or c1 == -1:
-                assert False, f"Font {font['BaseFont']} can not represent {c}"
+                assert False, f"Font {font['BaseFont']!r} cannot represent {c!r}."
             c2 = hex(c1)[2:]
 
             # apply padding to each hex sequence
@@ -203,13 +190,41 @@ class Chunk(LayoutElement):
         # return
         return s2
 
+    @functools.cache
+    def __get_intrinsic_size(self) -> typing.Tuple[int, int]:
+        """
+        Calculate and cache the intrinsic size of this Chunk.
+
+        The intrinsic size of a Chunk is independent of the available space.
+        It is determined solely by its text, font, font size, character spacing,
+        word spacing, and padding.
+
+        This calculation is separated from get_size() because get_size() is
+        called repeatedly during layout, potentially with different available
+        space constraints. Caching the intrinsic size avoids recalculating font
+        metrics and padding for each call.
+
+        :return: A tuple containing the intrinsic width and height in points.
+        """
+        w: int = self.__font.get_width(
+            font_size=self.__font_size,
+            text=self.__text,
+            character_spacing=self.__character_spacing,
+            word_spacing=self.__word_spacing,
+        )
+        h: int = self.__font_size
+
+        return (
+            w + self.get_padding_left() + self.get_padding_right(),
+            h + self.get_padding_bottom() + self.get_padding_top(),
+        )
+
     #
     # PUBLIC
     #
 
     def get_character_spacing(self) -> float:
-        """
-        Retrieve the character spacing for this chunk of text.
+        """Return the character spacing for this chunk of text.
 
         Character spacing determines the additional space added between characters in the text.
         It is specified as an unscaled value, meaning it will later be multiplied by the font size
@@ -253,30 +268,15 @@ class Chunk(LayoutElement):
         """
         return self.__font_size
 
-    @functools.cache
     def get_size(
         self, available_space: typing.Tuple[int, int]
     ) -> typing.Tuple[int, int]:
-        """
-        Calculate and return the size of the layout element based on available space.
+        """Return the intrinsic size of the text chunk. The available space is unused.
 
-        This function uses the available space to compute the size (width, height)
-        of the layout element in points.
-
-        :param available_space: Tuple representing the available space (width, height).
-        :return:                Tuple containing the size (width, height) in points.
+        :param available_space: Available (width, height) in points.
+        :return: Element (width, height) in points.
         """
-        w: int = self.__font.get_width(
-            font_size=self.__font_size,
-            text=self.__text,
-            character_spacing=self.__character_spacing,
-            word_spacing=self.__word_spacing,
-        )
-        h: int = self.__font_size
-        return (
-            w + self.get_padding_left() + self.get_padding_right(),
-            h + self.get_padding_bottom() + self.get_padding_top(),
-        )
+        return self.__get_intrinsic_size()
 
     def get_text(self) -> str:
         """
@@ -289,8 +289,7 @@ class Chunk(LayoutElement):
         return self.__text
 
     def get_word_spacing(self) -> float:
-        """
-        Retrieve the word spacing for this chunk of text.
+        """Return the word spacing for this chunk of text.
 
         Word spacing specifies the additional space added to each space character in the text.
         It is defined as an unscaled value, which will later be multiplied by the font size to
@@ -304,14 +303,10 @@ class Chunk(LayoutElement):
     def paint(
         self, available_space: typing.Tuple[int, int, int, int], page: Page
     ) -> None:
-        """
-        Render the layout element onto the provided page using the available space.
+        """Write the text chunk to the page content stream.
 
-        This function renders the layout element within the given available space on the specified page.
-
-        :param available_space: A tuple representing the available space (x, y, width, height).
-        :param page:            The Page object on which to render the LayoutElement.
-        :return:                None.
+        :param available_space: Placement box as (x, y, width, height), in points.
+        :param page: Page to update.
         """
         # resources
         if "Resources" not in page:
@@ -320,16 +315,17 @@ class Chunk(LayoutElement):
             page["Resources"]["Font"] = {}
 
         # create new font_name
-        font_name: typing.Optional[str] = next(
-            iter(
-                [
-                    k
-                    for k, v in page["Resources"]["Font"].items()
-                    if Chunk.__cmp_font_dictionaries(v, self.__font)
-                ]
-            ),
-            None,
-        )
+        font_resources: typing.Dict[str, Font] = page["Resources"]["Font"]
+        font_name: typing.Optional[str] = None
+        for k, v in font_resources.items():
+            if v is self.__font:
+                font_name = k
+                break
+        if font_name is None:
+            for k, v in font_resources.items():
+                if Chunk.__cmp_font_dictionaries(v, self.__font):
+                    font_name = k
+                    break
         if font_name is None:
             font_name = "F1"
             while font_name in page["Resources"]["Font"]:

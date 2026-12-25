@@ -4,16 +4,19 @@ prints a session's pair, and `shipmill gh` refuses a text holding a malformed pa
 
 import pytest
 
-from shipmill import asking, cli, item_rules, marker_text, spec_open
+from shipmill import item_rules, marker_text, spec_open
 from shipmill import verdicts as verdict_marks
 from shipmill.agent_marker import marked
 from shipmill.app_gh import hold_malformed_markers, hold_record_by_operation
+from shipmill.commands import marker_render
+from shipmill.domain.items import triage_text
+from shipmill.domain.items.allowed_files import ALLOWING, allowing_line, files_lines
 from shipmill.model import GoalRef, ItemRef, Marker
 from shipmill.operations import Code, Refused
-from shipmill.pr_plan import _gate
-from shipmill.state import triage
+from shipmill.ops.triage_verdict import Verdict, Word, verdict_body
 
 from . import threads, verdicts
+from .moved_commands import pair_printed
 
 REPO = "o/r"
 
@@ -42,8 +45,8 @@ def issue(*bodies: str, association: str = "OWNER", labels: tuple[str, ...] = ()
 
 
 def test_s160_7_each_verdict_command_opens_its_comment_with_the_verdict_pair() -> None:
-    request = asking.VerdictRequest(7, asking.Verdict.IMPLEMENT, "The plan:\n\n- a", ("src/a.py",), serves=("G-2",))
-    implement = asking.verdict_body(request, REPO)
+    given = Verdict(number=7, word=Word.IMPLEMENT, plan="The plan:\n\n- a", files=("src/a.py",), serves=("G-2",))
+    implement = verdict_body(given, REPO)
     assert implement.splitlines()[:2] == verdicts.pair("implement", serves=("G-2",)).splitlines()
     assert read(marked(implement)).serves == (GoalRef.parse("G-2"),)
     spec = spec_open.Spec("A thing", "draft", ("G-1",))
@@ -55,9 +58,8 @@ def test_s160_7_each_verdict_command_opens_its_comment_with_the_verdict_pair() -
 def test_s160_7_the_implement_verdict_keeps_its_allowed_files_under_the_pair() -> None:
     """The allowance (spec 085) still reads the `Triage: **implement**` line past the leading pair"""
     body = verdicts.implement(files=("src/a.py",))
-    gate = _gate()
-    assert gate.allowing_line(body).startswith(gate.ALLOWING)
-    assert gate.files_lines(body)[0] == ("src/a.py",)
+    assert allowing_line(body).startswith(ALLOWING)
+    assert files_lines(body)[0] == ("src/a.py",)
 
 
 # -- the reader ----------------------------------------------------------------------------------
@@ -77,7 +79,7 @@ def test_s160_7_the_legacy_wording_counts_for_nothing() -> None:
     legacy = marked("Triage: **implement**. Serves: G-1.\n\nKept open until: never\n\nRevisit on: `src/a.py`")
     assert verdict_marks.read(legacy, REPO) is None
     assert threads.kind(legacy) is None
-    assert triage.triage_verdict(issue(legacy), "Triage:") is None
+    assert triage_text.triage_verdict(issue(legacy), "Triage:") is None
     assert not item_rules.goal_plan(issue(marked("Triage: **plan**. Serves: G-1.")), "Triage:", None)
 
 
@@ -85,7 +87,7 @@ def test_a_person_typed_verdict_pair_counts_for_nothing() -> None:
     """D9: a verdict a person types by hand is prose with no reading key, so it counts for nothing"""
     typed = f"{verdicts.pair('implement')}\nTriage: **implement**."
     assert verdict_marks.read(typed, REPO) is None
-    assert triage.triage_verdict(issue(typed), "Triage:") is None
+    assert triage_text.triage_verdict(issue(typed), "Triage:") is None
 
 
 def test_a_quoted_or_malformed_pair_makes_no_verdict() -> None:
@@ -97,21 +99,20 @@ def test_a_quoted_or_malformed_pair_makes_no_verdict() -> None:
 
 def test_the_triage_read_takes_the_newest_verdicts_word_from_its_pair() -> None:
     found = issue(verdicts.verdict("implement"), verdicts.verdict("needs a decision"))
-    assert triage.triage_verdict(found, "Triage:") == "needs a decision"
+    assert triage_text.triage_verdict(found, "Triage:") == "needs a decision"
     kept = issue(verdicts.kept_open("a team asks"), labels=("opportunity",))
-    assert triage.kept_open_until(kept, "Triage:", None) == "a team asks"
+    assert triage_text.kept_open_until(kept, "Triage:", None) == "a team asks"
     legacy = issue(marked("Triage: **opportunity**.\n\nKept open until: a team asks"), labels=("opportunity",))
-    assert triage.kept_open_until(legacy, "Triage:", None) is None
-    assert triage.handed_to_intake(issue(verdicts.verdict("opportunity")), "Triage:", None)
+    assert triage_text.kept_open_until(legacy, "Triage:", None) is None
+    assert item_rules.handed_to_intake(issue(verdicts.verdict("opportunity")), "Triage:", None)
 
 
 # -- shipmill marker render ----------------------------------------------------------------------
 
 
-def test_s160_3_marker_render_prints_a_pair_that_reads_back(capsys: pytest.CaptureFixture[str]) -> None:
+def test_s160_3_marker_render_prints_a_pair_that_reads_back() -> None:
     keys = ["word=postponed", "revisit=docs/product.md,src/a b/**", "kept=a team asks", "grouped=#12"]
-    assert cli.main(["marker", "render", "verdict", *keys, "-R", REPO]) == 0
-    printed = capsys.readouterr().out
+    printed = pair_printed("verdict", *keys, "-R", REPO)
     visible, line = printed.splitlines()
     assert (visible, line) == marker_text.render(
         Marker.of(
@@ -141,7 +142,7 @@ def test_s160_3_marker_render_prints_a_pair_that_reads_back(capsys: pytest.Captu
 )
 def test_s160_3_marker_render_refuses_what_the_registry_refuses(argv: list[str], why: str) -> None:
     with pytest.raises(Refused) as refused:
-        cli.main(["marker", "render", *argv, "-R", REPO])
+        marker_render.run([*argv, "-R", REPO])
     assert refused.value.refusals[0].code is Code.BAD_ARGUMENTS
     assert why in refused.value.refusals[0].message
 
@@ -149,7 +150,7 @@ def test_s160_3_marker_render_refuses_what_the_registry_refuses(argv: list[str],
 def test_s150_12_marker_render_refuses_an_implement_verdict() -> None:
     # an implement verdict carries its allowed files (D-177), so only its command writes it
     with pytest.raises(Refused) as refused:
-        cli.main(["marker", "render", "verdict", "word=implement", "serves=G-1", "-R", REPO])
+        marker_render.run(["verdict", "word=implement", "serves=G-1", "-R", REPO])
     assert refused.value.refusals[0].code is Code.VERDICT_BY_OPERATION
     assert "triage verdict <n> implement" in (refused.value.refusals[0].fix or "")
 
@@ -227,9 +228,7 @@ def test_s150_12_an_implement_pair_by_hand_is_refused_as_any_implement_verdict(p
         hold_record_by_operation(comment(body), False)
     assert refused.value.refusals[0].code is Code.VERDICT_BY_OPERATION
     hold_record_by_operation(comment(f"{verdicts.pair('feature')}\nTriage: **feature**."), False)
-    hold_record_by_operation(
-        comment(asking.verdict_body(asking.VerdictRequest(7, asking.Verdict.IMPLEMENT, "p"), REPO)), True
-    )
+    hold_record_by_operation(comment(verdict_body(Verdict(number=7, word=Word.IMPLEMENT, plan="p"), REPO)), True)
 
 
 def test_s160_7_shipmill_gh_checks_a_created_issue_body_too() -> None:

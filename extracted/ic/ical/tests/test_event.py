@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, UTC
 from unittest.mock import patch
 import zoneinfo
 
@@ -11,12 +11,16 @@ import pytest
 from freezegun import freeze_time
 from pydantic import ValidationError
 
+from ical.alarm import Alarm, Related
 from ical.calendar import Calendar
 from ical.calendar_stream import CalendarStream, IcsCalendarStream
+from ical.compat import enable_compat_mode
 from ical.event import Event, EventStatus
 from ical.exceptions import CalendarParseError
+from ical.parse_context import CompatOptions, with_compat_options
 from ical.types.recur import Recur
-from ical.types import Period, Uri, Image, Conference
+from ical.types import Period, Uri
+from ical.util import elapsed_duration
 from pathlib import Path
 
 SUMMARY = "test summary"
@@ -63,16 +67,16 @@ def test_start_end_duration(
             datetime(2022, 9, 6, 8, 30, 0),
         ),
         (
-            datetime(2022, 9, 6, 6, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 6, 7, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 6, 8, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 6, 8, 30, 0, tzinfo=timezone.utc),
+            datetime(2022, 9, 6, 6, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 6, 7, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 6, 8, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 6, 8, 30, 0, tzinfo=UTC),
         ),
         (
             datetime(2022, 9, 6, 6, 0, 0, tzinfo=LOS_ANGELES),
             datetime(2022, 9, 6, 7, 0, 0, tzinfo=LOS_ANGELES),
-            datetime(2022, 9, 7, 8, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 7, 8, 30, 0, tzinfo=timezone.utc),
+            datetime(2022, 9, 7, 8, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 7, 8, 30, 0, tzinfo=UTC),
         ),
         (
             datetime(2022, 9, 6, 6, 0, 0, tzinfo=LOS_ANGELES),
@@ -89,8 +93,8 @@ def test_start_end_duration(
         (
             date(2022, 9, 6),
             date(2022, 9, 7),
-            datetime(2022, 9, 6, 8, 0, 1, tzinfo=timezone.utc),
-            datetime(2022, 9, 6, 8, 30, 0, tzinfo=timezone.utc),
+            datetime(2022, 9, 6, 8, 0, 1, tzinfo=UTC),
+            datetime(2022, 9, 6, 8, 30, 0, tzinfo=UTC),
         ),
     ],
 )
@@ -205,14 +209,14 @@ def test_start_end_local_time() -> None:
     )
     Event(
         summary=SUMMARY,
-        start=datetime(2022, 9, 9, 10, 0, 0, tzinfo=timezone.utc),
-        end=datetime(2022, 9, 9, 11, 0, 0, tzinfo=timezone.utc),
+        start=datetime(2022, 9, 9, 10, 0, 0, tzinfo=UTC),
+        end=datetime(2022, 9, 9, 11, 0, 0, tzinfo=UTC),
     )
 
     with pytest.raises(CalendarParseError):
         Event(
             summary=SUMMARY,
-            start=datetime(2022, 9, 9, 10, 0, 0, tzinfo=timezone.utc),
+            start=datetime(2022, 9, 9, 10, 0, 0, tzinfo=UTC),
             end=datetime(2022, 9, 9, 11, 0, 0),
         )
 
@@ -220,7 +224,7 @@ def test_start_end_local_time() -> None:
         Event(
             summary=SUMMARY,
             start=datetime(2022, 9, 9, 10, 0, 0),
-            end=datetime(2022, 9, 9, 11, 0, 0, tzinfo=timezone.utc),
+            end=datetime(2022, 9, 9, 11, 0, 0, tzinfo=UTC),
         )
 
 
@@ -320,44 +324,44 @@ def test_date_intersects(
         # Overlapping datetime events (UTC)
         (
             (
-                datetime(2022, 8, 1, 9, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 10, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 9, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 10, 0, tzinfo=UTC),
             ),
             (
-                datetime(2022, 8, 1, 9, 30, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 11, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 9, 30, tzinfo=UTC),
+                datetime(2022, 8, 1, 11, 0, tzinfo=UTC),
             ),
             True,
         ),
         # Non-overlapping datetime events (UTC)
         (
             (
-                datetime(2022, 8, 1, 9, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 10, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 9, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 10, 0, tzinfo=UTC),
             ),
             (
-                datetime(2022, 8, 1, 11, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 12, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 11, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 12, 0, tzinfo=UTC),
             ),
             False,
         ),
         # Exact boundary — adjacent events do NOT intersect (half-open intervals)
         (
             (
-                datetime(2022, 8, 1, 9, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 10, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 9, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 10, 0, tzinfo=UTC),
             ),
             (
-                datetime(2022, 8, 1, 10, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 11, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 10, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 11, 0, tzinfo=UTC),
             ),
             False,
         ),
         # Cross-timezone: same instant, different tzinfo — should intersect
         (
             (
-                datetime(2022, 8, 1, 9, 0, tzinfo=timezone.utc),
-                datetime(2022, 8, 1, 10, 0, tzinfo=timezone.utc),
+                datetime(2022, 8, 1, 9, 0, tzinfo=UTC),
+                datetime(2022, 8, 1, 10, 0, tzinfo=UTC),
             ),
             (
                 datetime(2022, 8, 1, 2, 0, tzinfo=timezone(timedelta(hours=-7))),
@@ -408,14 +412,14 @@ def test_datetime_intersects(
         (
             "2022-09-16T06:00Z",
             "2022-09-17T08:30Z",
-            datetime(2022, 9, 16, 6, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 17, 8, 30, 0, tzinfo=timezone.utc),
+            datetime(2022, 9, 16, 6, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 17, 8, 30, 0, tzinfo=UTC),
         ),
         (
             "2022-09-16T06:00+00:00",
             "2022-09-17T08:30+00:00",
-            datetime(2022, 9, 16, 6, 0, 0, tzinfo=timezone.utc),
-            datetime(2022, 9, 17, 8, 30, 0, tzinfo=timezone.utc),
+            datetime(2022, 9, 16, 6, 0, 0, tzinfo=UTC),
+            datetime(2022, 9, 17, 8, 30, 0, tzinfo=UTC),
         ),
         (
             "2022-09-16T06:00-07:00",
@@ -448,10 +452,8 @@ def test_all_day_timezones_default() -> None:
         "ical.util.local_timezone", return_value=zoneinfo.ZoneInfo("America/Regina")
     ):
         event = Event(summary=SUMMARY, start=date(2022, 8, 1), end=date(2022, 8, 2))
-        assert event.start_datetime == datetime(
-            2022, 8, 1, 6, 0, 0, tzinfo=timezone.utc
-        )
-        assert event.end_datetime == datetime(2022, 8, 2, 6, 0, 0, tzinfo=timezone.utc)
+        assert event.start_datetime == datetime(2022, 8, 1, 6, 0, 0, tzinfo=UTC)
+        assert event.end_datetime == datetime(2022, 8, 2, 6, 0, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -734,18 +736,19 @@ def test_rfc7986_event_properties() -> None:
     )
     assert "IMAGE;DISPLAY=x-custom-display:http://example.com/custom.jpg" in output_ics
     assert (
-        "CONFERENCE;FEATURE=AUDIO,VIDEO;LABEL=Zoom Meeting:https://zoom.us/j/123456"
-        in output_ics
-        or "CONFERENCE;LABEL=Zoom Meeting;FEATURE=AUDIO,VIDEO:https://zoom.us/j/123456"
+        "CONFERENCE;VALUE=URI;FEATURE=AUDIO,VIDEO;LABEL=Zoom Meeting:https://zoom.us\n /j/123456"
         in output_ics
     )
-    assert "CONFERENCE;FEATURE=x-custom-feature:https://custom-conf.com" in output_ics
+    assert (
+        "CONFERENCE;VALUE=URI;FEATURE=x-custom-feature:https://custom-conf.com"
+        in output_ics
+    )
 
 
 def test_event_rdate_freezegun() -> None:
     """Test parsing/validation of Event rdate with freezegun active."""
     with freeze_time("2026-07-19T12:00:00Z"):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # now is a FakeDatetime object
         event = Event(
             summary="Freezegun Event",
@@ -761,7 +764,7 @@ def test_event_zero_duration() -> None:
     """Test Event with duration=timedelta(0) and conflict with dtend."""
     with pytest.raises(
         CalendarParseError,
-        match="Only one of dtend or duration may be set.",
+        match=r"Only one of dtend or duration may be set\.",
     ):
         Event(
             dtstart=date(2025, 5, 1),
@@ -802,3 +805,320 @@ END:VCALENDAR"""
     assert len(calendar.events) == 1
     assert calendar.events[0].status == expected
     assert f"STATUS:{expected.value}" in IcsCalendarStream.calendar_to_ics(calendar)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        pytest.param(
+            datetime(2026, 3, 8, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York")),
+            datetime(2026, 3, 8, 3, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York")),
+            timedelta(hours=1),
+            id="spring-forward-1h",
+        ),
+        pytest.param(
+            datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=0
+            ),
+            datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=1
+            ),
+            timedelta(hours=1),
+            id="fall-back-1h",
+        ),
+    ],
+)
+def test_event_computed_duration_across_dst(
+    start: datetime,
+    end: datetime,
+    expected: timedelta,
+) -> None:
+    """Event.computed_duration computes elapsed UTC duration across DST transitions."""
+    event = Event(summary="DST", dtstart=start, dtend=end)
+    assert event.computed_duration == expected
+
+
+@pytest.mark.parametrize(
+    ("start", "duration", "expected_iso", "expected_fold"),
+    [
+        pytest.param(
+            datetime(2026, 3, 8, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York")),
+            timedelta(hours=1),
+            "2026-03-08T03:30:00-04:00",
+            0,
+            id="spring-forward-1h",
+        ),
+        pytest.param(
+            datetime(
+                2026, 11, 1, 0, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=0
+            ),
+            timedelta(hours=2),
+            "2026-11-01T01:30:00-05:00",
+            1,
+            id="fall-back-2h-into-fold1",
+        ),
+    ],
+)
+def test_event_end_from_duration_across_dst(
+    start: datetime,
+    duration: timedelta,
+    expected_iso: str,
+    expected_fold: int,
+) -> None:
+    """Event.end adds elapsed UTC duration across DST transitions."""
+    event = Event(summary="DST", dtstart=start, duration=duration)
+    assert isinstance(event.end, datetime)
+    assert event.end.isoformat() == expected_iso
+    assert event.end.fold == expected_fold
+
+
+_ALARM_START = datetime(2025, 7, 15, 14, 0, tzinfo=UTC)
+_ALARM_END = datetime(2025, 7, 15, 15, 0, tzinfo=UTC)
+
+_ALARM_ICS = """BEGIN:VCALENDAR
+PRODID:-//example//example//EN
+VERSION:2.0
+BEGIN:VEVENT
+DTSTAMP:20250715T100000Z
+UID:1
+DTSTART:20250715T140000Z
+DTEND:20250715T150000Z
+RRULE:FREQ=DAILY;COUNT=3
+SUMMARY:Dentist
+BEGIN:VALARM
+TRIGGER;RELATED=END:-PT5M
+ACTION:DISPLAY
+DESCRIPTION:leaving
+END:VALARM
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def _display_alarm(**kwargs: Any) -> Alarm:
+    """Build the smallest valid DISPLAY alarm."""
+    return Alarm(action="DISPLAY", description="x", **kwargs)
+
+
+def test_alarm_trigger_times_sorts_across_alarms() -> None:
+    """The convenience API sorts across alarms, not just within one."""
+    event = Event(
+        summary=SUMMARY,
+        start=_ALARM_START,
+        end=_ALARM_END,
+        alarm=[
+            _display_alarm(trigger=timedelta(minutes=-15)),
+            _display_alarm(trigger=timedelta(hours=-2)),
+        ],
+    )
+
+    triggers = event.alarm_trigger_times()
+
+    assert [trigger.time for trigger in triggers] == [
+        datetime(2025, 7, 15, 12, 0, tzinfo=UTC),
+        datetime(2025, 7, 15, 13, 45, tzinfo=UTC),
+    ]
+    assert all(trigger.alarm in event.alarm for trigger in triggers)
+
+
+def test_alarm_trigger_times_without_alarms() -> None:
+    """An event with no alarms resolves to nothing rather than failing."""
+    event = Event(summary=SUMMARY, start=_ALARM_START, end=_ALARM_END)
+
+    assert event.alarm_trigger_times() == []
+
+
+def test_alarm_trigger_times_always_has_an_end_to_resolve_against() -> None:
+    """`Event.end` falls back to the start, so RELATED=END cannot fail here."""
+    event = Event(
+        summary=SUMMARY,
+        start=_ALARM_START,
+        alarm=[
+            _display_alarm(trigger=timedelta(minutes=-5), trigger_related=Related.END)
+        ],
+    )
+
+    assert event.alarm_trigger_times()[0].time == datetime(
+        2025, 7, 15, 13, 55, tzinfo=UTC
+    )
+
+
+def test_alarm_trigger_times_keeps_a_naive_absolute_trigger_comparable() -> None:
+    """Mixing a naive absolute trigger with a relative one broke sorting."""
+    event = Event(
+        summary=SUMMARY,
+        start=_ALARM_START,
+        end=_ALARM_END,
+        alarm=[
+            _display_alarm(trigger=datetime(2025, 7, 15, 12, 0)),
+            _display_alarm(trigger=timedelta(hours=-2)),
+        ],
+    )
+
+    triggers = event.alarm_trigger_times()
+
+    assert len(triggers) == 2
+    assert all(trigger.time.tzinfo is not None for trigger in triggers)
+
+
+def test_alarm_trigger_times_for_each_occurrence() -> None:
+    """The point of the API: a recurring event alarms on every occurrence."""
+    calendar = IcsCalendarStream.calendar_from_ics(_ALARM_ICS)
+
+    times = [
+        trigger.time
+        for event in calendar.timeline.included(
+            datetime(2025, 7, 14, tzinfo=UTC),
+            datetime(2025, 7, 20, tzinfo=UTC),
+        )
+        for trigger in event.alarm_trigger_times()
+    ]
+
+    assert times == [
+        datetime(2025, 7, 15, 14, 55, tzinfo=UTC),
+        datetime(2025, 7, 16, 14, 55, tzinfo=UTC),
+        datetime(2025, 7, 17, 14, 55, tzinfo=UTC),
+    ]
+
+
+def test_event_dst_fallback_dtend_disambiguated_to_fold1() -> None:
+    """ICS DTSTART/DTEND straddling DST fall-back disambiguates DTEND to fold=1 (#769)."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:across-fold@example.com\r\n"
+        "SUMMARY:30m Across Fall-Back\r\n"
+        "DTSTART;TZID=America/Los_Angeles:20231105T014500\r\n"
+        "DTEND;TZID=America/Los_Angeles:20231105T011500\r\n"
+        "DTSTAMP:20231101T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    event = cal.events[0]
+    assert isinstance(event.dtstart, datetime)
+    assert isinstance(event.dtend, datetime)
+    assert event.dtstart.fold == 0
+    assert event.dtend.fold == 1
+    assert event.computed_duration == timedelta(minutes=30)
+    assert event.dtstart.astimezone(UTC) == datetime(2023, 11, 5, 8, 45, tzinfo=UTC)
+    assert event.dtend.astimezone(UTC) == datetime(2023, 11, 5, 9, 15, tzinfo=UTC)
+
+
+def test_event_floating_rdate_period_promoted_across_dst_fallback() -> None:
+    """Floating RDATE;VALUE=PERIOD promoted to aware dtstart.tzinfo disambiguates fold=1."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:floating-rdate@example.com\r\n"
+        "SUMMARY:Floating RDATE Period\r\n"
+        "DTSTART;TZID=America/Los_Angeles:20231105T014500\r\n"
+        "DTEND;TZID=America/Los_Angeles:20231105T011500\r\n"
+        "RDATE;VALUE=PERIOD:20231105T014500/20231105T011500\r\n"
+        "DTSTAMP:20231101T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = IcsCalendarStream.calendar_from_ics(ics)
+    event = cal.events[0]
+    period = event.rdate[0]
+    assert isinstance(period, Period)
+    assert period.end is not None
+    assert period.start.fold == 0
+    assert period.end.fold == 1
+    assert period.end.astimezone(UTC) - period.start.astimezone(UTC) == timedelta(
+        minutes=30
+    )
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param(date(2025, 5, 2), date(2025, 5, 1), id="date"),
+        pytest.param(
+            datetime(2025, 5, 1, 10, 0),
+            datetime(2025, 5, 1, 9, 0),
+            id="naive-datetime",
+        ),
+        pytest.param(
+            datetime(2025, 5, 1, 10, 0, tzinfo=UTC),
+            datetime(2025, 5, 1, 9, 0, tzinfo=UTC),
+            id="aware-utc",
+        ),
+        pytest.param(
+            datetime(2025, 5, 1, 9, 0, tzinfo=zoneinfo.ZoneInfo("America/Los_Angeles")),
+            datetime(2025, 5, 1, 10, 0, tzinfo=UTC),
+            id="cross-timezone-inverted",
+        ),
+    ],
+)
+def test_event_rejects_dtend_before_dtstart(
+    start: date | datetime,
+    end: date | datetime,
+) -> None:
+    """Event rejects dtend earlier than dtstart (#705)."""
+    with pytest.raises(CalendarParseError, match="must not be earlier than start time"):
+        Event(summary="Inverted", start=start, end=end)
+
+
+def test_event_ics_inverted_dtend_strict_vs_compat() -> None:
+    """ICS VEVENT with DTEND < DTSTART fails in strict mode and drops DTEND in compat mode."""
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Test//Test//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:inverted-dt@example.com\r\n"
+        "SUMMARY:Inverted Datetime\r\n"
+        "DTSTART:20250501T100000Z\r\n"
+        "DTEND:20250501T090000Z\r\n"
+        "DTSTAMP:20250501T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:inverted-date@example.com\r\n"
+        "SUMMARY:Inverted Date\r\n"
+        "DTSTART;VALUE=DATE:20250502\r\n"
+        "DTEND;VALUE=DATE:20250501\r\n"
+        "DTSTAMP:20250501T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    with pytest.raises(CalendarParseError, match="must not be earlier than start time"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+    with enable_compat_mode(ics) as compat_ics:
+        cal = IcsCalendarStream.calendar_from_ics(compat_ics)
+    assert len(cal.events) == 2
+    assert cal.events[0].dtend is None
+    assert cal.events[0].computed_duration == timedelta(0)
+    assert cal.events[1].dtend is None
+    assert cal.events[1].computed_duration == timedelta(days=1)
+
+
+def test_event_validate_assignment_rejects_inverted_dtend() -> None:
+    """Assigning dtend earlier than dtstart raises ValidationError."""
+    event = Event(
+        summary="Meeting",
+        start=datetime(2025, 5, 1, 9, 0, tzinfo=UTC),
+        end=datetime(2025, 5, 1, 10, 0, tzinfo=UTC),
+    )
+    with pytest.raises(ValidationError, match="must not be earlier than start time"):
+        event.dtend = datetime(2025, 5, 1, 8, 0, tzinfo=UTC)
+
+
+def test_event_after_validator_repair_does_not_revalidate_recursively() -> None:
+    """Repairing dtend inside mode='after' validators must not trigger recursive validation."""
+    with (
+        with_compat_options(CompatOptions(same_day_dtend=True)),
+        patch(
+            "ical.event.elapsed_duration",
+            wraps=elapsed_duration,
+        ) as mock_elapsed,
+    ):
+        event = Event(dtstart=date(2025, 5, 1), dtend=date(2025, 5, 1))
+    assert event.dtend == date(2025, 5, 2)
+    assert mock_elapsed.call_count == 1

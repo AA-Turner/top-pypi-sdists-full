@@ -18,14 +18,18 @@ import hashlib
 import json
 import os
 import re
+import socket
 import time
 
 from .. import fhem, generic, utils
 from ..core import notify
-from . import checks, envs, events, history
+from . import checks, envs, events, history, plots, presence, storage, sysmon
 
 CHECK_INTERVAL = 3600
 GLOBAL_DELAY = 5
+# plots without data: log files are read once a day, not while FHEM starts
+PLOT_DELAY = 120
+PLOT_INTERVAL = 86400
 LOG_TAIL_BYTES = 300000
 LOG_TAIL_LINES = 1000
 TOOL_FHEMPY = {
@@ -55,6 +59,9 @@ NOTIFY_TITLES = 5
 HISTORY_SAVE_DELAY = 60
 # log messages remembered as read
 MAX_LOG_READ = 500
+# seconds the attributes of switched PRESENCE devices are tried (fhempy
+# defines the new device a little later)
+PRESENCE_ATTR_WAIT = 90
 
 
 def decode(token):
@@ -106,11 +113,25 @@ class doctor(generic.FhemModule):
         self.event_applied = {}
         self._events_lock = asyncio.Lock()
         self._event_task = None
+        # PRESENCE devices switched to fhempy: {name: old definition and
+        # attributes} (undo) and what went wrong at the last switch
+        self.presence_applied = {}
+        self.presence_errors = []
+        # SYSMON devices switched to system_monitor, the same way
+        self.sysmon_applied = {}
+        self.sysmon_errors = []
         # all device names of FHEM (also snippets, which aren't checked)
         self._names = set()
         # own Python environments of worker groups without devices (scanned
         # with every full check, sizes take a while)
         self.envs = []
+        # plots without data {name: DEF}
+        self.empty_plots = {}
+        # FileLogs which write nothing any more {name: {DEF, last, written}}
+        self.quiet_logs = {}
+        self._plot_lock = asyncio.Lock()
+        # disks which are almost full
+        self.storage = storage.Watch()
 
     # FHEM FUNCTION
     async def Define(self, hash, args, argsh):
@@ -138,8 +159,10 @@ class doctor(generic.FhemModule):
                 "delete": {
                     "args": ["name"],
                     "help": "Deletes a device or rule which is unused for "
-                    "months (only those listed as unused, see attr "
-                    "unused_days). Save afterwards to keep it deleted.",
+                    "months (see attr unused_days), a device which refers "
+                    "to devices that don't exist or a plot or FileLog without data "
+                    "(only those listed). Save "
+                    "afterwards to keep it deleted.",
                 },
                 "fix": {
                     "args": ["id"],
@@ -285,6 +308,10 @@ class doctor(generic.FhemModule):
         self.history = history.clean(self._read_json(self.history_path()))
         applied = data.get("event_applied")
         self.event_applied = applied if isinstance(applied, dict) else {}
+        applied = data.get("presence_applied")
+        self.presence_applied = applied if isinstance(applied, dict) else {}
+        applied = data.get("sysmon_applied")
+        self.sysmon_applied = applied if isinstance(applied, dict) else {}
         stored = self._read_json(self.events_path())
         buckets = stored.get("buckets")
         self.event_buckets = buckets if isinstance(buckets, list) else []
@@ -312,6 +339,8 @@ class doctor(generic.FhemModule):
                 "read": sorted(self.read),
                 "log_read": self.log_read,
                 "event_applied": self.event_applied,
+                "presence_applied": self.presence_applied,
+                "sysmon_applied": self.sysmon_applied,
             },
             ensure_ascii=False,
         )
@@ -347,9 +376,80 @@ class doctor(generic.FhemModule):
         if str(self._attr_read_log) == "1":
             await self.log_hook(True)
             await self.add_log(await self.log_tail())
+        await self.sample_storage()
         await self.check()
+        self.create_async_task(self.storage_loop, restart=True)
         self.create_async_task(self.check_loop, restart=True)
         self._event_task = self.create_async_task(self.event_loop, restart=True)
+        self.create_async_task(self.plot_loop, restart=True)
+
+    async def sample_storage(self):
+        """whether a disk started or stopped being low"""
+        try:
+            return await utils.run_blocking(functools.partial(self.storage.sample))
+        except OSError:
+            self.logger.debug("Storage not readable", exc_info=True)
+            return False
+
+    async def storage_loop(self):
+        while not self._stopping:
+            await asyncio.sleep(storage.SAMPLE_INTERVAL)
+            if await self.sample_storage():
+                await self.check([])
+
+    async def plot_loop(self):
+        await asyncio.sleep(PLOT_DELAY)
+        while not self._stopping:
+            await self.check_plots()
+            await asyncio.sleep(PLOT_INTERVAL)
+
+    async def read_log_files(self, names, command, key, evaluate):
+        """asks FHEM about the devices names in batches (command), evaluate
+        reads the log files in a thread"""
+        days = self.unused_days()
+        if not days:
+            return {}
+        found = {}
+        for i in range(0, len(names), plots.BATCH):
+            cmd = command(names[i : i + plots.BATCH])
+            data = self._json(await fhem.sendCommandHash(self.hash, cmd), None)
+            if data and data.get(key):
+                found.setdefault("cwd", data["cwd"])
+                found.setdefault(key, {}).update(data[key])
+        if not found:
+            return {}
+        return await utils.run_blocking_thread(functools.partial(evaluate, found, days))
+
+    async def find_empty_plots(self, names):
+        """{name: DEF} of the plots among names without data"""
+        return await self.read_log_files(names, plots.command, "plots", plots.empty)
+
+    async def find_quiet_logs(self, names):
+        """the FileLogs among names which write nothing any more"""
+        return await self.read_log_files(
+            names, plots.filelog_command, "logs", plots.quiet_logs
+        )
+
+    def names_of_type(self, type_):
+        return sorted(
+            name
+            for name, info in (self._devices or {}).items()
+            if info.get("TYPE") == type_
+        )
+
+    async def check_plots(self):
+        """reads the log files of all plots and FileLogs, the page is updated
+        when the result changed"""
+        if self._plot_lock.locked():
+            return
+        async with self._plot_lock:
+            quiet = await self.find_quiet_logs(self.names_of_type("FileLog"))
+            empty = await self.find_empty_plots(self.names_of_type("SVG"))
+            if self._stopping or (quiet, empty) == (self.quiet_logs, self.empty_plots):
+                return
+            self.quiet_logs = quiet
+            self.empty_plots = empty
+        await self.check([])
 
     async def check_loop(self):
         while not self._stopping:
@@ -688,6 +788,299 @@ class doctor(generic.FhemModule):
         await self.check(names)
         return "\n".join(errors)
 
+    # --- PRESENCE -> bt_presence / arp_presence -------------------------------
+
+    async def read_presence(self, name):
+        """the PRESENCE device right now: definition, internals, attributes"""
+        cmd = (
+            f"my $h = $defs{{{fhem.perlString(name)}}};"
+            " return to_json({}) if (!$h);"
+            " to_json({TYPE => $h->{TYPE}, DEF => ($h->{DEF} // ''),"
+            " (map { $_ => ($h->{$_} // '') }"
+            " qw(MODE ADDRESS INTERVAL_NORMAL INTERVAL_PRESENT)),"
+            f" attrs => ($attr{{{fhem.perlString(name)}}} // {{}})}})"
+        )
+        return self._json(await fhem.sendCommandHash(self.hash, cmd), {})
+
+    async def presence_target(self, device, lang):
+        """address for the fhempy module or (None, reason)"""
+        address = device["address"]
+        if device["module"] != "arp_presence":
+            return address, None
+        ip = address
+        if not presence.is_ip(ip):
+            try:
+                infos = await asyncio.get_running_loop().getaddrinfo(
+                    address, None, family=socket.AF_INET
+                )
+                ip = infos[0][4][0]
+            except (OSError, IndexError):
+                return None, presence.text(lang, "no_ip", h=address)
+        # arp_presence reads the neighbour table of the fhempy host: only
+        # addresses of its own networks are in there
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "ip",
+                "-4",
+                "route",
+                "get",
+                ip,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            output, _ = await asyncio.wait_for(proc.communicate(), 10)
+            route = output.decode(errors="replace")
+        except (OSError, asyncio.TimeoutError):
+            # no ip command: try it, the old device comes back with undo
+            route = None
+        if route is not None and not presence.route_is_local(route):
+            return None, presence.text(lang, "not_local", ip=ip)
+        return ip, None
+
+    async def switch_presence(self, names):
+        """one click: every PRESENCE device is deleted and defined again under
+        the same name as fhempy bt_presence/arp_presence with its attributes"""
+        lang = await self.language()
+        errors, switched = [], []
+        for name in names:
+            device = await self.switch_one_presence(name, lang, errors)
+            if device is not None:
+                switched.append(device)
+        self.presence_errors = errors
+        await self.save()
+        if switched:
+            # the module's own attributes exist once fhempy defined the device
+            self.create_async_task(self.presence_module_attrs(switched, lang))
+        await self.check()
+        return ""
+
+    async def switch_one_presence(self, name, lang, errors):
+        """switched device or None (reason added to errors)"""
+        data = await self.read_presence(name)
+        info = {
+            "TYPE": data.get("TYPE"),
+            "disable": (data.get("attrs") or {}).get("disable", "0"),
+            "presence": data,
+        }
+        found = presence.candidates({name: info})
+        if not found:
+            reason = presence.text(lang, "changed")
+            errors.append(presence.text(lang, "failed", d=name, e=reason))
+            return None
+        device = dict(found[0], attrs=data.get("attrs") or {})
+        target, reason = await self.presence_target(device, lang)
+        if target is None:
+            errors.append(presence.text(lang, "failed", d=name, e=reason))
+            return None
+        error = await self.redefine(
+            name, f"fhempy {device['module']} {target}", device["attrs"]
+        )
+        if error:
+            errors.append(presence.text(lang, "failed", d=name, e=error))
+            return None
+        for attr, value in presence.copied_attrs(device):
+            error = await self.set_attr_quietly(name, attr, value)
+            if error:
+                text = presence.text(lang, "attr_failed", a=attr, e=error)
+                errors.append(f"{name}: {text}")
+        self.presence_applied[name] = {
+            "module": device["module"],
+            "address": target,
+            "def": data.get("DEF", ""),
+            "attrs": device["attrs"],
+            "time": events.now_text(),
+        }
+        self.logger.info(f"{name}: PRESENCE switched to {device['module']} {target}")
+        return device
+
+    async def redefine(self, name, definition, attrs):
+        """delete + define under the same name, the old one back on errors"""
+        quoted = fhem.perlString(name)
+        restore = "".join(
+            f" CommandAttr(undef, {fhem.perlString(f'{name} {a} {v}')});"
+            for a, v in sorted(attrs.items(), key=lambda x: x[0] != "userattr")
+        )
+        # structure (and others) drop a deleted member from their DEF: their
+        # DEF is put back after the new device exists
+        cmd = (
+            f"my $d = {quoted}; my $h = $defs{{$d}}; return 'gone' if (!$h);"
+            " my $old = $h->{TYPE} . ' ' . ($h->{DEF} // '');"
+            " my %before = map { $_ => $defs{$_}{DEF} } grep { $_ ne $d"
+            " && defined($defs{$_}{DEF}) && $defs{$_}{DEF} =~ /\\b\\Q$d\\E\\b/ }"
+            " keys %defs;"
+            " my $e = CommandDelete(undef, $d); return $e if ($e);"
+            f" $e = CommandDefine(undef, {fhem.perlString(f'{name} {definition}')});"
+            f" if ($e) {{ CommandDefine(undef, $d . ' ' . $old);{restore} }}"
+            " foreach my $o (sort keys %before) { next if (!$defs{$o}"
+            " || ($defs{$o}{DEF} // '') eq $before{$o});"
+            ' CommandModify(undef, "$o $before{$o}") }'
+            " return $e // ''"
+        )
+        return str(await fhem.sendCommandHash(self.hash, cmd) or "").strip()
+
+    async def presence_module_attrs(self, devices, lang):
+        pending = {
+            d["name"]: presence.module_attrs(d)
+            + ([("disable", "1")] if d["disabled"] else [])
+            for d in devices
+        }
+        await self.module_attrs_later(
+            pending,
+            self.presence_errors,
+            presence.text(lang, "attr_failed", a="{a}", e="{e}"),
+        )
+
+    async def module_attrs_later(self, pending, errors, template):
+        """attributes of a new fhempy device exist once fhempy defined it:
+        tried again every second up to PRESENCE_ATTR_WAIT, what's still
+        refused goes to errors (template with {a} and {e})"""
+        deadline = time.monotonic() + PRESENCE_ATTR_WAIT
+        last = {}
+        while pending:
+            for name in list(pending):
+                left = await self.try_attrs(name, pending[name], last)
+                if left:
+                    pending[name] = left
+                else:
+                    del pending[name]
+            if not pending or time.monotonic() > deadline:
+                break
+            await asyncio.sleep(1)
+        for name, left in pending.items():
+            for attr, _ in left:
+                errors.append(
+                    f"{name}: "
+                    + template.replace("{a}", attr).replace(
+                        "{e}", str(last[f"{name} {attr}"])
+                    )
+                )
+        await self.check()
+
+    async def try_attrs(self, name, attrs, last):
+        """attributes FHEM refused (yet), their errors in last"""
+        left = []
+        for attr, value in attrs:
+            error = await self.set_attr_quietly(name, attr, value)
+            if error:
+                left.append((attr, value))
+                last[f"{name} {attr}"] = error
+        return left
+
+    async def undo_presence(self, names):
+        errors = []
+        for name in names:
+            old = self.presence_applied.get(name)
+            if old is None:
+                continue
+            error = await self.redefine(name, f"PRESENCE {old.get('def', '')}", {})
+            if error:
+                errors.append(f"{name}: {error}")
+                continue
+            del self.presence_applied[name]
+            for attr, value in sorted(
+                (old.get("attrs") or {}).items(), key=lambda x: x[0] != "userattr"
+            ):
+                error = await self.set_attr_quietly(name, attr, value)
+                if error:
+                    errors.append(f"{name} {attr}: {error}")
+        self.presence_errors = []
+        await self.save()
+        await self.check()
+        return "\n".join(errors)
+
+    # --- SYSMON -> system_monitor ---------------------------------------------
+
+    async def read_sysmon(self, name):
+        """the SYSMON device right now: definition, internals, attributes"""
+        cmd = (
+            f"my $h = $defs{{{fhem.perlString(name)}}};"
+            " return to_json({}) if (!$h);"
+            " to_json({TYPE => $h->{TYPE}, DEF => ($h->{DEF} // ''),"
+            " (map { $_ => ($h->{$_} // '') }"
+            " qw(MODE INTERVAL_BASE INTERVAL_MULTIPLIERS)),"
+            f" (map {{ $_ => ReadingsVal({fhem.perlString(name)}, $_, '') }}"
+            " qw(eth0 wlan0)),"
+            f" attrs => ($attr{{{fhem.perlString(name)}}} // {{}})}})"
+        )
+        return self._json(await fhem.sendCommandHash(self.hash, cmd), {})
+
+    async def switch_sysmon(self, names):
+        """one click: SYSMON is deleted and defined again under the same name
+        as fhempy system_monitor with its attributes"""
+        lang = await self.language()
+        errors, switched = [], []
+        for name in names:
+            device = await self.switch_one_sysmon(name, lang, errors)
+            if device is not None:
+                switched.append(device)
+        self.sysmon_errors = errors
+        await self.save()
+        if switched:
+            pending = {d["name"]: sysmon.module_attrs(d) for d in switched}
+            self.create_async_task(
+                self.module_attrs_later(
+                    pending,
+                    self.sysmon_errors,
+                    sysmon.text(lang, "attr_failed", a="{a}", e="{e}"),
+                )
+            )
+        await self.check()
+        return ""
+
+    async def switch_one_sysmon(self, name, lang, errors):
+        """switched device or None (reason added to errors)"""
+        data = await self.read_sysmon(name)
+        attrs = data.get("attrs") or {}
+        info = {
+            "TYPE": data.get("TYPE"),
+            "disable": attrs.get("disable", "0"),
+            "sysmon": dict(data, attrs=attrs),
+        }
+        found = sysmon.candidates({name: info})
+        if not found:
+            reason = sysmon.text(lang, "changed")
+            errors.append(sysmon.text(lang, "failed", d=name, e=reason))
+            return None
+        device = found[0]
+        error = await self.redefine(name, f"fhempy {sysmon.MODULE}", attrs)
+        if error:
+            errors.append(sysmon.text(lang, "failed", d=name, e=error))
+            return None
+        for attr, value in sysmon.copied_attrs(device):
+            error = await self.set_attr_quietly(name, attr, value)
+            if error:
+                text = sysmon.text(lang, "attr_failed", a=attr, e=error)
+                errors.append(f"{name}: {text}")
+        self.sysmon_applied[name] = {
+            "def": data.get("DEF", ""),
+            "attrs": attrs,
+            "time": events.now_text(),
+        }
+        self.logger.info(f"{name}: SYSMON switched to {sysmon.MODULE}")
+        return device
+
+    async def undo_sysmon(self, names):
+        errors = []
+        for name in names:
+            old = self.sysmon_applied.get(name)
+            if old is None:
+                continue
+            error = await self.redefine(name, f"SYSMON {old.get('def', '')}", {})
+            if error:
+                errors.append(f"{name}: {error}")
+                continue
+            del self.sysmon_applied[name]
+            for attr, value in sorted(
+                (old.get("attrs") or {}).items(), key=lambda x: x[0] != "userattr"
+            ):
+                error = await self.set_attr_quietly(name, attr, value)
+                if error:
+                    errors.append(f"{name} {attr}: {error}")
+        self.sysmon_errors = []
+        await self.save()
+        await self.check()
+        return "\n".join(errors)
+
     async def get_events(self, hash, params):
         lang = await self.language()
         report = self.event_report or {}
@@ -731,7 +1124,7 @@ class doctor(generic.FhemModule):
         names = ",".join(fhem.perlString(r) for r in sorted(wanted))
         reach = ",".join(fhem.perlString(r) for r in sorted(checks.REACH_READINGS))
         refs = ",".join(fhem.perlString(a) for a in checks.REF_ATTRS)
-        def_types = "|".join(checks.RULE_TYPES + checks.REF_DEF_TYPES)
+        def_types = "|".join(checks.RULE_TYPES + checks.REF_DEF_TYPES + ("FileLog",))
         if devices is None:
             selection = "(keys %defs)"
         else:
@@ -751,6 +1144,14 @@ class doctor(generic.FhemModule):
             " $r{$d} = {NAME => $d, TYPE => $h->{TYPE},"
             " FHEMPYTYPE => ($h->{FHEMPYTYPE} // ''), STATE => ($h->{STATE} // ''),"
             " alias => AttrVal($d, 'alias', ''), disable => AttrVal($d, 'disable', 0),"
+            " presence => ($h->{TYPE} eq 'PRESENCE' ? +{map { $_ => ($h->{$_} // '') }"
+            " qw(MODE ADDRESS INTERVAL_NORMAL INTERVAL_PRESENT)} : undef),"
+            " sysmon => ($h->{TYPE} eq 'SYSMON' ? +{(map { $_ => ($h->{$_} // '') }"
+            " qw(MODE INTERVAL_BASE INTERVAL_MULTIPLIERS)),"
+            " (map { $_ => ReadingsVal($d, $_, '') } qw(eth0 wlan0)),"
+            " attrs => {map { $_ => $attr{$d}{$_} } grep { defined($attr{$d}{$_}) }"
+            " qw(filesystems network-interfaces user-defined user-fn user-fn2"
+            " exclude)}} : undef),"
             " readings => \\%rd, last => $last, last_other => $other,"
             " refs => {map { $_ => $attr{$d}{$_} }"
             " grep { defined($attr{$d}{$_}) } (" + refs + ")},"
@@ -808,10 +1209,33 @@ class doctor(generic.FhemModule):
                 stale_hours=self.stale_hours(),
                 names=self._names,
             )
+            if self.unused_days():
+                findings += checks.quiet_log_findings(self.quiet_logs, infos, lang)
+                findings += checks.no_data_findings(
+                    self.empty_plots, infos, self._names | set(infos), lang
+                )
+            findings += storage.findings(self.storage, lang)
             findings += checks.global_findings(data, lang)
             findings += checks.module_findings(self.envs, used_types, lang)
             findings += events.findings(
                 self.event_report, self.event_applied, lang, infos
+            )
+            # switched devices which were deleted or changed by hand since
+            for name in list(self.presence_applied):
+                info = infos.get(name)
+                if info is None or info.get("FHEMPYTYPE") != self.presence_applied[
+                    name
+                ].get("module"):
+                    del self.presence_applied[name]
+            findings += presence.findings(
+                infos, self.presence_applied, lang, self.presence_errors
+            )
+            for name in list(self.sysmon_applied):
+                info = infos.get(name)
+                if info is None or info.get("FHEMPYTYPE") != sysmon.MODULE:
+                    del self.sysmon_applied[name]
+            findings += sysmon.findings(
+                infos, self.sysmon_applied, lang, self.sysmon_errors
             )
             self.findings = findings
             history.add_open(self.history, findings, datetime.datetime.now())
@@ -975,7 +1399,10 @@ class doctor(generic.FhemModule):
         return dumps(history.detail(self.history, unit, key, lang))
 
     async def set_check(self, hash, params):
+        await self.sample_storage()
         await self.check()
+        # takes longer, the page gets the result with the next version
+        self.create_async_task(self.check_plots())
         return ""
 
     async def set_ignore(self, hash, params):
@@ -1007,9 +1434,10 @@ class doctor(generic.FhemModule):
         return ""
 
     async def set_delete(self, hash, params):
-        """deletes a device or rule which is listed as unused; FHEM is asked
-        again right before, so nothing which became active meanwhile is
-        deleted"""
+        """deletes a device or rule which is listed as unused or which refers
+        to devices that don't exist or a plot or FileLog without data; FHEM
+        is asked again right before, so nothing which became active or was corrected
+        meanwhile is deleted"""
         name = str(params["name"])
         async with self._lock:
             data = await self.fetch([name])
@@ -1018,10 +1446,10 @@ class doctor(generic.FhemModule):
             if name in fresh:
                 infos[name] = fresh[name]
             info = fresh.get(name)
-            unused = None
+            found = None
             if info is not None:
                 self.mark_tools(infos)
-                unused = checks.unused_finding(
+                found = checks.unused_finding(
                     name,
                     info,
                     "EN",
@@ -1029,15 +1457,39 @@ class doctor(generic.FhemModule):
                     self.unused_days(),
                     infos,
                 )
-            if unused is None:
-                return f"{name} is not unused, not deleted"
+                if found is None and info.get("TYPE") not in checks.RULE_TYPES:
+                    names = (data or {}).get("names")
+                    names = set(names) if isinstance(names, list) else self._names
+                    found = checks.missing_ref_finding(
+                        name, info, names | set(infos), "EN"
+                    )
+                if found is None and name in self.quiet_logs:
+                    quiet = await self.find_quiet_logs([name])
+                    found = next(
+                        iter(checks.quiet_log_findings(quiet, infos, "EN")), None
+                    )
+                if found is None and name in self.empty_plots:
+                    empty = await self.find_empty_plots([name])
+                    found = next(
+                        iter(checks.no_data_findings(empty, infos, names, "EN")), None
+                    )
+            if found is None:
+                return (
+                    f"{name} is not unused, refers to no missing device and is"
+                    " no plot or FileLog without data, not deleted"
+                )
             result = await fhem.sendCommandHash(
                 hash, f"CommandDelete(undef, {fhem.perlString(name)})"
             )
         result = str(result or "").strip()
         if result:
             return result
-        self.logger.info(f"Deleted {name}, unused since {info.get('last', '')}")
+        if found["kind"] == "unused":
+            self.logger.info(f"Deleted {name}, unused since {info.get('last', '')}")
+        elif found["kind"] == "no_data":
+            self.logger.info(f"Deleted {name}, {info.get('TYPE')} without data")
+        else:
+            self.logger.info(f"Deleted {name}, it referred to {found['detail']}")
         await self.check([name])
         return ""
 
@@ -1097,6 +1549,40 @@ class doctor(generic.FhemModule):
             target = fix[len("events_undo:") :]
             names = list(self.event_applied) if target == "all" else [target]
             return await self.undo_events(names)
+        if fix.startswith("presence:"):
+            target = fix[len("presence:") :]
+            if target == "all":
+                names = [d["name"] for d in presence.candidates(self._devices or {})]
+            else:
+                names = [target]
+            return await self.switch_presence(names)
+        if fix.startswith("presence_undo:"):
+            target = fix[len("presence_undo:") :]
+            names = list(self.presence_applied) if target == "all" else [target]
+            return await self.undo_presence(names)
+        if fix.startswith("sysmon:"):
+            target = fix[len("sysmon:") :]
+            if target == "all":
+                names = [d["name"] for d in sysmon.candidates(self._devices or {})]
+            else:
+                names = [target]
+            return await self.switch_sysmon(names)
+        if fix.startswith("sysmon_undo:"):
+            target = fix[len("sysmon_undo:") :]
+            names = list(self.sysmon_applied) if target == "all" else [target]
+            return await self.undo_sysmon(names)
+        if fix == "sysmon_keep":
+            self.sysmon_applied = {}
+            self.sysmon_errors = []
+            await self.save()
+            await self.check()
+            return ""
+        if fix == "presence_keep":
+            self.presence_applied = {}
+            self.presence_errors = []
+            await self.save()
+            await self.check()
+            return ""
         if fix.startswith("remove_env:"):
             return await self.remove_env(fix[len("remove_env:") :])
         if fix == "events_measure":

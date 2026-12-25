@@ -16,8 +16,6 @@ from ha_mcp._vendor.fastmcp.tools import tool
 
 from ..client.rest_client import (
     HomeAssistantAPIError,
-    HomeAssistantAuthError,
-    HomeAssistantConnectionError,
 )
 from ..errors import ErrorCode, create_error_response
 from ..strict_bps import BestPracticeKeyParam
@@ -614,11 +612,11 @@ class ConfigScriptTools:
         - Take control: ha_config_set_script(script_id="notification_script", take_control_of_blueprint=True)
 
         TAKE CONTROL is one-way: later blueprint edits stop reaching the script;
-        to change an input value, update 'use_blueprint.input' instead. It does
-        NOT free the blueprint — Home Assistant keeps counting the converted
-        script as a user, so deleting that blueprint stays refused until the
-        script is removed. To preview the rendering without writing anything,
-        use ha_manage_blueprints(action="substitute", domain="script", path=..., input=...).
+        to change an input value, update 'use_blueprint.input' instead. Home
+        Assistant can still count the script as a user of the blueprint, and
+        refuse to delete that one, while its config runs exactly as the
+        blueprint's did: until it is edited or removed or Home Assistant restarts.
+        To preview the rendering without writing, use ha_manage_blueprints(action="substitute", domain="script", path=..., input=...).
         """
         bp_warnings: BestPracticeCheckResult = BestPracticeCheckResult()
         try:
@@ -855,11 +853,7 @@ class ConfigScriptTools:
         service = "turn_on" if run == "start" else "turn_off"
         try:
             await self._client.call_service("script", service, data)
-        except (
-            HomeAssistantAPIError,
-            HomeAssistantAuthError,
-            HomeAssistantConnectionError,
-        ) as exc:
+        except LOOKUP_ERRORS as exc:
             exception_to_structured_error(
                 exc,
                 context={"action": run, "script_id": script_id, "entity_id": entity_id},

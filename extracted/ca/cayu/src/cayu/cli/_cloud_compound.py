@@ -23,10 +23,13 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
+from cayu.cli._cloud_compass import _invalid_here
 from cayu.cli._cloud_compass_findings import DIMENSIONS
 from cayu.cli._cloud_compound_pull import pull_change
+from cayu.cli._cloud_features import _reworded
 from cayu.cli._cloud_mission_cost import MISSION_COST_NOTE
 from cayu.cli._cloud_writes import (
+    CloudWriteError,
     add_idempotency_key_argument,
     add_message_arguments,
     message_text,
@@ -142,6 +145,18 @@ def add_compound_parser(
         ),
     )
     start.add_argument(
+        "--case-id",
+        help="Choose an eligible case ID from compound readiness. Requires --require-confirmed-cases. Omit when exactly one case is eligible.",
+    )
+    start.add_argument(
+        "--confirmed-case-candidate-limit",
+        type=_positive,
+        help=(
+            "Check at most this many candidates against confirmed cases. Requires "
+            "--require-confirmed-cases and a Cloud with this option enabled."
+        ),
+    )
+    start.add_argument(
         "--require-confirmed-cases",
         action="store_true",
         help=(
@@ -169,6 +184,8 @@ def add_compound_parser(
             "Whether a mission can start on the Agent's selected Release: its declared eval "
             "targets, whether the host pauses for plan approval, the install's default spend "
             "limits, mission_coverage, and what would refuse a start. "
+            "When a suite has not been observed, an explicit paid cloud eval run "
+            "with --target and --max-run-cost can establish it. Readiness never runs an evaluation. "
             f"{MISSION_COST_NOTE}"
         ),
     ).add_argument("--application", required=True, help="The Agent's name, slug or id.")
@@ -213,6 +230,15 @@ def add_compound_parser(
         metavar="FINGERPRINT",
         help="The fingerprint of the plan being approved; a changed plan is refused.",
     )
+    approve_plan.add_argument(
+        "--confirmed-case-candidate-limit",
+        type=_non_negative,
+        metavar="COUNT",
+        help=(
+            "Confirm the number of candidates remaining shown by status while approval is "
+            "pending. Cloud refuses approval if fewer candidates fit now."
+        ),
+    )
     add_idempotency_key_argument(approve_plan)
 
     listing = actions.add_parser(
@@ -225,7 +251,9 @@ def add_compound_parser(
         description=(
             "Each of your Organization's missions, newest first, with the numbers Cayu Cloud's "
             "pages show for it: where it stands, the changes it kept and those waiting for a "
-            "review, what its evaluations cost, and its seed's and current head's eval score."
+            "review, what its evaluations cost, and the development scores for its seed and "
+            "current head. These scores cover development cases only. A held-out result never "
+            "fills in a missing development score."
         ),
     )
     glance.add_argument("--application", help="Only this Agent's missions.")
@@ -233,7 +261,8 @@ def add_compound_parser(
         "status",
         help="One mission.",
         description=(
-            "One mission: Cloud's record of it and Compound's status. A mission whose root "
+            "One mission: Cloud's record of it and Compound's status. Confirmed-case limits "
+            "and remaining candidates are shown on standard error. A mission whose root "
             "turns are failing (hosted.root_failure) is also named on standard error."
             " commands.evaluations lists the Cloud evaluations of the Release it improves, "
             "where its own evaluations are. Includes mission_coverage when Cloud reports it."
@@ -419,13 +448,35 @@ def compound_command(
             payload["eval_target"] = arguments.eval_target
         if arguments.acceptance_dimension is not None:
             payload["acceptance_dimension"] = arguments.acceptance_dimension
+        if arguments.case_id is not None:
+            if not arguments.require_confirmed_cases or not re.fullmatch(
+                r"case-[a-f0-9]{32}", arguments.case_id
+            ):
+                raise ValueError(
+                    "Use --case-id with one ID from compound readiness and --require-confirmed-cases."
+                )
+            payload["case_id"] = arguments.case_id
+        if arguments.confirmed_case_candidate_limit is not None:
+            if not arguments.require_confirmed_cases:
+                raise ValueError(
+                    "Use --confirmed-case-candidate-limit with --require-confirmed-cases."
+                )
+            payload["confirmed_case_candidate_limit"] = arguments.confirmed_case_candidate_limit
         if arguments.require_confirmed_cases:
             payload["require_confirmed_cases"] = True
         if arguments.without_pre_spend_approval:
             payload["without_pre_spend_approval"] = True
         if arguments.adopt_mission_id is not None:
             payload["adopt_mission_id"] = arguments.adopt_mission_id
-        started = _write(client, arguments, "start", "POST", "/v1/compound/missions", payload)
+        try:
+            started = _write(client, arguments, "start", "POST", "/v1/compound/missions", payload)
+        except CloudWriteError as exc:
+            # Older installs may reject the field with a validation message and no code.
+            if arguments.confirmed_case_candidate_limit is not None and (
+                invalid := _invalid_here(exc)
+            ):
+                raise CloudWriteError(invalid, idempotency_key=exc.idempotency_key) from None
+            raise
         return {**started, "warnings": warnings} if warnings else started
     if action == "readiness":
         assert application_id is not None
@@ -445,6 +496,7 @@ def compound_command(
     mission = _mission(arguments.mission_id)
     if action == "status":
         detail = client.request("GET", mission)
+        _show_case_capacity(detail)
         _warn_plan_controls(detail)
         failure = root_failure(detail)
         if failure is not None:
@@ -467,8 +519,39 @@ def compound_command(
         )
     if action == "approve-plan":
         path = f"{mission}/approve-plan"
-        fingerprint: dict[str, object] = {"plan_fingerprint": arguments.plan_fingerprint}
-        return _write(client, arguments, action, "POST", path, fingerprint)
+        shown = arguments.confirmed_case_candidate_limit
+        approval: dict[str, object] = {"plan_fingerprint": arguments.plan_fingerprint}
+        if shown is not None:
+            approval["confirmed_case_candidates_shown"] = shown
+        try:
+            approved = _write(client, arguments, action, "POST", path, approval)
+        except CloudWriteError as exc:
+            if shown is None:
+                raise
+            if exc.code == "confirmed_case_count_changed":
+                # Cloud gives the new count in its filtered refusal message.
+                status = shlex.join(
+                    [
+                        "cayu",
+                        "cloud",
+                        *recovery_arguments,
+                        "compound",
+                        "status",
+                        arguments.mission_id,
+                    ]
+                )
+                message = (
+                    f"The confirmed-case preview showed {shown}. {exc} "
+                    f"Check the current count with `{status}`."
+                )
+                raise CloudWriteError(
+                    _reworded(exc, message), idempotency_key=exc.idempotency_key
+                ) from None
+            if invalid := _invalid_here(exc):
+                raise CloudWriteError(invalid, idempotency_key=exc.idempotency_key) from None
+            raise
+        _show_case_capacity(approved["result"], approved=True)
+        return approved
     if action == "steer":
         directive: dict[str, object] = {"message": message_text(arguments)}
         return _write(client, arguments, action, "POST", f"{mission}/steer", directive)
@@ -536,6 +619,29 @@ def _control_fingerprint(value: str) -> str:
 def _control_name(control: dict[str, Any]) -> str:
     gate = control.get("approval_gate")
     return f"{control.get('tool_name', '?')} ({gate if gate is not None else 'every gate'})"
+
+
+def _show_case_capacity(detail: dict[str, Any], *, approved: bool = False) -> None:
+    capacity = _object(detail.get("confirmed_case_capacity"))
+    limit = _count(capacity.get("candidate_limit"))
+    if limit < 1:
+        return
+    pending = capacity.get("pending_approval") is True
+    if approved and not pending:
+        print(f"Approved confirmed-case candidate limit: {limit}.", file=sys.stderr)
+        return
+    remaining = capacity.get("candidates_remaining")
+    if type(remaining) is not int or remaining < 0:
+        remaining = None
+    label = "Requested limit" if pending else "Candidate limit"
+    line = (
+        f"Confirmed cases. {label}: {limit}. "
+        f"Candidates remaining: {remaining if remaining is not None else 'unknown'}. "
+        f"Pending approval: {'yes' if pending else 'no'}."
+    )
+    if pending and remaining:
+        line += f" To confirm this count, use approve-plan --confirmed-case-candidate-limit {remaining}."
+    print(line, file=sys.stderr)
 
 
 def _warn_plan_controls(detail: dict[str, Any]) -> None:
@@ -608,6 +714,19 @@ def _warn_control_changes(review: dict[str, Any]) -> None:
     if "control_review" not in review:
         return
     evidence = _object(review.get("control_review"))
+    if evidence.get("status") == "unverified":
+        if review.get("stage_refusal") == "unverified_repository_change":
+            message = "Review rules cannot be verified for this repository-built Agent. Reject the change and request verifiable rules."
+        elif review.get("state") == "approving":
+            message = "Mandatory review rules could not be verified. Check the ongoing approval in the portal."
+        elif review.get("state") == "approved":
+            message = "Mandatory review rules could not be verified. Check the recorded acknowledgement in the portal before promotion."
+        elif review.get("state") == "rejected":
+            message = "Mandatory review rules could not be verified. This change was rejected."
+        else:
+            message = "Mandatory review rules could not be verified. Review the full diff and approve or reject this change in the portal."
+        print(f"Warning: {message}", file=sys.stderr)
+        return
     changes = evidence.get("changes")
     fingerprint = evidence.get("fingerprint")
     if not (
@@ -620,8 +739,8 @@ def _warn_control_changes(review: dict[str, Any]) -> None:
         print("Warning: mandatory control evidence is incomplete. Do not approve.", file=sys.stderr)
         return
     print(
-        "Warning: verified mandatory control changes. The Agent's policy is shown below. "
-        "The host still enforces approvals for each action.",
+        "Warning: mandatory control changes observed in the registered tool routes. "
+        "Compare the code before approving. Registration alone cannot establish runtime behavior.",
         file=sys.stderr,
     )
     for item in changes:

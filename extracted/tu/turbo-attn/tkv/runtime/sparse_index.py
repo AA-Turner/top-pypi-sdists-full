@@ -126,10 +126,11 @@ def index_group_size(heads: int, num_tokens: int, device: torch.device) -> int:
     """Returns tokens per sequence sharing a key tile during scoring.
 
     A step of no more tokens than SMs groups a row's tokens up to one 16-row
-    tensor-core tile while keeping two groups or more: each token selects on
-    CTAs of its own, so a group shares its key tiles and costs no serial
-    selection. On the 4090 this is within 4% of the best group at every live
-    width from 8K to 262K columns, so the width does not enter.
+    tensor-core tile (``_MMA_ROWS // heads``, e.g. 4 tokens at ``heads = 4``),
+    so ``M = 2..4`` speculative verify tokens share a single KV read instead of
+    splitting into two groups, while persistent CTAs still select every token
+    in parallel. Above ``sms`` tokens (prefill chunks), every group is sized to
+    ``widest``.
     """
     heads = max(1, int(heads))
     widest = max(1, MAX_STAGED_ROWS // heads)
@@ -140,17 +141,11 @@ def index_group_size(heads: int, num_tokens: int, device: torch.device) -> int:
     num_tokens = int(num_tokens)
     if num_tokens > sms:
         return widest
-    return max(1, min(widest, _MMA_ROWS // heads, num_tokens // 2))
+    return max(1, min(widest, _MMA_ROWS // heads, num_tokens))
 
 
 def max_groups(num_tokens: int, num_rows: int, group: int) -> int:
-    """Upper bound on the number of planned groups.
-
-    A row of ``q`` tokens plans ``ceil(q / group)`` groups, at most
-    ``(q + group - 1) / group``, so the rows' groups sum to at most
-    ``(tokens + rows * (group - 1)) / group``: exact for one row. The launch
-    takes one CTA set per bound slot, and an empty slot idles its share.
-    """
+    """Return the upper bound on groups in the plan."""
     num_tokens = int(num_tokens)
     if group <= 1:
         return num_tokens
@@ -339,9 +334,11 @@ def score_workspace_numel(
     if width is not None:
         whole = t * -(-int(width) // unit)
         if whole <= stream or groups * most < resident:
-            # A long row's persistent selection keeps its histograms and
-            # per-CTA counts past the scores (TqIndexScoreArgs.persist).
-            if unit == 1 and int(width) > 2 * k:
+            # A long row's cooperative persistent selection keeps its histograms
+            # and per-CTA counts past the scores (TqIndexScoreArgs.persist >= 2).
+            # When groups * 2 > resident only single-CTA persist can run, which
+            # never touches the global histogram scratch.
+            if unit == 1 and int(width) > 2 * k and (resident == 0 or groups * 2 <= resident):
                 whole += t * PERSIST_TOKEN_WORDS
             return whole
     return stream
@@ -664,6 +661,74 @@ def store_index_keys(
     out[pages[keep].long()] = out_rows[keep]
 
 
+def write_pool_store_index_keys(
+    raw_keys: torch.Tensor,
+    slots: torch.Tensor,
+    index_view: torch.Tensor,
+    norm_weight: torch.Tensor,
+    out: torch.Tensor,
+    *,
+    eps: float = 1e-6,
+    positions: torch.Tensor | None = None,
+    inv_freq: torch.Tensor | None = None,
+    rope: tuple[torch.Tensor, torch.Tensor] | None = None,
+    rope_bf16: bool = False,
+) -> None:
+    """Fused write + page-pool + RMSNorm + RoPE + Hadamard + int8 store.
+
+    Writes ``raw_keys`` (bf16 ``(n, 128)``) into ``index_view`` at ``slots``
+    (distinct pages across ``n`` rows, as in ``M = 1`` decode), averages each
+    written page over ``index_view.shape[1]``, applies RMSNorm with folded fp32
+    weight ``norm_weight``, and stores the rotated int8 key into ``out[page]``.
+    """
+    import struct
+
+    if rope is not None and inv_freq is not None:
+        raise ValueError("write_pool_store_index_keys: pass inv_freq or rope tables, not both")
+    rot = 2 * int(inv_freq.shape[0]) if inv_freq is not None else 0
+    if rope is not None:
+        rot = int(rope[0].shape[-1])
+    if raw_keys.is_cuda:
+        from tkv.kernels.cuda_sparse_topk import tq_sparse_index_key_store
+
+        cos, sin = rope if rope is not None else (None, None)
+        eps_bits = struct.unpack("<I", struct.pack("<f", float(eps)))[0]
+        tq_sparse_index_key_store(
+            [
+                raw_keys,
+                None,
+                out,
+                positions,
+                inv_freq.float().contiguous() if inv_freq is not None else None,
+                cos,
+                sin,
+                index_view,
+                slots,
+                norm_weight,
+            ],
+            rot=rot,
+            rope_bf16=rope_bf16,
+            eps_bits=eps_bits,
+        )
+        return
+    ratio = int(index_view.shape[1])
+    index_view.view(-1, index_view.shape[-1]).index_copy_(0, slots.long(), raw_keys)
+    pages = slots.long().div(ratio, rounding_mode="floor")
+    pooled = index_view.index_select(0, pages).mean(1, dtype=torch.float32).to(index_view.dtype)
+    pf = pooled.float()
+    rstd = torch.rsqrt((pf * pf).mean(-1, keepdim=True) + float(eps))
+    normed = (pf * rstd * norm_weight.float()).to(index_view.dtype)
+    store_index_keys(
+        normed,
+        pages.to(torch.int32),
+        out,
+        positions=positions,
+        inv_freq=inv_freq,
+        rope=rope,
+        rope_bf16=rope_bf16,
+    )
+
+
 def _s8_slots(x: torch.Tensor) -> torch.Tensor:
     g = x.unflatten(-1, (-1, INDEX_KEY_GROUP))
     amax = g.abs().amax(-1, keepdim=True)
@@ -794,4 +859,5 @@ __all__ = [
     "INDEX_KEY_SLOT_BYTES",
     "index_key_store",
     "store_index_keys",
+    "write_pool_store_index_keys",
 ]

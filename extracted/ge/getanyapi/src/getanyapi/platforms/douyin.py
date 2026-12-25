@@ -669,7 +669,10 @@ class DouyinSearchVideosVideo(BaseModel):
         alias="videoUrl",
         description="Playable video URL. The query string carries required access parameters, so keep it intact.",
     )
-    views: int | None = Field(default=None, description="Play count.")
+    views: int | None = Field(
+        default=None,
+        description="Play count. Absent when the source does not report it, which means unknown rather than 0.",
+    )
     width: int | None = Field(default=None, description="Pixel width of the video.")
 
 
@@ -827,7 +830,10 @@ class DouyinUserPostsPost(BaseModel):
         default=None,
         description="Canonical post URL. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    views: int | None = Field(default=None, description="Play count.")
+    views: int | None = Field(
+        default=None,
+        description="Play count. Absent when the source does not report it, which means unknown rather than 0.",
+    )
     width: int | None = Field(default=None, description="Pixel width of the media.")
 
 
@@ -895,7 +901,10 @@ class DouyinVideoData(BaseModel):
         alias="videoUrl",
         description="Playable video URL. The query string carries required access parameters, so keep it intact.",
     )
-    views: int | None = Field(default=None, description="Play count.")
+    views: int | None = Field(
+        default=None,
+        description="Play count. Absent when the source does not report it, which means unknown rather than 0.",
+    )
     width: int | None = Field(default=None, description="Pixel width of the video.")
 
 

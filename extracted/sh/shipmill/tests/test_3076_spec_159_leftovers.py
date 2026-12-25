@@ -14,13 +14,16 @@ from typing import Any
 
 import pytest
 
-from shipmill import cli, item_cache, items_show, model, verdict_row
+from shipmill import item_cache, model, verdict_row
+from shipmill.commands.items_show import verdict_inputs
 from shipmill.errors import ReleaseError
 from shipmill.item_cache import Cache
 from shipmill.model import BaseHead, GateRecord, Rollup
-from shipmill.state import watch
+from shipmill.ops import item_answer
 
+from . import answer_shown
 from . import test_pr_gate as pg
+from . import watch_out as watch
 from .test_s158_item_cache import LOCAL, Clock, Forge, pull
 from .test_s158_items_show import NOW, S149_3, Store
 from .test_s159_verdict_store import (
@@ -143,7 +146,7 @@ def test_3076_f5_a_corrupt_row_names_what_failed_in_verdict_error(tmp_path: Path
         db.execute("UPDATE verdicts SET key = ?", ("{not json",))
         db.commit()
         db.close()
-        shown = items_show.show(
+        shown = answer_shown.show(
             cache, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(cache)
         )
     finally:
@@ -153,7 +156,7 @@ def test_3076_f5_a_corrupt_row_names_what_failed_in_verdict_error(tmp_path: Path
 
 
 def test_3076_f5_a_base_read_that_failed_says_so(clone: Path, tmp_path: Path) -> None:
-    """cli._verdict_inputs' base read refuses with GitHub's failure, and the answer's verdict_error
+    """`verdict_inputs`' base read refuses with GitHub's failure, and the answer's verdict_error
     names it rather than the gate not having judged it"""
 
     def graphql(query: str, variables: Any) -> dict[str, Any]:
@@ -164,13 +167,13 @@ def test_3076_f5_a_base_read_that_failed_says_so(clone: Path, tmp_path: Path) ->
     unlisted = Cache(tmp_path / "unlisted", Forge(), Clock(NOW), listed_mounts=LOCAL)  # no list read: one base read
     cache = Cache(tmp_path / "shipmill", forge, Clock(NOW), listed_mounts=LOCAL)
     try:
-        built = cli._verdict_inputs(clone, unlisted, S149_3, True, graphql, source=lambda: False)
+        built = verdict_inputs(clone, unlisted, None, True, graphql, source=lambda: False)
         with pytest.raises(ReleaseError, match="HTTP 502"):
             built.base(PULL_REF, "main")
         store = Kept()
         store.put(PULL_REF, pull_key(), stored_ready())
-        failing = items_show.VerdictInputs(store, built.base, built.policy, RULES, (), built.window)
-        found = items_show.answer(
+        failing = item_answer.VerdictInputs(store, built.base, built.policy, RULES, (), built.window)
+        found = item_answer.answer(
             cache,
             PULL_REF,
             GateRecord(),
@@ -193,10 +196,10 @@ def test_3076_f5_a_base_read_that_failed_says_so(clone: Path, tmp_path: Path) ->
 
 
 def test_3076_f5_a_time_that_doesnt_parse_is_refused() -> None:
-    assert items_show.moment_of(None) is None
-    assert items_show.moment_of("2026-12-15T09:00:00+00:00") == dt.datetime(2026, 12, 15, 9, tzinfo=dt.UTC)
+    assert item_answer.moment_of(None) is None
+    assert item_answer.moment_of("2026-12-15T09:00:00+00:00") == dt.datetime(2026, 12, 15, 9, tzinfo=dt.UTC)
     with pytest.raises(ReleaseError, match="'yesterday'"):
-        items_show.moment_of("yesterday")
+        item_answer.moment_of("yesterday")
 
 
 @pytest.fixture
@@ -216,8 +219,8 @@ def clone(tmp_path: Path) -> Path:
 
 
 def test_3076_f6_no_none_stored_line_beside_spec_159s() -> None:
-    assert not hasattr(items_show, "NONE_STORED")
-    shown = items_show.show(
+    assert not hasattr(item_answer, "NONE_STORED")
+    shown = answer_shown.show(
         Store([pull(9)]), PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(Kept())
     )
     assert shown.verdict is None and shown.verdict_error == f"not judged at {SHA7}: the gate hasn't judged it yet"
@@ -271,10 +274,10 @@ def test_3076_f7_a_row_keyed_by_the_old_spelling_just_misses(tmp_path: Path) -> 
 
 
 def test_s159_17_the_watchs_window_due_calls_model_queued() -> None:
-    tree = ast.parse((SRC / "state" / "watch.py").read_text(encoding="utf-8"))
+    tree = ast.parse((SRC / "domain" / "gate" / "watch_landing.py").read_text(encoding="utf-8"))
     window = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "Window")
     due = next(n for n in window.body if isinstance(n, ast.FunctionDef) and n.name == "due")
-    assert "model.queued" in {ast.unparse(c.func) for c in ast.walk(due) if isinstance(c, ast.Call)}
+    assert "queued" in {ast.unparse(c.func) for c in ast.walk(due) if isinstance(c, ast.Call)}
 
 
 AT = dt.datetime(2026, 10, 27, 12, 0, tzinfo=dt.UTC)

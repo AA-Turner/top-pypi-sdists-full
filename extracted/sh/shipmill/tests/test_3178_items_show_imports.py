@@ -1,5 +1,5 @@
 """#3132: `items show`'s verdict key names this shipmill through shipmill.plugin_pin, and its
-entry point's `_verdict_inputs` never imports the watch script, shipmill.state.watch"""
+entry point's `verdict_inputs` never imports the watch script, shipmill.state.watch"""
 
 import json
 import subprocess
@@ -17,15 +17,16 @@ VERDICT_INPUTS = """
 import datetime as dt, json, sys
 from pathlib import Path
 
-from shipmill import cli
+from shipmill.commands.items_show import verdict_inputs
 from shipmill.item_cache import Cache
 
 top, folder, repo, mounts = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 cache = Cache(folder, object(), lambda: dt.datetime(2026, 12, 20, 9, tzinfo=dt.UTC), listed_mounts=mounts)
-inputs = cli._verdict_inputs(top, cache, object(), False, lambda *a: {}, source=lambda: False)
+inputs = verdict_inputs(top, cache, None, False, lambda *a: {}, source=lambda: False)
 cache.close()
 print(json.dumps({
-    "rules": list(inputs.rules), "stored": inputs.store is cache, "watch": "shipmill.state.watch" in sys.modules
+    "rules": list(inputs.rules), "stored": inputs.store is cache, 
+    "watch": bool({"shipmill.state.watch", "shipmill.commands.state_watch"} & {*sys.modules}),
 }))
 """
 
@@ -43,8 +44,8 @@ def test_verdict_inputs_name_this_shipmill_without_the_watch(tmp_path: Path) -> 
 
 
 def test_the_watch_reexports_the_moved_names() -> None:
-    """The watch's callers (the state readers, the scripts) keep its names, the same objects"""
-    moved = ("PLUGIN_JSON", "PLUGIN_VERSION", "plugin_version", "shipmill_cli", "package_command", "gh_call_module")
+    """The scripts that take the pin from the watch's old module get the same objects"""
+    moved = ("plugin_version", "shipmill_cli", "gh_writer")
     for name in moved:
         assert getattr(watch, name) is getattr(plugin_pin, name)
 

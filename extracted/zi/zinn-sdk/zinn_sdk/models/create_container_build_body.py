@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, TypeVar
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -15,7 +16,8 @@ T = TypeVar("T", bound="CreateContainerBuildBody")
 class CreateContainerBuildBody:
     """
     Attributes:
-        git_url (str):
+        git_url (str | Unset):
+        upload_id (UUID | Unset): The upload to build instead of a git repository (see createContainerUpload).
         git_ref (str | Unset):
         dockerfile (str | Unset): Path of the Dockerfile inside the repository (default `Dockerfile`), or `zinn:auto`
             for a zero-config build: the repository's own `Dockerfile` when it has one, otherwise the stack is detected from
@@ -28,7 +30,8 @@ class CreateContainerBuildBody:
         deploy (bool | Unset):
     """
 
-    git_url: str
+    git_url: str | Unset = UNSET
+    upload_id: UUID | Unset = UNSET
     git_ref: str | Unset = UNSET
     dockerfile: str | Unset = UNSET
     deploy: bool | Unset = UNSET
@@ -36,6 +39,10 @@ class CreateContainerBuildBody:
 
     def to_dict(self) -> dict[str, Any]:
         git_url = self.git_url
+
+        upload_id: str | Unset = UNSET
+        if not isinstance(self.upload_id, Unset):
+            upload_id = str(self.upload_id)
 
         git_ref = self.git_ref
 
@@ -45,11 +52,11 @@ class CreateContainerBuildBody:
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update(
-            {
-                "git_url": git_url,
-            }
-        )
+        field_dict.update({})
+        if git_url is not UNSET:
+            field_dict["git_url"] = git_url
+        if upload_id is not UNSET:
+            field_dict["upload_id"] = upload_id
         if git_ref is not UNSET:
             field_dict["git_ref"] = git_ref
         if dockerfile is not UNSET:
@@ -62,7 +69,14 @@ class CreateContainerBuildBody:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        git_url = d.pop("git_url")
+        git_url = d.pop("git_url", UNSET)
+
+        _upload_id = d.pop("upload_id", UNSET)
+        upload_id: UUID | Unset
+        if isinstance(_upload_id, Unset):
+            upload_id = UNSET
+        else:
+            upload_id = UUID(_upload_id)
 
         git_ref = d.pop("git_ref", UNSET)
 
@@ -72,6 +86,7 @@ class CreateContainerBuildBody:
 
         create_container_build_body = cls(
             git_url=git_url,
+            upload_id=upload_id,
             git_ref=git_ref,
             dockerfile=dockerfile,
             deploy=deploy,

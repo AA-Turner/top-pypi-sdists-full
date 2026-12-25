@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import shlex
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Final, Literal
 from urllib.parse import unquote, urlparse
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
 
 
 SecurityTool = Literal["zizmor", "checkov"]
-VERSIONS: Final[Mapping[SecurityTool, str]] = MappingProxyType({"zizmor": "1.33.1", "checkov": "3.4.14"})
+VERSIONS: Final[Mapping[SecurityTool, str]] = MappingProxyType({"zizmor": "1.33.1", "checkov": "3.4.16"})
 TOOLS: Final[tuple[SecurityTool, ...]] = ("zizmor", "checkov")
 TERRAFORM_CHECKS: Final = ("CKV_GCP_41", "CKV_GCP_95", "CKV_GCP_97")
 KUBERNETES_CHECKS: Final = ("CKV_K8S_10", "CKV_K8S_12", "CKV_K8S_13", "CKV_K8S_43")
@@ -222,6 +223,14 @@ def command(name: SecurityTool, *, offline: bool = True) -> tuple[str, ...]:
         f"{name}=={VERSIONS[name]}",
         name,
     )
+
+
+def offline_probe(name: SecurityTool) -> tuple[str, ...]:
+    return (*command(name)[:-1], "python", "-c", "pass")
+
+
+def install_command(name: SecurityTool) -> str:
+    return shlex.join((*command(name, offline=False), "--version"))
 
 
 def select_inputs(

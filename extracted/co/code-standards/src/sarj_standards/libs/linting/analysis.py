@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import product
 import os
 from pathlib import Path
 import re
@@ -73,7 +74,7 @@ _NON_BLANK_VALIDATOR_FINGERPRINT_ANCHOR = (
     "`NonEmptyStr = Annotated[str, StringConstraints(pattern=r'\\S')]`, adding strip_whitespace=True only when trimming is intended."
 )
 _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR = "Keep agent instructions within 1,000 words."
-_LINE_REFERENCE = re.compile(r"(\bline |\.(?:py|[cm]?tsx?):)\d+")
+_LINE_REFERENCE = re.compile(r"(\bline |(?:\.(?:py|[cm]?tsx?)|<path>):)\d+")
 _LINE_REFERENCE_RULES = frozenset(
     {
         ("oxlint", "@sarj/no-duplicate-type-declaration"),
@@ -90,6 +91,8 @@ _LINE_REFERENCE_RULES = frozenset(
         ("sarj-sql-lint", "mixed-migration-phases"),
     }
 )
+_FACTORY_RULE = ("sarj-python-lint", "no-duplicate-test-record-factory")
+_FACTORY_PEERS = re.compile(r", like \d+ other test modules \([^)]*\);")
 _RULE_MEASURES: Final[Mapping[str, re.Pattern[str]]] = {
     "oxlint:complexity": re.compile(r"has a complexity of (\d+)\."),
     "oxlint:max-classes-per-file": re.compile(r"has too many classes \((\d+)\)"),
@@ -101,6 +104,8 @@ _RULE_MEASURES: Final[Mapping[str, re.Pattern[str]]] = {
     "oxlint:max-statements": re.compile(r"has too many statements \((\d+)\)"),
     "oxlint:oxc/no-barrel-file": re.compile(r"^Barrel file detected, (\d+) modules are loaded"),
     "sarj-iac-lint:expression-complexity": re.compile(r" complexity (\d+) exceeds "),
+    "sarj-python-lint:no-unimplemented-test-double": re.compile(r"` stubs (\d+) methods with "),
+    "sarj-python-lint:no-wide-interface": re.compile(r"` declares (\d+) operations;"),
     "sarj-python-lint:pytest-test-size-budget": re.compile(r"` has (\d+) statements;"),
 }
 _FORMER_MESSAGES: Final[Mapping[str, str]] = {
@@ -108,9 +113,18 @@ _FORMER_MESSAGES: Final[Mapping[str, str]] = {
         "This bare `<div>` has no attributes and wraps a single JSX element. Remove the redundant wrapper node or add "
         "the layout/semantic attributes it requires."
     ),
+    "oxlint:@sarj/no-silent-zod-recovery": (
+        "Rows that fail this safeParse vanish from the list, so a producer change hides real records. Parse with "
+        "`z.array(RowSchema)` and fail the page, or keep each failed row as an explicit unreadable entry."
+    ),
+    "oxlint:@sarj/require-camelcase-properties": "Property `{name}` must use camelCase outside an external contract.",
     "sarj-iac-lint:prefer-terraform-data": (
         "null_resource needs the hashicorp/null provider; use the built-in terraform_data with triggers_replace and a "
         "moved block"
+    ),
+    "sarj-python-lint:acquire-before-try": (
+        "Move the resource acquisition immediately before or inside the try block that releases it; an await between "
+        "acquire and try can cancel before cleanup runs."
     ),
     "sarj-python-lint:fakes-in-shared-location": (
         "named top-level test double `{name}` may need shared ownership; move it only when reused across modules, "
@@ -120,13 +134,30 @@ _FORMER_MESSAGES: Final[Mapping[str, str]] = {
         "uppercase module dictionary `{name}` should declare constant intent with Final[dict[K, V]]; "
         "Final prevents reassignment in type-checked code but does not freeze dictionary contents."
     ),
+    "sarj-python-lint:no-permissive-pydantic-input-config": (
+        "`{name}` is settings with `extra='allow'`, so every unrelated environment or dotenv key is kept on it; "
+        "use `extra='ignore'`."
+    ),
     "sarj-python-lint:no-uninspected-speech-handle-await": (
         "This waits for speech and never checks whether it was heard, then {name} acts as if it was. "
         "A failed or interrupted utterance completes the wait normally. "
         "Before {name}, check handle.exception() is None and that the speech was not interrupted."
     ),
 }
+_ADDED_TEXT: Final[Mapping[str, str]] = {
+    "oxlint:@sarj/no-silent-zod-recovery": " Check deployed values first",
+    "sarj-iac-lint:no-authoritative-iam": ". Destroying it ",
+    "sarj-iac-lint:no-ignored-declared-attribute": ". Read the plan ",
+    "sarj-iac-lint:no-string-absence-sentinel": " Change every caller and reader together:",
+    "sarj-python-lint:no-empty-string-absence-default": " and is checked for absence at ",
+    "sarj-python-lint:no-guarded-flag-pair": " Because `",
+    "sarj-python-lint:no-permissive-pydantic-input-config": " First check what deployed callers send",
+    "sarj-python-lint:prefer-declarative-batch-validation": "; or use a named RootModel[list[",
+}
 _RATCHET_SEARCH_SPAN = 10_000
+_REPLACED_PORT_EVIDENCE = "is typed directly by production classes and replaced in tests by a subclass or mock spec"
+_MAX_FORMER_PORT_CONSUMERS = 40
+_MAX_FORMER_PORT_DOUBLES = 10
 _IAC_PROJECT_RULES = frozenset(
     {
         "no-dead-environment-input",
@@ -416,6 +447,8 @@ def _fingerprint_anchor(diagnostic: Diagnostic) -> str:
         if diagnostic.message.startswith(ITERATED_COMPUTED_PREFIX):
             return WRITE_ONLY_REMEDIATION
         return diagnostic.message.partition(". An ephemeral value ")[0]
+    if (added := _ADDED_TEXT.get(f"{diagnostic.source}:{diagnostic.rule_id}")) is not None:
+        return diagnostic.message.partition(added)[0]
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-create-verb-in-post-path":
         return _POST_CREATE_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "prefer-exception-propagation":
@@ -428,22 +461,32 @@ def _fingerprint_anchor(diagnostic: Diagnostic) -> str:
         return _NON_BLANK_VALIDATOR_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-text-lint" and diagnostic.rule_id == "agent-instruction-budget":
         return _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR
-    if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-guarded-flag-pair":
-        return diagnostic.message.partition(" Because `")[0]
-    if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-empty-string-absence-default":
-        return diagnostic.message.partition(" and is checked for absence at ")[0]
     if (diagnostic.source, diagnostic.rule_id) in _LINE_REFERENCE_RULES:
         return _LINE_REFERENCE.sub(r"\1N", diagnostic.message)
+    if (diagnostic.source, diagnostic.rule_id) == _FACTORY_RULE:
+        return _FACTORY_PEERS.sub(", like other test modules;", diagnostic.message)
     return diagnostic.message
 
 
 def baseline_alternates(diagnostic: Diagnostic) -> Iterator[str]:
     if (diagnostic.source, diagnostic.rule_id) in _LINE_REFERENCE_RULES:
         yield from _legacy_line_reference_fingerprints(diagnostic)
+    if (diagnostic.source, diagnostic.rule_id) == _FACTORY_RULE:
+        yield diagnostic_fingerprint(diagnostic, anchor=diagnostic.message)
     rule = f"{diagnostic.source}:{diagnostic.rule_id or diagnostic.code}"
     if (former := _FORMER_MESSAGES.get(rule)) is not None:
         name = diagnostic.message.partition("`")[2].partition("`")[0]
         yield diagnostic_fingerprint(diagnostic, anchor=former.replace("{name}", name))
+    if rule == "sarj-python-lint:require-port-for-service" and _REPLACED_PORT_EVIDENCE in diagnostic.message:
+        doubles = range(_MAX_FORMER_PORT_DOUBLES + 1)
+        for consumers, subclasses, mocks in product(range(1, _MAX_FORMER_PORT_CONSUMERS + 1), doubles, doubles):
+            counted = (
+                f"is typed directly by {consumers} production classes and has {subclasses} test subclasses "
+                f"and {mocks} test mock specs"
+            )
+            yield diagnostic_fingerprint(
+                diagnostic, anchor=diagnostic.message.replace(_REPLACED_PORT_EVIDENCE, counted)
+            )
     pattern = _RULE_MEASURES.get(rule)
     found = None if pattern is None else pattern.search(diagnostic.message)
     if found is None:

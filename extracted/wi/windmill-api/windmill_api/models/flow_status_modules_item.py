@@ -38,6 +38,8 @@ class FlowStatusModulesItem:
         flow_jobs_labels (Union[Unset, List[Optional[str]]]): For a for-loop step whose iteration_label is set, each
             iteration's label, aligned with flow_jobs. An entry is null when its label evaluated to nothing
         flow_jobs_duration (Union[Unset, FlowStatusModulesItemFlowJobsDuration]):
+        caught_job (Union[Unset, str]): On a trycatch step whose 'catch' runs or ran, the run of its failed 'try'. The
+            run of 'catch' is then in 'job'
         branch_chosen (Union[Unset, FlowStatusModulesItemBranchChosen]):
         branchall (Union[Unset, FlowStatusModulesItemBranchall]):
         approvers (Union[Unset, List['FlowStatusModulesItemApproversItem']]):
@@ -61,6 +63,7 @@ class FlowStatusModulesItem:
     flow_jobs_success: Union[Unset, List[bool]] = UNSET
     flow_jobs_labels: Union[Unset, List[Optional[str]]] = UNSET
     flow_jobs_duration: Union[Unset, "FlowStatusModulesItemFlowJobsDuration"] = UNSET
+    caught_job: Union[Unset, str] = UNSET
     branch_chosen: Union[Unset, "FlowStatusModulesItemBranchChosen"] = UNSET
     branchall: Union[Unset, "FlowStatusModulesItemBranchall"] = UNSET
     approvers: Union[Unset, List["FlowStatusModulesItemApproversItem"]] = UNSET
@@ -125,6 +128,7 @@ class FlowStatusModulesItem:
         if not isinstance(self.flow_jobs_duration, Unset):
             flow_jobs_duration = self.flow_jobs_duration.to_dict()
 
+        caught_job = self.caught_job
         branch_chosen: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.branch_chosen, Unset):
             branch_chosen = self.branch_chosen.to_dict()
@@ -201,6 +205,8 @@ class FlowStatusModulesItem:
             field_dict["flow_jobs_labels"] = flow_jobs_labels
         if flow_jobs_duration is not UNSET:
             field_dict["flow_jobs_duration"] = flow_jobs_duration
+        if caught_job is not UNSET:
+            field_dict["caught_job"] = caught_job
         if branch_chosen is not UNSET:
             field_dict["branch_chosen"] = branch_chosen
         if branchall is not UNSET:
@@ -274,6 +280,8 @@ class FlowStatusModulesItem:
             flow_jobs_duration = UNSET
         else:
             flow_jobs_duration = FlowStatusModulesItemFlowJobsDuration.from_dict(_flow_jobs_duration)
+
+        caught_job = d.pop("caught_job", UNSET)
 
         _branch_chosen = d.pop("branch_chosen", UNSET)
         branch_chosen: Union[Unset, FlowStatusModulesItemBranchChosen]
@@ -377,6 +385,7 @@ class FlowStatusModulesItem:
             flow_jobs_success=flow_jobs_success,
             flow_jobs_labels=flow_jobs_labels,
             flow_jobs_duration=flow_jobs_duration,
+            caught_job=caught_job,
             branch_chosen=branch_chosen,
             branchall=branchall,
             approvers=approvers,

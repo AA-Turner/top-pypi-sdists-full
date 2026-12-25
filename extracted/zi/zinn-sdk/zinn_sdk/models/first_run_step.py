@@ -16,9 +16,11 @@ class FirstRunStep:
     """
     Attributes:
         key (FirstRunStepKey): `plan` held; `site` created; `live` serving; `result` the product's first object. per
-            product: Campaigns `sender` then `test_email` (an accepted test send); Cold Outreach `mailbox`; Live chat
-            `widget` then `installed` (first conversation); Uptime `monitor`; Servers `server` (ordered) then `reachable`
-            (built and running); Boards `board`; Zinn® Ads `ad_account`; Email `first_mailbox`.
+            product: Campaigns `sender`, `contacts` (a first contact), `list` (a first list) then `test_email` (an accepted
+            test send); Cold Outreach `mailbox`; Live chat `widget` then `installed` (first conversation); Uptime `monitor`;
+            Servers `server` (ordered) then `reachable` (built and running); Boards `board` then `first_card` (a first card
+            on it); Zinn® Ads `ad_account` then `first_report` (the first account check read from it); Email
+            `first_mailbox`.
         done (bool):
         path (str): The dashboard path where the customer does this step.
     """

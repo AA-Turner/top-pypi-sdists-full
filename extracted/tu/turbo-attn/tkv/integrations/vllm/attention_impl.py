@@ -37,7 +37,6 @@ from tkv.integrations.vllm._vllm_compat import (
 from tkv.integrations.vllm.bit_allocation import (
     _get_layer_bits,
     _get_tq_bit_width,
-    per_layer_allocation_active,
 )
 from tkv.runtime.core_features import slopes_tensor
 
@@ -222,24 +221,13 @@ class TkvAttentionImpl(
         self._bypass = None
 
         bw = _get_tq_bit_width()
-        # _tq_layer_idx is injected by the patched Attention.__init__ so
-        # we can look up per-layer bits from the calibration bundle at
-        # init time, before the codec and slot-layout math is frozen.
+        # Optional _tq_layer_idx (passed by tests or legacy engines). When
+        # absent — the standard path on upstream vLLM — we initialize with
+        # uniform/default bits and resolve each layer's true ordinal + bit
+        # widths from ``module.layer_name`` in ``on_model_loaded`` /
+        # ``_ensure_one_time_init`` via ``_resolve_layer_identity`` before
+        # KV-cache sizing, profiling, or forward().
         _tq_layer_idx: int | None = kwargs.pop("_tq_layer_idx", None)
-        # A per-layer allocation cannot be resolved without the index, and
-        # _get_layer_bits(None) would quietly hand back the UNIFORM bits — the
-        # codec + slot layout frozen below would then disagree with the
-        # per-layer page the spec already sized. Refuse; do not adapt.
-        if _tq_layer_idx is None and per_layer_allocation_active():
-            raise RuntimeError(
-                "TKV: a per-layer (mixed) bit allocation is loaded but the "
-                "engine did not inject `_tq_layer_idx` into the attention "
-                "impl. The engine image is stale: its patched Attention."
-                "__init__ still gates the injection on the dead `tqkv` "
-                "cache-dtype spelling instead of `tkv`. Rebuild / "
-                "re-pin the engine image (docker/images.lock) — running on "
-                "uniform bits here would silently mis-size the KV pages."
-            )
         k_bw, v_bw = _get_layer_bits(_tq_layer_idx)
         # K and V can have asymmetric bit widths (e.g. K2/V4). The unified
         # decode/MTP/split-K kernels are templated on both independently.

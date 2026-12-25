@@ -1,7 +1,9 @@
-mod skill_filter;
+pub(crate) mod ignore;
+mod package_root;
 
-pub use skill_filter::SKILL_TOOLING_EXCLUDED_DIRS;
-pub(crate) use skill_filter::SkillContentFilter;
+pub(crate) use ignore::TreeIgnoreFilter;
+pub use ignore::UnignoredAddition;
+pub(crate) use package_root::{PackageEntryKind, PackageRoot, WalkFilter};
 
 use std::fs;
 use std::io::Write;
@@ -18,7 +20,6 @@ pub const FLAT_SKILL_EXCLUDED_TOP_LEVEL: &[&str] = &[
     "mars.local.toml",
     "mars.curated.toml",
     "mars.curated.local.toml",
-    ".gitignore",
 ];
 
 /// `path` made absolute against the working directory, with `.` and `..` removed by text.
@@ -190,6 +191,52 @@ pub fn atomic_install_dir_filtered(
     atomic_install_dir_impl(src, dest, excluded_top_level)
 }
 
+/// Atomic directory copy projecting only entries accepted by `compiled.should_project(...)`
+/// (or every entry when `compiled` is `None`). Used when copying hook/MCP/bootstrap directories
+/// from `.mars/` into a linked target so neither ignored cache files nor unshipped additions leak.
+pub(crate) fn atomic_install_dir_projected(
+    src: &Path,
+    dest: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let tmp_dir = tempfile::TempDir::new_in(parent)?;
+    copy_dir_projected(src, tmp_dir.path(), src, compiled)?;
+    install_prepared_temp_dir(tmp_dir, dest)
+}
+
+fn copy_dir_projected(
+    src: &Path,
+    dest: &Path,
+    root: &Path,
+    compiled: Option<&ignore::CompiledItemIgnore<'_>>,
+) -> Result<(), MarsError> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dest_path = dest.join(entry.file_name());
+        let rel_posix = ignore::rel_posix(root, &src_path);
+        let dir_hint = ignore::is_dir_hint(&src_path, file_type);
+        if let Some(filter) = compiled
+            && !filter.should_project(&rel_posix, dir_hint)
+        {
+            continue;
+        }
+        if file_type.is_dir() {
+            fs::create_dir_all(&dest_path)?;
+            copy_dir_projected(&src_path, &dest_path, root, compiled)?;
+        } else {
+            fs::copy(&src_path, &dest_path)?;
+            let mode = crate::platform::fs::installed_mode(&fs::metadata(&src_path)?);
+            crate::platform::fs::set_mode(&dest_path, mode)?;
+        }
+    }
+    Ok(())
+}
+
 fn atomic_install_dir_impl(
     src: &Path,
     dest: &Path,
@@ -274,218 +321,6 @@ pub(crate) fn copy_dir_filtered(
             .iter()
             .any(|excluded| relative.starts_with(excluded))
     })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AuthoredEntryKind {
-    Directory,
-    File,
-}
-
-#[derive(Debug)]
-pub(crate) struct AuthoredTreeEntry {
-    pub source: PathBuf,
-    pub relative: PathBuf,
-    pub kind: AuthoredEntryKind,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum AuthoredSymlinkPolicy<'a> {
-    /// Preserve sync's historical behavior: file links are followed when copied.
-    Follow,
-    /// Materialize links only when their targets remain inside this package root.
-    ConfineTo(&'a Path),
-}
-
-/// Generated plugin trees are source-boundary metadata, so this is deliberately
-/// separate from general copy/hash primitives, which remain byte-faithful.
-pub(crate) fn authored_tree_entries(
-    source_root: &Path,
-    symlink_policy: AuthoredSymlinkPolicy<'_>,
-    diag: &mut DiagnosticCollector,
-) -> Result<Vec<AuthoredTreeEntry>, MarsError> {
-    let (walk_root, package_root, mut ancestors) = match symlink_policy {
-        AuthoredSymlinkPolicy::Follow => (source_root.to_path_buf(), None, None),
-        AuthoredSymlinkPolicy::ConfineTo(package_root) => {
-            let package_root =
-                dunce::canonicalize(package_root).map_err(|source| MarsError::Io {
-                    operation: "resolve published package root".to_string(),
-                    path: package_root.to_path_buf(),
-                    source,
-                })?;
-            let resolved_source = resolve_published_path(&package_root, source_root)?;
-            if !fs::metadata(&resolved_source)?.is_dir() {
-                return Err(invalid_published_entry(
-                    source_root,
-                    "source tree is not a directory",
-                ));
-            }
-            let ancestors = std::collections::HashSet::from([resolved_source.clone()]);
-            (resolved_source, Some(package_root), Some(ancestors))
-        }
-    };
-    if crate::plugin_metadata::has_valid_plugin_sentinel(&walk_root) {
-        report_generated_tree(source_root, diag);
-        return Ok(Vec::new());
-    }
-
-    let mut entries = Vec::new();
-    collect_authored_tree_entries(
-        package_root.as_deref(),
-        source_root,
-        &walk_root,
-        Path::new(""),
-        diag,
-        ancestors.as_mut(),
-        &mut entries,
-    )?;
-    Ok(entries)
-}
-
-pub(crate) fn strict_authored_file(
-    package_root: &Path,
-    source_path: &Path,
-) -> Result<PathBuf, MarsError> {
-    let package_root = dunce::canonicalize(package_root).map_err(|source| MarsError::Io {
-        operation: "resolve published package root".to_string(),
-        path: package_root.to_path_buf(),
-        source,
-    })?;
-    let resolved = resolve_published_path(&package_root, source_path)?;
-    if !fs::metadata(&resolved)?.is_file() {
-        return Err(invalid_published_entry(
-            source_path,
-            "entry is not a regular file",
-        ));
-    }
-    Ok(resolved)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_authored_tree_entries(
-    package_root: Option<&Path>,
-    logical_root: &Path,
-    actual_dir: &Path,
-    relative_dir: &Path,
-    diag: &mut DiagnosticCollector,
-    mut ancestors: Option<&mut std::collections::HashSet<PathBuf>>,
-    entries: &mut Vec<AuthoredTreeEntry>,
-) -> Result<(), MarsError> {
-    let mut children = fs::read_dir(actual_dir)?.collect::<Result<Vec<_>, _>>()?;
-    children.sort_by_key(|entry| entry.file_name());
-    for child in children {
-        let relative = relative_dir.join(child.file_name());
-
-        let logical_path = logical_root.join(&relative);
-        let file_type = child.file_type()?;
-        let confined_link = file_type.is_symlink().then_some(package_root).flatten();
-        let actual_path = match confined_link {
-            Some(package_root) => resolve_published_path(package_root, &logical_path)?,
-            None => child.path(),
-        };
-        let metadata = match confined_link {
-            Some(_) => fs::metadata(&actual_path)?,
-            None => child.metadata()?,
-        };
-
-        let is_directory = if package_root.is_some() {
-            metadata.is_dir()
-        } else {
-            file_type.is_dir()
-        };
-        if is_directory {
-            if crate::plugin_metadata::has_valid_plugin_sentinel(&actual_path) {
-                report_generated_tree(&logical_path, diag);
-                continue;
-            }
-            let walked_dir = if package_root.is_some() {
-                dunce::canonicalize(&actual_path).map_err(|source| MarsError::Io {
-                    operation: "resolve published source directory".to_string(),
-                    path: logical_path.clone(),
-                    source,
-                })?
-            } else {
-                actual_path
-            };
-            if let Some(ancestors) = ancestors.as_mut()
-                && !ancestors.insert(walked_dir.clone())
-            {
-                return Err(invalid_published_entry(
-                    &logical_path,
-                    "directory symlink creates a cycle",
-                ));
-            }
-            entries.push(AuthoredTreeEntry {
-                source: walked_dir.clone(),
-                relative: relative.clone(),
-                kind: AuthoredEntryKind::Directory,
-            });
-            collect_authored_tree_entries(
-                package_root,
-                logical_root,
-                &walked_dir,
-                &relative,
-                diag,
-                ancestors.as_deref_mut(),
-                entries,
-            )?;
-            if let Some(ancestors) = ancestors.as_mut() {
-                ancestors.remove(&walked_dir);
-            }
-        } else if package_root.is_none() || metadata.is_file() {
-            entries.push(AuthoredTreeEntry {
-                source: actual_path,
-                relative,
-                kind: AuthoredEntryKind::File,
-            });
-        } else {
-            return Err(invalid_published_entry(
-                &logical_path,
-                "entry is not a regular file or directory",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn resolve_published_path(package_root: &Path, path: &Path) -> Result<PathBuf, MarsError> {
-    let resolved = dunce::canonicalize(path).map_err(|source| {
-        if path
-            .symlink_metadata()
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        {
-            invalid_published_entry(
-                path,
-                &format!("symlink target cannot be resolved: {source}"),
-            )
-        } else {
-            MarsError::Io {
-                operation: "resolve published source path".to_string(),
-                path: path.to_path_buf(),
-                source,
-            }
-        }
-    })?;
-    if !resolved.starts_with(package_root) {
-        return Err(invalid_published_entry(
-            path,
-            &format!(
-                "symlink target {} leaves package root {}",
-                resolved.display(),
-                package_root.display()
-            ),
-        ));
-    }
-    Ok(resolved)
-}
-
-fn invalid_published_entry(path: &Path, reason: &str) -> MarsError {
-    MarsError::InvalidRequest {
-        message: format!(
-            "published source path {} is unsafe: {reason}",
-            path.display()
-        ),
-    }
 }
 
 pub(crate) fn report_generated_tree(path: &Path, diag: &mut DiagnosticCollector) {
@@ -681,6 +516,6 @@ mod tests {
         assert!(!dest.join("mars.toml").exists());
         assert!(!dest.join("mars.curated.toml").exists());
         assert!(!dest.join("mars.curated.local.toml").exists());
-        assert!(!dest.join(".gitignore").exists());
+        assert!(dest.join(".gitignore").exists());
     }
 }

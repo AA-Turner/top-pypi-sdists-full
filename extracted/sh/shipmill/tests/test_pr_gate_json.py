@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from shipmill import UVX
-from shipmill.operations import RULES, Code, Next
+from shipmill.operations import Code, Next
 
 from . import reviews, verdicts
 from .conftest import Repo
@@ -193,6 +193,9 @@ SCENARIOS: dict[Code, Callable[[Path], Run]] = {
     Code.CLOSES_PULL_REQUEST: lambda t: gate_on(
         t, None, {7: person(body="Fixes #15")}, issues={15: {"__typename": "PullRequest", "state": "OPEN"}}
     ),
+    Code.CLOSES_OTHER_ISSUE: lambda t: gate_on(
+        t, None, {7: spec_pr(commits=("Add the spec\n\nThen close #13",))}, issues={12: thread(), 13: thread()}
+    ),
     Code.DEPENDABOT_NUMBER: lambda t: gate_on(t, None, {7: person(title="Bump the lockfile for Dependabot #5")}),
     Code.SPEC_NO_ISSUE: lambda t: gate_on(t, None, {7: spec_pr(body="Fixes #7", login="amy")}, issues=ISSUES),
     Code.ZONE_NEVER: lambda t: zoned(t, DIRECTION_ZONE, ("docs/product.md",)),
@@ -300,6 +303,11 @@ FIXES = {
     Code.PLAN_REFUSED: EDIT,
     Code.SERVES_OTHER_GOAL: EDIT,
     Code.SPEC_NO_ISSUE: f"{UVX} readings record 7 --of body --edited <time> spec_for=#<issue>",  # spec 160
+    Code.FILE_OUTSIDE: (  # #3317
+        f"{UVX} decision ask 7 --to <maintainer> --zone scope "
+        "--question 'May this pull request change `src/b.py` too?' "
+        "--option 'Yes: merge it with these files' --option 'No: take them out of it'"
+    ),
     Code.BEHIND_BASE: f"{UVX} gh pr update-branch 7",
     Code.DRAFT_OWN: f"{UVX} gh pr ready 7",
 }
@@ -337,6 +345,7 @@ TABLE = {
     Code.CLOSES_PART_OF: "D-79",
     Code.CLOSES_CHECKED_ISSUE: "D-79",
     Code.CLOSES_PULL_REQUEST: "S-154-5",
+    Code.CLOSES_OTHER_ISSUE: "S-053-15",
     Code.DEPENDABOT_NUMBER: "S-154-5",
     Code.SPEC_NO_ISSUE: "S-053-9",
     Code.APPROVED_SPEC_CHANGED: "D-81",
@@ -347,7 +356,7 @@ TABLE = {
     Code.ISSUE_QUESTION_OPEN: "S-154-5",
     Code.ANSWER_DIFFERS: "S-055-5",
     Code.ANSWER_NOT_RECOMMENDED: "S-055-5",
-    Code.RELAY_UNCOUNTED: "D-93",
+    Code.RELAY_UNCOUNTED: "D-228",
     Code.QUESTION_NO_HEAD: "S-055-5",
     Code.ACCEPTED_SPEC_UNDECIDED: "S-067-8",
     Code.FILE_OUTSIDE: "S-085-4",
@@ -370,7 +379,7 @@ TABLE = {
     Code.INCIDENT_HOLDS: "S-154-5",
     Code.WINDOW_CLOSED: "S-056-4",
     Code.WINDOW_SPACING: "S-056-5",
-    Code.FORK_FIRST: "D-218",
+    Code.FORK_FIRST: "D-219",
     Code.DRAFT_OWN: "D-67",
     Code.DRAFT_PERSON: "D-67",
 }
@@ -446,7 +455,7 @@ def test_s154_7_each_condition_refuses_with_its_code(tmp_path: Path, code: Code)
 # proves: S-154-1
 def test_s154_7_the_table_is_the_codes_and_rules_of_operations() -> None:
     assert set(SCENARIOS) | {Code.APPROVED_SPEC_CHANGED} == set(TABLE)
-    assert {code: RULES[code] for code in TABLE} == TABLE
+    assert {code: code.rule for code in TABLE} == TABLE
 
 
 # -- S-154-5: the rules recorded only in issues so far, as the gate applies them -----------------

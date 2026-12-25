@@ -25,6 +25,7 @@ from typing import Any
 
 import aiosqlite
 
+from agntspace.agent_runs.form import clean_form
 from agntspace.agent_runs.gpu import clean_gpus, gpu_brief
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ _SCHEMA = (  # arch:deterministic — the tables' DDL
         inference_json TEXT NOT NULL DEFAULT '{}',
         wsl_json TEXT NOT NULL DEFAULT '{}',
         gpus_json TEXT NOT NULL DEFAULT '[]',
+        form TEXT NOT NULL DEFAULT '',
         removed_at TEXT DEFAULT NULL
     )
     """,
@@ -245,6 +247,10 @@ class MachineService:
             await self._db.execute("ALTER TABLE machines ADD COLUMN gpus_json TEXT NOT NULL DEFAULT '[]'")
         except Exception:  # noqa: BLE001 — the column already exists
             pass
+        try:
+            await self._db.execute("ALTER TABLE machines ADD COLUMN form TEXT NOT NULL DEFAULT ''")
+        except Exception:  # noqa: BLE001 — the column already exists
+            pass
         await self._db.commit()
 
     # ── registry ────────────────────────────────────────────────────
@@ -294,7 +300,7 @@ class MachineService:
     async def get(self, machine_id: str) -> dict[str, Any]:
         cur = await self._db.execute(
             "SELECT id, name, token_id, platform, arch, hostname, os_version, agent_version, cpu_percent, memory_used, memory_total, "
-            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json FROM machines WHERE id = ? AND removed_at IS NULL",
+            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json, form FROM machines WHERE id = ? AND removed_at IS NULL",
             (machine_id,),
         )
         row = await cur.fetchone()
@@ -329,12 +335,13 @@ class MachineService:
             "inference": inference,
             "wsl": wsl,
             "gpus": gpus,
+            "form": clean_form(row[18]) if len(row) > 18 else "",
         }
 
     async def list_machines(self) -> dict[str, Any]:
         cur = await self._db.execute(
             "SELECT id, name, token_id, platform, arch, hostname, os_version, agent_version, cpu_percent, memory_used, memory_total, "
-            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json FROM machines WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE",
+            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json, form FROM machines WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE",
         )
         rows = await cur.fetchall()
         machines = [self._machine_dict(r) for r in rows]
@@ -437,10 +444,10 @@ class MachineService:
             "UPDATE machines SET last_seen_at = ?, cpu_percent = COALESCE(?, cpu_percent), memory_used = COALESCE(?, memory_used), "
             "memory_total = COALESCE(?, memory_total), cpu_count = COALESCE(?, cpu_count), runners_json = COALESCE(?, runners_json), "
             "inference_json = COALESCE(?, inference_json), wsl_json = COALESCE(?, wsl_json), "
-            "gpus_json = COALESCE(?, gpus_json) "
+            "gpus_json = COALESCE(?, gpus_json), form = COALESCE(NULLIF(?, ''), form) "
             "WHERE id = ? AND removed_at IS NULL",
             (_iso(_now()), _num("cpu_percent", float), _num("memory_used", int), _num("memory_total", int),
-             _num("cpu_count", int), runners_json, inference_json, wsl_json, gpus_json, machine_id),
+             _num("cpu_count", int), runners_json, inference_json, wsl_json, gpus_json, clean_form(report.get("form")), machine_id),
         )
         await self._db.commit()
 
@@ -670,7 +677,7 @@ class MachineService:
         for m in listing["machines"]:
             runners = runner_jobs(m["runners"]) if runner_jobs is not None else m["runners"]
             machines.append({
-                "name": m["name"], "online": m["online"], "platform": m["platform"], "arch": m["arch"],
+                "name": m["name"], "online": m["online"], "platform": m["platform"], "arch": m["arch"], "form": m["form"],
                 "cpu_percent": m["cpu_percent"], "memory_used": m["memory_used"], "memory_total": m["memory_total"],
                 "last_seen_at": m["last_seen_at"], "active_jobs": m["active_jobs"],
                 "runners": [

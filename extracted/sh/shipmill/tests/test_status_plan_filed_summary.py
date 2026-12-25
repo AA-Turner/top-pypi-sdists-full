@@ -8,26 +8,27 @@ from types import ModuleType
 import pytest
 
 from shipmill import status
+from shipmill.state import intake as intake_module
 from shipmill.status import Issue, Verdict, report
 
+from . import watch_out
 from .test_status_picture import facts, lines
 from .test_status_plan_filed import filed_line, rows_for
-from .test_status_plan_waits import INTAKE_STATE, intake_lines, load
-from .test_watch_plans import WATCH_STATE
+from .test_status_plan_waits import intake_lines
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load(WATCH_STATE, "watch_state_status_plan_filed_summary")
+    return watch_out
 
 
 @pytest.fixture(scope="module")
 def ist() -> ModuleType:
-    return load(INTAKE_STATE, "intake_state_status_plan_filed_summary")
+    return intake_module
 
 
-def test_1787_a_plan_filed_row_lists_nothing_under_other(ws: ModuleType, ist: ModuleType) -> None:
-    rows = rows_for(ws, intake_lines(filed_line(ist)))
+def test_1787_a_plan_filed_row_lists_nothing_under_other(ws: ModuleType) -> None:
+    rows = rows_for(ws, intake_lines(filed_line()))
     assert [r.state for r in rows] == ["PLAN_FILED"]
     found = facts(*rows, issues=[Issue(40, "TRIAGED", verdict="plan"), Issue(212, "NEEDS_PR")])
     text = lines(found)

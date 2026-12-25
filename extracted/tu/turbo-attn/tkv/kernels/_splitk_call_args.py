@@ -407,6 +407,7 @@ class MtpUnifiedSplitKCodecLaunchArgs:
     vec_dequant: int
     oscar_q_t: torch.Tensor | None = None
     oscar_out_t: torch.Tensor | None = None
+    reduce_nwarps: int = 1
     alibi_t: torch.Tensor | None = None
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
@@ -452,6 +453,7 @@ class MtpUnifiedSplitKCodecLaunchArgs:
             int(ld.ring_w),
             int(ld.ring_entries),
             int(ld.norm_stride),
+            int(self.reduce_nwarps),
             *(() if self.alibi_t is None else (self.alibi_t,)),
             *(
                 ()
@@ -472,6 +474,7 @@ class MtpUnifiedSplitKBypassLaunchArgs:
     lse_out: torch.Tensor | None
     sink_t: torch.Tensor | None
     prescale_t: torch.Tensor | None
+    reduce_nwarps: int = 1
     alibi_t: torch.Tensor | None = None
     # The relative bias' factors and table (tkv.rel_bias.RelBias, prepared): the last
     # two arguments of a relative-bias build's entry, absent from every other build's.
@@ -500,6 +503,7 @@ class MtpUnifiedSplitKBypassLaunchArgs:
             self.sink_t,
             self.prescale_t,
             float(getattr(ld, "q_scale", 1.0)),
+            int(self.reduce_nwarps),
             *(() if self.alibi_t is None else (self.alibi_t,)),
             *(
                 ()

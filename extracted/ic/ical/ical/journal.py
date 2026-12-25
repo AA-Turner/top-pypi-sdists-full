@@ -5,16 +5,26 @@
 from __future__ import annotations
 
 import datetime
-import enum
 import logging
 from collections.abc import Iterable
-from typing import Annotated, Any, Optional, Union
+from typing import Any
 
-from pydantic import BeforeValidator, Field, field_serializer, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from ical.types.data_types import serialize_field
 
-from .component import ComponentModel, validate_until_dtstart, validate_recurrence_dates
+from .component import (
+    ComponentModel,
+    DateOrDateTime,
+    ExDateList,
+    RDateList,
+    add_rdate_period_value_param,
+    validate_uid_non_empty,
+    validate_uid_present,
+    validate_until_dtstart,
+    validate_recurrence_dates,
+)
+from .location import Location
+from .parsing.component import ParsedComponent
 from .types import (
     Attachment,
     CalAddress,
@@ -27,18 +37,15 @@ from .types import (
     RequestStatus,
     Uri,
     RelatedTo,
-    Period,
 )
 from .util import (
+    add_elapsed_duration,
     dtstamp_factory,
     normalize_datetime,
-    parse_date_and_datetime,
-    parse_date_and_datetime_list,
-    parse_rdate_list,
     uid_factory,
     local_timezone,
 )
-from .iter import RulesetIterable, as_rrule
+from ._iter_rrule import as_rrule
 from .timespan import Timespan
 
 
@@ -70,32 +77,21 @@ class Journal(ComponentModel):
     mocking in unit tests.
     """
 
-    dtstamp: Annotated[
-        Union[datetime.date, datetime.datetime],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default_factory=lambda: dtstamp_factory())
+    dtstamp: DateOrDateTime = Field(default_factory=lambda: dtstamp_factory())
     uid: str = Field(default_factory=lambda: uid_factory())
     attendees: list[CalAddress] = Field(alias="attendee", default_factory=list)
     categories: list[str] = Field(default_factory=list)
-    classification: Optional[Classification] = Field(alias="class", default=None)
+    classification: Classification | None = Field(alias="class", default=None)
     comment: list[str] = Field(default_factory=list)
     contacts: list[str] = Field(alias="contact", default_factory=list)
-    created: Optional[datetime.datetime] = None
-    description: Optional[str] = None
+    created: datetime.datetime | None = None
+    description: str | None = None
     # Has an alias of 'start'
-    dtstart: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default=None)
-    exdate: Annotated[
-        list[Union[datetime.date, datetime.datetime]],
-        BeforeValidator(parse_date_and_datetime_list),
-    ] = Field(default_factory=list)
-    last_modified: Optional[datetime.datetime] = Field(
-        alias="last-modified", default=None
-    )
+    dtstart: DateOrDateTime | None = Field(default=None)
+    exdate: ExDateList = Field(default_factory=list)
+    last_modified: datetime.datetime | None = Field(alias="last-modified", default=None)
 
-    color: Optional[str] = None
+    color: str | None = None
     """Specifies a color associated with the journal entry.
 
     The value MUST be a case-insensitive color name defined in CSS3-Color (e.g., "blue" or "turquoise")
@@ -104,26 +100,23 @@ class Journal(ComponentModel):
 
     image: list[Image] = Field(default_factory=list)
     """Specifies one or more images associated with the journal entry."""
-    organizer: Optional[CalAddress] = None
-    recurrence_id: Optional[RecurrenceId] = Field(default=None, alias="recurrence-id")
+    organizer: CalAddress | None = None
+    recurrence_id: RecurrenceId | None = Field(default=None, alias="recurrence-id")
 
     related_to: list[RelatedTo] = Field(alias="related-to", default_factory=list)
     """Used to represent a relationship or reference between events."""
 
     related: list[str] = Field(default_factory=list)
-    rrule: Optional[Recur] = None
-    rdate: Annotated[
-        list[Union[datetime.date, datetime.datetime, Period]],
-        BeforeValidator(parse_rdate_list),
-    ] = Field(default_factory=list)
+    rrule: Recur | None = None
+    rdate: RDateList = Field(default_factory=list)
     request_status: list[RequestStatus] = Field(
         alias="request-status",
         default_factory=list,
     )
-    sequence: Optional[int] = None
-    status: Optional[JournalStatus] = None
-    summary: Optional[str] = None
-    url: Optional[Uri] = None
+    sequence: int | None = None
+    status: JournalStatus | None = None
+    summary: str | None = None
+    url: Uri | None = None
 
     attach: list[Attachment] = Field(default_factory=list)
     """Associate a document object with the journal."""
@@ -131,70 +124,83 @@ class Journal(ComponentModel):
     # Unknown or unsupported properties
     extras: list[ExtraProperty] = Field(default_factory=list)
 
+    locations: list[Location] = Field(alias="vlocation", default_factory=list)
+    """Structured locations associated with the journal entry (RFC 9073 §7.2)."""
+
     def __init__(self, **data: Any) -> None:
-        """Initialize Event."""
+        """Initialize Journal."""
         if "start" in data:
             data["dtstart"] = data.pop("start")
         super().__init__(**data)
 
+    def __encode_component__(self, name: str) -> ParsedComponent:
+        """Encode journal component with VALUE=PERIOD on Period RDATE entries."""
+        return add_rdate_period_value_param(
+            super().__encode_component__(name), self.rdate
+        )
+
     @property
     def start(self) -> datetime.datetime | datetime.date:
-        """Return the start time for the event."""
-        assert self.dtstart is not None
+        """Return the start time for the journal."""
+        if self.dtstart is None:
+            raise AttributeError("Journal.start accessed when dtstart is not set")
         return self.dtstart
 
     @property
     def start_datetime(self) -> datetime.datetime:
-        """Return the events start as a datetime."""
-        return normalize_datetime(self.start).astimezone(tz=datetime.timezone.utc)
+        """Return the journal's start as a datetime."""
+        return normalize_datetime(self.start).astimezone(tz=datetime.UTC)
 
     @property
     def computed_duration(self) -> datetime.timedelta:
-        """Return the event duration."""
+        """Return the journal duration."""
         if isinstance(self.dtstart, datetime.datetime):
             return _ONE_HOUR
         return _ONE_DAY
 
     @property
     def timespan(self) -> Timespan:
-        """Return a timespan representing the item start and due date."""
+        """Return a timespan representing the journal entry."""
         return self.timespan_of(local_timezone())
 
     def timespan_of(self, tzinfo: datetime.tzinfo) -> Timespan:
-        """Return a timespan representing the item start and due date."""
+        """Return a timespan representing the journal entry."""
         dtstart = (
-            normalize_datetime(self.dtstart, tzinfo)
+            self.dtstart
             if self.dtstart is not None
             else datetime.datetime.now(tz=tzinfo)
         )
-        return Timespan.of(dtstart, dtstart + self.computed_duration, tzinfo)
+        return Timespan.of(
+            dtstart, add_elapsed_duration(dtstart, self.computed_duration), tzinfo
+        )
 
     @property
     def recurring(self) -> bool:
-        """Return true if this Todo is recurring.
+        """Return true if this Journal is recurring.
 
-        A recurring event is typically evaluated specially on the list. The
-        data model has a single todo, but the timeline evaluates the recurrence
-        to expand and copy the event to multiple places on the timeline
+        A recurring journal is typically evaluated specially on the timeline. The
+        data model has a single journal, but the timeline evaluates the recurrence
+        to expand and copy the journal to multiple places on the timeline
         using `as_rrule`.
         """
-        if self.rrule or self.rdate:
-            return True
-        return False
+        return bool(self.rrule or self.rdate)
 
     def as_rrule(self) -> Iterable[datetime.datetime | datetime.date] | None:
-        """Return an iterable containing the occurrences of a recurring todo.
+        """Return an iterable containing the occurrences of a recurring journal.
 
-        A recurring todo is typically evaluated specially on the todo list. The
-        data model has a single todo item, but the timeline evaluates the recurrence
-        to expand and copy the item to multiple places on the timeline.
+        A recurring journal is typically evaluated specially on the timeline. The
+        data model has a single journal entry, but the timeline evaluates the recurrence
+        to expand and copy the entry to multiple places on the timeline.
 
-        This is only valid for events where `recurring` is True.
+        This is only valid for journals where `recurring` is True.
         """
         return as_rrule(self.rrule, self.rdate, self.exdate, self.dtstart)
 
+    _validate_uid_present = model_validator(mode="before")(validate_uid_present)
+    _validate_uid_non_empty = field_validator("uid", mode="after")(
+        validate_uid_non_empty
+    )
     _validate_until_dtstart = model_validator(mode="after")(validate_until_dtstart)
     _validate_recurrence_dates = model_validator(mode="after")(
         validate_recurrence_dates
     )
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]

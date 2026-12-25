@@ -25,6 +25,7 @@ class LiveFamily(StrEnum):
     NOTES = "notes"
     SUMMARY = "summary"
     ACCESS = "access"
+    SECTION = "section"
 
 
 class LiveEventKind(StrEnum):
@@ -48,6 +49,7 @@ class LiveEventKind(StrEnum):
     NOTES_CHANGED = "notes.changed"  # `DocumentChangedData`: entity, entity_id, version
     SUMMARY_CHANGED = "summary.changed"  # `DocumentChangedData`: entity, entity_id, version
     ACCESS_CHANGED = "access.changed"  # target (`AccessChangedData`)
+    SECTION_CHANGED = "section.changed"  # section (`SectionChangedData`): a part of a page no other kind speaks for
     # Control events: about the stream, not the data. Every subscription gets them whatever its filter.
     RESYNC = "resync"  # reason (`ResyncData`): events may be missed; re-read state, then follow from `seq`
     LAGGED = "lagged"  # behind (`LaggedData`): the stream fell behind and catches up from the table

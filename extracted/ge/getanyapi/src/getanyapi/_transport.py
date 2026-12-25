@@ -131,13 +131,20 @@ def user_agent(client: httpx.Client | httpx.AsyncClient) -> str:
     return f"getanyapi-py/{__version__}"
 
 
+def credential_headers(api_key: str | None) -> dict[str, str]:
+    """The API key, or the header that asks for a free run without one."""
+    if api_key is None:
+        return {"X-Anyapi-Keyless": "1"}
+    return {"Authorization": f"Bearer {api_key}"}
+
+
 def build_request(
     *,
     user_agent: str,
     base_url: str,
     slug: str,
     input: dict[str, Any],
-    api_key: str,
+    api_key: str | None,
     options: RequestOptions | None,
     timeout: float,
     idempotency: str,
@@ -149,7 +156,7 @@ def build_request(
     """
     url = f"{base_url.rstrip('/')}/v1/run/{slug}"
     headers = {
-        "Authorization": f"Bearer {api_key}",
+        **credential_headers(api_key),
         "Content-Type": "application/json",
         "Accept": "application/json",
         "User-Agent": user_agent,

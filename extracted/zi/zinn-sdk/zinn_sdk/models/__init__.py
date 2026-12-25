@@ -1947,6 +1947,7 @@ from .certificate_payment_order import CertificatePaymentOrder
 from .certificate_product import CertificateProduct
 from .certificate_product_category import CertificateProductCategory
 from .certificate_product_prices_item import CertificateProductPricesItem
+from .change_container_address_body import ChangeContainerAddressBody
 from .change_seo_autopilot_plan_body import ChangeSeoAutopilotPlanBody
 from .change_site_plan_request import ChangeSitePlanRequest
 from .chat_agent import ChatAgent
@@ -2023,6 +2024,10 @@ from .check_ads_word_press_zaraz_response_200 import CheckAdsWordPressZarazRespo
 from .check_ads_zaraz_connection_response_200 import CheckAdsZarazConnectionResponse200
 from .check_aged_domain_response_202 import CheckAgedDomainResponse202
 from .check_ai_readiness_body import CheckAiReadinessBody
+from .check_container_address_response_200 import CheckContainerAddressResponse200
+from .check_container_address_response_200_reason_type_1 import CheckContainerAddressResponse200ReasonType1
+from .check_container_address_response_200_reason_type_2_type_1 import CheckContainerAddressResponse200ReasonType2Type1
+from .check_container_address_response_200_reason_type_3_type_1 import CheckContainerAddressResponse200ReasonType3Type1
 from .check_outbound_mail_body import CheckOutboundMailBody
 from .check_outbound_mail_body_config import CheckOutboundMailBodyConfig
 from .check_outbound_mail_body_provider import CheckOutboundMailBodyProvider
@@ -2535,12 +2540,17 @@ from .container_app_create_source import ContainerAppCreateSource
 from .container_app_env import ContainerAppEnv
 from .container_app_list import ContainerAppList
 from .container_app_list_plans_item import ContainerAppListPlansItem
+from .container_app_preview_type_1 import ContainerAppPreviewType1
+from .container_app_processes_item import ContainerAppProcessesItem
+from .container_app_processes_item_kind import ContainerAppProcessesItemKind
 from .container_app_runtime import ContainerAppRuntime
 from .container_app_sleep import ContainerAppSleep
 from .container_app_source import ContainerAppSource
 from .container_app_status import ContainerAppStatus
 from .container_app_update import ContainerAppUpdate
 from .container_app_update_env import ContainerAppUpdateEnv
+from .container_app_update_processes_item import ContainerAppUpdateProcessesItem
+from .container_app_update_processes_item_kind import ContainerAppUpdateProcessesItemKind
 from .container_app_update_runtime import ContainerAppUpdateRuntime
 from .container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
 from .container_build import ContainerBuild
@@ -2576,6 +2586,11 @@ from .container_logs import ContainerLogs
 from .container_logs_cause import ContainerLogsCause
 from .container_logs_cause_cause import ContainerLogsCauseCause
 from .container_logs_pods_item import ContainerLogsPodsItem
+from .container_mail import ContainerMail
+from .container_mail_mailboxes_item import ContainerMailMailboxesItem
+from .container_mail_reason import ContainerMailReason
+from .container_mail_service_type_1 import ContainerMailServiceType1
+from .container_mail_upgrade_to_type_1 import ContainerMailUpgradeToType1
 from .container_malware_report import ContainerMalwareReport
 from .container_malware_report_findings_item import ContainerMalwareReportFindingsItem
 from .container_malware_report_status import ContainerMalwareReportStatus
@@ -2727,6 +2742,9 @@ from .create_connector_pairing_response_201 import CreateConnectorPairingRespons
 from .create_container_build_body import CreateContainerBuildBody
 from .create_container_folder_body import CreateContainerFolderBody
 from .create_container_folder_response_201 import CreateContainerFolderResponse201
+from .create_container_upload_body import CreateContainerUploadBody
+from .create_container_upload_response_201 import CreateContainerUploadResponse201
+from .create_container_upload_response_201_headers import CreateContainerUploadResponse201Headers
 from .create_domain_alert_search_body import CreateDomainAlertSearchBody
 from .create_domain_alert_search_body_params import CreateDomainAlertSearchBodyParams
 from .create_domain_alert_search_response_201 import CreateDomainAlertSearchResponse201
@@ -2868,6 +2886,9 @@ from .deploy_container_response_202 import DeployContainerResponse202
 from .deploy_site_body import DeploySiteBody
 from .deploy_status import DeployStatus
 from .deploy_target import DeployTarget
+from .deploy_trial_started import DeployTrialStarted
+from .deploy_trial_status import DeployTrialStatus
+from .deploy_trial_token import DeployTrialToken
 from .deploy_trigger import DeployTrigger
 from .deployable_plan import DeployablePlan
 from .deployable_plan_lines_item import DeployablePlanLinesItem
@@ -3369,6 +3390,7 @@ from .empty_ads_audience_response_202 import EmptyAdsAudienceResponse202
 from .enable_compute_server_panel_login_body import EnableComputeServerPanelLoginBody
 from .enable_compute_server_panel_login_body_access import EnableComputeServerPanelLoginBodyAccess
 from .enable_compute_server_panel_login_response_202 import EnableComputeServerPanelLoginResponse202
+from .enable_container_mail_body import EnableContainerMailBody
 from .end_impersonation_response_200 import EndImpersonationResponse200
 from .enrol_connected_server_body import EnrolConnectedServerBody
 from .enrol_connected_server_response_200 import EnrolConnectedServerResponse200
@@ -3672,6 +3694,13 @@ from .get_connector_status_response_200 import GetConnectorStatusResponse200
 from .get_connector_status_response_200_reason_key import GetConnectorStatusResponse200ReasonKey
 from .get_container_code_file_response_200 import GetContainerCodeFileResponse200
 from .get_container_file_content_response_200 import GetContainerFileContentResponse200
+from .get_container_processes_response_200 import GetContainerProcessesResponse200
+from .get_container_processes_response_200_limits import GetContainerProcessesResponse200Limits
+from .get_container_processes_response_200_processes_item import GetContainerProcessesResponse200ProcessesItem
+from .get_container_processes_response_200_processes_item_kind import GetContainerProcessesResponse200ProcessesItemKind
+from .get_container_processes_response_200_processes_item_state_type_0 import (
+    GetContainerProcessesResponse200ProcessesItemStateType0,
+)
 from .get_deploy_button_response_400 import GetDeployButtonResponse400
 from .get_deploy_button_response_400_code import GetDeployButtonResponse400Code
 from .get_domain_delegation_not_hosted import GetDomainDelegationNotHosted
@@ -4014,6 +4043,7 @@ from .lead_purchase_filters import LeadPurchaseFilters
 from .lead_purchase_item import LeadPurchaseItem
 from .lead_purchase_item_found_via import LeadPurchaseItemFoundVia
 from .lead_purchase_item_page import LeadPurchaseItemPage
+from .lead_purchase_item_verified_by import LeadPurchaseItemVerifiedBy
 from .lead_purchase_page import LeadPurchasePage
 from .lead_share_refused_set import LeadShareRefusedSet
 from .leads_balance_response_200 import LeadsBalanceResponse200
@@ -4604,6 +4634,10 @@ from .managed_database_client_address import ManagedDatabaseClientAddress
 from .managed_database_client_address_family_type_1 import ManagedDatabaseClientAddressFamilyType1
 from .managed_database_client_address_family_type_2_type_1 import ManagedDatabaseClientAddressFamilyType2Type1
 from .managed_database_client_address_family_type_3_type_1 import ManagedDatabaseClientAddressFamilyType3Type1
+from .managed_database_console_request import ManagedDatabaseConsoleRequest
+from .managed_database_console_request_mode import ManagedDatabaseConsoleRequestMode
+from .managed_database_console_result import ManagedDatabaseConsoleResult
+from .managed_database_console_result_mode import ManagedDatabaseConsoleResultMode
 from .managed_database_create import ManagedDatabaseCreate
 from .managed_database_create_engine import ManagedDatabaseCreateEngine
 from .managed_database_credentials import ManagedDatabaseCredentials
@@ -6880,6 +6914,7 @@ from .set_container_secrets_body import SetContainerSecretsBody
 from .set_container_secrets_body_set import SetContainerSecretsBodySet
 from .set_dashboard_section_body import SetDashboardSectionBody
 from .set_domain_dnssec_body import SetDomainDnssecBody
+from .set_email_marketing_cold_mailbox_warmup_network_body import SetEmailMarketingColdMailboxWarmupNetworkBody
 from .set_email_marketing_sender_webhook_body import SetEmailMarketingSenderWebhookBody
 from .set_email_marketing_sender_webhook_response_200 import SetEmailMarketingSenderWebhookResponse200
 from .set_email_marketing_sender_webhook_response_200_scheme import SetEmailMarketingSenderWebhookResponse200Scheme
@@ -8183,6 +8218,7 @@ from .start_ads_history_import_body import StartAdsHistoryImportBody
 from .start_ads_history_import_body_revenue_source import StartAdsHistoryImportBodyRevenueSource
 from .start_connected_server_whole_move_body import StartConnectedServerWholeMoveBody
 from .start_connected_server_whole_move_response_202 import StartConnectedServerWholeMoveResponse202
+from .start_deploy_trial_body import StartDeployTrialBody
 from .start_direct_invoice_payment_body import StartDirectInvoicePaymentBody
 from .start_marketplace_listing_traffic_connect_response_200 import StartMarketplaceListingTrafficConnectResponse200
 from .start_marketplace_vendor_bank_onboarding_body import StartMarketplaceVendorBankOnboardingBody
@@ -10968,6 +11004,7 @@ __all__ = (
     "CertificateProduct",
     "CertificateProductCategory",
     "CertificateProductPricesItem",
+    "ChangeContainerAddressBody",
     "ChangeSeoAutopilotPlanBody",
     "ChangeSitePlanRequest",
     "ChatAgent",
@@ -11044,6 +11081,10 @@ __all__ = (
     "CheckAdsZarazConnectionResponse200",
     "CheckAgedDomainResponse202",
     "CheckAiReadinessBody",
+    "CheckContainerAddressResponse200",
+    "CheckContainerAddressResponse200ReasonType1",
+    "CheckContainerAddressResponse200ReasonType2Type1",
+    "CheckContainerAddressResponse200ReasonType3Type1",
     "CheckedDomainPage",
     "CheckoutAgencyInvoicePortalBody",
     "CheckOutboundMailBody",
@@ -11548,12 +11589,17 @@ __all__ = (
     "ContainerAppEnv",
     "ContainerAppList",
     "ContainerAppListPlansItem",
+    "ContainerAppPreviewType1",
+    "ContainerAppProcessesItem",
+    "ContainerAppProcessesItemKind",
     "ContainerAppRuntime",
     "ContainerAppSleep",
     "ContainerAppSource",
     "ContainerAppStatus",
     "ContainerAppUpdate",
     "ContainerAppUpdateEnv",
+    "ContainerAppUpdateProcessesItem",
+    "ContainerAppUpdateProcessesItemKind",
     "ContainerAppUpdateRuntime",
     "ContainerAppUpgradeToType1",
     "ContainerBuild",
@@ -11589,6 +11635,11 @@ __all__ = (
     "ContainerLogsCause",
     "ContainerLogsCauseCause",
     "ContainerLogsPodsItem",
+    "ContainerMail",
+    "ContainerMailMailboxesItem",
+    "ContainerMailReason",
+    "ContainerMailServiceType1",
+    "ContainerMailUpgradeToType1",
     "ContainerMalwareReport",
     "ContainerMalwareReportFindingsItem",
     "ContainerMalwareReportStatus",
@@ -11740,6 +11791,9 @@ __all__ = (
     "CreateContainerBuildBody",
     "CreateContainerFolderBody",
     "CreateContainerFolderResponse201",
+    "CreateContainerUploadBody",
+    "CreateContainerUploadResponse201",
+    "CreateContainerUploadResponse201Headers",
     "CreateDomainAlertSearchBody",
     "CreateDomainAlertSearchBodyParams",
     "CreateDomainAlertSearchResponse201",
@@ -11877,6 +11931,9 @@ __all__ = (
     "DeploySiteBody",
     "DeployStatus",
     "DeployTarget",
+    "DeployTrialStarted",
+    "DeployTrialStatus",
+    "DeployTrialToken",
     "DeployTrigger",
     "DescribeNotificationConfirmationResponse200",
     "DevRequest",
@@ -12364,6 +12421,7 @@ __all__ = (
     "EnableComputeServerPanelLoginBody",
     "EnableComputeServerPanelLoginBodyAccess",
     "EnableComputeServerPanelLoginResponse202",
+    "EnableContainerMailBody",
     "EndImpersonationResponse200",
     "EnrolConnectedServerBody",
     "EnrolConnectedServerResponse200",
@@ -12645,6 +12703,11 @@ __all__ = (
     "GetConnectorStatusResponse200ReasonKey",
     "GetContainerCodeFileResponse200",
     "GetContainerFileContentResponse200",
+    "GetContainerProcessesResponse200",
+    "GetContainerProcessesResponse200Limits",
+    "GetContainerProcessesResponse200ProcessesItem",
+    "GetContainerProcessesResponse200ProcessesItemKind",
+    "GetContainerProcessesResponse200ProcessesItemStateType0",
     "GetDeployButtonResponse400",
     "GetDeployButtonResponse400Code",
     "GetDomainDelegationNotHosted",
@@ -12947,6 +13010,7 @@ __all__ = (
     "LeadPurchaseItem",
     "LeadPurchaseItemFoundVia",
     "LeadPurchaseItemPage",
+    "LeadPurchaseItemVerifiedBy",
     "LeadPurchasePage",
     "LeadsBalanceResponse200",
     "LeadsBalanceResponse200Affordable",
@@ -13497,6 +13561,10 @@ __all__ = (
     "ManagedDatabaseClientAddressFamilyType1",
     "ManagedDatabaseClientAddressFamilyType2Type1",
     "ManagedDatabaseClientAddressFamilyType3Type1",
+    "ManagedDatabaseConsoleRequest",
+    "ManagedDatabaseConsoleRequestMode",
+    "ManagedDatabaseConsoleResult",
+    "ManagedDatabaseConsoleResultMode",
     "ManagedDatabaseCreate",
     "ManagedDatabaseCreateEngine",
     "ManagedDatabaseCredentials",
@@ -15681,6 +15749,7 @@ __all__ = (
     "SetContainerSecretsBodySet",
     "SetDashboardSectionBody",
     "SetDomainDnssecBody",
+    "SetEmailMarketingColdMailboxWarmupNetworkBody",
     "SetEmailMarketingSenderWebhookBody",
     "SetEmailMarketingSenderWebhookResponse200",
     "SetEmailMarketingSenderWebhookResponse200Scheme",
@@ -16960,6 +17029,7 @@ __all__ = (
     "StartAdsHistoryImportBodyRevenueSource",
     "StartConnectedServerWholeMoveBody",
     "StartConnectedServerWholeMoveResponse202",
+    "StartDeployTrialBody",
     "StartDirectInvoicePaymentBody",
     "StartMarketplaceListingTrafficConnectResponse200",
     "StartMarketplaceVendorBankOnboardingBody",

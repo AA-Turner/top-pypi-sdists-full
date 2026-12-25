@@ -129,6 +129,7 @@ __device__ __forceinline__ Scan scan_pred(int pred, unsigned int* warp_counts)
 }
 
 // Exclusive prefix sum of one int per thread, in thread order.
+template <bool SYNC_TAIL = true>
 __device__ __forceinline__ Scan scan_sum(int v, int* warp_sums)
 {
     const int lane = threadIdx.x & 31;
@@ -155,7 +156,9 @@ __device__ __forceinline__ Scan scan_sum(int v, int* warp_sums)
         }
         s.total += c;
     }
-    __syncthreads();
+    if constexpr (SYNC_TAIL) {
+        __syncthreads();
+    }
     return s;
 }
 
@@ -167,6 +170,61 @@ __device__ __forceinline__ Scan scan_sum(int v, int* warp_sums)
 __device__ __forceinline__ void find_digit(const unsigned int* hist, int n_bins, int need,
                                            bool clamp, Shared& sh)
 {
+    if (TQ_TOPK_THREADS == 256 && (n_bins == 2048 || n_bins == 1024)) {
+        const uint4* h4 = (const uint4*)hist;
+        const int rtid = 255 - (int)threadIdx.x;
+        if (n_bins == 2048) {
+            const uint4 v0 = h4[2 * rtid];
+            const uint4 v1 = h4[2 * rtid + 1];
+            const int local = (int)(v0.x + v0.y + v0.z + v0.w + v1.x + v1.y + v1.z + v1.w);
+            const Scan s = scan_sum<false>(local, sh.warp_sums);
+            if (clamp && s.total < need) {
+                need = s.total;
+            }
+            if (need > 0 && s.excl < need && s.excl + local >= need) {
+                const int lo = rtid * 8;
+                int above = s.excl;
+                int d = lo;
+                int cb = (int)v1.w;
+                if (above + cb >= need) { d = lo + 7; }
+                else if (above += cb, cb = (int)v1.z, above + cb >= need) { d = lo + 6; }
+                else if (above += cb, cb = (int)v1.y, above + cb >= need) { d = lo + 5; }
+                else if (above += cb, cb = (int)v1.x, above + cb >= need) { d = lo + 4; }
+                else if (above += cb, cb = (int)v0.w, above + cb >= need) { d = lo + 3; }
+                else if (above += cb, cb = (int)v0.z, above + cb >= need) { d = lo + 2; }
+                else if (above += cb, cb = (int)v0.y, above + cb >= need) { d = lo + 1; }
+                else { above += cb; cb = (int)v0.x; d = lo; }
+                sh.digit = d;
+                sh.above = above;
+                sh.at = cb;
+            }
+        } else {
+            const uint4 v0 = h4[rtid];
+            const int local = (int)(v0.x + v0.y + v0.z + v0.w);
+            const Scan s = scan_sum<false>(local, sh.warp_sums);
+            if (clamp && s.total < need) {
+                need = s.total;
+            }
+            if (need > 0 && s.excl < need && s.excl + local >= need) {
+                const int lo = rtid * 4;
+                int above = s.excl;
+                int d = lo;
+                int cb = (int)v0.w;
+                if (above + cb >= need) { d = lo + 3; }
+                else if (above += cb, cb = (int)v0.z, above + cb >= need) { d = lo + 2; }
+                else if (above += cb, cb = (int)v0.y, above + cb >= need) { d = lo + 1; }
+                else { above += cb; cb = (int)v0.x; d = lo; }
+                sh.digit = d;
+                sh.above = above;
+                sh.at = cb;
+            }
+        }
+        if (threadIdx.x == 0) {
+            sh.need = need;
+        }
+        __syncthreads();
+        return;
+    }
     const int per = (n_bins + TQ_TOPK_THREADS - 1) / TQ_TOPK_THREADS;
     const int hi = n_bins - 1 - (int)threadIdx.x * per;
     const int lo = hi - per + 1 < 0 ? 0 : hi - per + 1;

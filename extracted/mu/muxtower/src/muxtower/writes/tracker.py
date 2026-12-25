@@ -19,7 +19,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from muxtower.teams.checkout import CheckoutCache
+from muxtower.infra.bounded import Unread
+from muxtower.infra.where import where
+from muxtower.teams.checkout import RETRY_SECONDS, CheckoutCache
 
 EDITING_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 PATCH_TOOLS = {"apply_patch"}
@@ -57,21 +59,32 @@ class WriteTracker:
         self.window_minutes = window_minutes
         self.checkouts = checkouts or CheckoutCache()
         self._lock = threading.Lock()
+        self._unread: dict[str, float] = {}  # a folder that did not answer: until when it is not asked
         self._writes: dict[str, dict[str, dict[str, float]]] = {}  # session → worktree → file → when
 
-    def record(self, session_id: str, tool_name: str | None, tool_input: Any, cwd: str) -> None:
-        """Blocking (git, cached per folder)."""
-        for path in written_paths(tool_name, tool_input, cwd):
-            real = os.path.realpath(path)
-            folder = os.path.dirname(real)
-            while folder and not os.path.isdir(folder):  # a file in a folder not made yet
-                folder = os.path.dirname(folder)
-            root = self.checkouts.get(folder).root if folder else None
-            if not root:
-                continue  # outside git: /tmp, a scratchpad, ~/.claude
-            relative = os.path.relpath(real, root)
+    def record(self, session_id: str, tool_name: str | None, tool_input: Any, cwd: str) -> bool:
+        """Blocking (git, cached per folder), some seconds at most; whether a write was counted. Writes in a folder
+        that does not answer are left out, as are those in it for RETRY_SECONDS after."""
+        paths = written_paths(tool_name, tool_input, cwd)
+        with self._lock:
+            now = time.monotonic()
+            paths = [p for p in paths if now >= self._unread.get(os.path.dirname(p), 0.0)]
+        counted = False
+        try:
+            for real, folder in where(paths) if paths else ():
+                found = self.checkouts.get(folder)
+                if not found.known:
+                    raise Unread
+                if not found.root:
+                    continue  # outside git: /tmp, a scratchpad, ~/.claude
+                counted = True
+                with self._lock:
+                    files = self._writes.setdefault(session_id, {}).setdefault(found.root, {})
+                    files[os.path.relpath(real, found.root)] = time.time()
+        except Unread:
             with self._lock:
-                self._writes.setdefault(session_id, {}).setdefault(root, {})[relative] = time.time()
+                self._unread |= {os.path.dirname(p): time.monotonic() + RETRY_SECONDS for p in paths}
+        return counted
 
     def writers(self) -> list[str]:
         with self._lock:

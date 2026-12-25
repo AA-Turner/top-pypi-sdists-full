@@ -56,12 +56,16 @@ class _AlertBatch:
     """
 
     NEW_FINGERPRINT_TTL_SEC = 600  # re-alert the same fingerprint immediately at most every 10 min
+    # Anybody can send browser events, each with a new fingerprint. Only so many a minute get a message of their own; the
+    # others wait for the next batch. Server events have no such limit.
+    BROWSER_MESSAGES_PER_MIN = 5
 
     def __init__(self) -> None:
         self._lock:    threading.Lock           = threading.Lock()
         self._buffer:  Dict[str, _BatchEntry]   = {}
         self._recent:  Dict[str, float]         = {}
         self._timer:   threading.Timer | None   = None
+        self._browser_sent: list[float]         = []
 
     # ── public ────────────────────────────────────────────────────────────────
 
@@ -97,6 +101,11 @@ class _AlertBatch:
                 if len(self._recent) > 500:
                     cutoff = now - self.NEW_FINGERPRINT_TTL_SEC
                     self._recent = {k: v for k, v in self._recent.items() if v > cutoff}
+            if is_new and event_type == "FRONTEND_ERROR":
+                self._browser_sent = [at for at in self._browser_sent if now - at < 60]
+                is_new = len(self._browser_sent) < self.BROWSER_MESSAGES_PER_MIN
+                if is_new:
+                    self._browser_sent.append(now)
             self._ensure_timer()
 
         if is_new and _alert_on_new():
@@ -214,15 +223,22 @@ _LEVEL_ICON: dict[str, str] = {
 }
 
 
+#: Lines of one message; Telegram takes 4096 characters.
+_MAX_LINES = 15
+
+
 def _send_batch(snapshot: Dict[str, _BatchEntry]) -> None:
     try:
         from django_cfg.modules.django_telegram import send_error
+        from django_cfg.modules.django_telegram.formatters import escape_html
 
         total = sum(e.count for e in snapshot.values())
         lines = [f"<b>{total} event(s)</b>"]
-        for entry in sorted(snapshot.values(), key=lambda e: -e.count):
+        # Server events first: a flood of browser events must not push them out.
+        entries = sorted(snapshot.values(), key=lambda e: (e.event_type == "FRONTEND_ERROR", -e.count))
+        for entry in entries[:_MAX_LINES]:
             icon = _LEVEL_ICON.get(entry.event_type, "⚪")
-            project = f"  <i>{entry.api_url}</i>" if entry.api_url else ""
+            project = f"  <i>{escape_html(entry.api_url)}</i>" if entry.api_url else ""
             # The fingerprint is computed at capture time and was, until now,
             # used as a buffer key and then discarded — so an operator reading
             # a repeat alert had no stable key to join two occurrences by, and
@@ -240,11 +256,13 @@ def _send_batch(snapshot: Dict[str, _BatchEntry]) -> None:
             # stamp unconditionally), and there the honest output is no key —
             # printing the fallback would advertise `message[:64]` as a stable
             # identifier when it changes with every distinct message.
-            fp = f"  <code>{entry.fingerprint}</code>" if entry.fingerprint else ""
+            fp = f"  <code>{escape_html(entry.fingerprint)}</code>" if entry.fingerprint else ""
             lines.append(
-                f"{icon} [{entry.event_type}] ×{entry.count} — {entry.message[:120]}{fp}{project}"
+                f"{icon} [{entry.event_type}] ×{entry.count} — {escape_html(entry.message[:120])}{fp}{project}"
             )
 
+        if len(entries) > _MAX_LINES:
+            lines.append(f"... and {len(entries) - _MAX_LINES} more kinds; all of them are in the log")
         send_error("\n".join(lines))
     except Exception as exc:
         logger.debug("django_monitor: _send_batch suppressed — %s", exc)

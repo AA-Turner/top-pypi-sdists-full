@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote
 
@@ -787,6 +788,14 @@ def _scenario_payload(
     return payload
 
 
+def _search_time(value: datetime | str) -> str:
+    if isinstance(value, str):
+        return value
+    if value.tzinfo is None:
+        return value.isoformat() + "Z"
+    return value.isoformat()
+
+
 class TracesClient:
     def __init__(self, http_client: HttpClient) -> None:
         self._http_client = http_client
@@ -794,27 +803,36 @@ class TracesClient:
     def search(
         self,
         *,
+        trace_function_key: str | None = None,
         caller_metadata: dict[str, str] | None = None,
         name: str | None = None,
         name_contains: str | None = None,
         experiment_id: str | None = None,
-        trace_function_key: str | None = None,
+        created_after: datetime | str | None = None,
+        created_before: datetime | str | None = None,
         cursor: str | None = None,
         limit: int | None = None,
     ) -> TraceSearchResult:
-        """Search traces by caller metadata, by name, or by experiment.
+        """Search traces by trace function, caller metadata, name, or experiment.
 
+        ``trace_function_key`` alone lists that function's traces, newest first.
         ``caller_metadata`` matches up to 10 key/value pairs exactly and every
-        pair must match. ``name`` matches the trace name's words in order, so
-        "Order ABC" also matches "Order ABC 123", and it matches whole words
-        rather than inside a word. ``name_contains`` matches any part of the
-        name, including inside a word, and needs at least 3 characters. All
-        three are case-insensitive. ``experiment_id`` returns only the replay
-        traces that experiment produced. Supplying more than one filter narrows
-        the search, and at least one is required. Each result carries its
-        ``durationMs`` and ``tokens``, either of which is None when not
-        recorded. Pass ``nextCursor`` from the result as ``cursor`` to fetch
-        another page.
+        pair must match, ignoring case; each result's ``callerMetadata`` comes
+        back in the case it was recorded in. ``name`` matches the trace name's
+        words in order, so "Order ABC" also matches "Order ABC 123", and it
+        matches whole words rather than inside a word. ``name_contains`` matches
+        any part of the name, including inside a word, and needs at least 3
+        characters. Both name filters ignore case. ``experiment_id`` returns
+        only the replay traces that experiment produced. ``created_after`` and
+        ``created_before`` keep traces created at or after, and at or before,
+        the given time: a ``datetime`` (a naive one is read as UTC) or an ISO
+        8601 string. They narrow the other filters and cannot be the only one.
+        Supplying more than one filter narrows the search, and at least one of
+        ``trace_function_key``, ``caller_metadata``, ``name``,
+        ``name_contains``, or ``experiment_id`` is required. Each result
+        carries its ``durationMs`` and ``tokens``, either of which is None when
+        not recorded. Pass ``nextCursor`` from the result as ``cursor`` to
+        fetch another page.
         """
         payload: dict[str, Any] = {}
         if caller_metadata is not None:
@@ -827,6 +845,10 @@ class TracesClient:
             payload["experimentId"] = experiment_id
         if trace_function_key is not None:
             payload["traceFunctionKey"] = trace_function_key
+        if created_after is not None:
+            payload["createdAfter"] = _search_time(created_after)
+        if created_before is not None:
+            payload["createdBefore"] = _search_time(created_before)
         if cursor is not None:
             payload["cursor"] = cursor
         if limit is not None:

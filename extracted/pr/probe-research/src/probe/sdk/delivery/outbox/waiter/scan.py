@@ -8,8 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from probe.sdk.delivery.ops.ops import is_past_attempt
 from probe.sdk.delivery.outbox.progress import QueueTally, load_progress
 from probe.sdk.delivery.status_fields import StatusField
+
+
+#: How long a count waits for another process that is putting logged rows in line.
+_LAND_WAIT_SECONDS = 1.0
 
 
 @dataclass
@@ -112,12 +117,19 @@ def count_run(
     its append lock, the lock `outbox/held` moves writes under, so a write let out of held/
     between two listings is never read as gone. ``tallies``: kept across counts (each file parsed
     once). ``min_epoch``: leave out an older attempt's writes (the server refuses them). ``lock_timeout``: raise
-    `AppendLockBusy` past it instead of waiting on a held append lock."""
+    `AppendLockBusy` past it instead of waiting on a held append lock. Logged rows are put in line first, before any
+    append lock; those that could not be (another process is at it) count as pending."""
     from probe.foundation.durable.durable import file_lock
+    from probe.sdk.delivery.journal.row_log.landing import queue_rows
+    from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops
 
     view = RunView()
     tallies = {} if tallies is None else tallies
+    if queues:
+        queue_rows(queues[0], lock_timeout=_LAND_WAIT_SECONDS if lock_timeout is None else min(lock_timeout, _LAND_WAIT_SECONDS))
     for queue in queues:
+        # Before the folders: rows landing in between are in `ops/` by then.
+        view.pending += sum(not is_past_attempt(op, min_epoch) for _, op in list_unlanded_ops(queue.dir, run_ref))
         tally = tallies.setdefault(str(queue.dir), QueueTally(queue))
         with file_lock(queue.append_lock, timeout=lock_timeout):
             counts, _ = tally.count({run_ref: min_epoch} if min_epoch is not None else None)
@@ -142,7 +154,12 @@ def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None
     """Whether this machine's outbox holds nothing of the run (`count_run`): nothing to send, held, refused or set
     aside. What lets a job end its run token (audit 12-13 T3b): a retry or a drain would send with it. A queue lock
     held past ``lock_timeout`` raises `AppendLockBusy` (the caller then does not end the token)."""
-    left = count_run(worker_queues(journal), run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
+    from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows
+
+    queues = worker_queues(journal)
+    left = count_run(queues, run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
+    if any(read_unlanded_rows(queue.dir)[1] for queue in queues):
+        return False  # logged rows only a newer release can read: they may be this run's
     return not (left.pending or left.held or left.best_effort or left.best_effort_aside or left.after_finish
                 or left.failed or left.set_aside)
 
@@ -240,11 +257,14 @@ class _RunMatcher:
 
 def queues_holding(queues: list, run_ref: str, *, min_epoch: int | None = None) -> list:
     """The queues with writes of this run still to send (a full count, at the start)."""
+    from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops
+
     holding = []
     for queue in queues:
+        has_rows = any(not is_past_attempt(op, min_epoch) for _, op in list_unlanded_ops(queue.dir, run_ref))
         counts, _ = QueueTally(queue).count({run_ref: min_epoch} if min_epoch is not None else None)
         run = counts.get(run_ref)
-        if run is not None and (run.pending or run.best_effort):
+        if has_rows or (run is not None and (run.pending or run.best_effort)):
             holding.append(queue)
     return holding
 

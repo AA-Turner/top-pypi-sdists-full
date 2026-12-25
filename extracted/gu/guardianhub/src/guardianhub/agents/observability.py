@@ -343,22 +343,29 @@ def score(session_id: Optional[str], name: str, value: Any, comment: Optional[st
         logger.debug(f"[OBS] score {name} not written: {e}")
 
 
+# Langfuse's client gives up after about 5 s by default; reading one trace's scores took 6-8 s at home (25 Dec 2026), so
+# most reads failed. The activity that reads them has 60 s.
+SCORES_TIMEOUT_S = 40
+
+
 async def fetch_scores(session_id: Optional[str], limit: int = 100,
-                       tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
-    """All scores on the mission trace: [{name, value, source, comment, observation_id}] (sources API/EVAL/ANNOTATION)."""
+                       tenant_id: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    """All scores on the mission trace: [{name, value, source, comment, observation_id}] (sources API/EVAL/ANNOTATION).
+    None when Langfuse could not be read, which is not the same as a trace without scores ([])."""
     lf = _client(tenant_id)
     trace_id = mission_trace_id(session_id)
     if not lf or not trace_id:
         return []
 
     def _get():
-        return lf.api.score_v_2.get(trace_id=trace_id, limit=limit)
+        return lf.api.score_v_2.get(trace_id=trace_id, limit=limit,
+                                    request_options={"timeout_in_seconds": SCORES_TIMEOUT_S})
 
     try:
         resp = await asyncio.to_thread(_get)
     except Exception as e:
-        logger.warning(f"[OBS] scores for {session_id} not readable: {e}")
-        return []
+        logger.warning(f"[OBS] scores for {session_id} not readable: {type(e).__name__}: {e}")
+        return None
     out = []
     for s in getattr(resp, "data", []) or []:
         source = getattr(s, "source", None)

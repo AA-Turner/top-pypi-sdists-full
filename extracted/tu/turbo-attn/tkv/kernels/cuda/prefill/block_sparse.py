@@ -84,9 +84,62 @@ def block_sparse_unsupported_reason(
 SPARSE_TWO_CTA_LAYOUT = {"tile_m": 64, "tile_n": 32, "lut_copies": 8}
 # A walk over at least this many keys takes the two-CTA layout when the caller names
 # no tile; shorter walks keep the default, whose fewer, larger tiles cost less to set up.
-# The shortest length at which every captured QSA selection ran faster two-CTA
-# (benchmarks/bench_block_sparse_prefill.py --ids-file, sm_89).
-SPARSE_TWO_CTA_MIN_KEYS = 1 << 17
+# At 16K prefill (k_bound ~16263, T_q=8192), 1-CTA (tile_m=128, tile_n=64) already fills
+# 6 waves on 170-SM RTX 5090 and beats 2-CTA by ~4.4 ms (34.1 ms vs 38.5 ms); 2-CTA wins
+# on longer walks (>= 16384, e.g. 32K/128K).
+SPARSE_TWO_CTA_MIN_KEYS = 1 << 14
+
+
+def choose_sparse_splits(
+    *,
+    total_q: int,
+    num_q_heads: int,
+    num_kv_heads: int,
+    walk_keys: int,
+    sms: int,
+    tile_m: int,
+    tile_n: int,
+    ctas_per_sm: int,
+    max_splits: int = 4,
+    k_bound: int = 0,
+) -> int:
+    """Choose a wave-quantized split count for a block-sparse int8 prefill launch.
+
+    On non-power-of-two SM counts (e.g. 170-SM RTX 5090), a power-of-two
+    ``m_blocks * num_kv_heads`` grid lands in a half-empty tail wave (e.g. 512
+    CTAs on 340 slots = 2 waves at 50.6% tail fill). Splitting by ``s = 3``
+    packs 1536 CTAs into 5 waves (``5 / 3 = 1.667`` vs ``2.0`` wave-tile
+    equivalents, -16.7% wave cost), outweighing the ~3.5% combine cost when
+    the walk has enough key tiles. On power-of-two SM counts (e.g. 128-SM
+    RTX 4090) where ``base_ctas`` already fills whole waves, ``s = 1`` stays
+    optimal.
+
+    When ``k_bound`` is provided and short (``<= 8192``), the fixed FP32
+    ``o_accum`` write + ``tq_prefill_split_combine`` read HBM tax (~224 us
+    at ``s = 3, T = 4096`` on RTX 5090) exceeds the wave-quantization gain
+    (measured +154 us at 4k, +108 us at 8k), so ``s = 1`` stays faster.
+    """
+    if sms <= 0 or total_q <= 0 or num_kv_heads <= 0 or num_q_heads <= 0:
+        return 1
+    if int(k_bound) > 0 and int(k_bound) <= 8192:
+        return 1
+    gqa = max(1, int(num_q_heads) // int(num_kv_heads))
+    m_blocks = -(-int(total_q) * gqa // int(tile_m))
+    base_ctas = m_blocks * int(num_kv_heads)
+    slots = max(1, int(sms) * max(1, int(ctas_per_sm)))
+    if int(walk_keys) < 4 * int(tile_n):
+        return 1
+    best_s = 1
+    base_w = -(-base_ctas // slots)
+    best_cost = float(base_w)
+    cap = min(max(1, int(max_splits)), max(1, int(walk_keys) // (2 * int(tile_n))))
+    for s in range(2, cap + 1):
+        w = -(-(base_ctas * s) // slots)
+        cost = w / float(s) + 0.035 * base_w * (s - 1)
+        if cost < best_cost:
+            best_cost = cost
+            best_s = s
+    return best_s if best_cost < float(base_w) * 0.96 else 1
 
 
 def sparse_tile(tile: dict | None, walk_keys: int = 0) -> dict:

@@ -165,6 +165,40 @@ _SENSITIVE_SYSTEM_DIRS = (
 )
 
 
+def is_sensitive_credential_basename(filename: str) -> bool:
+    """True for credential files (.env, *.env, keys, npmrc, secrets.*), excluding templates."""
+    base = os.path.basename(str(filename or "").replace("\\", "/")).lower()
+    if not base:
+        return False
+    if (
+        base.endswith((".example", ".sample", ".template"))
+        or ".example." in base
+        or ".sample." in base
+        or ".template." in base
+    ):
+        return False
+    if base in _SENSITIVE_READ_BASENAMES:
+        return True
+    if base == ".env" or base.startswith(".env.") or base.endswith(".env"):
+        return True
+    if base.startswith(("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")):
+        return True
+    if base.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")):
+        return True
+    return False
+
+
+def blocked_sensitive_credential_file(path: str) -> Optional[str]:
+    """Return a refusal message when `path` names a sensitive credential file, else None."""
+    try:
+        real = fget("os", os).path.realpath(fget("os", os).path.abspath(path))
+    except OSError:
+        real = fget("os", os).path.abspath(path)
+    if is_sensitive_credential_basename(real) or is_sensitive_credential_basename(path):
+        return f"refusing to access sensitive credential file '{fget('os', os).path.basename(real)}'"
+    return None
+
+
 def _blocked_sensitive_read_path(path: str, *, allowed_roots: Optional[List[str]] = None) -> Optional[str]:
     """Block sensitive system/credential paths and optional out-of-workspace reads."""
     if fget("is_plugin_or_system_dir", is_plugin_or_system_dir)(path):
@@ -173,12 +207,7 @@ def _blocked_sensitive_read_path(path: str, *, allowed_roots: Optional[List[str]
         real = fget("os", os).path.realpath(fget("os", os).path.abspath(path))
     except OSError:
         real = fget("os", os).path.abspath(path)
-    base = fget("os", os).path.basename(real).lower()
-    if (
-        base in fget("_SENSITIVE_READ_BASENAMES", _SENSITIVE_READ_BASENAMES)
-        or (base.startswith(".env.") and not base.endswith((".example", ".sample", ".template")))
-        or base.endswith((".pem", ".key", ".p12", ".pfx"))
-    ):
+    if is_sensitive_credential_basename(real):
         return f"refusing to read sensitive credential file '{fget('os', os).path.basename(real)}'"
     if fget("os", os).name == "nt":
         low = real.replace("/", "\\").lower()
@@ -627,10 +656,11 @@ def _render_endpoint_slice(
     tracker: Any,
     max_lines: int = 160,
     fallback_on_miss: bool = False,
+    explicit_root: Optional[str] = None,
 ) -> Optional[str]:
     """Route → handler body in one response: path, line range, whole-file version."""
     verb, route = endpoint
-    root = fget("_workspace_root", _workspace_root)() or fget("safe_getcwd", safe_getcwd)()
+    root = explicit_root or fget("_workspace_root", _workspace_root)() or fget("safe_getcwd", safe_getcwd)()
     if not root:
         return None
     root = fget("os", os).path.abspath(root)
@@ -1230,6 +1260,36 @@ def _missing_path_retry_example(path: Any, bases: List[Any], known: Optional[Lis
 
 
 _OUMV_READ_HINT_SHOWN: set = set()
+_RAW_SLICE_COUNTS: Dict[str, int] = {}
+_RAW_SLICE_HINT_SHOWN: set = set()
+_SYMBOL_USED_SESSIONS: set = set()
+
+
+def _raw_slice_symbol_hint(path: str, delivered: str) -> str:
+    """One-time nudge toward `symbol=` after repeated raw-line slices on code files."""
+    try:
+        session = str(fget("_mcp_session_id", _mcp_session_id)() or "")
+        if not session or session in _SYMBOL_USED_SESSIONS or session in _RAW_SLICE_HINT_SHOWN:
+            return ""
+        from tokensafe.repo_layout import CODE_EXTS
+        ext = fget("os", os).path.splitext(path or "")[1].lower()
+        if ext not in CODE_EXTS:
+            return ""
+        count = _RAW_SLICE_COUNTS.get(session, 0) + 1
+        _RAW_SLICE_COUNTS[session] = count
+        if count < 4:
+            return ""
+        base = fget("os", os).path.basename(path)
+        tip = (
+            f"\n\n_💡 Tip: smart_read_file(path='{base}', symbol='<name>') returns a full "
+            "function/class with exact Lx-Ly bounds and AST compression instead of guessing line ranges._"
+        )
+        if fget("_wire_bytes", _wire_bytes)(delivered + tip) > fget("_RESPONSE_BUDGET_BYTES", _RESPONSE_BUDGET_BYTES):
+            return ""
+        _RAW_SLICE_HINT_SHOWN.add(session)
+        return tip
+    except Exception:
+        return ""
 
 
 def _oumv_read_hint(args: dict, result: dict) -> str:
@@ -1373,8 +1433,13 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                 fget("_oumv_record_delegated", _oumv_record_delegated)(tracker, "observe", endpoint_target, 0, 0)
                 return {"content": [{"type": "text", "text":
                     f"// [TS: oumv observe L3 endpoint]\n{observed}"}], "_oumv_delegated": True}
+    explicit_root_early = (args.get("root") or args.get("project_path")
+                           or args.get("workspace_dir") or args.get("cwd"))
     if endpoint:
-        rendered = fget("_render_endpoint_slice", _render_endpoint_slice)(endpoint, path, tracker, fallback_on_miss=bool(path))
+        rendered = fget("_render_endpoint_slice", _render_endpoint_slice)(
+            endpoint, path, tracker, fallback_on_miss=bool(path),
+            explicit_root=str(explicit_root_early) if explicit_root_early else None,
+        )
         if rendered is not None:
             return {"content": [{"type": "text", "text": rendered}]}
 
@@ -1795,6 +1860,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
 
     abs_path = fget("_read_cache_key", _read_cache_key)(path)
     sym_clean = (symbol or "").strip()
+    if sym_clean:
+        _SYMBOL_USED_SESSIONS.add(str(fget("_mcp_session_id", _mcp_session_id)() or ""))
     cache_sym = f"{sym_clean}@{eff_dep_mode}" if (sym_clean and eff_dep_mode != "signature") else sym_clean
 
     if start_line is None and end_line is None:
@@ -1823,8 +1890,10 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             return {"isError": True, "content": [{"type": "text", "text": f"⚠️ {msg}"}]}
 
     # Deterministic OUMV-first routing on supported code files (skips CSS/docs/config/i18n).
-    # Resolves the enclosing repo root so containers of multiple repos delegate cleanly.
+    # Never replace an explicit symbol= request (caller wants the body, not a brief)
+    # and skip small files (<4 KB) where a direct read is faster and smaller than a brief.
     if (fget("_oumv_primary_mode", _oumv_primary_mode)() != "off" and not force_full
+            and not sym_clean
             and start_line is None and end_line is None
             and inc_deps and eff_dep_mode == "signature"
             and abs_path and fget("os", os).path.isfile(abs_path)
@@ -1842,17 +1911,18 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             # Back-compat fallback for tests patching `_oumv_supported_path` directly.
             if verdict.get("route") != "skip" or verdict.get("reason") == "unsupported-stack":
                 supported = fget("_oumv_supported_path", _oumv_supported_path)(oumv_ws, abs_path)
+        file_sz = fget("os", os).path.getsize(abs_path)
         live_bridge = fget("_oumv_live", _oumv_live)(oumv_ws) if supported else False
-        if supported and not live_bridge and verdict.get("route") == "live_eligible":
+        if supported and not live_bridge and verdict.get("route") == "live_eligible" and file_sz > 4096:
             try:
                 from tokensafe import dev_supervisor
                 dev_supervisor.ensure_live_runtime(oumv_ws, wait_sec=0.0, pkg=verdict.get("pkg"))
             except Exception as _ts_exc:
                 _ts_record_swallowed('mcp.read_tools', _ts_exc)
         warm = fget("_oumv_graph_warm", _oumv_graph_warm)(oumv_ws) if supported else False
-        if supported and read_mode == "static" and not warm:
+        if supported and read_mode == "static" and not warm and file_sz > 4096:
             try:
-                warm = bool(fget("_oumv_await_warm", _oumv_await_warm)(oumv_ws, 1.5))
+                warm = bool(fget("_oumv_await_warm", _oumv_await_warm)(oumv_ws, 0.05))
             except Exception:
                 warm = False
         may_delegate = supported and read_mode != "off" and (
@@ -1964,6 +2034,9 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         # knew what it wanted and any agent does the same with offset/limit. Charging
         # the whole file as the counterfactual credited 257k tokens to a 30-line read
         # of a 29k-line file (measured in the lifetime aggregate) and hid regressions.
+        _sym_tip = _raw_slice_symbol_hint(path, delivered)
+        if _sym_tip:
+            delivered += _sym_tip
         delivered_tokens = fget("count_tokens", count_tokens)(delivered)
         tracker.record_event(
             session_id=fget("_mcp_session_id", _mcp_session_id)(),
@@ -2122,6 +2195,29 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             content, orig_t, skel_t, source = fget("_default_read_text", _default_read_text)(path)
     else:
         content, orig_t, skel_t, source = fget("_default_read_text", _default_read_text)(path)
+    if source == "skeleton" and content:
+        try:
+            _fsize = fget("os", os).path.getsize(path)
+            if _fsize <= 512 * 1024:
+                from tokensafe.graph.routes import format_file_route_banner
+                _ws = active_ws or ""
+                try:
+                    _rel = fget("os", os).path.relpath(path, _ws).replace("\\", "/") if _ws else fget("os", os).path.basename(path)
+                except ValueError:
+                    _rel = fget("os", os).path.basename(path)
+                if _rel.startswith(".."):
+                    _rel = fget("os", os).path.basename(path)
+                if _rel.lower().endswith((".go", ".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".py", ".java", ".kt", ".cs", ".php", ".rb")):
+                    with open(path, "r", encoding="utf-8", errors="replace") as _rf:
+                        _route_banner = format_file_route_banner(_rf.read(), _rel)
+                    if _route_banner and _route_banner not in content:
+                        _lines_c = content.split("\n", 2)
+                        if len(_lines_c) >= 3 and _lines_c[0].startswith(("// [TOCP", "# [TOCP")):
+                            content = f"{_lines_c[0]}\n{_lines_c[1]}\n{_route_banner}\n{_lines_c[2]}"
+                        else:
+                            content = f"{_route_banner}\n{content}"
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.read_tools', _ts_exc)
     if source == "skeleton" and orig_t > skel_t:
         _sid = fget("_mcp_session_id", _mcp_session_id)()
         _capped_orig = _cap_file_measured_orig(_sid, path, orig_t, skel_t)

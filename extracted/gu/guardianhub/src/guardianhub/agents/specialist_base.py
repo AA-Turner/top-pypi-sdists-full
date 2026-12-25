@@ -26,11 +26,12 @@ from guardianhub.agents.workflows.constants import get_all_activities
 from guardianhub.agents.workflows.agent_contract import ActivityRoles
 from guardianhub.models.agent.contracts import DiscoveryRequest,DiscoveryResponse
 from guardianhub.models.agent.contracts import  HistoryRequest,HistoryResponse
-from guardianhub.models.agent.contracts.tactical import TacticalBundle,TacticalAuditReport,TACTICAL_RISK_PROMPT
+from guardianhub.models.agent.contracts.tactical import TacticalBundle,TacticalAuditReport
 from guardianhub.agents.managed_prompts import register_default, system_prompt
+from guardianhub.agents.plan_risk import PLAN_RISK_PROMPT, PROMPT_NAME, rule_hits, score_plan
 
 # Langfuse-managed specialist prompts (guardianhub.agents.managed_prompts): code defaults, synced at startup
-register_default("specialist/tactical-risk", TACTICAL_RISK_PROMPT)
+register_default(PROMPT_NAME, PLAN_RISK_PROMPT)
 PLANNER_PROMPT = register_default("specialist/planner", "You are the Architect. Generate a plan for: {goal}\n\n{constraints}")
 def _step_action(step: Any) -> str:
     """A plan step's action name, on a SovereignStep (tool_name, alias action_name) or a plain dict."""
@@ -126,6 +127,18 @@ class SovereignContext(BaseModel):
     temporal_client: Client
     a2a: A2AClient
 
+
+
+def _valid_dna(raw: Any) -> Optional["MissionBlueprintDNA"]:
+    """The mission's DNA, or None when it has none or a partial one: past knowledge then goes without it."""
+    from guardianhub.models.mission_blueprint import MissionBlueprintDNA
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        return MissionBlueprintDNA.model_validate(raw)
+    except ValueError as e:
+        logger.info(f"📡 [RECON] The mission's DNA is not complete, reading past knowledge without it ({type(e).__name__})")
+        return None
 
 
 class SovereignSpecialistBase:
@@ -547,27 +560,28 @@ class SovereignSpecialistBase:
             # Inside SpecialistBase.conduct_reconnaissance
             ctx = await self.get_sovereign_context()
 
-            capabilities = await ctx.registry.load_agentic_capabilities()
             refined_query = " ".join(request.approved_keywords) if request.approved_keywords else request.sub_objective
 
             # 🚀 THE MATSYA INJECTION:
             # We pass the boundaries (Domains & Signals) into the Brain
             intent_bundle = {
-                "archetype": request.suggested_archetype,
-                "whitelist": request.target_domains,
-                "signals": request.expected_signals,
-                "environment": request.environment
+                "session_id": request.session_id,
+                "tenant_id": request.metadata.get("tenant_id"),
+                "target_domains": list(request.target_domains),
+                "approved_keywords": list(request.approved_keywords),
+                "own_lessons_only": True,       # any shared word matches, so incident lessons would come too
             }
+            dna = _valid_dna(request.metadata.get("mission_dna"))
+            if dna is not None:
+                intent_bundle["mission_dna"] = dna.model_dump()
             context = await ctx.memory.get_reasoning_context(
                 query=refined_query,
                 template_id=request.template_id,
-                capabilities=capabilities,
-                intent_bundle=intent_bundle
-                # Pass these as a unified intent bundle
-
+                intent_bundle=intent_bundle,
             )
-
-
+            # Without a lineage the recall is plain similarity over every mission of the tenant, so one client's
+            # mission would be handed another's. Only missions of the same lineage count as its past.
+            episodes = context.get("episodes", []) if dna is not None and dna.lineage_key else []
 
             # 2. Build the Standardized Response
             # (We will use this logic to calculate 'signal_attainment' in the next step)
@@ -578,13 +592,11 @@ class SovereignSpecialistBase:
             score = len(attained) / len(request.expected_signals) if request.expected_signals else 1.0
 
             recon_content = (
-                f"📡 **[RECONNAISSANCE STARTED]** Current Reasoning Context.\n"
+                # Discord is an outside service: counts only, never the request or what was found (client data)
+                f"📡 **[RECONNAISSANCE]** Past knowledge read.\n"
                 f"• **Session ID:** `{request.session_id}`\n"
-                f"• **Query:** `{refined_query}`"
-                f"• **found_facts:** `{found_facts}`"
-                f"• **attained:** `{attained}`"
-                f"• **score:** `{score}`"
-                f"• **Intent Bundle:** `{intent_bundle}`"
+                f"• **Facts:** {len(found_facts)} • **Lessons:** {len(context.get('beliefs', []))} "
+                f"• **Episodes:** {len(episodes)} • **Signals:** {len(attained)}/{len(request.expected_signals)}"
             )
             discord_client = ctx.discord_client  # a plain DiscordClient; awaiting it raised TypeError and failed the step
             await discord_client.dispatch_discord_text(recon_content)
@@ -595,7 +607,7 @@ class SovereignSpecialistBase:
                 correlation_id=request.session_id,
                 facts=found_facts,
                 beliefs=context.get("beliefs", []),
-                episodes=context.get("episodes", []),
+                episodes=episodes,
                 # 🐢 THE KURMA UPDATE:
                 infrastructure_map={d: "PENDING_VERIFICATION" for d in request.target_domains},
                 signal_attainment=score,
@@ -608,7 +620,7 @@ class SovereignSpecialistBase:
                     "duration_ms": (activity.datetime.now() - start_time).total_seconds() * 1000,
                     "fact_count": len(context.get("facts", [])),
                     "belief_count": len(context.get("beliefs", [])),
-                    "episode_count": len(context.get("episodes", [])),
+                    "episode_count": len(episodes),
                     "attainment_score": score
                 }
             )
@@ -660,8 +672,8 @@ class SovereignSpecialistBase:
             content = (
                 f"📡 **[History Phase]** Identifying Previous Episodes/Hindsights.\n"
                 f"• **Session ID:** `{request.session_id}`\n"
-                f"• **avg_similarity_score:** `{round(avg_score, 4)}`"
-                f"• **Lessons:** `{hindsight}"
+                f"• **avg_similarity_score:** `{round(avg_score, 4)}`\n"
+                f"• **Past missions:** {len(hindsight)}"      # counts only: Discord is an outside service
             )
             discord_client = ctx.discord_client  # a plain DiscordClient; awaiting it raised TypeError and failed the step
             await discord_client.dispatch_discord_text(content)
@@ -708,46 +720,17 @@ class SovereignSpecialistBase:
         # 🟢 TEMPORAL BEST PRACTICE: Using activity.now() or datetime through Temporal
         start_time = activity.datetime.now()
 
-        # 1. Hydrate the Audit Context
-        audit_context = {
-            "steps": bundle.proposed_plan.model_dump(),
-            "facts": bundle.recon_intelligence.facts,
-            "beliefs": bundle.recon_intelligence.beliefs,
-            "past_lessons": bundle.history_intelligence.lessons_discovered
-        }
         ctx = await self.get_sovereign_context()
         try:
 
-            # 1. Manually stringify your context data (Plan + Recon)
-            # We do this so the LLM still has 'Eyes', but the SDK sees no 'context' object
-            recon_data = bundle.recon_intelligence.facts if hasattr(bundle.recon_intelligence, 'facts') else 'None'
-            manual_data_block = f"""
-            PROPOSED PLAN: {bundle.proposed_plan.steps}
-            RECONNAISSANCE: {recon_data}
-            MISSION TYPE: {bundle.recon_intelligence}
-            """
-
-            logger.info(f"🏛️ [TACTICAL] Sending to LLM for audit: {manual_data_block[:500]}...")
-
-            # 2. Invoke the Safety Officer (LLM) WITHOUT the context parameter
-            # This mirrors the MacroPlan call structure exactly
-            analysis = await ctx.llm.invoke_structured_model(
-                user_input=f"Safety audit for mission: {bundle.proposed_plan.reflection}\n\nDATA:\n{manual_data_block}",
-                system_prompt_template=await system_prompt("specialist/tactical-risk", TACTICAL_RISK_PROMPT),
-                # 🎯 REMOVED: context=audit_context,
-                response_model_name="RiskAnalysisReport",
-                model_key=model_for("risk")
-            )
-            
-            logger.info(f"🏛️ [TACTICAL] LLM response: {analysis}")
-            
-            # 🚀 THE FIX: Use getattr with proper fallbacks for Pydantic objects
-            # This works whether 'analysis' is a Pydantic object or a raw dict
-            # 🎯 FIX: More permissive fallbacks for diagnostic tasks
-            risk_score = getattr(analysis, "risk_score", 0.3)  # Default to low risk
-            decision = getattr(analysis, "decision", "PROCEED")  # Default to proceed
-            reason = getattr(analysis, "reason", "Diagnostic task approved")
-            mods = getattr(analysis, "mitigation_suggested", [])
+            # The plan is scored with the reconnaissance and without it, and the higher risk is kept (plan_risk.py)
+            recon = bundle.recon_intelligence
+            analysis, risks = await score_plan(
+                ctx.llm, bundle.proposed_plan.steps, getattr(recon, "facts", None) or "None",
+                bundle.proposed_plan.reflection, recon,
+                system_prompt=await system_prompt(PROMPT_NAME, PLAN_RISK_PROMPT), model_key=model_for("risk"))
+            risk_score, decision, reason = analysis.risk_score, analysis.decision, analysis.reason
+            mods = analysis.mitigation_suggested
 
             # Business Logic: Proceed only if risk is low and decision isn't HALT
             final_decision = "PROCEED" if risk_score < bundle.risk_threshold and decision != "HALT" else "HALT"
@@ -763,7 +746,8 @@ class SovereignSpecialistBase:
                 error_message="None",  # 🎯 FIXED: Explicitly clear error state
                 telemetry={
                     "duration_ms": (activity.datetime.now() - start_time).total_seconds() * 1000,
-                    "audited_steps": len(bundle.proposed_plan.steps)
+                    "audited_steps": len(bundle.proposed_plan.steps),
+                    "risk_scores": risks
                 }
             )
 
@@ -1282,13 +1266,15 @@ class SovereignSpecialistBase:
         After a mission closes: read the scores on its Langfuse trace (the evaluators configured in
         Langfuse score it asynchronously, source EVAL; SDK phase/step scores are source API) and record
         them as the ledger row lifecycle.evaluation. payload: {tenant_id, session_id, late?, previous_count?}:
-        a late read rewrites the row only when it finds more evaluator scores than previous_count. Never fails.
+        a late read rewrites the row only when it finds more evaluator scores than previous_count. When Langfuse
+        cannot be read the row says so (unreadable), instead of reporting the scores as missing. Never fails.
         """
         from . import observability as obs
         from .mission_ledger import MissionLedgerClient, ledger_enabled
         session_id, tenant_id = payload.get("session_id"), payload.get("tenant_id")
         obs.flush(tenant_id)
-        scores = await obs.fetch_scores(session_id, tenant_id=tenant_id)
+        fetched = await obs.fetch_scores(session_id, tenant_id=tenant_id)
+        unreadable, scores = fetched is None, fetched or []
         evals = [s for s in scores if str(s.get("source")).upper() == "EVAL"]
         sdk = [s for s in scores if str(s.get("source")).upper() == "API"]
         failed_checks = [s for s in sdk if s.get("name") == "step_check" and s.get("value") in (0, 0.0)]
@@ -1299,12 +1285,14 @@ class SovereignSpecialistBase:
         # tenant's Langfuse project has no evaluator of that name
         requested = [str(r) for r in payload.get("requested") or []]
         scored = {str(s.get("name") or "").lower() for s in evals}
-        missing = [r for r in requested if r.lower() not in scored]
+        missing = [] if unreadable else [r for r in requested if r.lower() not in scored]
+        if unreadable:
+            summary = "scores could not be read from Langfuse"
         if missing:
             summary += f"; no score yet from {', '.join(missing)}"
         traced = obs._client(tenant_id) is not None
         late = bool(payload.get("late"))
-        write = not late or len(evals) > int(payload.get("previous_count") or 0)
+        write = not late or (not unreadable and len(evals) > int(payload.get("previous_count") or 0))
         if write and ledger_enabled() and session_id and tenant_id:
             try:
                 await MissionLedgerClient(tenant_id).put_step(
@@ -1312,13 +1300,14 @@ class SovereignSpecialistBase:
                     step_name="Langfuse evaluations", tool_name="collect_mission_evaluations",
                     agent_name=self.name, summary=summary[:500],
                     data={"trace_id": obs.mission_trace_id(session_id), "evaluator_scores": evals,
-                          "sdk_scores": sdk, "requested": requested, "missing": missing})
+                          "sdk_scores": sdk, "requested": requested, "missing": missing,
+                          "unreadable": unreadable})
             except Exception as e:
                 logger.warning(f"⚠️ [EVAL] ledger row not written: {e}")
         logger.info(f"📏 [EVAL] {session_id}{' (late read)' if late else ''}: {summary}"
                     + ("" if write else "; no new evaluator scores, ledger row kept"))
         return {"evaluator_scores": evals, "sdk_score_count": len(sdk), "summary": summary, "traced": traced,
-                "written": write, "requested": requested, "missing": missing}
+                "written": write, "requested": requested, "missing": missing, "unreadable": unreadable}
 
     # ------------------------------------------------------------------ mission ledger
     # SpecialistMissionWorkflow opens/closes the mission through these (workflows can't do I/O).
@@ -1434,6 +1423,12 @@ class SovereignSpecialistBase:
             written += 1
         obs.flush(tenant_id)
         return {"scores": written}
+
+    @activity.defn(name="check_plan_rules")
+    async def check_plan_rules(self, arg: dict) -> dict:
+        """The fixed rules on a plan's steps (plan_risk.rule_hits): steps a person must see first, whatever the audit
+        said. An activity, so a changed rule never changes the replay of a running mission. arg: {steps}."""
+        return {"hits": rule_hits(arg.get("steps"))}
 
     @activity.defn(name="check_mission_budget")
     async def check_mission_budget(self, arg: dict) -> dict:

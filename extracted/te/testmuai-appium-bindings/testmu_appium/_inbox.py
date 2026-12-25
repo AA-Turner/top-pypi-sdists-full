@@ -259,13 +259,19 @@ def email_page(*, inbox: str, rule: Any, wait_seconds: Any = None, read_id: str 
                                read_id=read_id, viewport=viewport,
                                failure_count=swallowed_failures)
     page = _call(loop, manager.__aenter__())
+    from testmu_appium._v4._vars import _email_inbox
+
+    # set_var in the body also stores inbox.<inbox>.<name> (_vars.email_value_name)
+    inbox_token = _email_inbox.set(inbox)
     try:
         yield EmailHandle(page, loop)
     except BaseException:
+        _email_inbox.reset(inbox_token)
         info = sys.exc_info()
         _call(loop, manager.__aexit__(*info))
         raise
     else:
+        _email_inbox.reset(inbox_token)
         _call(loop, manager.__aexit__(None, None, None))
 
 

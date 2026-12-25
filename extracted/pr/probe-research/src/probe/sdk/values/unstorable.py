@@ -69,6 +69,18 @@ _IDENTITY_KEYS = frozenset(
 )
 
 
+class StorablePoints(list):
+    """Wire points their writer already normalized and checked (`run/metrics/encode.py`): the walks here take the
+    list as done. Its points may share objects. A slice or `list()` of it is a plain list, walked as ever."""
+
+
+def to_plain_points(body: Any) -> Any:
+    """``body`` with its `StorablePoints`, if any, as a plain list, so `normalize_json` copies every point: for a
+    caller's redactor, which may write to what it is given."""
+    points = body.get("points") if isinstance(body, dict) else None
+    return {**body, "points": list(points)} if type(points) is StorablePoints else body
+
+
 def _refuse(reason: str) -> ValidationError:
     # No caller paths or values: this can reach shared logs.
     return ValidationError(
@@ -91,7 +103,7 @@ def has_nul(value: Any) -> bool:
             raise _refuse("JSON nesting exceeds the client limit of 256")
         if isinstance(item, str):
             return NUL in item, 0
-        if not isinstance(item, (dict, list, tuple, set)):
+        if not isinstance(item, (dict, list, tuple, set)) or type(item) is StorablePoints:
             return False, 0
         ident = id(item)
         if ident in active:
@@ -199,6 +211,8 @@ def normalize_json(body: Any) -> Any:
                     raise _refuse("JSON key representations collide")
                 result[key] = normalize(child)
             return result
+        if type(value) is StorablePoints:
+            return value
         if isinstance(value, (list, tuple, set)):
             return [normalize(child) for child in value]
         # Plan (c): a numpy scalar / 0-d tensor is a number, not its repr.
@@ -256,7 +270,7 @@ def drop_unstorable_points(method: str, path: str, body: Any) -> tuple[Any, list
     if not is_metrics_post(method, path):
         return body, []
     points = body.get("points") if isinstance(body, dict) else None
-    if not isinstance(points, list):
+    if not isinstance(points, list) or type(points) is StorablePoints:
         return body, []
     kept: list = []
     reasons: list[str] = []

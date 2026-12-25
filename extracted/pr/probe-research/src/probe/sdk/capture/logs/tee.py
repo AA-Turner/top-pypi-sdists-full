@@ -10,7 +10,9 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
+from ....foundation.os_backend import os_backend as oscompat
 from . import logs as _helper
 from .logs import (
     DRAIN_GRACE_SECONDS,
@@ -111,6 +113,25 @@ def _clear_markers(log_path: str) -> None:
             os.unlink(stale)
 
 
+def _open_helper_lock(log_path: str) -> tuple[int, str] | None:
+    """A new lock file beside the log, locked, and its path. The helper inherits the open file, so the lock is free once it
+    is gone: that can be seen from another container, where its pid means nothing. Empty, removed with the windows it is for
+    (`ProcessTee._drop_lock`), else pruned with the logs. None: the tee goes on without."""
+    path = os.path.join(os.path.dirname(os.path.abspath(log_path)), f"helper.{uuid.uuid4().hex}.lock")
+    try:
+        fd = _move_high(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        return None
+    try:
+        oscompat.flock(fd, oscompat.LOCK_EX | oscompat.LOCK_NB)
+        return fd, path
+    except OSError:  # a file system without locks
+        _close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        return None
+
+
 class _Tee:
     """Stand-in streams for fds 1 and 2, read by a helper process that forwards
     to the originals and writes the log.
@@ -142,6 +163,8 @@ class _Tee:
         self.writers: dict[int, int] = {}
         self.saved: dict[int, int] = {}
         self.helper: subprocess.Popen | None = None
+        #: The file the helper keeps locked while it lives.
+        self.helper_lock: str | None = None
 
     def open(self) -> None:
         _flush_python_streams()
@@ -171,15 +194,20 @@ class _Tee:
                 extra = ["--watch-parent", *extra]
             if self.is_held:
                 extra = ["--held", *extra]
+            lock = _open_helper_lock(self.log_path)
             # The helper is logs.py run by path (`-I -S`: stdlib only, tens of milliseconds).
-            self.helper = subprocess.Popen(
-                [sys.executable, "-I", "-S", os.path.abspath(_helper.__file__), *extra, self.log_path, *specs],
-                pass_fds=[*reads, *self.saved.values()],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=self.saved[2],
-                close_fds=True,
-            )
+            try:
+                self.helper = subprocess.Popen(
+                    [sys.executable, "-I", "-S", os.path.abspath(_helper.__file__), *extra, self.log_path, *specs],
+                    pass_fds=[*reads, *self.saved.values(), *([lock[0]] if lock else [])],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=self.saved[2],
+                    close_fds=True,
+                )
+                self.helper_lock = lock[1] if lock else None
+            finally:
+                _close(*([lock[0]] if lock else []))
         except BaseException:
             _close(*reads, *set(self.writers.values()), *self.saved.values())
             self.writers.clear()
@@ -257,7 +285,7 @@ def run_teed(
     Ctrl-C behaves as ``subprocess.run`` does: the child gets
     ``SIGINT_GRACE_SECONDS`` to exit, is then killed, and KeyboardInterrupt
     propagates. When the tee cannot be set up the command runs untouched and
-    ``stats`` is None. ``on_helper(pid)`` learns the helper's pid, ``on_start(pid)`` the program's,
+    ``stats`` is None. ``on_helper(pid, lock)`` learns the helper's pid and lock, ``on_start(pid)`` the program's,
     ``on_end(cgroup)`` the one it died in; ``teed_env`` is added to the child's environment only once the tee is live.
     """
     tee = _Tee(log_path, recovery_entry=recovery_entry)
@@ -271,7 +299,7 @@ def run_teed(
         env = {**(os.environ if env is None else env), **teed_env}
     if on_helper is not None and tee.helper is not None:
         try:
-            on_helper(tee.helper.pid)
+            on_helper(tee.helper.pid, tee.helper_lock)
         except Exception:  # noqa: BLE001
             pass
     try:
@@ -334,6 +362,10 @@ class InProcessTee:
     def helper_pid(self) -> int | None:
         helper = self._tee.helper
         return helper.pid if helper is not None else None
+
+    @property
+    def helper_lock(self) -> str | None:
+        return self._tee.helper_lock
 
     @property
     def is_active(self) -> bool:

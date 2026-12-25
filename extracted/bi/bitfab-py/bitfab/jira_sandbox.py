@@ -22,6 +22,15 @@ from bitfab.rest_calls import (
     register,
 )
 from bitfab.sandbox import Sandbox, SandboxStartCtx, sandbox_now
+from bitfab.when_no_recording import (
+    FAIL,
+    checked_when_no_recording,
+    fails_unrecorded,
+    keep_mark,
+    mark_start,
+    no_recording_message,
+    started_empty,
+)
 from bitfab.whole_objects import is_whole, mark_whole
 
 JIRA_SANDBOX_NAME = "Jira"
@@ -381,6 +390,44 @@ def _not_recorded(call: RestCall) -> JiraNotRecordedError:
     )
 
 
+def _answer_when_empty(call: RestCall) -> dict[str, Any]:
+    if call.operation == "search":
+        return {
+            "status": 200,
+            "body": {
+                "startAt": 0,
+                "maxResults": WHOLE_PAGE_SIZE,
+                "total": 0,
+                "isLast": True,
+                "issues": [],
+            },
+        }
+    return _jira_error(
+        404,
+        f"{call.method} {call.path} found nothing: the original trace has no "
+        "Jira recording, and this replay starts from an empty one.",
+    )
+
+
+def _unanswered(state: dict[str, Any], call: RestCall, mode: str) -> dict[str, Any]:
+    if fails_unrecorded(state):
+        refuse(
+            JiraNotRecordedError(
+                no_recording_message(
+                    JIRA_SANDBOX_NAME,
+                    JIRA_INTEGRATION,
+                    mode,
+                    f"{call.method} {call.path}",
+                )
+            )
+        )
+    if started_empty(state):
+        return _answer_when_empty(call)
+    if mode == RECORDED:
+        refuse(_not_recorded(call))
+    return _not_in_store(call)
+
+
 def _now() -> str:
     moment = sandbox_now() or datetime.datetime.now(datetime.timezone.utc)
     return moment.astimezone(datetime.timezone.utc).strftime(
@@ -396,9 +443,7 @@ def _write(state: dict[str, Any], call: RestCall, mode: str) -> dict[str, Any]:
     parts = _parts(call)
     key = _key_of(state, parts.get("issue", ""))
     if not _holds(state, key, call):
-        if mode == RECORDED:
-            refuse(_not_recorded(call))
-        return _not_in_store(call)
+        return _unanswered(state, call, mode)
     state["writes"].append(
         {
             "operation": call.operation,
@@ -459,9 +504,7 @@ def answer_jira_call(
     )
     if found is not None:
         return copy.deepcopy(found)
-    if mode == RECORDED:
-        refuse(_not_recorded(call))
-    return _not_in_store(call)
+    return _unanswered(state, call, mode)
 
 
 def _seeded(state: dict[str, Any], given: dict[str, Any]) -> None:
@@ -515,7 +558,10 @@ def jira_accessed_object(call: MockOverrideCtx) -> str | None:
 def build_jira_sandbox(
     start: Callable[[SandboxStartCtx], Any] | None = None,
     mode: str = READ_WHOLE_OBJECT,
+    when_no_recording: str = FAIL,
 ) -> Sandbox:
+    when = checked_when_no_recording(JIRA_SANDBOX_NAME, when_no_recording)
+
     def handle(state: dict[str, Any], call: MockOverrideCtx) -> dict[str, Any]:
         return answer_jira_call(state, dict(call.kwargs), mode)
 
@@ -524,13 +570,13 @@ def build_jira_sandbox(
         match=is_jira_call,
         handle=handle,
         start=(
-            (lambda _ctx: _empty_state(mode))
+            (lambda ctx: mark_start(_empty_state(mode), ctx, when))
             if start is None
             else lambda ctx: _loaded_state(start(ctx), mode)
         ),
         integration=JIRA_INTEGRATION,
         mode=mode,
-        load=lambda _ctx, value: _loaded_state(value, mode),
+        load=lambda _ctx, value: keep_mark(_loaded_state(value, mode), value, when),
         is_write=is_jira_write,
         accessed_object=jira_accessed_object,
     )

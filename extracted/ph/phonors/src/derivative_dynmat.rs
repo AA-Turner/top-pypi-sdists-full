@@ -15,10 +15,12 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::common::{matvec_dd, Cmplx, MatD, Vec3D};
-use crate::dynmat::{get_derivative_recip_dipole_dipole, make_hermitian};
+use crate::dipole_dipole::DipoleDipoleSums;
+use crate::dynmat::{get_derivative_recip_dipole_dipole, make_hermitian, wang_nac_wave_vector};
 
 /// Wang-NAC inputs for the derivative-of-dynmat path.  When the
-/// caller wants no NAC, pass `None`.
+/// caller wants no NAC, pass `None`.  `q_direction` is in reduced
+/// coordinates and is used only at the Gamma point.
 pub struct DerivativeNacParams<'a> {
     pub born: &'a [[[f64; 3]; 3]],
     pub dielectric: MatD,
@@ -29,9 +31,8 @@ pub struct DerivativeNacParams<'a> {
 /// Gonze-Lee NAC inputs of `derivative_dynmats_at_qpoints_gonze`.
 ///
 /// `q_direction` is in reduced coordinates and is used only at the
-/// Gamma point.  `pos` are the positions of the primitive-cell atoms
-/// and `g_list` the reciprocal lattice vectors to sum over, both
-/// cartesian.  `nac_factor` and `lambda` are those given to
+/// Gamma point.  `pos` are the cartesian positions of the primitive-cell
+/// atoms.  `sums` are the terms of the dipole-dipole part.  `nac_factor` and `lambda` are those given to
 /// `get_derivative_recip_dipole_dipole`.
 pub struct DerivativeGonzeParams<'a> {
     pub born: &'a [[[f64; 3]; 3]],
@@ -39,7 +40,7 @@ pub struct DerivativeGonzeParams<'a> {
     pub q_direction: Option<Vec3D>,
     pub nac_factor: f64,
     pub pos: &'a [Vec3D],
-    pub g_list: &'a [Vec3D],
+    pub sums: DipoleDipoleSums,
     pub lambda: f64,
 }
 
@@ -62,7 +63,13 @@ impl<T> SyncMutPtr<T> {
 }
 
 /// Build the derivative of the dynamical matrix at a single q-point.
-/// Mirrors `ddm_get_derivative_dynmat_at_q` in `c/derivative_dynmat.c`.
+/// Mirrors `ddm_get_derivative_dynmat_at_q` in `c/derivative_dynmat.c`,
+/// except that every element of each slab is Hermitian symmetrized.  The
+/// C function leaves the elements whose two band indices are both smaller
+/// than the index of the derivative direction as computed, which are not
+/// Hermitian when the force constants are not symmetric.  The C function
+/// also uses the q-direction of the NAC at every q-point, and not only at
+/// the Gamma point.
 ///
 /// `ddm` (output, in/out) has length `3 * num_band^2` packed in C
 /// order with `num_band = num_patom * 3`; the leading axis is the
@@ -106,7 +113,7 @@ pub fn derivative_dynmat_at_q(
 
     // The NAC terms are computed once per call, since they do not depend
     // on the pair of atoms.
-    let nac_terms = nac.map(|p| nac_terms_at_q(q, reclat, mass, p, num_patom, num_satom));
+    let nac_terms = nac.and_then(|p| nac_terms_at_q(q, reclat, mass, p, num_patom, num_satom));
 
     let n_pair = num_patom * num_patom;
     let ddm_ptr = SyncMutPtr(ddm.as_mut_ptr());
@@ -150,22 +157,8 @@ pub fn derivative_dynmat_at_q(
         }
     });
 
-    // Hermitian symmetrization of the 3 slabs.  Mirrors the C loop
-    // bounds verbatim (`j` starts at `i`, where `i` is the derivative
-    // direction and `j` is a band index -- preserved as-is for parity).
-    for d in 0..3 {
-        for j in d..num_band {
-            for k in 0..num_band {
-                let adrs = d * num_band * num_band + j * num_band + k;
-                let adrs_t = d * num_band * num_band + k * num_band + j;
-                let re = (ddm[adrs][0] + ddm[adrs_t][0]) / 2.0;
-                let im = (ddm[adrs][1] - ddm[adrs_t][1]) / 2.0;
-                ddm[adrs][0] = re;
-                ddm[adrs][1] = im;
-                ddm[adrs_t][0] = re;
-                ddm[adrs_t][1] = -im;
-            }
-        }
+    for slab in ddm.chunks_mut(num_band * num_band) {
+        make_hermitian(slab, num_band);
     }
 }
 
@@ -176,11 +169,6 @@ pub fn derivative_dynmat_at_q(
 /// order as `[q-point, derivative_direction, band, band]`.  It is
 /// overwritten, so it need not be zeroed.  The other arguments are
 /// those of `derivative_dynmat_at_q`.
-///
-/// This differs from `derivative_dynmat_at_q` in two points.  The
-/// Wang-NAC terms are left out at a q-point at Gamma unless
-/// `q_direction` is set in `nac`.  Every element of each slab is
-/// Hermitian symmetrized.
 #[allow(clippy::too_many_arguments)]
 pub fn derivative_dynmats_at_qpoints(
     ddms: &mut [Cmplx],
@@ -206,10 +194,8 @@ pub fn derivative_dynmats_at_qpoints(
     ddms.par_chunks_mut(stride)
         .zip(qpoints.par_iter())
         .for_each(|(ddm, &q)| {
-            let nac_at_q =
-                nac.filter(|p| p.q_direction.is_some() || !is_at_gamma(matvec_dd(reclat, q)));
             fill_derivative_dynmat_at_q(
-                ddm, fc, q, lattice, reclat, svecs, multi, mass, s2p_map, fc_row_map, nac_at_q,
+                ddm, fc, q, lattice, reclat, svecs, multi, mass, s2p_map, fc_row_map, nac,
                 num_patom, num_satom,
             );
             for slab in ddm.chunks_mut(num_band * num_band) {
@@ -222,7 +208,7 @@ pub fn derivative_dynmats_at_qpoints(
 /// (Gonze-Lee NAC path).  Parallel over q-points with rayon.
 ///
 /// `fc` are the short-range force constants.  At each q-point, the
-/// derivative of the reciprocal dipole-dipole sum divided by
+/// derivative of the dipole-dipole part divided by
 /// `sqrt(m_i m_j)` is added to the derivative of the short-range part,
 /// and every element of each slab is Hermitian symmetrized.  The layout
 /// of `ddms` and the other arguments are those of
@@ -275,7 +261,8 @@ pub fn derivative_dynmats_at_qpoints_gonze(
                 };
                 get_derivative_recip_dipole_dipole(
                     dipole_dipole,
-                    gonze.g_list,
+                    &gonze.sums.reciprocal.lattice_vectors(q_cart),
+                    &gonze.sums.real,
                     num_patom,
                     q_cart,
                     direction,
@@ -328,7 +315,7 @@ fn fill_derivative_dynmat_at_q(
     num_satom: usize,
 ) {
     let num_band = num_patom * 3;
-    let nac_terms = nac.map(|p| nac_terms_at_q(q, reclat, mass, p, num_patom, num_satom));
+    let nac_terms = nac.and_then(|p| nac_terms_at_q(q, reclat, mass, p, num_patom, num_satom));
     for i in 0..num_patom {
         for j in 0..num_patom {
             let (ddm_real, ddm_imag) = derivative_block_of_pair(
@@ -369,6 +356,8 @@ struct NacTerms {
     ddnac: Vec<f64>,
 }
 
+/// Return `None` when the terms are left out, which is at the Gamma point
+/// without the q-direction.
 fn nac_terms_at_q(
     q: Vec3D,
     reclat: &MatD,
@@ -376,7 +365,9 @@ fn nac_terms_at_q(
     params: &DerivativeNacParams,
     num_patom: usize,
     num_satom: usize,
-) -> NacTerms {
+) -> Option<NacTerms> {
+    let at_gamma = is_at_gamma(matvec_dd(reclat, q));
+    let wave_vector = wang_nac_wave_vector(q, at_gamma, params.q_direction)?;
     let nac_pref = (params.nac_factor * num_patom as f64) / num_satom as f64;
     let mut ddnac = vec![0.0; num_patom * num_patom * 27];
     let mut dnac = vec![0.0; num_patom * num_patom * 9];
@@ -386,13 +377,12 @@ fn nac_terms_at_q(
         num_patom,
         reclat,
         mass,
-        q,
+        wave_vector,
         params.born,
         &params.dielectric,
-        params.q_direction,
         nac_pref,
     );
-    NacTerms { dnac, ddnac }
+    Some(NacTerms { dnac, ddnac })
 }
 
 /// Derivative of the 3x3 block of the dynamical matrix of the pair of
@@ -488,7 +478,8 @@ fn derivative_block_of_pair(
 
 /// Build the NAC dipole-derivative tensors `ddnac` and `dnac`.
 /// Mirrors the file-static `get_derivative_nac` in
-/// `c/derivative_dynmat.c`.
+/// `c/derivative_dynmat.c`.  `wave_vector` is that given by
+/// `wang_nac_wave_vector`.
 ///
 /// `D_nac = factor * A B / C`, `dD_nac = factor * D_nac * (A'/A + B'/B - C'/C)`.
 #[allow(clippy::too_many_arguments)]
@@ -498,19 +489,12 @@ fn get_derivative_nac(
     num_patom: usize,
     reclat: &MatD,
     mass: &[f64],
-    q: Vec3D,
+    wave_vector: Vec3D,
     born: &[[[f64; 3]; 3]],
     dielectric: &MatD,
-    q_direction: Option<Vec3D>,
     factor: f64,
 ) {
-    let q_for_cart = q_direction.unwrap_or(q);
-    let mut q_cart = [0.0f64; 3];
-    for i in 0..3 {
-        for jj in 0..3 {
-            q_cart[i] += reclat[i][jj] * q_for_cart[jj];
-        }
-    }
+    let q_cart = matvec_dd(reclat, wave_vector);
     let c = get_c(q_cart, dielectric);
 
     for i in 0..num_patom {
@@ -670,7 +654,7 @@ mod tests {
         born: Vec<[[f64; 3]; 3]>,
         dielectric: MatD,
         pos: Vec<Vec3D>,
-        g_list: Vec<Vec3D>,
+        sums: DipoleDipoleSums,
     }
 
     const NUM_PATOM: usize = 2;
@@ -678,7 +662,8 @@ mod tests {
     const NUM_BAND: usize = NUM_PATOM * 3;
     const STRIDE: usize = 3 * NUM_BAND * NUM_BAND;
     const NAC_FACTOR: f64 = 0.7;
-    const LAMBDA: f64 = 0.9;
+    /// Both sums have terms with this value.
+    const LAMBDA: f64 = 0.15;
 
     fn fixture() -> Fixture {
         let mut rng = Lcg(20261116);
@@ -696,14 +681,13 @@ mod tests {
         // lattice is its transpose and reclat its inverse.
         let lattice = [[2.0, 1.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]];
         let reclat = [[0.5, 0.0, 0.0], [-0.125, 0.25, 0.0], [0.0, 0.0, 0.2]];
-        let mut g_list = Vec::new();
-        for a in -1..=1 {
-            for b in -1..=1 {
-                for c in -1..=1 {
-                    g_list.push(matvec_dd(&reclat, [a as f64, b as f64, c as f64]));
-                }
-            }
-        }
+        let born = vec![
+            [[1.0, 0.2, 0.0], [0.1, 1.5, -0.1], [0.0, -0.3, 0.8]],
+            [[-1.1, -0.2, 0.3], [-0.2, -1.4, 0.1], [0.05, 0.1, -0.8]],
+        ];
+        let pos = vec![[0.1, 0.2, 0.3], [1.3, 2.1, 2.6]];
+        let dielectric = [[2.5, 0.2, -0.1], [0.2, 3.0, 0.05], [-0.1, 0.05, 2.0]];
+        let sums = DipoleDipoleSums::new(&reclat, &dielectric, &born, &pos, LAMBDA).unwrap();
         Fixture {
             fc,
             svecs,
@@ -713,13 +697,10 @@ mod tests {
             p2s_map: vec![0, 2],
             lattice,
             reclat,
-            born: vec![
-                [[1.0, 0.2, 0.0], [0.1, 1.5, -0.1], [0.0, -0.3, 0.8]],
-                [[-1.1, -0.2, 0.3], [-0.2, -1.4, 0.1], [0.05, 0.1, -0.8]],
-            ],
-            dielectric: [[2.5, 0.2, -0.1], [0.2, 3.0, 0.05], [-0.1, 0.05, 2.0]],
-            pos: vec![[0.1, 0.2, 0.3], [1.3, 2.1, 2.6]],
-            g_list,
+            born,
+            dielectric,
+            pos,
+            sums,
         }
     }
 
@@ -739,7 +720,7 @@ mod tests {
             q_direction,
             nac_factor: NAC_FACTOR,
             pos: &fx.pos,
-            g_list: &fx.g_list,
+            sums: fx.sums.clone(),
             lambda: LAMBDA,
         }
     }
@@ -786,8 +767,7 @@ mod tests {
         ddms
     }
 
-    /// Single q-point kernel followed by the Hermitian symmetrization of
-    /// every element.
+    /// Result of the single q-point kernel.
     fn single(fx: &Fixture, q: Vec3D, nac: Option<&DerivativeNacParams>) -> Vec<Cmplx> {
         let mut ddm = vec![[0.0, 0.0]; STRIDE];
         derivative_dynmat_at_q(
@@ -805,9 +785,6 @@ mod tests {
             NUM_PATOM,
             NUM_SATOM,
         );
-        for slab in ddm.chunks_mut(NUM_BAND * NUM_BAND) {
-            make_hermitian(slab, NUM_BAND);
-        }
         ddm
     }
 
@@ -870,53 +847,67 @@ mod tests {
     #[test]
     fn batch_matches_single_q_kernel() {
         let fx = fixture();
+        let qpoints = [[0.0, 0.0, 0.0], QPOINTS[0], QPOINTS[1], QPOINTS[2]];
         let nacs = [
             None,
             Some(nac_params(&fx, None)),
             Some(nac_params(&fx, Some([0.3, -0.1, 0.2]))),
         ];
         for nac in &nacs {
-            let ddms = batch(&fx, &QPOINTS, nac.as_ref());
-            for (ddm, &q) in ddms.chunks(STRIDE).zip(QPOINTS.iter()) {
+            let ddms = batch(&fx, &qpoints, nac.as_ref());
+            for (ddm, &q) in ddms.chunks(STRIDE).zip(qpoints.iter()) {
                 assert_close(ddm, &single(&fx, q, nac.as_ref()), 1e-12);
             }
         }
     }
 
-    #[test]
-    fn batch_symmetrizes_elements_left_by_single_q_kernel() {
-        // The single q-point kernel leaves the block of the bands 0 and
-        // 1 of the third direction as computed.  With the force
-        // constants of the fixture, that block is not Hermitian, and
-        // the batch kernel makes it Hermitian.
-        let fx = fixture();
-        let q = QPOINTS[0];
-        let mut unsymmetrized = vec![[0.0, 0.0]; STRIDE];
-        derivative_dynmat_at_q(
-            &mut unsymmetrized,
-            &fx.fc,
-            q,
-            &fx.lattice,
-            &fx.reclat,
-            &fx.svecs,
-            &fx.multi,
-            &fx.mass,
-            &fx.s2p_map,
-            &fx.p2s_map,
-            None,
-            NUM_PATOM,
-            NUM_SATOM,
-        );
-        let slab = 2 * NUM_BAND * NUM_BAND;
-        let upper = unsymmetrized[slab + 1];
-        let lower = unsymmetrized[slab + NUM_BAND];
-        assert!((upper[0] - lower[0]).abs() > 1e-3);
+    /// Largest |D_jk - conj(D_kj)| of one slab.
+    fn hermiticity_error(slab: &[Cmplx]) -> f64 {
+        let mut error = 0.0f64;
+        for j in 0..NUM_BAND {
+            for k in 0..NUM_BAND {
+                let elem = slab[j * NUM_BAND + k];
+                let transposed = slab[k * NUM_BAND + j];
+                error = error
+                    .max((elem[0] - transposed[0]).abs())
+                    .max((elem[1] + transposed[1]).abs());
+            }
+        }
+        error
+    }
 
-        let ddms = batch(&fx, &[q], None);
-        let upper = ddms[slab + 1];
-        let lower = ddms[slab + NUM_BAND];
-        assert!((upper[0] - lower[0]).abs() < 1e-14);
-        assert!((upper[1] + lower[1]).abs() < 1e-14);
+    #[test]
+    fn single_q_kernel_is_hermitian_for_asymmetric_force_constants() {
+        let fx = fixture();
+        let nacs = [None, Some(nac_params(&fx, None))];
+        for nac in &nacs {
+            for q in QPOINTS {
+                // The force constants of the fixture are not symmetric, so
+                // that no slab is Hermitian before the symmetrization.
+                let mut unsymmetrized = vec![[0.0, 0.0]; STRIDE];
+                fill_derivative_dynmat_at_q(
+                    &mut unsymmetrized,
+                    &fx.fc,
+                    q,
+                    &fx.lattice,
+                    &fx.reclat,
+                    &fx.svecs,
+                    &fx.multi,
+                    &fx.mass,
+                    &fx.s2p_map,
+                    &fx.p2s_map,
+                    nac.as_ref(),
+                    NUM_PATOM,
+                    NUM_SATOM,
+                );
+                for slab in unsymmetrized.chunks(NUM_BAND * NUM_BAND) {
+                    assert!(hermiticity_error(slab) > 1e-3);
+                }
+                for slab in single(&fx, q, nac.as_ref()).chunks(NUM_BAND * NUM_BAND) {
+                    assert_eq!(hermiticity_error(slab), 0.0);
+                }
+            }
+        }
     }
 
     #[test]
@@ -977,10 +968,28 @@ mod tests {
     }
 
     #[test]
+    fn wang_nac_uses_q_direction_only_at_gamma() {
+        let mut fx = fixture();
+        let direction = [0.3, -0.1, 0.2];
+        let without = batch(&fx, &QPOINTS, Some(&nac_params(&fx, None)));
+        let with = batch(&fx, &QPOINTS, Some(&nac_params(&fx, Some(direction))));
+        assert_eq!(with, without);
+
+        // When the shortest vectors are zero, the derivative depends on q
+        // only by the NAC terms.
+        fx.svecs.fill([0.0; 3]);
+        let at_gamma = batch(&fx, &[[0.0; 3]], Some(&nac_params(&fx, Some(direction))));
+        let limit = batch(&fx, &[direction], Some(&nac_params(&fx, None)));
+        assert_close(&at_gamma, &limit, 1e-14);
+    }
+
+    #[test]
     fn gonze_batch_matches_finite_difference_of_dynmats() {
         use crate::dynmat::{dynamical_matrices_at_qpoints_gonze, GonzeNacParams};
 
         let fx = fixture();
+        // The last q-point is outside the first Brillouin zone.
+        let qpoints = [QPOINTS[0], QPOINTS[1], [1.3, -2.2, 2.6]];
         // The correction at q = 0 does not depend on q, so it does not
         // change the difference.
         let dd_q0 = vec![[0.0, 0.0]; NUM_PATOM * 9];
@@ -992,12 +1001,12 @@ mod tests {
             nac_factor: NAC_FACTOR,
             pos: &fx.pos,
             dd_q0: &dd_q0,
-            g_list: &fx.g_list,
+            sums: fx.sums.clone(),
             lambda: LAMBDA,
         };
-        let ddms = batch_gonze(&fx, &QPOINTS, &gonze_params(&fx, None));
+        let ddms = batch_gonze(&fx, &qpoints, &gonze_params(&fx, None));
         // The dipole-dipole part must be in the result.
-        let short_range = batch(&fx, &QPOINTS, None);
+        let short_range = batch(&fx, &qpoints, None);
         let difference = ddms
             .iter()
             .zip(short_range.iter())
@@ -1005,7 +1014,7 @@ mod tests {
             .fold(0.0, f64::max);
         assert!(difference > 1e-3);
 
-        for (ddm, &q) in ddms.chunks(STRIDE).zip(QPOINTS.iter()) {
+        for (ddm, &q) in ddms.chunks(STRIDE).zip(qpoints.iter()) {
             let expected = finite_difference(&fx, q, |qpoints| {
                 let mut dynmats = vec![[0.0, 0.0]; qpoints.len() * NUM_BAND * NUM_BAND];
                 dynamical_matrices_at_qpoints_gonze(
@@ -1044,7 +1053,8 @@ mod tests {
             let mut dipole_dipole = vec![[0.0, 0.0]; STRIDE];
             get_derivative_recip_dipole_dipole(
                 &mut dipole_dipole,
-                &fx.g_list,
+                &fx.sums.reciprocal.lattice_vectors(matvec_dd(&fx.reclat, q)),
+                &fx.sums.real,
                 NUM_PATOM,
                 matvec_dd(&fx.reclat, q),
                 (i_q == 0).then_some(direction_cart),

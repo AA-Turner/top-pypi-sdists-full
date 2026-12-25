@@ -24,11 +24,13 @@ def _store_mla_slots(
     PACKED: tl.constexpr,
     ROPE: tl.constexpr,
     SLOT_BYTES: tl.constexpr,
+    DEBUG: tl.constexpr = False,
 ):
     token = tl.program_id(0).to(tl.int64)
     slot = tl.load(Slots + token * slot_stride).to(tl.int64)
     slot = tl.where(slot < 0, pad_slot, slot)
-    tl.device_assert((slot >= 0) & (slot < nslots), "MLA slot outside cache")
+    if DEBUG:
+        tl.device_assert((slot >= 0) & (slot < nslots), "MLA slot outside cache")
     valid = (slot >= 0) & (slot < nslots)
     dst = Cache + slot * SLOT_BYTES
     byte = tl.arange(0, PACKED)
@@ -65,4 +67,5 @@ def store_packed_mla_slots(
         PACKED=packed.shape[1],
         ROPE=rope.shape[1],
         SLOT_BYTES=cache.shape[-1],
+        num_warps=1 if packed.shape[1] <= 256 else 4,
     )

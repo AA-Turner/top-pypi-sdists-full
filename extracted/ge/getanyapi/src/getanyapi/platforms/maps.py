@@ -169,7 +169,7 @@ class MapsReviewsInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     language: NotRequired[str]
-    """Two-letter language code for the review details (e.g. en). Default: en."""
+    """Two-letter language code for the wording of `publishedAgo` and `ownerResponseAgo` (e.g. en). A source may still word them in English. Review texts keep the language they were written in. Default: en."""
     limit: NotRequired[int]
     """Maximum number of results to return (1-100, default 100). Range: 1 to 100."""
     placeId: Required[str]
@@ -187,6 +187,7 @@ class MapsReviewsInput(TypedDict, total=False):
                 "isLocalGuide",
                 "likes",
                 "origin",
+                "ownerResponseAgo",
                 "ownerResponseAt",
                 "placeId",
                 "publishedAgo",
@@ -790,6 +791,11 @@ class MapsReviewsItem(BaseModel):
         default=None,
         alias="ownerResponse",
         description="Owner's reply text; empty when there is none.",
+    )
+    owner_response_ago: str | None = Field(
+        default=None,
+        alias="ownerResponseAgo",
+        description="How long ago the owner replied, as Google shows it (e.g. '4 days ago'). Left out when there is no reply or the source does not report it.",
     )
     owner_response_at: str | None = Field(
         default=None,

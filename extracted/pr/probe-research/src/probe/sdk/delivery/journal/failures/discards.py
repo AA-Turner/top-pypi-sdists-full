@@ -618,14 +618,18 @@ class DiscardsMixin:
                 try:
                     on_disk = json.loads(self.status_file.read_text())
                     written = on_disk.get(StatusField.REFUSED_FINGERPRINTS) or {}
+                    scope_written = on_disk.get(StatusField.SCOPE_REFUSED_FINGERPRINTS) or {}
                 except (OSError, ValueError, AttributeError):
                     written = {}
+                    scope_written = {}
                 self._write_status_locked(
                     held=0,
                     close_held=0,
+                    scope_held=0,
                     held_at=None,
                     # A credential with nothing left here is refused nothing.
                     refused_fingerprints={fp: at for fp, at in dict(written).items() if fp not in emptied},
+                    scope_refused_fingerprints={fp: at for fp, at in dict(scope_written).items() if fp not in emptied},
                 )
         finally:
             try:

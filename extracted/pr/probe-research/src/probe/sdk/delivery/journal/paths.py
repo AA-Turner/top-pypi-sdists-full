@@ -190,6 +190,11 @@ def holds_nothing_unsent(path: Path) -> bool:
     spilled or being recovered in the queue at ``path`` itself."""
     if (path / ".recover").exists():
         return False
+    from .row_log.row_log import holds_row_file
+
+    # Logged rows not in line yet, or the file of a process that may still log (T12). First: they move into `ops/`.
+    if holds_row_file(path):
+        return False
     # `multipart/*` (plan (g)): a queue holding only an upload in progress (its op, staged
     # bytes) is not empty and must never be pruned. `discarded/`: writes someone set aside are
     # kept, not deleted with the folder (`relocate_discards` moves them to the root first).
@@ -322,7 +327,7 @@ _SPENT_QUEUE_ENTRIES = frozenset({
     "status.json", "producers", "progress.json", "dead_letters.json", "ignored_points.json", "kept_coordinates.json",
     "hidden_secrets.json",
     "team_slowed_at", "sender_id", "drainer.log", "correlations", "correlation-stripes",
-    "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill",
+    "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill", "wal",
 })
 #: Folders a spent rank queue may hold only empty (and its credential namespace: `CREDENTIAL_NAMESPACE`).
 _EMPTY_QUEUE_ENTRIES = frozenset({".waiting-runs", "catalog", "intents", "receipts", "deferred",
@@ -414,7 +419,10 @@ def _is_rank_queue_spent(path: Path, moment: float) -> bool:
     records idle as long as they ask (`_get_idle_limit`). Checked again under the append lock just before the
     queue goes (the lock files the pruner opens touch the folder, so its own mtimes are not read here)."""
     try:
-        if _list_spent_entries(path) is None or not _queue_is_empty(path):
+        from .row_log.row_log import list_damaged_files
+
+        # `discarded/`-like: damaged row files are kept for a person, whom a message named their path.
+        if _list_spent_entries(path) is None or not _queue_is_empty(path) or list_damaged_files(path):
             return False
         records = list((path / "producers").glob("*.json"))
         newest = max((record.stat().st_mtime for record in records), default=float("-inf"))

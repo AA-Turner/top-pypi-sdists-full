@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from agntspace.agent_runs.form import clean_form
 from agntspace.agent_runs.gpu import clean_gpus
 
 RUN_STATUSES = ("waiting", "running", "passed", "failed", "cancelled")
@@ -145,6 +146,7 @@ def parse_event(raw: Any) -> Event:
             "host": _clean_text(worker.get("host")),
             "label": _clean_text(worker.get("label")),
             "platform": _clean_text(worker.get("platform")),
+            "form": clean_form(worker.get("form")),
             "cpu_percent": _clean_number(worker.get("cpu_percent"), lo=0, hi=100),
             "memory_used_mb": _clean_number(worker.get("memory_used_mb"), lo=0, hi=1e9),
             "memory_total_mb": _clean_number(worker.get("memory_total_mb"), lo=0, hi=1e9),

@@ -39,6 +39,7 @@ from bitfab.replay import (
 from bitfab.replay_branch import DbBranchOptions
 from bitfab.replay_processes import ReplayItemReporter
 from bitfab.sandbox import Sandbox
+from bitfab.tts_markup import strip_tts_markup
 
 REPLAY_USERDATA_KEY = "bitfab"
 SIMULATE_STALL_TIMEOUT_SECONDS = 1800.0
@@ -225,18 +226,22 @@ def is_outbound_call(output: Any) -> bool:
     return isinstance(output, Mapping) and output.get("callDirection") == "outbound"
 
 
+def _spoken_text(text: str) -> str:
+    return " ".join(strip_tts_markup(text).split())
+
+
 def _transcript_lines(output: Any) -> list[tuple[str, str]]:
     transcript = output.get("transcript") if isinstance(output, Mapping) else None
     if not isinstance(transcript, list):
         return []
-    return [
-        (str(line["role"]), str(line["text"]))
+    lines = [
+        (str(line["role"]), _spoken_text(line["text"]))
         for line in transcript
         if isinstance(line, Mapping)
         and line.get("role") in ("agent", "user")
         and isinstance(line.get("text"), str)
-        and line["text"].strip()
     ]
+    return [(role, text) for role, text in lines if text]
 
 
 def _recorded_conversation(lines: Sequence[tuple[str, str]]) -> str:
@@ -476,6 +481,26 @@ def _livekit_jobs(
         return {job["scenario_id"]: job for job in jobs}
     except (SimulateStepFailed, ValueError, KeyError, TypeError):
         return {}
+
+
+_JOB_FAILURE_REASONS = {
+    "FAILURE_REASON_AGENT_JOIN_TIMEOUT": "The agent never joined the simulation's room."
+}
+
+
+def _job_did_not_complete(job: dict[str, Any]) -> bool:
+    status = job.get("status")
+    if status is None:
+        return True
+    if isinstance(status, int):
+        return status in (3, 4)
+    return any(word in str(status).upper() for word in ("FAILED", "CANCELLED"))
+
+
+def _job_failure(job: dict[str, Any]) -> str:
+    reason = _JOB_FAILURE_REASONS.get(str(job.get("failure_reason")), "")
+    error = job.get("error") or ""
+    return " ".join(part for part in (reason, error) if part)
 
 
 @dataclass
@@ -766,7 +791,7 @@ def build_livekit_simulate_launcher(
                 if call.index in silent:
                     finish(call, _silent_item(silent[call.index], job))
                     continue
-                job_error = job.get("error")
+                job_error = _job_failure(job) if _job_did_not_complete(job) else ""
                 detail = (
                     f"LiveKit reported: {job_error}"
                     if job_error

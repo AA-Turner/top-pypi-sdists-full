@@ -34,8 +34,31 @@ void bind_curve_network(nb::module_& m) {
   bindStructure<ps::CurveNetwork>(m, "CurveNetwork")
 
     // basics
+    .def_ro("node_positions", &ps::CurveNetwork::nodePositions, nb::rv_policy::reference)
+    .def_ro("edge_inds", &ps::CurveNetwork::edgeInds, nb::rv_policy::reference)
     .def("update_node_positions", &ps::CurveNetwork::updateNodePositions<Eigen::MatrixXf>, "Update node positions")
     .def("update_node_positions2D", &ps::CurveNetwork::updateNodePositions2D<Eigen::MatrixXf>, "Update node positions")
+    .def("update_curve_network", &ps::CurveNetwork::updateCurveNetwork<Eigen::MatrixXf, Eigen::MatrixXi>,
+         nb::arg("nodes"), nb::arg("edges"), "Update curve network nodes and edges (counts may change)")
+    .def("update_curve_network2D", &ps::CurveNetwork::updateCurveNetwork2D<Eigen::MatrixXf, Eigen::MatrixXi>,
+         nb::arg("nodes"), nb::arg("edges"), "Update 2D curve network nodes and edges (counts may change)")
+    .def("update_curve_network_line", &ps::CurveNetwork::updateCurveNetworkLine<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update curve network nodes with line connectivity")
+    .def("update_curve_network_line2D", &ps::CurveNetwork::updateCurveNetworkLine2D<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update 2D curve network nodes with line connectivity")
+    .def("update_curve_network_loop", &ps::CurveNetwork::updateCurveNetworkLoop<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update curve network nodes with loop connectivity")
+    .def("update_curve_network_loop2D", &ps::CurveNetwork::updateCurveNetworkLoop2D<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update 2D curve network nodes with loop connectivity")
+    .def("update_curve_network_segments", &ps::CurveNetwork::updateCurveNetworkSegments<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update curve network nodes with segment connectivity")
+    .def("update_curve_network_segments2D", &ps::CurveNetwork::updateCurveNetworkSegments2D<Eigen::MatrixXf>,
+         nb::arg("nodes"), "Update 2D curve network nodes with segment connectivity")
+    .def("set_edges_line", &ps::CurveNetwork::setEdgesLine, "Set line edge connectivity on-device")
+    .def("set_edges_loop", &ps::CurveNetwork::setEdgesLoop, "Set loop edge connectivity on-device")
+    .def("set_edges_segments", &ps::CurveNetwork::setEdgesSegments, "Set segments edge connectivity on-device")
+    .def("reserve_curve_network_capacity", &ps::CurveNetwork::reserveCurveNetworkCapacity,
+         nb::arg("n_nodes"), nb::arg("n_edges"), "Reserve curve network capacity")
     .def("n_nodes", &ps::CurveNetwork::nNodes, "# nodes")
     .def("n_edges", &ps::CurveNetwork::nEdges, "# edges")
 
@@ -45,6 +68,8 @@ void bind_curve_network(nb::module_& m) {
     .def("set_color", &ps::CurveNetwork::setColor, "Set color")
     .def("get_color", &ps::CurveNetwork::getColor, "Get color")
     .def("set_material", &ps::CurveNetwork::setMaterial, "Set material")
+    .def("add_node_index_labels", [](ps::CurveNetwork& s, std::optional<std::string> name) { return name ? s.addNodeIndexLabels(*name) : s.addNodeIndexLabels(); }, nb::arg("name") = nb::none(), nb::rv_policy::reference)
+    .def("add_edge_index_labels", [](ps::CurveNetwork& s, std::optional<std::string> name) { return name ? s.addEdgeIndexLabels(*name) : s.addEdgeIndexLabels(); }, nb::arg("name") = nb::none(), nb::rv_policy::reference)
     .def("get_material", &ps::CurveNetwork::getMaterial, "Get material")
     
     // picking

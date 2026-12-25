@@ -4,15 +4,16 @@ import asyncio
 import os
 import socket
 import socketserver
+from collections.abc import Coroutine
 from socket import socket as _socket
-from typing import Any, Coroutine, Tuple, Union, cast
+from typing import Any, cast
 
 from pythonosc import osc_bundle, osc_message
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_message_builder import build_msg
 
-_RequestType = Union[_socket, Tuple[bytes, _socket]]
-_AddressType = Union[Tuple[str, int], str]
+_RequestType = _socket | tuple[bytes, _socket]
+_AddressType = tuple[str, int] | str
 
 
 class _UDPHandler(socketserver.BaseRequestHandler):
@@ -64,7 +65,7 @@ class OSCUDPServer(socketserver.UDPServer):
 
     def __init__(
         self,
-        server_address: Tuple[str, int],
+        server_address: tuple[str, int],
         dispatcher: Dispatcher,
         bind_and_activate: bool = True,
         timeout: float | None = None,
@@ -155,9 +156,9 @@ class AsyncIOOSCUDPServer:
 
     def __init__(
         self,
-        server_address: Tuple[str, int],
+        server_address: tuple[str, int],
         dispatcher: Dispatcher,
-        loop: asyncio.BaseEventLoop,
+        loop: asyncio.AbstractEventLoop,
     ) -> None:
         """Initialize
 
@@ -175,21 +176,49 @@ class AsyncIOOSCUDPServer:
     class _OSCProtocolFactory(asyncio.DatagramProtocol):
         """OSC protocol factory which passes datagrams to dispatcher"""
 
-        def __init__(self, dispatcher: Dispatcher) -> None:
-            self.dispatcher = dispatcher
-
-        def connection_made(self, transport):
-            self.transport = transport
-
-        def datagram_received(
-            self, data: bytes, client_address: Tuple[str, int]
+        def __init__(
+            self,
+            dispatcher: Dispatcher,
+            loop: asyncio.AbstractEventLoop | None = None,
         ) -> None:
-            resp = self.dispatcher.call_handlers_for_packet(data, client_address)
+            self.dispatcher = dispatcher
+            self._loop = loop
+            self._tasks: set[asyncio.Task[None]] = set()
+            self._closing = False
+            self.transport: asyncio.DatagramTransport | None = None
+
+        def connection_made(self, transport: asyncio.BaseTransport) -> None:
+            self._closing = False
+            self.transport = cast(asyncio.DatagramTransport, transport)
+
+        async def _handle_datagram(
+            self, data: bytes, client_address: tuple[str, int]
+        ) -> None:
+            resp = await self.dispatcher.async_call_handlers_for_packet(
+                data, client_address
+            )
+            if self.transport is None or self.transport.is_closing() is True:
+                return
             for r in resp:
                 if not isinstance(r, tuple):
                     r = [r]
                 msg = build_msg(r[0], r[1:])
                 self.transport.sendto(msg.dgram, client_address)
+
+        def datagram_received(
+            self, data: bytes, client_address: tuple[str, int]
+        ) -> None:
+            if self._closing:
+                return
+            loop = self._loop if self._loop is not None else asyncio.get_running_loop()
+            task = loop.create_task(self._handle_datagram(data, client_address))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+        def connection_lost(self, exc: Exception | None) -> None:
+            self._closing = True
+            for task in list(self._tasks):
+                task.cancel()
 
     def serve(self) -> None:
         """Creates a datagram endpoint and registers it with event loop.
@@ -202,7 +231,7 @@ class AsyncIOOSCUDPServer:
     def create_serve_endpoint(
         self,
     ) -> Coroutine[
-        Any, Any, Tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
+        Any, Any, tuple[asyncio.transports.BaseTransport, asyncio.DatagramProtocol]
     ]:
         """Creates a datagram endpoint and registers it with event loop as coroutine.
 
@@ -210,7 +239,7 @@ class AsyncIOOSCUDPServer:
             Awaitable coroutine that returns transport and protocol objects
         """
         return self._loop.create_datagram_endpoint(
-            lambda: self._OSCProtocolFactory(self.dispatcher),
+            lambda: self._OSCProtocolFactory(self.dispatcher, self._loop),
             local_addr=self._server_address,
         )
 

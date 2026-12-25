@@ -16,13 +16,19 @@
 typedef struct
 {
   PyObject_HEAD dp_lockdet_state_t *handle;
+  dp_lockdet_state_t *_jm_parked; /* gh-2187: freed by tp_dealloc */
 } LockDetObject;
 
 static void
 LockDetObj_dealloc (LockDetObject *self)
 {
+  /* gh-2187: destroy() parks the state here instead of
+     freeing it under the capsule this object lent; it is
+     gone now, so the free is now. */
   if (self->handle)
     dp_lockdet_destroy (self->handle);
+  if (self->_jm_parked)
+    dp_lockdet_destroy (self->_jm_parked);
   Py_TYPE (self)->tp_free ((PyObject *)self);
 }
 
@@ -229,6 +235,78 @@ LockDetObj_configure (LockDetObject *self, PyObject *args, PyObject *kwds)
 }
 
 static PyObject *
+LockDetObj_set_rates (LockDetObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[] = { "interval", "p_miss", "p_false", NULL };
+  double       interval  = 0.0;
+  double       p_miss    = 0.0;
+  double       p_false   = 0.0;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "ddd", _kwlist, &interval,
+                                    &p_miss, &p_false))
+    return NULL;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  int _rc = dp_lockdet_set_rates (self->handle, interval, p_miss, p_false);
+  if (_rc != 0)
+    {
+      PyErr_Format (PyExc_ValueError, "%s (rc=%lld)",
+                    "set_rates: interval must be finite and > 0, and p_miss "
+                    "and p_false strictly between 0 and 1",
+                    (long long)_rc);
+      return NULL;
+    }
+  Py_RETURN_NONE;
+}
+
+static PyObject *
+LockDetObj_set_counts (LockDetObject *self, PyObject *args, PyObject *kwds)
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  static char *_kwlist[]  = { "n_up", "n_down", NULL };
+  long long    n_up_raw   = 0LL;
+  long long    n_down_raw = 0LL;
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "LL", _kwlist, &n_up_raw,
+                                    &n_down_raw))
+    return NULL;
+  if (n_up_raw < 0 || n_up_raw > (long long)UINT32_MAX)
+    {
+      PyErr_Format (PyExc_OverflowError,
+                    "n_up: %lld is out of range for uint32_t [%lld, %lld]",
+                    (long long)n_up_raw, (long long)0, (long long)UINT32_MAX);
+      return NULL;
+    }
+  uint32_t n_up = (uint32_t)n_up_raw;
+  if (n_down_raw < 0 || n_down_raw > (long long)UINT32_MAX)
+    {
+      PyErr_Format (PyExc_OverflowError,
+                    "n_down: %lld is out of range for uint32_t [%lld, %lld]",
+                    (long long)n_down_raw, (long long)0,
+                    (long long)UINT32_MAX);
+      return NULL;
+    }
+  uint32_t n_down = (uint32_t)n_down_raw;
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  dp_lockdet_set_counts (self->handle, n_up, n_down);
+  Py_RETURN_NONE;
+}
+
+static PyObject *
 LockDetObj_reset (LockDetObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (!self->handle)
@@ -305,7 +383,7 @@ LockDet_getprop_up_thresh (LockDetObject *self, void *Py_UNUSED (closure))
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  return PyFloat_FromDouble (self->handle->up_thresh);
+  return PyFloat_FromDouble (dp_lockdet_get_up_thresh (self->handle));
 }
 static int
 LockDet_setprop_up_thresh (LockDetObject *self, PyObject *value,
@@ -324,7 +402,7 @@ LockDet_setprop_up_thresh (LockDetObject *self, PyObject *value,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return -1;
     }
-  self->handle->up_thresh = v;
+  dp_lockdet_set_up_thresh (self->handle, v);
   return 0;
 }
 static PyObject *
@@ -335,7 +413,7 @@ LockDet_getprop_down_thresh (LockDetObject *self, void *Py_UNUSED (closure))
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return NULL;
     }
-  return PyFloat_FromDouble (self->handle->down_thresh);
+  return PyFloat_FromDouble (dp_lockdet_get_down_thresh (self->handle));
 }
 static int
 LockDet_setprop_down_thresh (LockDetObject *self, PyObject *value,
@@ -354,7 +432,7 @@ LockDet_setprop_down_thresh (LockDetObject *self, PyObject *value,
       PyErr_SetString (PyExc_RuntimeError, "destroyed");
       return -1;
     }
-  self->handle->down_thresh = v;
+  dp_lockdet_set_down_thresh (self->handle, v);
   return 0;
 }
 static PyObject *
@@ -397,33 +475,91 @@ LockDet_getprop_locked (LockDetObject *self, void *Py_UNUSED (closure))
     }
   return PyBool_FromLong ((long)(self->handle->locked));
 }
+static PyObject *
+LockDet_getprop_interval (LockDetObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->interval);
+}
+static PyObject *
+LockDet_getprop_p_miss (LockDetObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->p_miss);
+}
+static PyObject *
+LockDet_getprop_p_false (LockDetObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  return PyFloat_FromDouble (self->handle->p_false);
+}
+static PyObject *
+LockDet_getprop__capsule (LockDetObject *self, void *Py_UNUSED (closure))
+{
+  if (!self->handle)
+    {
+      PyErr_SetString (PyExc_RuntimeError, "destroyed");
+      return NULL;
+    }
+  /* Lent, not owned: the capsule never frees the pointer, and
+     holds LockDet, so the pointer lives as long as it. */
+  return jm_capsule_lend ((void *)(self->handle), "doppler.detection.lockdet",
+                          (PyObject *)self);
+}
 
-static PyGetSetDef LockDet_getset[]
-    = { { "up_thresh", (getter)LockDet_getprop_up_thresh,
-          (setter)LockDet_setprop_up_thresh,
-          "declare side: hit when metric > up_thresh.\n", NULL },
-        { "down_thresh", (getter)LockDet_getprop_down_thresh,
-          (setter)LockDet_setprop_down_thresh,
-          "drop side: miss when metric < down_thresh.\n", NULL },
-        { "n_up", (getter)LockDet_getprop_n_up, NULL,
-          "consecutive hits required to declare (>= 1).\n", NULL },
-        { "n_down", (getter)LockDet_getprop_n_down, NULL,
-          "consecutive misses required to drop (>= 1).\n", NULL },
-        { "cnt", (getter)LockDet_getprop_cnt, NULL,
-          "Running consecutive-look verify counter: hits toward a declare "
-          "while unlocked, misses toward a drop while locked.\n",
-          NULL },
-        { "locked", (getter)LockDet_getprop_locked, NULL,
-          "Current decision (True = locked).\n", NULL },
-        { NULL, NULL, NULL, NULL, NULL } };
+static PyGetSetDef LockDet_getset[] = {
+  { "up_thresh", (getter)LockDet_getprop_up_thresh,
+    (setter)LockDet_setprop_up_thresh, "The declare threshold.\n", NULL },
+  { "down_thresh", (getter)LockDet_getprop_down_thresh,
+    (setter)LockDet_setprop_down_thresh, "The drop threshold.\n", NULL },
+  { "n_up", (getter)LockDet_getprop_n_up, NULL,
+    "consecutive hits required to declare (>= 1).\n", NULL },
+  { "n_down", (getter)LockDet_getprop_n_down, NULL,
+    "consecutive misses required to drop (>= 1).\n", NULL },
+  { "cnt", (getter)LockDet_getprop_cnt, NULL,
+    "Running consecutive-look verify counter: hits toward a declare while "
+    "unlocked, misses toward a drop while locked.\n",
+    NULL },
+  { "locked", (getter)LockDet_getprop_locked, NULL,
+    "Current decision (True = locked).\n", NULL },
+  { "interval", (getter)LockDet_getprop_interval, NULL,
+    "Samples between checks, as stated by set_rates(); 0 when not stated.\n",
+    NULL },
+  { "p_miss", (getter)LockDet_getprop_p_miss, NULL,
+    "Chance that one check misses with the signal present; 0 when not "
+    "stated.\n",
+    NULL },
+  { "p_false", (getter)LockDet_getprop_p_false, NULL,
+    "Chance that one check passes on noise; 0 when not stated.\n", NULL },
+  { "_capsule", (getter)LockDet_getprop__capsule, NULL,
+    "This object's lock detector, lent to LockCombine.watch(). The watch "
+    "keeps it alive.\n",
+    NULL },
+  { NULL, NULL, NULL, NULL, NULL }
+};
 
 static PyObject *
 LockDetObj_destroy (LockDetObject *self, PyObject *Py_UNUSED (ignored))
 {
   if (self->handle)
     {
-      dp_lockdet_destroy (self->handle);
-      self->handle = NULL;
+      /* gh-2187: the capsule this object lent points into the
+         state; the free waits for tp_dealloc, and every method
+         refuses from here on. */
+      self->_jm_parked = self->handle;
+      self->handle     = NULL;
     }
   Py_RETURN_NONE;
 }
@@ -441,8 +577,11 @@ LockDetObj_exit (LockDetObject *self, PyObject *args)
   (void)args;
   if (self->handle)
     {
-      dp_lockdet_destroy (self->handle);
-      self->handle = NULL;
+      /* gh-2187: the capsule this object lent points into the
+         state; the free waits for tp_dealloc, and every method
+         refuses from here on. */
+      self->_jm_parked = self->handle;
+      self->handle     = NULL;
     }
   Py_RETURN_NONE;
 }
@@ -546,6 +685,89 @@ static PyMethodDef LockDetObj_methods[] = {
     "3.0\n"
     ">>> d.step(4.0)          # a single hit now declares (n_up=1)\n"
     "1\n" },
+  { "set_rates", (PyCFunction)(void *)LockDetObj_set_rates,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_rates(interval, p_miss, p_false) -> None\n"
+    "\n"
+    "State how often this detector checks, and how often a check is\n"
+    "wrong.\n"
+    "\n"
+    "A detector sees only numbers, so it cannot know what its thresholds\n"
+    "were sized for. Whoever sized them says so here, and the verify counts\n"
+    "can then be sized for a chance over a span of time. The decision itself\n"
+    "does not read these.\n"
+    "\n"
+    "The interval is in samples into whatever feeds the detector, because an\n"
+    "object that tracks has no sample rate; whoever sizes the counts\n"
+    "supplies it (dp_lock_flag_t::rate). A detector stepped by hand may\n"
+    "count in anything, seconds included.\n"
+    "\n"
+    "Each check must be independent of the last: a statistic smoothed over\n"
+    "many looks and checked on every one of them repeats itself, and rates\n"
+    "stated for it promise more than it delivers.\n"
+    "\n"
+    "Every call that moves a threshold clears all three (dp_lockdet_init(),\n"
+    "dp_lockdet_configure() and the two threshold setters), because they\n"
+    "belong to the thresholds they were measured at. A change that alters\n"
+    "the checks without moving a threshold, such as another block length or\n"
+    "loop bandwidth, makes them stale too: whoever makes it states them\n"
+    "again.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "interval : float\n"
+    "    Time between checks, in samples; finite and > 0.\n"
+    "p_miss : float\n"
+    "    Chance that one check misses with the signal present, strictly\n"
+    "    between 0 and 1.\n"
+    "p_false : float\n"
+    "    Chance that one check passes on noise, strictly between 0 and 1.\n"
+    "\n"
+    "Raises\n"
+    "------\n"
+    "ValueError\n"
+    "    If the C call returns a non-zero status. The exception message is\n"
+    "    ``set_rates: interval must be finite and > 0, and p_miss and\n"
+    "    p_false strictly between 0 and 1``, with the return code appended\n"
+    "    (gh-869).\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.detection import LockDet\n"
+    ">>> d = LockDet(up_thresh=1.5, down_thresh=1.2, n_up=2, n_down=3)\n"
+    ">>> d.interval                       # not stated yet\n"
+    "0.0\n"
+    ">>> d.set_rates(interval=4000, p_miss=0.01, p_false=1e-3)\n"
+    ">>> d.p_miss\n"
+    "0.01\n"
+    ">>> d.configure(3.0, 2.5, 2, 3)      # new thresholds: state them again\n"
+    ">>> d.interval\n"
+    "0.0\n" },
+  { "set_counts", (PyCFunction)(void *)LockDetObj_set_counts,
+    METH_VARARGS | METH_KEYWORDS,
+    "set_counts(n_up, n_down) -> None\n"
+    "\n"
+    "Change the verify counts alone.\n"
+    "\n"
+    "The thresholds, the stated rates and the current decision stay; the\n"
+    "in-flight verify run restarts, so it is counted wholly under the new\n"
+    "counts.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "n_up : int\n"
+    "    Consecutive hits to declare; clamped to >= 1.\n"
+    "n_down : int\n"
+    "    Consecutive misses to drop; clamped to >= 1.\n"
+    "\n"
+    "Examples\n"
+    "--------\n"
+    ">>> from doppler.detection import LockDet\n"
+    ">>> d = LockDet(2.0, 1.5)\n"
+    ">>> d.set_rates(4000, 0.01, 1e-3)\n"
+    ">>> d.set_counts(3, 5)\n"
+    ">>> d.n_up, d.n_down, d.p_miss\n"
+    "(3, 5, 0.01)\n" },
   { "reset", (PyCFunction)LockDetObj_reset, METH_NOARGS,
     "reset() -> None\n"
     "\n"
@@ -613,15 +835,17 @@ static PyMethodDef LockDetObj_methods[] = {
     "    A `get_state()` blob from this type, exactly `state_bytes()` "
     "long.\n" },
   { "destroy", (PyCFunction)LockDetObj_destroy, METH_NOARGS,
-    "Release the underlying C resources immediately.\n"
+    "Close the object; the memory goes with its last user.\n"
     "\n"
     "Ordinarily unnecessary: the resources are freed when the object is\n"
-    "garbage-collected. Call this to release them at a definite point\n"
-    "instead, or use the object as a context manager, which calls it on\n"
-    "exit.\n"
+    "garbage-collected. Call this, or use the object as a context manager,\n"
+    "to end its use at a definite point.\n"
     "\n"
-    "Idempotent: calling it again on an already-released object does\n"
-    "nothing. Every other method raises ``RuntimeError`` once it has run.\n" },
+    "A consumer this object's ``_capsule`` was handed to may still hold its\n"
+    "pointer, and keeps this object alive while it does: the memory is freed\n"
+    "when the last of them, and this object, are gone, not here (gh-2346).\n"
+    "Idempotent: calling it again does nothing. Every other method raises\n"
+    "``RuntimeError`` once it has run.\n" },
   { "__enter__", (PyCFunction)LockDetObj_enter, METH_NOARGS,
     "Enter a context manager, returning this object.\n"
     "\n"

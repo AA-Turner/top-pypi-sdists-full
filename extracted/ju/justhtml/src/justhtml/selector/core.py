@@ -32,6 +32,22 @@ class SelectorLimits:
     max_match_steps: int = 100_000_000
     max_match_bytes: int = 100_000_000
 
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("max_match_depth", self.max_match_depth),
+            ("max_length", self.max_length),
+            ("max_list_items", self.max_list_items),
+            ("max_compound_simple_selectors", self.max_compound_simple_selectors),
+            ("max_complex_selector_parts", self.max_complex_selector_parts),
+            ("max_parse_depth", self.max_parse_depth),
+            ("max_match_steps", self.max_match_steps),
+            ("max_match_bytes", self.max_match_bytes),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"SelectorLimits.{name} must be an integer")
+            if value < 0:
+                raise ValueError(f"SelectorLimits.{name} must be non-negative")
+
 
 DEFAULT_SELECTOR_LIMITS = SelectorLimits()
 
@@ -444,10 +460,66 @@ def _selector_signature(selector: Any) -> tuple[Any, ...] | None:
 ParsedSelector = ComplexSelector | SelectorList
 
 
+def _parse_nth_formula(expr: str | None) -> tuple[int, int] | None:
+    if not expr:
+        return None
+
+    expr = expr.strip(HTML_SPACE_CHARACTERS).lower()
+
+    if expr == "odd":
+        return (2, 1)  # 2n+1
+    if expr == "even":
+        return (2, 0)  # 2n
+
+    match = _NTH_EXPRESSION_RE.fullmatch(expr)
+    if match is None:
+        return None
+    coefficient, sign, offset, integer = match.groups()
+    try:
+        if integer is not None:
+            return (0, int(integer))
+        if coefficient in {"", "+"}:
+            a = 1
+        elif coefficient == "-":
+            a = -1
+        else:
+            a = int(coefficient)
+        b = int(offset) if offset is not None else 0
+    except ValueError:
+        # Python may limit the number of digits accepted by int().
+        return None
+    return (a, -b if sign == "-" else b)
+
+
+def _validate_transform_pseudo(name: str, arg: str | None, *, functional: bool) -> None:
+    # Transform configuration must be valid even when no node matches the selector.
+    if name in {"nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type"}:
+        if _parse_nth_formula(arg) is None:
+            raise SelectorError(f"Invalid positional formula for :{name}()")
+    elif name in {"not", "contains"}:
+        if not arg:
+            raise SelectorError(f":{name}() requires an argument")
+    elif name in {
+        "first-child",
+        "last-child",
+        "only-child",
+        "first-of-type",
+        "last-of-type",
+        "only-of-type",
+        "root",
+        "empty",
+        "comment",
+    }:
+        if functional:
+            raise SelectorError(f":{name} does not accept arguments")
+    else:
+        raise SelectorError(f"Unsupported pseudo-class: :{name}")
+
+
 class SelectorParser:
     """Parses a list of tokens into a selector AST."""
 
-    __slots__ = ("limits", "parse_depth", "pos", "tokens")
+    __slots__ = ("limits", "parse_depth", "pos", "tokens", "validate_pseudos")
 
     limits: SelectorLimits
     tokens: list[Token]
@@ -460,7 +532,9 @@ class SelectorParser:
         *,
         limits: SelectorLimits = DEFAULT_SELECTOR_LIMITS,
         parse_depth: int = 0,
+        validate_pseudos: bool = False,
     ) -> None:
+        self.validate_pseudos = validate_pseudos
         self.limits = limits
         self.tokens = tokens
         self.pos = 0
@@ -486,7 +560,10 @@ class SelectorParser:
         """Parse a complete selector (possibly comma-separated list)."""
         selectors: list[ComplexSelector] = []
         seen_signatures: set[tuple[Any, ...]] = set()
-        # parse_selector() validates non-empty input, so first selector always exists
+        if self.limits.max_list_items == 0:
+            raise SelectorError("Selector list has too many entries")
+        if self.limits.max_complex_selector_parts == 0:
+            raise SelectorError("Complex selector has too many parts")
         first = self._parse_complex_selector()
         if first is None:  # pragma: no cover
             raise SelectorError("Empty selector")
@@ -602,23 +679,23 @@ class SelectorParser:
         """Parse a pseudo-class selector like :first-child or :not(selector)."""
         self._expect(TokenType.COLON)
         name = self._expect(TokenType.TAG).value
-        name = name.lower() if name else name
-
-        # Functional pseudo-class
-        if self._peek().type == TokenType.PAREN_OPEN:
+        name = (name or "").lower()
+        functional = self._peek().type == TokenType.PAREN_OPEN
+        arg: str | None = None
+        if functional:
             self._advance()
-            arg: str | None = None
             if self._peek().type == TokenType.STRING:
                 arg = self._advance().value
             self._expect(TokenType.PAREN_CLOSE)
-            parsed_arg = (
-                _parse_selector(arg, limits=self.limits, parse_depth=self.parse_depth + 1)
-                if name == "not" and arg
-                else None
-            )
-            return SimpleSelector(SimpleSelector.TYPE_PSEUDO, name=name, arg=arg, parsed_arg=parsed_arg)
 
-        return SimpleSelector(SimpleSelector.TYPE_PSEUDO, name=name)
+        if self.validate_pseudos:
+            _validate_transform_pseudo(name, arg, functional=functional)
+        parsed_arg = None
+        if name == "not" and arg:
+            parsed_arg = _parse_selector(
+                arg, limits=self.limits, parse_depth=self.parse_depth + 1, validate_pseudos=self.validate_pseudos
+            )
+        return SimpleSelector(SimpleSelector.TYPE_PSEUDO, name=name, arg=arg, parsed_arg=parsed_arg)
 
 
 @dataclass(slots=True)
@@ -936,6 +1013,9 @@ class SelectorMatcher:
         if name == "nth-child":
             return self._matches_nth_child(node, selector.arg)
 
+        if name == "nth-last-child":
+            return self._matches_nth_child(node, selector.arg, from_end=True)
+
         if name == "not":
             if not selector.arg:
                 return True
@@ -977,6 +1057,9 @@ class SelectorMatcher:
 
         if name == "nth-of-type":
             return self._matches_nth_of_type(node, selector.arg)
+
+        if name == "nth-last-of-type":
+            return self._matches_nth_of_type(node, selector.arg, from_end=True)
 
         if name == "only-of-type":
             return self._is_first_of_type(node) and self._is_last_of_type(node)
@@ -1255,39 +1338,9 @@ class SelectorMatcher:
         if expr in self._context.nth_expression_cache:
             return self._context.nth_expression_cache[expr]
 
-        parsed = self._parse_nth_expression_uncached(expr)
+        parsed = _parse_nth_formula(expr)
         self._context.nth_expression_cache[expr] = parsed
         return parsed
-
-    def _parse_nth_expression_uncached(self, expr: str | None) -> tuple[int, int] | None:
-        if not expr:
-            return None
-
-        expr = expr.strip(HTML_SPACE_CHARACTERS).lower()
-
-        if expr == "odd":
-            return (2, 1)  # 2n+1
-        if expr == "even":
-            return (2, 0)  # 2n
-
-        match = _NTH_EXPRESSION_RE.fullmatch(expr)
-        if match is None:
-            return None
-        coefficient, sign, offset, integer = match.groups()
-        try:
-            if integer is not None:
-                return (0, int(integer))
-            if coefficient in {"", "+"}:
-                a = 1
-            elif coefficient == "-":
-                a = -1
-            else:
-                a = int(coefficient)
-            b = int(offset) if offset is not None else 0
-        except ValueError:
-            # Python may limit the number of digits accepted by int().
-            return None
-        return (a, -b if sign == "-" else b)
 
     def _matches_nth(self, index: int, a: int, b: int) -> bool:
         """Check if 1-based index matches An+B formula."""
@@ -1301,8 +1354,8 @@ class SelectorMatcher:
         # a < 0: need diff <= 0 and diff divisible by abs(a)
         return diff <= 0 and diff % a == 0
 
-    def _matches_nth_child(self, node: Any, arg: str | None) -> bool:
-        """Match :nth-child(An+B)."""
+    def _matches_nth_child(self, node: Any, arg: str | None, *, from_end: bool = False) -> bool:
+        """Match :nth-child(An+B), or :nth-last-child(An+B) counting from the last child."""
         parent = node.parent
         if not parent:
             return False
@@ -1313,10 +1366,14 @@ class SelectorMatcher:
         a, b = parsed
 
         index = self._element_index_map(parent).get(id(node))
-        return False if index is None else self._matches_nth(index, a, b)
+        if index is None:
+            return False
+        if from_end:
+            index = len(self._get_element_children(parent)) - index + 1
+        return self._matches_nth(index, a, b)
 
-    def _matches_nth_of_type(self, node: Any, arg: str | None) -> bool:
-        """Match :nth-of-type(An+B)."""
+    def _matches_nth_of_type(self, node: Any, arg: str | None, *, from_end: bool = False) -> bool:
+        """Match :nth-of-type(An+B), or :nth-last-of-type(An+B) counting from the last sibling of the type."""
         parent = node.parent
         if not parent:
             return False
@@ -1326,15 +1383,20 @@ class SelectorMatcher:
             return False
         a, b = parsed
 
-        _, _, type_index_by_node = self._type_position_data(parent)
+        _, last_by_type, type_index_by_node = self._type_position_data(parent)
         type_index = type_index_by_node.get(id(node))
-        return False if type_index is None else self._matches_nth(type_index, a, b)
+        if type_index is None:
+            return False
+        if from_end:
+            type_index = type_index_by_node[id(last_by_type[node.name.lower()])] - type_index + 1
+        return self._matches_nth(type_index, a, b)
 
 
 def parse_selector(
     selector_string: str,
     *,
     limits: SelectorLimits = DEFAULT_SELECTOR_LIMITS,
+    validate_pseudos: bool = False,
 ) -> ParsedSelector:
     """Parse a CSS selector string into an AST.
 
@@ -1348,26 +1410,29 @@ def parse_selector(
         raise SelectorError("Selector is too long")
 
     if limits == DEFAULT_SELECTOR_LIMITS:
-        return _parse_selector_cached(selector)
-    return _parse_selector(selector, limits=limits, parse_depth=0)
+        return _parse_selector_cached(selector, validate_pseudos)
+    return _parse_selector(selector, limits=limits, parse_depth=0, validate_pseudos=validate_pseudos)
 
 
 @lru_cache(maxsize=512)
-def _parse_selector_cached(selector_string: str) -> ParsedSelector:
-    return _parse_selector(selector_string, limits=DEFAULT_SELECTOR_LIMITS, parse_depth=0)
+def _parse_selector_cached(selector_string: str, validate_pseudos: bool = False) -> ParsedSelector:
+    return _parse_selector(
+        selector_string, limits=DEFAULT_SELECTOR_LIMITS, parse_depth=0, validate_pseudos=validate_pseudos
+    )
 
 
 def _parse_selector(
     selector_string: str,
     *,
     limits: SelectorLimits = DEFAULT_SELECTOR_LIMITS,
+    validate_pseudos: bool = False,
     parse_depth: int,
 ) -> ParsedSelector:
     if parse_depth > limits.max_parse_depth:
         raise SelectorError("Selector nesting is too deep")
     tokenizer = SelectorTokenizer(selector_string)
     tokens = tokenizer.tokenize()
-    parser = SelectorParser(tokens, limits=limits, parse_depth=parse_depth)
+    parser = SelectorParser(tokens, limits=limits, parse_depth=parse_depth, validate_pseudos=validate_pseudos)
     return parser.parse()
 
 

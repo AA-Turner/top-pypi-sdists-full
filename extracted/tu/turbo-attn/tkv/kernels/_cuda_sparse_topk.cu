@@ -1333,38 +1333,49 @@ __device__ __forceinline__ float ring_h4_reduce(float v, float scale, int round_
 // then scaled by its query and key scales and added in fp32 in group order.
 // Pairs two 8-column tiles per warp item to reuse Q fragments 2x, and fuses
 // the H = 4 head reduction in registers when a.heads == 4.
+// When DIRECT_SCORES is true (fused H = 4 in persist_group with l0 == nullptr),
+// writes final per-token scores straight to a.scores, skipping the acc_s SMEM
+// round-trip and its barrier.
+template <bool DIRECT_SCORES = false>
 __device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const unsigned char* q8,
                                               const float* q_hw, const unsigned char* ks,
-                                              float* acc_s, int n_tok, int rows_pad)
+                                              float* acc_s, int n_tok, int rows_pad,
+                                              int tile_c = 0, int start_tok = 0)
 {
     constexpr int kNPairs = TQ_INDEX_COLS / 16;
     constexpr int kGroups = TQ_INDEX_MAX_DIM / TQ_INDEX_S8_GROUP;
     const int lane = threadIdx.x & 31;
     const int gid = lane >> 2;
     const int t4 = lane & 3;
-    const int items = (rows_pad / 16) * kNPairs;
-    const bool fused_h4 = a.heads == 4;
-    for (int f = threadIdx.x >> 5; f < items; f += TQ_TOPK_WARPS) {
-        const int m = f / kNPairs;
-        const int np = f - m * kNPairs;
-        const int nt0 = np * 2;
-        const int nt1 = nt0 + 1;
+    const bool fused_h4 = DIRECT_SCORES || (a.heads == 4);
+    const bool wide_m = (rows_pad == 64);
+    const int n_sub = wide_m ? 2 : 1;
+    const int n_work = wide_m ? 8 : (rows_pad / 16) * kNPairs;
+    for (int f = threadIdx.x >> 5; f < n_work; f += TQ_TOPK_WARPS) {
+        const int m = wide_m ? (f >> 1) : (f / kNPairs);
+        const int np0 = wide_m ? ((f & 1) * 2) : (f - m * kNPairs);
         const unsigned char* qa = q8 + (size_t)(m * 16 + gid) * TQ_INDEX_S8_SLOT;
         const unsigned char* qb = qa + 8 * TQ_INDEX_S8_SLOT;
+        const float4 sa4 = *(const float4*)(qa + TQ_INDEX_MAX_DIM);
+        const float4 sb4 = *(const float4*)(qb + TQ_INDEX_MAX_DIM);
+        const float sa_a[4] = {sa4.x, sa4.y, sa4.z, sa4.w};
+        const float sb_a[4] = {sb4.x, sb4.y, sb4.z, sb4.w};
+        const float hwa = fused_h4 ? q_hw[m * 16 + gid] : 1.f;
+        const float hwb = fused_h4 ? q_hw[m * 16 + gid + 8] : 1.f;
+        for (int sub = 0; sub < n_sub; ++sub) {
+        const int np = np0 + sub;
+        const int nt0 = np * 2;
+        const int nt1 = nt0 + 1;
         const unsigned char* kc0 = ks + (size_t)(nt0 * 8 + gid) * TQ_INDEX_S8_SLOT;
         const unsigned char* kc1 = ks + (size_t)(nt1 * 8 + gid) * TQ_INDEX_S8_SLOT;
         const unsigned char* k00 = ks + (size_t)(nt0 * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
         const unsigned char* k01 = k00 + TQ_INDEX_S8_SLOT;
         const unsigned char* k10 = ks + (size_t)(nt1 * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
         const unsigned char* k11 = k10 + TQ_INDEX_S8_SLOT;
-        const float4 sa4 = *(const float4*)(qa + TQ_INDEX_MAX_DIM);
-        const float4 sb4 = *(const float4*)(qb + TQ_INDEX_MAX_DIM);
         const float4 s00_4 = *(const float4*)(k00 + TQ_INDEX_MAX_DIM);
         const float4 s01_4 = *(const float4*)(k01 + TQ_INDEX_MAX_DIM);
         const float4 s10_4 = *(const float4*)(k10 + TQ_INDEX_MAX_DIM);
         const float4 s11_4 = *(const float4*)(k11 + TQ_INDEX_MAX_DIM);
-        const float sa_a[4] = {sa4.x, sa4.y, sa4.z, sa4.w};
-        const float sb_a[4] = {sb4.x, sb4.y, sb4.z, sb4.w};
         const float s00_a[4] = {s00_4.x, s00_4.y, s00_4.z, s00_4.w};
         const float s01_a[4] = {s01_4.x, s01_4.y, s01_4.z, s01_4.w};
         const float s10_a[4] = {s10_4.x, s10_4.y, s10_4.z, s10_4.w};
@@ -1400,8 +1411,6 @@ __device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const u
             d1[3] = fmaf(sb * s11, (float)c1[3], d1[3]);
         }
         if (fused_h4) {
-            const float hwa = q_hw[m * 16 + gid];
-            const float hwb = q_hw[m * 16 + gid + 8];
             const float s00 =
                 ring_h4_reduce(ring_head_act(d0[0], hwa, a.round_bf16), a.scale, a.round_bf16);
             const float s01 =
@@ -1421,15 +1430,52 @@ __device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const u
             if ((gid & 3) == 0) {
                 const int ja = m * 4 + (gid >> 2);
                 const int jb = ja + 2;
-                if (ja < n_tok) {
-                    float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
-                    *(float2*)ra = make_float2(s00, s01);
-                    *(float2*)(ra + 8) = make_float2(s10, s11);
-                }
-                if (jb < n_tok) {
-                    float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
-                    *(float2*)rb = make_float2(s02, s03);
-                    *(float2*)(rb + 8) = make_float2(s12, s13);
+                if constexpr (DIRECT_SCORES) {
+                    const int col0 = tile_c * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    const int col1 = col0 + 8;
+                    if (ja < n_tok) {
+                        const int ta = start_tok + ja;
+                        const int lva = table_live(a, ta);
+                        if (lva > a.k) {
+                            float* ra = a.scores + (size_t)ta * (size_t)a.sc_s0;
+                            if (((a.sc_s0 & 1) == 0) && col1 + 1 < lva) {
+                                *(float2*)(ra + col0) = make_float2(s00, s01);
+                                *(float2*)(ra + col1) = make_float2(s10, s11);
+                            } else {
+                                if (col0 < lva) ra[col0] = s00;
+                                if (col0 + 1 < lva) ra[col0 + 1] = s01;
+                                if (col1 < lva) ra[col1] = s10;
+                                if (col1 + 1 < lva) ra[col1 + 1] = s11;
+                            }
+                        }
+                    }
+                    if (jb < n_tok) {
+                        const int tb = start_tok + jb;
+                        const int lvb = table_live(a, tb);
+                        if (lvb > a.k) {
+                            float* rb = a.scores + (size_t)tb * (size_t)a.sc_s0;
+                            if (((a.sc_s0 & 1) == 0) && col1 + 1 < lvb) {
+                                *(float2*)(rb + col0) = make_float2(s02, s03);
+                                *(float2*)(rb + col1) = make_float2(s12, s13);
+                            } else {
+                                if (col0 < lvb) rb[col0] = s02;
+                                if (col0 + 1 < lvb) rb[col0 + 1] = s03;
+                                if (col1 < lvb) rb[col1] = s12;
+                                if (col1 + 1 < lvb) rb[col1 + 1] = s13;
+                            }
+                        }
+                    }
+                } else {
+                    if (ja < n_tok) {
+                        float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                        *(float2*)ra = make_float2(s00, s01);
+                        *(float2*)(ra + 8) = make_float2(s10, s11);
+                    }
+                    if (jb < n_tok) {
+                        float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                        *(float2*)rb = make_float2(s02, s03);
+                        *(float2*)(rb + 8) = make_float2(s12, s13);
+                    }
                 }
             }
         } else {
@@ -1439,6 +1485,7 @@ __device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const u
             *(float2*)(r0 + 8) = make_float2(d1[0], d1[1]);
             *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD + 8) = make_float2(d1[2], d1[3]);
         }
+        }  // sub
     }
 }
 
@@ -1544,17 +1591,19 @@ __device__ __forceinline__ float fp8_h4_reduce(float v, float scale, int round_b
     return round_bf16 ? __bfloat162float(__float2bfloat16(v)) : v;
 }
 
+template <bool DIRECT_SCORES = false>
 __device__ __forceinline__ void score_tile_fp8(const TqIndexScoreArgs& a, const __half* qs,
                                                const float* q_unscale, const float* q_hw,
                                                const unsigned char* ks, float* acc_s,
-                                               int n_tok, int rows_pad, int ld)
+                                               int n_tok, int rows_pad, int ld,
+                                               int tile_c = 0, int start_tok = 0)
 {
     constexpr int kNPairs = TQ_INDEX_COLS / 16;
     const int lane = threadIdx.x & 31;
     const int gid = lane >> 2;
     const int t4 = lane & 3;
     const int items = (rows_pad / 16) * kNPairs;
-    const bool fused_h4 = a.heads == 4;
+    const bool fused_h4 = DIRECT_SCORES || (a.heads == 4);
     for (int f = threadIdx.x >> 5; f < items; f += TQ_TOPK_WARPS) {
         const int m = f / kNPairs;
         const int np = f - m * kNPairs;
@@ -1608,15 +1657,52 @@ __device__ __forceinline__ void score_tile_fp8(const TqIndexScoreArgs& a, const 
             if ((gid & 3) == 0) {
                 const int ja = m * 4 + (gid >> 2);
                 const int jb = ja + 2;
-                if (ja < n_tok) {
-                    float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
-                    *(float2*)ra = make_float2(s00, s01);
-                    *(float2*)(ra + 8) = make_float2(s10, s11);
-                }
-                if (jb < n_tok) {
-                    float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
-                    *(float2*)rb = make_float2(s02, s03);
-                    *(float2*)(rb + 8) = make_float2(s12, s13);
+                if constexpr (DIRECT_SCORES) {
+                    const int col0 = tile_c * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    const int col1 = col0 + 8;
+                    if (ja < n_tok) {
+                        const int ta = start_tok + ja;
+                        const int lva = table_live(a, ta);
+                        if (lva > a.k) {
+                            float* ra = a.scores + (size_t)ta * (size_t)a.sc_s0;
+                            if (((a.sc_s0 & 1) == 0) && col1 + 1 < lva) {
+                                *(float2*)(ra + col0) = make_float2(s00, s01);
+                                *(float2*)(ra + col1) = make_float2(s10, s11);
+                            } else {
+                                if (col0 < lva) ra[col0] = s00;
+                                if (col0 + 1 < lva) ra[col0 + 1] = s01;
+                                if (col1 < lva) ra[col1] = s10;
+                                if (col1 + 1 < lva) ra[col1 + 1] = s11;
+                            }
+                        }
+                    }
+                    if (jb < n_tok) {
+                        const int tb = start_tok + jb;
+                        const int lvb = table_live(a, tb);
+                        if (lvb > a.k) {
+                            float* rb = a.scores + (size_t)tb * (size_t)a.sc_s0;
+                            if (((a.sc_s0 & 1) == 0) && col1 + 1 < lvb) {
+                                *(float2*)(rb + col0) = make_float2(s02, s03);
+                                *(float2*)(rb + col1) = make_float2(s12, s13);
+                            } else {
+                                if (col0 < lvb) rb[col0] = s02;
+                                if (col0 + 1 < lvb) rb[col0 + 1] = s03;
+                                if (col1 < lvb) rb[col1] = s12;
+                                if (col1 + 1 < lvb) rb[col1 + 1] = s13;
+                            }
+                        }
+                    }
+                } else {
+                    if (ja < n_tok) {
+                        float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                        *(float2*)ra = make_float2(s00, s01);
+                        *(float2*)(ra + 8) = make_float2(s10, s11);
+                    }
+                    if (jb < n_tok) {
+                        float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                        *(float2*)rb = make_float2(s02, s03);
+                        *(float2*)(rb + 8) = make_float2(s12, s13);
+                    }
                 }
             }
         } else {
@@ -1846,15 +1932,28 @@ struct PersistState {
     int open;   // still descending
 };
 
+struct SmemKeyEntries {
+    const unsigned int* keys;
+    using Raw = unsigned int;
+    static constexpr bool kCollapses = true;
+    __device__ __forceinline__ Raw fetch(int i) const { return keys[i]; }
+    __device__ __forceinline__ tq_select::Entry decode(Raw k, int) const { return {k, true}; }
+};
+
 // Token t's selection by `m` CTAs, this one of rank `r`: each takes an equal
 // run of the token's tiles. Every CTA of the m reads the same sums and so
 // derives the same digits and walks the same levels; one CTA alone needs no
 // global histogram, no counts and no barrier.
 // l0_summed: the level-0 histogram was summed while scoring, and the group's
 // barrier after the scores ordered it (persist_group).
+// When m == 1 and lv <= smem_key_cap, level 0 caches the converted uint32 keys
+// in shared memory (smem_keys) so levels 1..2 and emit_index_order read zero
+// bytes from global memory.
+template <bool FAST_SMEM>
 __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r, int m,
                                unsigned int* hist, tq_select::Shared& sh, PersistState& s,
-                               bool l0_summed)
+                               bool l0_summed, unsigned int* smem_keys = nullptr,
+                               int smem_key_cap = 0)
 {
     const int lv = table_live(a, t);
     if (lv <= a.k) {
@@ -1865,32 +1964,37 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
     const int c0 = (int)(((long long)tiles * r) / m) * TQ_INDEX_COLS;
     const int c1e = (int)(((long long)tiles * (r + 1)) / m) * TQ_INDEX_COLS;
     const int hi = c1e < lv ? c1e : lv;
+    const int span = hi > c0 ? hi - c0 : 0;
+    const bool use_smem = !l0_summed && (smem_keys != nullptr) && (span <= smem_key_cap);
     unsigned int* words = persist_token_words(a, t);
     int* bar = persist_token_bar(a, t);
     int phase = 0;
     const float* srow = a.scores + (size_t)t * (size_t)a.sc_s0;
-    if (threadIdx.x == 0) {
-        s.prefix = 0u;
-        s.above_shift = 32;
-        s.need = a.k;
-        s.cnt_gt = 0;
-        s.n_sel = 0;
-        s.shift = 0;
-        s.open = 1;
-    }
-    __syncthreads();
+    unsigned int prefix = 0u;
+    int above_shift = 32;
+    int need = a.k;
+    int cnt_gt = 0;
+    int n_sel = 0;
+    int last_shift = 0;
+    bool open = true;
+    (void)s;
+
+    auto warp_hist_add = [&](unsigned int bin) {
+        const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
+        if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
+            atomicAdd(&hist[bin], (unsigned int)__popc(peers));
+        }
+    };
 
     const int level_bits[3] = {TQ_TOPK_L0_BITS, TQ_TOPK_L1_BITS, TQ_TOPK_L2_BITS};
     const int level_base[3] = {0, 1 << TQ_TOPK_L0_BITS,
                                (1 << TQ_TOPK_L0_BITS) + (1 << TQ_TOPK_L1_BITS)};
     for (int level = 0; level < 3; ++level) {
-        if (!s.open) {
+        if (!open) {
             break;
         }
         const int bits = level_bits[level];
         const int n_bins = 1 << bits;
-        const unsigned int prefix = s.prefix;
-        const int above_shift = s.above_shift;
         const int shift = above_shift - bits;
         if (level == 0 && l0_summed) {
             const unsigned int* gh = words;
@@ -1899,24 +2003,138 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
             }
             __syncthreads();
         } else {
-        for (int b = threadIdx.x; b < n_bins; b += TQ_TOPK_THREADS) {
-            hist[b] = 0u;
+        uint4* h4 = (uint4*)hist;
+        const int nb4 = n_bins >> 2;
+        for (int b4 = (int)threadIdx.x; b4 < nb4; b4 += TQ_TOPK_THREADS) {
+            h4[b4] = make_uint4(0u, 0u, 0u, 0u);
         }
         __syncthreads();
-        for (int i0 = c0; i0 < hi; i0 += TQ_TOPK_THREADS) {
-            const int i = i0 + (int)threadIdx.x;
-            unsigned int bin = TQ_TOPK_NO_BIN;
-            if (i < hi) {
-                const unsigned int key = tq_select::key_of(__ldcg(srow + i));
-                const bool in =
-                    above_shift >= 32 || (key >> above_shift) == (prefix >> above_shift);
-                if (in) {
-                    bin = (key >> shift) & (unsigned int)(n_bins - 1);
+        if constexpr (FAST_SMEM) {
+            if (use_smem && (((uintptr_t)(srow + c0) & 15u) == 0u)) {
+                const int n4 = span >> 2;
+                const unsigned int mask = (unsigned int)(n_bins - 1);
+                if (level == 0) {
+                    const float4* s4 = (const float4*)(srow + c0);
+                    uint4* k4 = (uint4*)smem_keys;
+                    unsigned int zero_cnt = 0u;
+                    const unsigned int zero_bin = 1u << (bits - 1);
+                    auto add_kv = [&](const uint4& kv) {
+                        const unsigned int b0 = (kv.x >> shift) & mask;
+                        const unsigned int b1 = (kv.y >> shift) & mask;
+                        const unsigned int b2 = (kv.z >> shift) & mask;
+                        const unsigned int b3 = (kv.w >> shift) & mask;
+                        if (b0 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b0], 1u);
+                        if (b1 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b1], 1u);
+                        if (b2 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b2], 1u);
+                        if (b3 == zero_bin) ++zero_cnt; else atomicAdd(&hist[b3], 1u);
+                    };
+                    int i4 = (int)threadIdx.x;
+                    for (; i4 + TQ_TOPK_THREADS < n4; i4 += TQ_TOPK_THREADS * 2) {
+                        const float4 fv0 = (P == 1) ? s4[i4] : __ldcg(s4 + i4);
+                        const float4 fv1 =
+                            (P == 1) ? s4[i4 + TQ_TOPK_THREADS] : __ldcg(s4 + i4 + TQ_TOPK_THREADS);
+                        const uint4 kv0 = make_uint4(
+                            tq_select::key_of(fv0.x), tq_select::key_of(fv0.y),
+                            tq_select::key_of(fv0.z), tq_select::key_of(fv0.w));
+                        const uint4 kv1 = make_uint4(
+                            tq_select::key_of(fv1.x), tq_select::key_of(fv1.y),
+                            tq_select::key_of(fv1.z), tq_select::key_of(fv1.w));
+                        k4[i4] = kv0;
+                        k4[i4 + TQ_TOPK_THREADS] = kv1;
+                        add_kv(kv0);
+                        add_kv(kv1);
+                    }
+                    if (i4 < n4) {
+                        const float4 fv = (P == 1) ? s4[i4] : __ldcg(s4 + i4);
+                        const uint4 kv = make_uint4(
+                            tq_select::key_of(fv.x), tq_select::key_of(fv.y),
+                            tq_select::key_of(fv.z), tq_select::key_of(fv.w));
+                        k4[i4] = kv;
+                        add_kv(kv);
+                    }
+                    const int tail_i = (n4 << 2) + (int)threadIdx.x;
+                    if (tail_i < span) {
+                        const unsigned int kv = tq_select::key_of(
+                            P == 1 ? srow[c0 + tail_i] : __ldcg(srow + c0 + tail_i));
+                        smem_keys[tail_i] = kv;
+                        const unsigned int bt = (kv >> shift) & mask;
+                        if (bt == zero_bin) ++zero_cnt; else atomicAdd(&hist[bt], 1u);
+                    }
+                    #pragma unroll
+                    for (int off = 16; off > 0; off >>= 1) {
+                        zero_cnt += __shfl_xor_sync(0xFFFFFFFFu, zero_cnt, off);
+                    }
+                    if ((threadIdx.x & 31) == 0 && zero_cnt != 0u) {
+                        atomicAdd(&hist[zero_bin], zero_cnt);
+                    }
+                } else {
+                    const uint4* k4 = (const uint4*)smem_keys;
+                    const unsigned int pfx = prefix >> above_shift;
+                    for (int i4 = (int)threadIdx.x; i4 < n4; i4 += TQ_TOPK_THREADS) {
+                        const uint4 kv = k4[i4];
+                        if ((kv.x >> above_shift) == pfx)
+                            atomicAdd(&hist[(kv.x >> shift) & mask], 1u);
+                        if ((kv.y >> above_shift) == pfx)
+                            atomicAdd(&hist[(kv.y >> shift) & mask], 1u);
+                        if ((kv.z >> above_shift) == pfx)
+                            atomicAdd(&hist[(kv.z >> shift) & mask], 1u);
+                        if ((kv.w >> above_shift) == pfx)
+                            atomicAdd(&hist[(kv.w >> shift) & mask], 1u);
+                    }
+                    const int tail_i = (n4 << 2) + (int)threadIdx.x;
+                    if (tail_i < span) {
+                        const unsigned int kv = smem_keys[tail_i];
+                        if ((kv >> above_shift) == pfx) atomicAdd(&hist[(kv >> shift) & mask], 1u);
+                    }
+                }
+            } else {
+                for (int i0 = c0; i0 < hi; i0 += TQ_TOPK_THREADS) {
+                    const int i = i0 + (int)threadIdx.x;
+                    unsigned int bin = TQ_TOPK_NO_BIN;
+                    if (i < hi) {
+                        unsigned int key;
+                        if (use_smem) {
+                            if (level == 0) {
+                                key = tq_select::key_of(P == 1 ? srow[i] : __ldcg(srow + i));
+                                smem_keys[i - c0] = key;
+                            } else {
+                                key = smem_keys[i - c0];
+                            }
+                        } else {
+                            key = tq_select::key_of(P == 1 ? srow[i] : __ldcg(srow + i));
+                        }
+                        const bool in =
+                            above_shift >= 32 || (key >> above_shift) == (prefix >> above_shift);
+                        if (in) {
+                            bin = (key >> shift) & (unsigned int)(n_bins - 1);
+                        }
+                    }
+                    warp_hist_add(bin);
                 }
             }
-            const unsigned int peers = __match_any_sync(0xFFFFFFFFu, bin);
-            if (bin != TQ_TOPK_NO_BIN && (threadIdx.x & 31) == (__ffs((int)peers) - 1)) {
-                atomicAdd(&hist[bin], (unsigned int)__popc(peers));
+        } else {
+            for (int i0 = c0; i0 < hi; i0 += TQ_TOPK_THREADS) {
+                const int i = i0 + (int)threadIdx.x;
+                unsigned int bin = TQ_TOPK_NO_BIN;
+                if (i < hi) {
+                    unsigned int key;
+                    if (use_smem) {
+                        if (level == 0) {
+                            key = tq_select::key_of(P == 1 ? srow[i] : __ldcg(srow + i));
+                            smem_keys[i - c0] = key;
+                        } else {
+                            key = smem_keys[i - c0];
+                        }
+                    } else {
+                        key = tq_select::key_of(P == 1 ? srow[i] : __ldcg(srow + i));
+                    }
+                    const bool in =
+                        above_shift >= 32 || (key >> above_shift) == (prefix >> above_shift);
+                    if (in) {
+                        bin = (key >> shift) & (unsigned int)(n_bins - 1);
+                    }
+                }
+                warp_hist_add(bin);
             }
         }
         __syncthreads();
@@ -1937,31 +2155,38 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
             __syncthreads();
         }
         }
-        tq_select::find_digit(hist, n_bins, s.need, level == 0, sh);
-        if (threadIdx.x == 0) {
-            const int need = sh.need;
-            if (level == 0) {
-                s.n_sel = need;
-            }
-            if (need == 0) {
-                s.need = 0;
-                s.open = 0;
-            } else {
-                s.cnt_gt += sh.above;
-                s.need = need - sh.above;
-                s.prefix |= ((unsigned int)sh.digit) << shift;
-                s.above_shift = shift;
-                s.shift = shift;
-                if (s.need == sh.at || level == 2) {
-                    s.open = 0;
-                }
+        tq_select::find_digit(hist, n_bins, need, level == 0, sh);
+        const int next_need = sh.need;
+        const int digit = sh.digit;
+        const int above = sh.above;
+        const int at = sh.at;
+        if (level == 0) {
+            n_sel = next_need;
+        }
+        if (next_need == 0) {
+            need = 0;
+            open = false;
+        } else {
+            cnt_gt += above;
+            need = next_need - above;
+            prefix |= ((unsigned int)digit) << shift;
+            above_shift = shift;
+            last_shift = shift;
+            if (need == at || level == 2) {
+                open = false;
             }
         }
-        __syncthreads();
     }
 
     // Each CTA's count of its selected columns, then the index-order write.
-    const PersistState st = s;
+    PersistState st;
+    st.prefix = prefix;
+    st.above_shift = above_shift;
+    st.need = need;
+    st.cnt_gt = cnt_gt;
+    st.n_sel = n_sel;
+    st.shift = last_shift;
+    st.open = 0;
     int bg = 0;
     int be = 0;
     if (m > 1) {
@@ -1970,7 +2195,8 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
         int eq = 0;
         if (st.n_sel > 0) {
             for (int i = c0 + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
-                const unsigned int h = tq_select::key_of(__ldcg(srow + i)) >> st.shift;
+                const unsigned int h =
+                    (use_smem ? smem_keys[i - c0] : tq_select::key_of(__ldcg(srow + i))) >> st.shift;
                 gt += h > ph ? 1 : 0;
                 eq += h == ph ? 1 : 0;
             }
@@ -1998,17 +2224,85 @@ __device__ void persist_select(const TqIndexScoreArgs& a, int t, int row, int r,
         th.need = st.need;
         th.cnt_gt = st.cnt_gt;
         th.n_sel = st.n_sel;
-        const ScratchEntries entries{a.scores + (size_t)t * (size_t)a.sc_s0 + c0};
         const PageEmitter emit{&a, t, row};
-        tq_select::emit_index_order(
-            entries, hi - c0, th, sh, [&](int rank, int i, unsigned int) { emit(rank, c0 + i); },
-            bg, be);
+        if (use_smem) {
+            if constexpr (FAST_SMEM) {
+                // Vectorized 8-keys/thread (2x uint4) SMEM index-order emitter:
+                // 2048 keys per sweep (2 sweeps at lv=4066) with one packed
+                // scan_sum per sweep and zero __ballot_sync traffic.
+                const int tid = (int)threadIdx.x;
+                const uint4* k4 = (const uint4*)smem_keys;
+                const unsigned int ph = th.prefix >> th.shift;
+                int carry_gt = bg;
+                int carry_eq = be;
+                for (int base = 0; base < span && (carry_gt < th.cnt_gt || carry_eq < th.need);
+                     base += TQ_TOPK_THREADS * 8) {
+                    const int i0 = base + tid * 8;
+                    unsigned int gt_bits = 0u;
+                    unsigned int eq_bits = 0u;
+                    if (i0 + 7 < span) {
+                        const uint4 v0 = k4[(i0 >> 2)];
+                        const uint4 v1 = k4[(i0 >> 2) + 1];
+                        const unsigned int ks[8] = {
+                            v0.x, v0.y, v0.z, v0.w, v1.x, v1.y, v1.z, v1.w};
+#pragma unroll
+                        for (int b = 0; b < 8; ++b) {
+                            const unsigned int hi_k = ks[b] >> th.shift;
+                            if (hi_k > ph) gt_bits |= (1u << b);
+                            else if (hi_k == ph) eq_bits |= (1u << b);
+                        }
+                    } else {
+                        for (int b = 0; b < 8; ++b) {
+                            if (i0 + b < span) {
+                                const unsigned int hi_k = smem_keys[i0 + b] >> th.shift;
+                                if (hi_k > ph) gt_bits |= (1u << b);
+                                else if (hi_k == ph) eq_bits |= (1u << b);
+                            }
+                        }
+                    }
+                    const int packed = (__popc(gt_bits) << 16) | __popc(eq_bits);
+                    const tq_select::Scan sc = tq_select::scan_sum(packed, sh.warp_sums);
+                    int gt_pos = carry_gt + (sc.excl >> 16);
+                    int eq_pos = carry_eq + (sc.excl & 0xFFFF);
+                    unsigned int sel_bits = gt_bits | eq_bits;
+                    while (sel_bits != 0u) {
+                        const int b = __ffs((int)sel_bits) - 1;
+                        sel_bits &= sel_bits - 1u;
+                        if ((gt_bits >> b) & 1u) {
+                            emit(gt_pos + (eq_pos < th.need ? eq_pos : th.need), c0 + i0 + b);
+                            ++gt_pos;
+                        } else {
+                            if (eq_pos < th.need) {
+                                emit(gt_pos + eq_pos, c0 + i0 + b);
+                            }
+                            ++eq_pos;
+                        }
+                    }
+                    carry_gt += sc.total >> 16;
+                    carry_eq += sc.total & 0xFFFF;
+                }
+            } else {
+                const SmemKeyEntries entries{smem_keys};
+                tq_select::emit_index_order(
+                    entries, hi - c0, th, sh,
+                    [&](int rank, int i, unsigned int) { emit(rank, c0 + i); }, bg, be);
+            }
+        } else {
+            const ScratchEntries entries{a.scores + (size_t)t * (size_t)a.sc_s0 + c0};
+            tq_select::emit_index_order(
+                entries, hi - c0, th, sh, [&](int rank, int i, unsigned int) { emit(rank, c0 + i); },
+                bg, be);
+        }
     }
-    __syncthreads();
+    if (m > 1) {
+        __syncthreads();
+    }
     if (r == 0) {
         finish_token(a, t, row, st.n_sel);
     }
-    __syncthreads();
+    if (m > 1) {
+        __syncthreads();
+    }
 }
 
 // RING: the key tiles double-buffer through cp.async (TqIndexScoreArgs::ring),
@@ -2021,8 +2315,47 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     const int P = a.persist;
     const int p = blockIdx.y;
     const int tiles = (max_live + TQ_INDEX_COLS - 1) / TQ_INDEX_COLS;
-    const int t0 = (int)(((long long)tiles * p) / P);
-    const int t1 = (int)(((long long)tiles * (p + 1)) / P);
+    const size_t q_bytes = (size_t)((unsigned char*)tile_smem - (unsigned char*)qs);
+    const size_t ring_bytes =
+        (a.ring > 0 && a.ring_n > 0) ? (size_t)a.ring_n * (size_t)a.ring : 0u;
+    const size_t l0_end =
+        a.l0_off > 0 ? (size_t)a.l0_off + (size_t)(1 << TQ_TOPK_L0_BITS) * 4 : 0u;
+    size_t tail_bytes = ring_bytes > (size_t)TQ_TOPK_MAX_BINS * 4
+                            ? ring_bytes
+                            : (size_t)TQ_TOPK_MAX_BINS * 4;
+    if (l0_end > tail_bytes) {
+        tail_bytes = l0_end;
+    }
+    const size_t total_smem = q_bytes + tail_bytes;
+    unsigned int* const sel_hist = (unsigned int*)qs;
+    unsigned int* const smem_keys = sel_hist + TQ_TOPK_MAX_BINS;
+    const int smem_key_cap =
+        total_smem > (size_t)TQ_TOPK_MAX_BINS * 4
+            ? (int)((total_smem - (size_t)TQ_TOPK_MAX_BINS * 4) / sizeof(unsigned int))
+            : 0;
+    // For single-token decode groups (n_tok == 1, P > 1): when live columns
+    // fit in one CTA's shared memory (smem_key_cap, ~10k pages = ~40k tokens),
+    // select on CTA 0 alone with zero multi-CTA selection barriers and
+    // vectorized float4/uint4 SMEM histograms. Above smem_key_cap, bound
+    // selection to 16 CTAs so each CTA still caches its slice in SMEM.
+    const bool fast_1tok = (P > 1) && (n_tok == 1);
+    const int active_P = fast_1tok ? (tiles < P ? tiles : P) : P;
+    int sel_P = P;
+    if (fast_1tok) {
+        const int max_1cta = smem_key_cap < 6144 ? smem_key_cap : 6144;
+        if (max_live <= max_1cta) {
+            sel_P = 1;
+        } else {
+            sel_P = 16;
+            if (sel_P > active_P) sel_P = active_P;
+            if (sel_P < 1) sel_P = 1;
+        }
+        if (p >= active_P) {
+            return;
+        }
+    }
+    const int t0 = (p < active_P) ? (int)(((long long)tiles * p) / active_P) : tiles;
+    const int t1 = (p < active_P) ? (int)(((long long)tiles * (p + 1)) / active_P) : tiles;
     const int D = a.dim;
     const int ld = D + TQ_INDEX_PAD;
     const int rows = n_tok * a.heads;
@@ -2034,26 +2367,45 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     int* gone = a.counters + gridDim.x + (size_t)g * (size_t)a.max_chunks;
     int phase = 0;
 
-    // Zero this CTA's share of the group's histograms; the first barrier
-    // orders it before any CTA adds to them.
-    for (int j = 0; j < n_tok; ++j) {
-        unsigned int* w = persist_token_words(a, start + j);
-        const int lo = (int)(((long long)TQ_PERSIST_HIST_WORDS * p) / P);
-        const int hi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (p + 1)) / P);
-        for (int i = lo + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
-            w[i] = 0u;
-        }
-        if (p == 0 && threadIdx.x == 0) {
-            *persist_token_bar(a, start + j) = 0;
+    if (fast_1tok) {
+        if (sel_P > 1 && p < sel_P) {
+            unsigned int* w = persist_token_words(a, start);
+            const int lo = (int)(((long long)TQ_PERSIST_HIST_WORDS * p) / sel_P);
+            const int hi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (p + 1)) / sel_P);
+            for (int i = lo + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
+                w[i] = 0u;
+            }
+            if (p == 0 && threadIdx.x == 0) {
+                *persist_token_bar(a, start) = 0;
+            }
         }
     }
+    // Zero this CTA's share of the group's histograms; the first barrier
+    // orders it before any CTA adds to them. When P <= n_tok (or fast_1tok)
+    // we skip the full-P zeroing and its extra barrier.
+    const bool need_hist = !fast_1tok && (P > n_tok);
+    if (need_hist) {
+        for (int j = 0; j < n_tok; ++j) {
+            unsigned int* w = persist_token_words(a, start + j);
+            const int lo = (int)(((long long)TQ_PERSIST_HIST_WORDS * p) / P);
+            const int hi = (int)(((long long)TQ_PERSIST_HIST_WORDS * (p + 1)) / P);
+            for (int i = lo + (int)threadIdx.x; i < hi; i += TQ_TOPK_THREADS) {
+                w[i] = 0u;
+            }
+            if (p == 0 && threadIdx.x == 0) {
+                *persist_token_bar(a, start + j) = 0;
+            }
+        }
 
-    // The zeroing's half of a barrier: waited on only once the scores are
-    // in, where the level-0 histogram summed while scoring is added.
-    persist_arrive(bar, phase);
+        // The zeroing's half of a barrier: waited on only once the scores are
+        // in, where the level-0 histogram summed while scoring is added.
+        persist_arrive(bar, phase);
+    }
     // One token's level-0 histogram summed as its scores are written: its
     // selection's CTAs and column runs are the scoring's (persist_select).
-    unsigned int* l0 = a.l0_off > 0 && n_tok == 1 ? (unsigned int*)(tile_smem + a.l0_off) : nullptr;
+    unsigned int* l0 =
+        !fast_1tok && a.l0_off > 0 && n_tok == 1 ? (unsigned int*)(tile_smem + a.l0_off)
+                                                 : nullptr;
     if (l0 != nullptr) {
         for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
             l0[b] = 0u;
@@ -2108,12 +2460,16 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
             }
         }
     }
+    const bool direct_h4 =
+        RING && (q8 != nullptr || q_unscale != nullptr) && a.heads == 4 && l0 == nullptr;
+    int cur_slot = 0;
+    int nx_slot = S > 1 ? S - 1 : 0;
     for (int c = t0; c < t1; ++c) {
         __syncthreads();
         if (q8 != nullptr || q_unscale != nullptr) {
             const int nx = c + S - 1;
             if (nx < t1) {
-                unsigned char* dst = tile_smem + (size_t)((nx - t0) % S) * (size_t)a.ring;
+                unsigned char* dst = tile_smem + (size_t)nx_slot * (size_t)a.ring;
                 if (q8 != nullptr) {
                     fetch_keys_s8(a, dst, nx, max_live, clamp_page(a, page));
                 } else {
@@ -2130,7 +2486,18 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
                 tq_mma::cp_async_wait<3>();
             }
             __syncthreads();
-            const unsigned char* cur = tile_smem + (size_t)((c - t0) % S) * (size_t)a.ring;
+            const unsigned char* cur = tile_smem + (size_t)cur_slot * (size_t)a.ring;
+            if (++cur_slot == S) cur_slot = 0;
+            if (++nx_slot == S) nx_slot = 0;
+            if (direct_h4) {
+                if (q8 != nullptr) {
+                    score_tile_s8<true>(a, q8, q_hw, cur, acc_s, n_tok, rows_pad, c, start);
+                } else {
+                    score_tile_fp8<true>(a, (const __half*)qs, q_unscale, q_hw, cur, acc_s, n_tok,
+                                         rows_pad, ld, c, start);
+                }
+                continue;
+            }
             if (q8 != nullptr) {
                 score_tile_s8(a, q8, q_hw, cur, acc_s, n_tok, rows_pad);
             } else {
@@ -2183,18 +2550,65 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
             }
         }
     }
-    persist_wait(bar, P, phase);  // histograms and token barriers zeroed
-    if (l0 != nullptr) {
-        unsigned int* gh = persist_token_words(a, start);
-        for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
-            const unsigned int v = l0[b];
-            if (v != 0u) {
-                atomicAdd(gh + b, v);
+    if (fast_1tok) {
+        if constexpr (RING) {
+            tq_mma::cp_async_wait<0>();
+        }
+        __syncthreads();
+        if (threadIdx.x == 0) {
+            __threadfence();
+            atomicAdd(bar, 1);
+        }
+        if (p >= sel_P) {
+            return;
+        }
+        if (threadIdx.x == 0) {
+            while (load_acquire(bar) < active_P) {
+                __nanosleep(16);
+            }
+            if (sel_P == 1) {
+                *bar = 0;
+                __threadfence();
             }
         }
+        __syncthreads();
+        persist_select<RING>(a, start, row, p, sel_P, sel_hist, sh, *st, false, smem_keys,
+                             smem_key_cap);
+        if (sel_P > 1) {
+            __syncthreads();
+            if (threadIdx.x == 0) {
+                __threadfence();
+                if (atomicAdd(gone, 1) == sel_P - 1) {
+                    *bar = 0;
+                    *gone = 0;
+                    __threadfence();
+                }
+            }
+        }
+        return;
     }
-    __threadfence();
-    persist_barrier(bar, P, phase);  // scores written, level-0 histogram summed
+
+    if (P > 1) {
+        if (need_hist) {
+            persist_wait(bar, P, phase);  // histograms and token barriers zeroed
+            if (l0 != nullptr) {
+                unsigned int* gh = persist_token_words(a, start);
+                for (int b = threadIdx.x; b < (1 << TQ_TOPK_L0_BITS); b += TQ_TOPK_THREADS) {
+                    const unsigned int v = l0[b];
+                    if (v != 0u) {
+                        atomicAdd(gh + b, v);
+                    }
+                }
+            }
+        }
+        __threadfence();
+        persist_barrier(bar, P, phase);  // scores written, level-0 histogram summed
+    } else {
+        if constexpr (RING) {
+            tq_mma::cp_async_wait<0>();
+        }
+        __syncthreads();
+    }
 
     // Each token selects on a share of the group's CTAs of its own (all of
     // them for one token, one CTA for several tokens when there are fewer
@@ -2205,17 +2619,23 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
         int hi = (int)(((long long)P * (j + 1)) / n_tok);
         hi = hi > lo ? hi : lo + 1;
         if (p >= lo && p < hi) {
-            persist_select(a, start + j, row, p - lo, hi - lo, hist, sh, *st, l0 != nullptr);
+            persist_select<RING>(a, start + j, row, p - lo, hi - lo,
+                                 (hi - lo == 1) ? sel_hist : hist, sh, *st,
+                                 P > 1 && l0 != nullptr,
+                                 (hi - lo == 1) ? smem_keys : nullptr,
+                                 (hi - lo == 1) ? smem_key_cap : 0);
         }
     }
     // The last CTA out rewinds the group's barrier for the next launch.
-    __syncthreads();
-    if (threadIdx.x == 0) {
-        __threadfence();
-        if (atomicAdd(gone, 1) == P - 1) {
-            *bar = 0;
-            *gone = 0;
+    if (P > 1) {
+        __syncthreads();
+        if (threadIdx.x == 0) {
             __threadfence();
+            if (atomicAdd(gone, 1) == P - 1) {
+                *bar = 0;
+                *gone = 0;
+                __threadfence();
+            }
         }
     }
 }
@@ -2233,14 +2653,70 @@ __device__ __forceinline__ void index_key_store(const TqIndexKeyStoreArgs& a)
     if (r >= a.n) {
         return;
     }
-    const int page = a.pages[r];
-    if (page < 0 || page >= a.num_pages) {
-        return;
-    }
+    int page;
+    float x[4];
     const __nv_bfloat16* src = (const __nv_bfloat16*)a.rows + (size_t)r * (size_t)a.rows_s0;
-    const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane));
-    const float2 hi = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane + 2));
-    float x[4] = {lo.x, lo.y, hi.x, hi.y};
+    if (a.index_view != nullptr) {
+        const int64_t slot = a.slots_is_i64 ? ((const int64_t*)a.slots)[r]
+                                            : (int64_t)((const int*)a.slots)[r];
+        if (slot < 0) {
+            return;
+        }
+        page = (int)(slot / a.ratio);
+        const int pos_in_page = (int)(slot - (int64_t)page * a.ratio);
+        if (page < 0 || page >= a.num_pages) {
+            return;
+        }
+        const uint2 raw2 = *(const uint2*)(src + 4 * lane);
+        __nv_bfloat16* pg_base = (__nv_bfloat16*)a.index_view + (size_t)page * (size_t)a.index_s0;
+        *(uint2*)(pg_base + (size_t)pos_in_page * (size_t)a.index_s1 + 4 * lane) = raw2;
+        const __nv_bfloat162* rbf = reinterpret_cast<const __nv_bfloat162*>(&raw2);
+        const float2 rlo = __bfloat1622float2(rbf[0]);
+        const float2 rhi = __bfloat1622float2(rbf[1]);
+        float sum[4] = {rlo.x, rlo.y, rhi.x, rhi.y};
+        for (int s = 0; s < a.ratio; ++s) {
+            if (s == pos_in_page) {
+                continue;
+            }
+            const uint2 v2 = *(const uint2*)(pg_base + (size_t)s * (size_t)a.index_s1 + 4 * lane);
+            const __nv_bfloat162* vbf = reinterpret_cast<const __nv_bfloat162*>(&v2);
+            const float2 vlo = __bfloat1622float2(vbf[0]);
+            const float2 vhi = __bfloat1622float2(vbf[1]);
+            sum[0] += vlo.x;
+            sum[1] += vlo.y;
+            sum[2] += vhi.x;
+            sum[3] += vhi.y;
+        }
+        const float inv_r = 1.0f / (float)a.ratio;
+        float ssq = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            x[j] = __bfloat162float(__float2bfloat16(sum[j] * inv_r));
+            ssq += x[j] * x[j];
+        }
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            ssq += __shfl_xor_sync(0xFFFFFFFFu, ssq, off);
+        }
+        const float rstd = rsqrtf(ssq * (1.0f / 128.0f) + a.eps);
+        const float4 fw = *(const float4*)(a.norm_w + 4 * lane);
+        const float w[4] = {fw.x, fw.y, fw.z, fw.w};
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            x[j] = __bfloat162float(__float2bfloat16(x[j] * rstd * w[j]));
+        }
+    } else {
+        page = a.pages[r];
+        if (page < 0 || page >= a.num_pages) {
+            return;
+        }
+        const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane));
+        const float2 hi = __bfloat1622float2(*(const __nv_bfloat162*)(src + 4 * lane + 2));
+        x[0] = lo.x;
+        x[1] = lo.y;
+        x[2] = hi.x;
+        x[3] = hi.y;
+    }
     const bool rope = a.rot > 0 && (a.inv_freq != nullptr || a.cos != nullptr);
     const int half = a.rot >> 1;
     const int hl = half >> 2;

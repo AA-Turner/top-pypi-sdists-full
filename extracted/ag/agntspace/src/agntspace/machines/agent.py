@@ -145,6 +145,7 @@ class MachineAgent:
             "memory_total": int(total * 1024 * 1024) if total is not None else None,
             "cpu_count": os.cpu_count(),
             "gpus": sample.get("gpus") or [],
+            "form": sample.get("form") or "",
             "runners": self.supervisor.status(),
             "running_jobs": sorted(self._tasks),
             "inference": self._inference,

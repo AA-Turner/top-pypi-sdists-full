@@ -22,6 +22,7 @@ from typing import Any, Protocol
 from playwright.async_api import Page
 
 from .client import ServiceInboxClient, SyncServiceInboxClient, inbox_url_from_env
+from .email_step import read_email_step
 from .opener import OpenedEmail, open_email
 from .rule import EmailRule
 from .session import Email, InboxError, InboxSession, candidate_dict
@@ -43,6 +44,10 @@ class InboxProvider(Protocol):
         """The run's address in ``inbox``, made on first use (``var()``)."""
         ...
 
+    async def open_fixed(self, inbox: str) -> str | None:
+        """The address of a fixed inbox no step typed yet (``InboxSession.open_fixed``), or None."""
+        ...
+
     async def pick(self, inbox: str, rule: EmailRule, wait_seconds: Any, read_id: str) -> Email:
         """The email a recorded read uses. Raises ``InboxRuleMiss`` on a miss."""
         ...
@@ -59,6 +64,10 @@ class InboxProvider(Protocol):
 
     async def done(self, email: Email, read_id: str, passed: bool) -> None:
         """The read finished. Claims the email when ``passed``."""
+        ...
+
+    async def read_email(self, inbox: str, step: str, wait_seconds: Any) -> dict[str, Any]:
+        """Classic Kane's email step (``email_step.read_email_step``) in this run."""
         ...
 
 
@@ -83,6 +92,9 @@ class ExportInboxProvider:
 
     def address_sync(self, inbox: str) -> str:
         return self.session.address_sync(inbox)
+
+    async def open_fixed(self, inbox: str) -> str | None:
+        return await self.session.open_fixed(inbox)
 
     async def pick(self, inbox: str, rule: EmailRule, wait_seconds: Any, read_id: str) -> Email:
         async def list_fn(name: str):
@@ -112,6 +124,9 @@ class ExportInboxProvider:
         if passed:
             self.session.claim(email.id)
 
+    async def read_email(self, inbox: str, step: str, wait_seconds: Any) -> dict[str, Any]:
+        return await read_email_step(self.session, inbox, step, wait_seconds)
+
 
 # Re-entrant: the SIGTERM handler runs on the main thread, possibly while get_provider() holds
 # the lock, and ends the owner through end_export_owner(), which takes it too.
@@ -133,6 +148,12 @@ def disable_export_provider() -> None:
     _export_disabled = True
 
 
+# The Chrome or Chromium the email page opens in, for a host where Playwright's own build is not
+# installed and the browser is not in Playwright's folder (HyperExecute keeps Chrome in its own
+# store). Unset or empty: Playwright's Chromium, else the newest one in Playwright's folder.
+EMAIL_BROWSER_ENV = "TESTMU_EMAIL_BROWSER"
+
+
 def _make_export_provider() -> ExportInboxProvider:
     username = os.getenv("LT_USERNAME", "")
     access_key = os.getenv("LT_ACCESS_KEY", "")
@@ -145,7 +166,7 @@ def _make_export_provider() -> ExportInboxProvider:
                            sync_client=SyncServiceInboxClient(base_url, username, access_key),
                            allow_fixed=True)
     _install_teardown()
-    return ExportInboxProvider(session)
+    return ExportInboxProvider(session, executable=os.getenv(EMAIL_BROWSER_ENV) or None)
 
 
 def get_provider() -> Any:

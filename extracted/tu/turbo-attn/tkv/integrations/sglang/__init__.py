@@ -2,7 +2,6 @@
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
 "SGLang integration for TKV."
 
-import inspect
 import logging
 import sys
 
@@ -32,6 +31,11 @@ from tkv.integrations.sglang._adapter import (
 )
 from tkv.integrations.sglang._args import runner_args
 from tkv.integrations.sglang._recent_ring import warm_stage
+from tkv.integrations.sglang._registry import (
+    install_sglang_hooks,
+    register_attention_backend,
+    register_kv_cache,
+)
 from tkv.integrations.sglang._resolution import (  # noqa: F401  (re-exported)
     _FINAL_RESOLUTION_STEP,
     _PRE_RESOLUTION_STEP,
@@ -242,15 +246,12 @@ def _build_tkv_mla_pool(runner):
 
 def _require_hybrid_swa_seams(runner) -> None:
     "Require SGLang seams for hybrid sliding-window pool sizing."
-    from sglang.srt.plugins import kv_cache as sg_kv
-
-    _require_seam(sg_kv.get_cell_size, "layer_ids", "plugins.kv_cache.get_cell_size")
     if getattr(runner, "swa_max_total_num_tokens", None) is None:
         raise StaleSglangForkError(
-            "The installed SGLang is not the TKV fork: its KV-cache configurator does not hand "
-            "a hybrid sliding-window model's SWA token count to the pool factory "
-            "(runner.swa_max_total_num_tokens). TKV needs arbicity/sglang-turbo `main`; use an "
-            "image built from docker/Dockerfile.sglang."
+            "The installed SGLang did not surface a hybrid sliding-window model's SWA token "
+            "count to the pool factory (runner.swa_max_total_num_tokens). Ensure "
+            "tkv.integrations.sglang.register() ran on SGLang >= "
+            f"{_SGLANG_BASE} before pool construction."
         )
 
 
@@ -504,29 +505,12 @@ def _is_tkv_bypass(runner) -> bool:
     return getattr(sa, "kv_cache_dtype", None) in _TKV_BYPASS_KV_CACHE_DTYPES
 
 
-def _require_seam(fn, param: str, where: str) -> None:
-    "Require that a function accepts the specified parameter."
-    params = inspect.signature(fn).parameters
-    if param in params or any(p.kind is p.VAR_KEYWORD for p in params.values()):
-        return
-    raise StaleSglangForkError(
-        f"The installed SGLang is not the TKV fork: {where}() has no {param!r} "
-        f"parameter. TKV needs arbicity/sglang-turbo `main` (upstream {_SGLANG_BASE} plus "
-        "the plugin-seam commit: sglang/srt/plugins/{attention,kv_cache}.py with "
-        "cell_size_factory and multi_step_factory). Use an image built from "
-        "docker/Dockerfile.sglang "
-        f"or overlay that fork onto a {_SGLANG_BASE} install."
-    )
-
-
 _CONFIG_PLAN = None
 
 
 def _register_kv_dtype(name: str, torch_dtype) -> None:
     "Register a cache dtype with the TKV pool factory."
-    from sglang.srt.plugins import kv_cache as sg_kv
-
-    sg_kv.register(
+    register_kv_cache(
         name,
         torch_dtype=torch_dtype,
         pool_factory=_build_tkv_pool,
@@ -552,27 +536,27 @@ def _adopt_bypass_kv_cache_dtype(slot) -> None:
 
 
 def register() -> None:
-    "Register TKV's cache dtype, attention backend, and resolution hooks with SGLang."
+    "Register TKV's cache dtype, attention backend, and hooks with SGLang."
     try:
-        from sglang.srt.plugins import attention as sg_attn
-        from sglang.srt.plugins import kv_cache as sg_kv
-        from sglang.srt.server_args import (
+        from sglang.srt.arg_groups.choices import (
             add_attention_backend_choices,
             add_kv_cache_dtype_choices,
         )
+        from sglang.srt.layers.attention.attention_registry import (  # noqa: F401
+            ATTENTION_BACKENDS,
+        )
+        from sglang.srt.plugins.hook_registry import HookRegistry  # noqa: F401
     except ImportError as e:
         raise StaleSglangForkError(
-            f"The installed SGLang is not the TKV fork ({e}). TKV needs "
-            f"arbicity/sglang-turbo `main` (upstream {_SGLANG_BASE} plus the plugin-seam commit: "
-            "sglang/srt/plugins/{attention,kv_cache}.py and the extensible "
-            "kv-cache-dtype / attention-backend choices in server_args). Use an image "
+            f"The installed SGLang lacks the {_SGLANG_BASE} plugin APIs ({e}). TKV needs "
+            f"SGLang >= {_SGLANG_BASE} (HookRegistry, ATTENTION_BACKENDS, and extensible "
+            "kv-cache-dtype / attention-backend choices in arg_groups.choices). Use an image "
             "built from docker/Dockerfile.sglang."
         ) from e
 
-    # Preflight + calibration load run BEFORE we touch SGLang's plugin
-    # registries so a malformed bundle aborts boot before any model
-    # weights are pulled. Mirrors the vLLM plugin's order: preflight →
-    # calibration → backend registration.
+    # Preflight + calibration load run BEFORE we touch SGLang's registries
+    # so a malformed bundle aborts boot before any model weights are pulled.
+    # Mirrors the vLLM plugin's order: preflight -> calibration -> registration.
     plan = _config_plan()
     # An engine that also serves other cache dtypes through this plugin calibrates
     # only the deployment that serves tkv.
@@ -583,7 +567,6 @@ def register() -> None:
         model=served_model_from_argv(sys.argv),
     )
     _load_calibration_once(served_model_from_argv(sys.argv))
-    _require_seam(sg_kv.register, "cell_size_factory", "plugins.kv_cache.register")
 
     add_kv_cache_dtype_choices(list(_TKV_KV_CACHE_DTYPES))
     add_attention_backend_choices([_TKV_ATTENTION_BACKEND])
@@ -591,23 +574,22 @@ def register() -> None:
     # dtype paired with ``turbo-attn``, and a bare ``--attention-backend
     # turbo-attn`` must resolve to the codec, not to the bypass arm.
     plan.adapter.bind_cache_dtype(_TKV_KV_CACHE_DTYPE, torch.uint8)
-    _require_seam(sg_attn.register, "multi_step_factory", "plugins.attention.register")
-    _require_seam(sg_attn.register, "paged_tree_speculation", "plugins.attention.register")
     # paged_tree_speculation: the draft-tree decode reads each branch's
     # page-aligned pages with the duplicated prefix tail
     # (_metadata.draft_branch_block_table), the layout SGLang's
     # topk > 1 / page_size > 1 gate asks a backend for.
-    sg_attn.register(
+    register_attention_backend(
         _TKV_ATTENTION_BACKEND,
         _create_tkv_backend,
         multi_step_factory=_create_tkv_multi_step_backend,
         paged_tree_speculation=True,
     )
     adopt_bypass_slot(_adopt_bypass_kv_cache_dtype)
+    install_sglang_hooks()
     _install_resolution_hooks()
     logger.info(
         "TKV: registered kv-cache-dtype=%s and attention-backend='%s' "
-        "via sglang.srt.plugins; either flag alone implies the other",
+        "via SGLang HookRegistry; either flag alone implies the other",
         list(_TKV_KV_CACHE_DTYPES),
         _TKV_ATTENTION_BACKEND,
     )

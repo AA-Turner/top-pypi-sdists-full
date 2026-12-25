@@ -1,6 +1,6 @@
 """Spec 169 section 6 (S-169-21): the codec of the gate's records, whose types are
-`domain.gate_records`: `tick.json`, `ticks.jsonl`, `sessions.jsonl` and `handed.json` in a gate's
-state folder, their names, the keys each holds, and reading and writing them. Lifted from
+`domain.gate.gate_records`: `tick.json`, `ticks.jsonl`, `sessions.jsonl`, `handed.json` and `prune.json`
+in a gate's state folder, their names, the keys each holds, and reading and writing them. Lifted from
 `gate.py`, `gate_files.py`, `walk.py` and `history.py`, which import each name back.
 
 A file keeps the form it had: a gate may run on an older release than the one that wrote the file
@@ -11,13 +11,14 @@ It imports no gate, no walk and no GitHub client, so a read of a gate loads none
 
 import datetime as dt
 import json
+import math
 import os
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.gate_records import (
+from shipmill.domain.gate.gate_records import (
     CATCH_UP_KEY,
     LIVE,
     MAX_SESSIONS,
@@ -54,6 +55,7 @@ from shipmill.domain.gate_records import (
     NotTaken,
     Phases,
     PrecheckRun,
+    PruneRecord,
     PruneRun,
     Reader,
     ReadsAs,
@@ -71,10 +73,12 @@ from shipmill.domain.gate_records import (
     Waits,
 )
 from shipmill.domain.grammar import LOGIN, REFUSAL_KEY, SUBJECT_KEY, WAITED
-from shipmill.domain.holder import Holder
+from shipmill.domain.items.clause import Clause
+from shipmill.domain.items.holder import Holder
+from shipmill.domain.items.step import Step
+from shipmill.domain.items.walk import ClauseHold, GateRecord, Walk, WalkReading
 from shipmill.domain.reference import ItemRef
-from shipmill.domain.step import Step
-from shipmill.domain.version import Version
+from shipmill.domain.release.version import Version
 from shipmill.policy.refused_key import RefusedKey
 
 
@@ -105,6 +109,44 @@ def text(value: object, what: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{what} must be a string")
     return value
+
+
+# -- prune.json -------------------------------------------------------------------------------------
+
+
+PRUNE = "prune.json"  # the last prune's attempt: when, whether it worked, and since when it fails (spec 045)
+PRUNE_KEYS = {"at", "ok", "error", "failing_since", "removed"}
+
+
+def load_prune(path: Path) -> PruneRecord | None:
+    """prune.json; None before a prune wrote one. A malformed file fails"""
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or set(data) != PRUNE_KEYS:
+            raise ValueError(f"expected exactly {', '.join(sorted(PRUNE_KEYS))}")
+        ok, error, since, removed = data["ok"], data["error"], data["failing_since"], data["removed"]
+        if not isinstance(ok, bool):
+            raise ValueError("ok must be true or false")
+        if error is not None and not isinstance(error, str):
+            raise ValueError("error must be a string or null")
+        if not isinstance(removed, int) or isinstance(removed, bool):
+            raise ValueError("removed must be an integer")
+        at = moment(data["at"], "at")
+        return PruneRecord(at, ok, error, None if since is None else moment(since, "failing_since"), removed)
+    except ValueError as exc:  # json.JSONDecodeError is one
+        raise malformed(path, exc) from None
+
+
+def save_prune(path: Path, record: PruneRecord) -> None:
+    """Written to a temporary file and moved into place, so a tick never leaves half a file"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    since = None if record.failing_since is None else record.failing_since.isoformat()
+    data = {"at": record.at.isoformat(), "ok": record.ok, "error": record.error, "failing_since": since}
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_text(json.dumps(data | {"removed": record.removed}, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
 
 
 # -- handed.json ------------------------------------------------------------------------------------
@@ -504,7 +546,7 @@ NOT_TAKEN_KEYS = frozenset({"at", "count", "issues"})
 def waiting_state(state: str) -> bool:
     """A state of the table that places it in no tier: no tier's read prints a row of it"""
     # read here alone: the table loads the triage read, which no other read of a record needs
-    from shipmill.domain import triage_states
+    from shipmill.domain.items import triage_states
 
     found = triage_states.states().get(state)
     return found is not None and found.tier is None
@@ -891,7 +933,9 @@ def session_of(data: Mapping[str, object]) -> SessionEnd:
         raise ValueError("subtype must be a string or null")
     if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0):
         raise ValueError("seconds must be a whole number or null")
-    if cost is not None and (isinstance(cost, bool) or not isinstance(cost, int | float) or cost < 0):
+    if cost is not None and (
+        isinstance(cost, bool) or not isinstance(cost, int | float) or not math.isfinite(cost) or cost < 0
+    ):
         raise ValueError("cost_usd must be a number or null")
     how, is_error = data.get("end"), data.get("is_error")
     if how is not None and not isinstance(how, str):
@@ -922,3 +966,71 @@ def session_of(data: Mapping[str, object]) -> SessionEnd:
         None if touched is None else tuple(touched),
         unpushed,
     )
+
+
+# -- the gate's own state of a repo, as `items show` combines it with the facts ----------------------
+
+
+def walk_reading(record: Mapping[str, object]) -> WalkReading | None:
+    """A tick record's walk reading of one item (spec 149's `items`), None for one that tick didn't
+    walk; a record this release can't read is refused"""
+    walk = record.get("walk")
+    if walk is None:
+        return None
+    if not isinstance(walk, str) or walk not in set(Walk):
+        raise ShipmillError(f"tick.json: an item's walk is one of the walk's statuses, got {walk!r}")
+    own, reason, until, session = (record.get(k) for k in ("own", "reason", "until", "session"))
+    if not isinstance(own, str) or own not in set(Holder):
+        raise ShipmillError(f"tick.json: an item's own holder is a holder, got {own!r}")
+    for name, value in (("reason", reason), ("until", until), ("session", session)):
+        if value is not None and not isinstance(value, str):
+            raise ShipmillError(f"tick.json: an item's {name} is text or null, got {value!r}")
+    clause = None
+    if Walk(walk) is Walk.HELD:
+        said = record.get("clause")
+        if not isinstance(said, str) or said not in set(Clause):
+            raise ShipmillError(f"tick.json: a held item names its clause, got {said!r}")
+        clause = ClauseHold(Clause(said))
+    try:
+        at = None if until is None else dt.datetime.fromisoformat(str(until))
+    except ValueError:
+        raise ShipmillError(f"tick.json: an item's until is an ISO time, got {until!r}") from None
+    if at is not None and at.tzinfo is None:
+        raise ShipmillError(f"tick.json: an item's until carries its offset, got {until!r}")
+    at = None if at is None else at.astimezone(dt.UTC)
+    return WalkReading(
+        Walk(walk),
+        reason if isinstance(reason, str) else None,
+        Holder(own),
+        at,
+        session if isinstance(session, str) else None,
+        clause,
+    )
+
+
+def gate_record(state: Path, repo: str, own_repo: bool) -> GateRecord:
+    """S-158-8: the gate's own state of repo from its state folder: the last tick's time and walk
+    readings (tick.json's `items`) and its hands (handed.json's subjects); empty for a repo the
+    folder's gate doesn't tick (own_repo false) and before any tick"""
+    if not own_repo:
+        return GateRecord()
+
+    tick = load_tick_seen(state / TICK)
+    walked: dict[ItemRef, WalkReading] = {}
+    if tick is not None and tick.items is not None:
+        records = tick.items.get(ITEMS)
+        if not isinstance(records, list):
+            raise ShipmillError(f"{state / TICK}: items is a list of records")
+        for record in records:
+            number = record.get("number") if isinstance(record, dict) else None
+            if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+                raise ShipmillError(f"{state / TICK}: an item record names its number, got {record!r}")
+            found = walk_reading(record)
+            if found is not None:
+                walked[ItemRef(repo, number)] = found
+    handed: dict[ItemRef, dt.datetime] = {}
+    for key, hand in load_hands(state / HANDED).items():
+        if SUBJECT_KEY.fullmatch(key) is not None:
+            number = ItemRef(repo, int(key.rsplit("#", 1)[1]))
+            handed[number] = max(handed.get(number, hand.at), hand.at).astimezone(dt.UTC)
+    return GateRecord(None if tick is None else tick.at.astimezone(dt.UTC), walked, handed)

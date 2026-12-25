@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ....foundation.durable.run_lock import is_run_held
 from ....foundation.os_backend import os_backend as oscompat
 from ....generated.held_outputs import NO_LIST, SHARED_FOLDER, OutputSweep
 from ...held_files import mask_path
@@ -23,6 +25,11 @@ CLAIM_STALE_SECONDS = 600
 #: `writer_gone`: a run whose points the server still stores ends only when asked again.
 ASK_AGAIN_SECONDS = 120.0
 ASK_AGAIN_EVERY_SECONDS = 5.0
+#: What `run_command` does for its caller: ``RECOVER_UNSAID`` when nobody has said on the run yet that its outputs are
+#: not all stored.
+RECOVER, RECOVER_UNSAID = "--recover", "--recover-unsaid"
+#: The most that takes: with no network the files are queued all the same, and soon.
+SAY_PENDING_SECONDS = 5.0
 
 
 # -- recovery ------------------------------------------------------------------------------
@@ -125,7 +132,47 @@ def _recovery_client(record: dict) -> tuple[Any, Any]:
         return None, Journal(record.get("journal_dir") or None, context=context)
 
 
-def recover(entry_path: str) -> dict | None:
+def _load_plan(record: dict) -> SweepPlan | None:
+    baseline = record.get("baseline")
+    return SweepPlan.load(get_plan_path(Path(str(baseline)))) if baseline else None
+
+
+def _can_have_helper(record: dict, *, should_trust_pid: bool = True) -> bool:
+    """Whether a log helper may still list the window's files, or send them. Of one whose lock this container cannot see,
+    nobody can tell: then it may until its list is as old as the claim of a recoverer that died. ``should_trust_pid``: a
+    record that does not say which container its pids are of is taken for one of this container."""
+    at_work = _is_helper_at_work(record)
+    if not should_trust_pid and record.get("helper_pid") and "pidns" not in record:
+        at_work = None
+    if at_work is not None:
+        return at_work
+    try:
+        return time.time() - get_plan_path(Path(str(record.get("baseline")))).stat().st_mtime < CLAIM_STALE_SECONDS
+    except OSError:
+        return True  # not listed yet
+
+
+def _can_recover_here(record: dict, *, has_folder: bool = False) -> bool:
+    """Whether a recovery in this container can do anything for a window that may be another container's: that one may still
+    be at it, or have the files alone. Without this, one ran, called every file it did not see changed, and dropped the
+    list. ``has_folder``: the job's folder was handed to it."""
+    if _has_pids_elsewhere(record) and (is_run_held(str(record.get("run_id"))) or _can_have_helper(record)):
+        return False
+    if has_folder or _has_files_here(record):
+        return True
+    if _is_offline_record(record) and not _is_offline_queue(record.get("journal_dir")):
+        return False
+    plan = _load_plan(record) if record.get("sweeps") and not record.get("is_swept") else None
+    is_log_unseen = _is_log_unseen(record)
+    if not is_log_unseen and (plan is None or record.get("log_path")):
+        return True
+    unsent = plan.list_unsent(str(record["run_id"])) if plan is not None else []
+    if not unsent:
+        return not is_log_unseen
+    return len(plan.list_unseen(str(record.get("root")), unsent)) < len(unsent)
+
+
+def recover(entry_path: str, *, should_say_pending: bool = False) -> dict | None:
     """Finish the capture of a run whose process died: queue its log, send the
     files its plan names (`RecoveryPlanMixin._open_plan`), deliver what can be
     delivered.
@@ -138,12 +185,23 @@ def recover(entry_path: str) -> dict | None:
         record = json.loads(entry.read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(record, dict) or not _claim(entry):
+    if not isinstance(record, dict) or not _can_recover_here(record, has_folder=folder_fd is not None) or not _claim(entry):
+        return None
+    if not entry.exists():  # another recovery ended it between the read and the claim
+        _claim_path(entry).unlink(missing_ok=True)
         return None
     client, journal = _recovery_client(record)
+    if should_say_pending and client is not None and record.get("sweeps") and not record.get("is_close_over"):
+        from ...delivery.transport.deadlines import deadline_scope
+
+        with deadline_scope(time.monotonic() + SAY_PENDING_SECONDS):
+            _say_outputs_pending(client, str(record["run_id"]), entry, record)
     baseline_file = Path(record["baseline"]) if record.get("baseline") else None
     is_over = False  # nothing is left that a later recovery could do
     is_unlisted = False
+    plan: SweepPlan | None = None
+    unseen: dict[str, tuple[int, int]] = {}
+    is_log_unseen = folder_fd is None and _is_log_unseen(record)
     try:
         if client is None and journal is None:
             is_over = True
@@ -176,11 +234,15 @@ def recover(entry_path: str) -> dict | None:
                 capture._unlisted_because = SHARED_FOLDER if record.get("shared_with") else NO_LIST
                 is_unlisted = True
             else:
+                if folder_fd is None and not _has_files_here(record):
+                    names = plan.list_unseen(capture.root, plan.list_unsent(record["run_id"]))
+                    unseen = {rel: plan.files[rel] for rel in names}
+                    capture._plan = replace(plan, files={rel: facts for rel, facts in plan.files.items() if rel not in unseen})
                 capture._logged = plan.logged
                 set_run_keep_reason(record["run_id"], plan.keep_reason)  # a script may set it after the run opened
                 if plan.is_opaque_blocked:
                     os.environ[OPAQUE_POLICY_ENV] = "block"
-        log_path = record.get("log_path")
+        log_path = record.get("log_path") if not is_log_unseen else None
         if log_path:
             restore_tail(log_path)  # the helper died too: the log's ending is in the tail's copy (C-13)
         summary = capture.finalize(
@@ -198,7 +260,10 @@ def recover(entry_path: str) -> dict | None:
                 stream=record.get("log_stream") or None,
                 write_epoch=record.get("write_epoch"),
             )
-        is_over = _end_recovery(capture)
+        has_unseen = bool(unseen) or is_log_unseen
+        is_over = _end_recovery(capture, has_unseen=has_unseen)
+        if has_unseen and plan is not None:
+            _leave_unseen(capture, plan, unseen, is_log_unseen=is_log_unseen)
         if client is not None:
             try:
                 client.flush(run_ref=record["run_id"])
@@ -211,17 +276,30 @@ def recover(entry_path: str) -> dict | None:
         is_kept = not is_over and (has_plan or is_unlisted)
         done = [entry, Path(str(entry) + ENDED_SUFFIX), *entry.parent.glob(f"{entry.name}.writer-*")]
         done += [baseline_file, get_plan_path(baseline_file)] if baseline_file is not None else []
+        done += [Path(record["helper_lock"])] if record.get("helper_lock") else []
         for path in (*([] if is_kept else done), _claim_path(entry)):
             path.unlink(missing_ok=True)
 
 
-def _end_recovery(capture: OutputCapture) -> bool:
+def _leave_unseen(
+    capture: OutputCapture, plan: SweepPlan, unseen: dict[str, tuple[int, int]], *, is_log_unseen: bool
+) -> None:
+    """The window goes on with the files and the log this container does not see, and nothing else that another recovery
+    here could do: one for each run opened on this machine would."""
+    if capture._sweep_done and not capture._has_left:
+        replace(plan, files=unseen).save(get_plan_path(capture._baseline_file))
+    if capture._log_done and not is_log_unseen:
+        capture._rewrite_record(log_path=None)
+
+
+def _end_recovery(capture: OutputCapture, *, has_unseen: bool = False) -> bool:
     """The run's last word on its outputs, and whether a later recovery would have nothing to do. Not that they are over
     because this one ran: a file neither sent nor named keeps the run's outputs pending. With no plan nothing more can
     follow, and the row says why."""
     if not capture.sweeps:
         return True
-    if capture._unlisted_because is not None or (capture._sweep_done and not capture._has_left):
+    is_done = capture._sweep_done and not capture._has_left and not has_unseen
+    if capture._unlisted_because is not None or is_done:
         return capture._say_sweep_over()
     capture._say_if_unsaid()
     return False
@@ -465,8 +543,7 @@ def writer_gone(entry_path: str) -> dict | None:
 
 def _say_outputs_pending(client: Any, run_id: str, entry: Path, record: dict) -> None:
     """Before the run reads `crashed`: its outputs are not all stored, until the recovery says they are."""
-    baseline = record.get("baseline")
-    plan = SweepPlan.load(get_plan_path(Path(str(baseline)))) if baseline else None
+    plan = _load_plan(record)
     count = len(plan.files) if plan is not None else None
     try:
         if should_say_sweeps(client):
@@ -484,14 +561,19 @@ def _recover_stale_logs() -> None:
     whole process group was killed, or log capture was off). A sweep that had
     begun left its plan, so its files are known. Else only the LOG is sent:
     sweeping a folder long after the run would attribute other runs' files to
-    it. A record whose helper still runs is its helper's to recover."""
+    it. A record whose helper still runs is its helper's to recover, and one of another container only what
+    this one can do for it (`_can_recover_here`)."""
     try:
         registry = _registry()
         entries = _entries()
     except OSError:
         return
     for path, record in entries:
-        if _record_alive(record) or _helper_alive(record) or _claim_fresh(path):
+        if _has_pids_elsewhere(record):
+            if not _claim_fresh(path) and _can_recover_here(record):
+                _spawn_recovery(str(path))
+            continue
+        if _record_alive(record) or _helper_alive(record) or _claim_fresh(path) or not _can_recover_here(record):
             continue
         try:
             baseline = record.get("baseline")
@@ -521,7 +603,7 @@ def _default_signals() -> None:
             signal.signal(signum, signal.default_int_handler if name == "SIGINT" else signal.SIG_DFL)
         except (OSError, ValueError, RuntimeError):
             pass
-from probe.sdk.capture.outputs.host_registry import _entries, _helper_alive, _record_alive, _registry, _write_json  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.host_registry import _entries, _helper_alive, _has_files_here, _has_pids_elsewhere, _is_helper_at_work, _is_log_unseen, _record_alive, _registry, _write_json  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.log import AFTER_FINISH_SEND_SECONDS, LOG_NAME, _discard_local_log, _prune  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.sweep import BUDGET_ENV  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.plan import OPAQUE_POLICY_ENV, SweepPlan, get_plan_path, take_folder_fd  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -531,9 +613,9 @@ from probe.sdk.capture.outputs.outputs import CLOSE_BUDGET_SECONDS, OutputCaptur
 
 def run_command(argv: list[str]) -> None:
     """`python -m probe.sdk.outputs --recover|--writer-gone <entry>`: the log helper's call after a hard kill."""
-    if len(argv) == 2 and argv[0] == "--recover":
+    if len(argv) == 2 and argv[0] in (RECOVER, RECOVER_UNSAID):
         _default_signals()
-        recover(argv[1])
+        recover(argv[1], should_say_pending=argv[0] == RECOVER_UNSAID)
     elif len(argv) == 2 and argv[0] == "--writer-gone":
         _default_signals()
         writer_gone(argv[1])

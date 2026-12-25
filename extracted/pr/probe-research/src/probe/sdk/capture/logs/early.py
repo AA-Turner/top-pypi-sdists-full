@@ -54,6 +54,8 @@ class ProcessTee:
         #: The capture window that owns the current file, or None.
         self.owner: object | None = None
         self._after_run: AfterRun | None = None
+        #: The records of the windows it served.
+        self._entries: list[str] = []
 
     @property
     def path(self) -> str:
@@ -62,6 +64,10 @@ class ProcessTee:
     @property
     def helper_pid(self) -> int | None:
         return self.tee.helper_pid
+
+    @property
+    def helper_lock(self) -> str | None:
+        return self.tee.helper_lock
 
     @property
     def is_usable(self) -> bool:
@@ -78,6 +84,7 @@ class ProcessTee:
         ):
             return False
         self.owner, self.is_held = owner, False
+        self._entries += [recovery_entry] if recovery_entry else []
         after, self._after_run = self._after_run, None
         if after is not None:
             _call(after, None)  # what printed after the last run is this run's head
@@ -119,7 +126,14 @@ class ProcessTee:
         self.owner = None
         stats = self.tee.stop()
         self.drop_after_run()
+        self._drop_lock()
         return stats
+
+    def _drop_lock(self) -> None:
+        """The tee is over: nobody asks whether its helper lives, but for a window that is not."""
+        if self.helper_lock and not any(map(os.path.exists, self._entries)):
+            with contextlib.suppress(OSError):
+                os.unlink(self.helper_lock)
 
     def drop_after_run(self) -> None:
         """The last finished run's sender gets None: it removes its kept local copy (never a forked copy's)."""
@@ -145,6 +159,7 @@ class ProcessTee:
             return
         if after is None:
             self.tee.discard()
+            self._drop_lock()
             return
         path = self.path
         _call(after, (path, self.stop()))

@@ -2,6 +2,7 @@
 licensed data terminal, say), which takes them from the hub over HTTPS, runs
 only code its owner approved there, and sends the output back."""
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -142,21 +143,19 @@ def test_a_run_nobody_takes_fails_after_the_wait(tmp_path, monkeypatch):
 
 
 # -- end to end: `exuvia serve` and a runner --------------------------------------
-@pytest.fixture
-def served(tmp_path, monkeypatch):
+@contextlib.contextmanager
+def serving(root: Path, monkeypatch):
+    """The project at ``root``, served on a free port behind TOKEN: its URL and Workspace."""
     import uvicorn
 
     monkeypatch.setenv("EXUVIA_API_TOKEN", TOKEN)
-    root = tmp_path / "p"
-    project(root)
     app = create_app(root)
-    ws = app.state.ws
-    ws.set_env_var("FEED_KEY", "k-123", True)
-    ws.set_env_var("OTHER", "not for the runner", False)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    # A runner that was stopped may have left a request waiting for a run: it is not waited for at the end.
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=1)
+    server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 30
@@ -164,9 +163,21 @@ def served(tmp_path, monkeypatch):
         assert time.monotonic() < deadline
         time.sleep(0.05)
     monkeypatch.delenv("EXUVIA_API_TOKEN")
-    yield f"http://127.0.0.1:{port}", ws
-    server.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield f"http://127.0.0.1:{port}", app.state.ws
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    root = tmp_path / "p"
+    project(root)
+    with serving(root, monkeypatch) as (url, ws):
+        ws.set_env_var("FEED_KEY", "k-123", True)
+        ws.set_env_var("OTHER", "not for the runner", False)
+        yield url, ws
 
 
 def _api(url):
@@ -183,6 +194,18 @@ def _latest(ws, node, done=True, timeout=60.0):
             return ws.store.run(last["id"])
         time.sleep(0.1)
     raise AssertionError(f"no finished run of {node}")
+
+
+def ended(ws, node: str, n: int, timeout: float = 120.0) -> dict:
+    """The latest of ``node``'s runs once it has had ``n``, no more, and they are over."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        runs = ws.store.runs_for(node)
+        if len(runs) >= n and all(r["status"] not in ("queued", "running") for r in runs):
+            assert len(runs) == n, runs
+            return ws.store.run(runs[0]["id"])
+        time.sleep(0.05)
+    raise AssertionError(f"{node}: {ws.store.runs_for(node)}")
 
 
 def test_a_runner_runs_approved_code_and_sends_the_output_back(served, tmp_path):
@@ -599,36 +622,26 @@ def test_a_pushed_brief_is_reviewed_on_two_desktops_then_decided_once(served, tm
         for label in ("codex", "claude")
     ]
 
-    def ended(node: str, n: int) -> dict:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            runs = ws.store.runs_for(node)
-            if len(runs) >= n and all(r["status"] not in ("queued", "running") for r in runs):
-                assert len(runs) == n, runs
-                return ws.store.run(runs[0]["id"])
-            time.sleep(0.05)
-        raise AssertionError(f"{node}: {ws.store.runs_for(node)}")
-
     try:
         push(url, "brief", {"task": "pilot"}, token=TOKEN)
         assert all(d.run_once(wait=15)["ok"] for d in desks)
-        done = ended("decision", 1)
+        done = ended(ws, "decision", 1)
         assert done["status"] == "success", done
         assert ws.preview("decision")["value"] == ["pilot", "proposal of pilot", "risks of pilot"]
-        assert ended("risks", 1)["inputs"] == {"brief": ws.store.last_success("brief")["artifact_id"]}
+        assert ended(ws, "risks", 1)["inputs"] == {"brief": ws.store.last_success("brief")["artifact_id"]}
         assert "It is sent the output of brief each time it runs" in "".join(lines)  # said when asking for approval
         assert not list(tmp_path.glob("c*/projects/*/in"))  # the brief is not left on the desktop
 
         # The same brief again starts nothing.
         push(url, "brief", {"task": "pilot"}, token=TOKEN)
         assert [d.run_once(wait=1) for d in desks] == [None, None]
-        ended("decision", 1)
+        ended(ws, "decision", 1)
 
         # A reviewer that fails leaves the last decision standing.
         push(url, "brief", {"task": "fail"}, token=TOKEN)
         assert [d.run_once(wait=15)["ok"] for d in desks] == [True, False]
-        assert ended("risks", 2)["status"] == "failed"
-        assert ended("decision", 2)["status"] == "skipped"
+        assert ended(ws, "risks", 2)["status"] == "failed"
+        assert ended(ws, "decision", 2)["status"] == "skipped"
         assert ws.preview("decision")["value"][0] == "pilot"
     finally:
         for d in desks:
@@ -689,3 +702,89 @@ def test_stopping_a_run_stops_what_it_started_on_the_desktop(served, tmp_path, h
         raise AssertionError("the child is still running")
     finally:
         runner.close()
+
+
+# -- attached files (exuvia.attach_file) ----------------------------------------
+def test_a_file_attached_on_a_desktop_reaches_the_hub(served, tmp_path, monkeypatch):
+    url, ws = served
+    write(
+        ws.project.root,
+        "report.py",
+        'import exuvia\n\n'
+        '@exuvia.node(runs_on="desk")\n'
+        'def report():\n'
+        '    return {"file": exuvia.attach_file(b"the report", filename="report.pdf").id}\n',
+    )
+    ws.reload()
+    runner = DesktopRunner(
+        url, ["desk"], name="desk", folder=tmp_path / "runner", token=TOKEN,
+        interactive=True, confirm=lambda _: True, log=lambda _: None,
+    )
+    try:
+        with _api(url) as api:
+            assert api.post("/api/nodes/report/run", json={}).json()["ok"]
+            assert runner.run_once(wait=15)["ok"]
+            last = _latest(ws, "report")
+            kept, = ws.store.source_files_for_run(last["id"])
+            assert last["status"] == "success" and kept["filename"] == "report.pdf"
+            assert api.get("/api/nodes/report/data").json()["value"] == {"file": kept["id"]}
+            assert (ws.project.root / kept["rel_path"]).read_bytes() == b"the report"
+
+            # A hub from before it could take one: the run fails, and says why.
+            real = runner._call
+
+            def older(method, path, **kw):
+                return real(method, path.replace("/files/", "/nope/"), **kw)
+
+            monkeypatch.setattr(runner, "_call", older)
+            assert api.post("/api/nodes/report/run", json={"force": True}).json()["ok"]
+            assert not runner.run_once(wait=15)["ok"]
+            failed = _latest(ws, "report")
+            assert failed["status"] == "failed" and "did not keep the attached file report.pdf" in failed["error"]
+            assert "older than this runner" in failed["error"]
+    finally:
+        runner.close()
+
+
+def test_the_broker_keeps_only_attached_files_that_match(tmp_path):
+    broker = Broker()
+    req = ExecRequest(run_id="r1", node="n", kind="python", path="nodes/n.py", root=tmp_path, out_dir=tmp_path / "out")
+    got: dict = {}
+    t = threading.Thread(target=lambda: got.update(res=broker.execute("p", "desk", req, {"nodes/n.py": "x"}, lambda _: None)))
+    t.start()
+    me, other = (broker.heard(who, uid, "laptop", ["desk"]) for who, uid in (("ada", "u1"), ("bob", "u2")))
+    deadline, job = time.monotonic() + 5, None
+    while job is None and time.monotonic() < deadline:
+        job = broker.try_claim(me, lambda p: True)
+    token = job["token"]
+    digest = hashlib.sha256(b"the report").hexdigest()
+    name = digest[:16] + ".pdf"
+    said = {"id": "exf_" + "0" * 16, "local_name": name, "sha256": digest, "filename": "r.pdf",
+            "media_type": "application/pdf", "size": 10, "source_key": None}
+
+    def finish(**change):
+        broker.finish("r1", token, me.key, {"ok": True, "kind": "none", "source_files": [said | change]})
+
+    def send(name, data, key=me.key):
+        (tmp_path / "upload").write_bytes(data)
+        broker.attached("r1", token, key, name, tmp_path / "upload")
+
+    for status, call in (
+        (400, lambda: send("../../x.pdf", b"the report")),
+        (403, lambda: send(name, b"the report", other.key)),
+        (422, lambda: send(name, b"something else")),
+        (400, finish),  # it was never sent
+    ):
+        with pytest.raises(RunnerError) as e:
+            call()
+        assert e.value.status == status
+    assert not list((tmp_path / "out").rglob("*.pdf"))
+    send(name, b"the report")
+    for change in ({"local_name": "../x"}, {"sha256": "0" * 64}, {"id": 1}, {"sha256": digest[:16] + "0" * 48}):
+        with pytest.raises(RunnerError) as e:
+            finish(**change)
+        assert e.value.status == 400
+    finish()
+    t.join(5)
+    assert got["res"].ok and got["res"].source_files == [said]
+    assert (tmp_path / "out" / "files" / name).read_bytes() == b"the report"

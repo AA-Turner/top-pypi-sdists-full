@@ -104,9 +104,9 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     industryIdOr: NotRequired[list[int]]
     """Industry codes. You can use any of LinkedIn's Industry Codes V2 or GET /v0/catalog/industries"""
     industryNot: NotRequired[list[str]]
-    """Names of industries, case-insensitive. Results will exclude companies that belong to any of the industries specified in this parameter. Available values: GET /v0/catalog/industries WARNING: Deprecated parameter. Use the industry_id_not field instead."""
+    """Leave out companies in any of these industries, by LinkedIn industry name, such as `Software Development`. Upper and lower case do not matter. To filter by number, use industryIdNot."""
     industryOr: NotRequired[list[str]]
-    """Names of industries, case-insensitive. Results will only include companies that belong to any of the industries specified in this parameter. Available values: GET /v0/catalog/industries WARNING: Deprecated parameter. Use the industry_id_or field instead."""
+    """Only return companies in any of these industries, by LinkedIn industry name, such as `Software Development`. Upper and lower case do not matter. To filter by number, use industryIdOr; if you send both, companies in either list are returned."""
     jobCountryCodeNot: NotRequired[list[str]]
     """2-letter ISO country code of the location of the job. Can pass more than 1. Will exclude jobs from these countries"""
     jobCountryCodeOr: NotRequired[list[str]]
@@ -130,7 +130,7 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     jobIdOr: NotRequired[list[int]]
     """Get jobs with these IDs only."""
     jobIds: NotRequired[list[int]]
-    """Get jobs with these IDs only. Deprecated parameter, use job_id_or instead."""
+    """Get jobs with these IDs only. Works the same as jobIdOr; if you send both, jobs in either list are returned."""
     jobKeywordSlugAnd: NotRequired[list[str]]
     """Will return jobs where all of these keyword slugs appear. Case sensitive. Check out all the keywords we track at GET /v0/catalog/keywords"""
     jobKeywordSlugNot: NotRequired[list[str]]
@@ -138,9 +138,9 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     jobKeywordSlugOr: NotRequired[list[str]]
     """Will return jobs where any of these keyword slugs appear. Case sensitive. Check out all the keywords we track at GET /v0/catalog/keywords"""
     jobLocationNot: NotRequired[list[str]]
-    """Filter jobs by location. Returns jobs whose locations DO NOT match ANY of the specified location criteria. Each location criteria is specified using a JobLocationFilter object. (You can find location IDs using the locations catalog endpoint)"""
+    """Leave out jobs in any of these places, given as GeoNames ids: `6252001` is the United States. To filter by place name, use jobLocationPatternNot."""
     jobLocationOr: NotRequired[list[str]]
-    """Filter jobs by location. Returns jobs whose locations match ANY of the specified location criteria. Each location criteria is specified using a JobLocationFilter object. (You can find location IDs using the locations catalog endpoint)"""
+    """Only return jobs in any of these places, given as GeoNames ids: `6252001` is the United States. To filter by place name, use jobLocationPatternOr."""
     jobLocationPatternNot: NotRequired[list[str]]
     """Regex patterns to exclude job locations. Case-insensitive. Searches both the location field and the enhanced locations array (using normalized city and state name fields within each location element). Jobs matching ANY of the provided patterns will be EXCLUDED from results. Use this to filter out specific locations."""
     jobLocationPatternOr: NotRequired[list[str]]
@@ -194,11 +194,11 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     onlyJobsWithHiringManagers: NotRequired[bool]
     """Only return jobs with a hiring manager. If True, only return jobs with a hiring manager. If False, only return jobs without a hiring manager. If None, return all jobs."""
     onlyJobsWithReportsTo: NotRequired[bool]
-    """Only return jobs where we identified the role the hired person would report to. Deprecated field, use reports_to_exists instead."""
+    """The source no longer filters on who the hired person would report to, so `true` is refused, free of charge."""
     onlyYcCompanies: NotRequired[bool]
     """Only return YC companies"""
     orderBy: NotRequired[list[str]]
-    """List of column objects. You can pass several columns to order by, in order of priority. Only `field` is required, `desc` is True by default."""
+    """Jobs always come back newest first. Send `date_posted` or leave this out: any other order is refused, free of charge, because the source no longer sorts jobs another way."""
     page: NotRequired[int]
     """Page number. Required when using page-based pagination."""
     postedAtGte: NotRequired[str]
@@ -217,7 +217,7 @@ class JobSearchTheirstackInput(TypedDict, total=False):
     remote: NotRequired[bool]
     """True: only show remote jobs. False: only show non-remote jobs. None: show all jobs."""
     reportsToExists: NotRequired[bool]
-    """Only return jobs where we identified the role the hired person would report to. If True, only return jobs where we identified the role the hired person would report to. If False, only return jobs where we didn't identify the role the hired person would report to. If None, return all jobs."""
+    """The source no longer filters on who the hired person would report to, so a request with this field is refused, free of charge."""
     scraperNamePatternOr: NotRequired[list[str]]
     """Regex patterns to match job sources. Case-insensitive."""
     source: NotRequired[list[str]]

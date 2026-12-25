@@ -20,6 +20,17 @@ class AVL(ExplicitAnalysis):
     such that it can be called with the command `avl`. If this is not the case, you need to
     specify the path to your AVL executable using the `avl_command` argument of the constructor.
 
+    AVL gives the lift, induced drag and moments of all wings, with their influence on each other, like
+    `VortexLatticeMethod`. It also includes the lift and moments of fuselages, without viscous effects.
+    They also change the flow at the wings and the tail, which can make the airplane far too unstable and
+    the induced drag far too low, such as where a wing runs through a fuselage. AVL's manual advises
+    caution with them; to check, run the analysis without fuselages, too.
+
+    It leaves out stall, wave drag and propulsors, and has profile drag only if you give it one (see
+    `drag_polar` and `profile_drag_coefficient` below). It takes one operating point at a time, and
+    can't be used inside an optimization. Use `VortexLatticeMethod` for that, and `AeroBuildup` or
+    `LiftingLine` for stall and drag.
+
     Examples
     --------
     >>> avl = asb.AVL(
@@ -230,10 +241,30 @@ class AVL(ExplicitAnalysis):
             within the OPER menu. All of the inputs indicated in the constructor have been set
             already, but you can override them here (for this run only) if you want.
 
+            The control variables "d1", "d2", ... are those of the keys "d01", "d02", ... below. For
+            example, if a wing has a flap on its first section and an aileron on its second one, an
+            elevator on the tail is "d3", and "d3 pm 0" trims the airplane with it. This multiplies the
+            deflection that the elevator has in `airplane`, so that must not be zero.
+
         Returns
         -------
         dict[str, float]
             A dictionary containing all of your results.
+
+            These use the same axes as the other aerodynamics analyses, such as
+            `VortexLatticeMethod`: "CL", "CD", "CY" and their derivatives are in wind axes, and
+            "Cl", "Cm", "Cn" and their derivatives are in body axes. The derivatives are with
+            respect to alpha ("a") and beta ("b") [1/rad]; the body-axis rates p*b/2V, q*c/2V and
+            r*b/2V ("p", "q", "r"); and AVL's control variables ("d01", "d02", ...).
+
+            "CLd01" is how much "CL" changes if you double the deflection of the control surfaces
+            that have AVL's first control variable, and so on. The numbers follow the order of
+            the control surfaces in `airplane.wings`. Each wing has its own variables, but on a wing with
+            more than three sections, every third section shares one. If the airplane needs more
+            than the 30 variables of AVL, those of all wings are shared, too.
+
+            AVL's own results in other axes are "CX", "CY_b" and "CZ" (forces in body axes), and
+            "Cl'" and "Cn'" (moments in stability axes).
         """
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
@@ -242,8 +273,13 @@ class AVL(ExplicitAnalysis):
             if self.working_directory is not None:
                 directory = Path(self.working_directory)  # For debugging
 
-            # Designate an intermediate file for file I/O
+            # Designate intermediate files for file I/O
             output_filename = "output.txt"
+            body_axis_derivatives_filename = "body_axis_derivatives.txt"
+            for filename in [output_filename, body_axis_derivatives_filename]:
+                (directory / filename).unlink(
+                    missing_ok=True
+                )  # Else, AVL asks about it
 
             # Handle the airplane file
             airplane_file = "airplane.avl"
@@ -255,9 +291,10 @@ class AVL(ExplicitAnalysis):
                 keystroke_file_contents += [run_command]
             keystroke_file_contents += [
                 "x",
+                "sb",
+                body_axis_derivatives_filename,
                 "st",
-                f"{output_filename}",
-                "o",
+                output_filename,
                 "",
                 "",
                 "quit",
@@ -273,9 +310,11 @@ class AVL(ExplicitAnalysis):
                     command,
                     cwd=directory,
                     stdin=subprocess.PIPE,
-                    stdout=None if self.verbose else subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
                     stderr=None if self.verbose else subprocess.DEVNULL,
                     text=True,
+                    # AVL cuts off long names, which can split a non-ASCII character
+                    errors="replace",
                     # shell=True,
                     # timeout=self.timeout,
                     # check=True
@@ -294,11 +333,28 @@ class AVL(ExplicitAnalysis):
                     stacklevel=2,
                 )
 
+            if self.verbose:
+                print(outs)
+
+            # If AVL can't open an airfoil or body file, it silently goes on without it.
+            missing_files = [
+                line.strip()
+                for line in outs.split("\n")
+                if "File OPEN error" in line or "file not found" in line
+            ]
+            if missing_files:
+                raise FileNotFoundError(
+                    "AVL could not open some of the airfoil or fuselage files that belong to the airplane:\n\t"
+                    + "\n\t".join(missing_files)
+                )
+
             ##### Parse the output file
             # Read the file
             try:
-                with open(directory / output_filename, "r") as f:
-                    output_data = f.read()
+                output_data = (directory / output_filename).read_text(errors="replace")
+                body_axis_derivatives_data = (
+                    directory / body_axis_derivatives_filename
+                ).read_text(errors="replace")
             except FileNotFoundError:
                 raise FileNotFoundError(
                     "It appears AVL didn't produce an output file, probably because it crashed.\n"
@@ -322,6 +378,25 @@ class AVL(ExplicitAnalysis):
                 if "tot" in key:
                     res[key.replace("tot", "")] = res.pop(key)
 
+            try:
+                res["Clb Cnr / Clr Cnb"] = (
+                    res["Clb"] * res["Cnr"] / (res["Clr"] * res["Cnb"])
+                )  # AVL defines this one with derivatives in stability axes
+            except ZeroDivisionError:
+                res["Clb Cnr / Clr Cnb"] = np.nan
+
+            ##### Convert to the axes that the other aerodynamics analyses use
+            res["CY_b"] = res["CY"]
+            res.update(
+                self._convert_axes_of_results(
+                    self.parse_unformatted_data_output(
+                        body_axis_derivatives_data,
+                        data_identifier=" =",
+                        overwrite=False,
+                    )
+                )
+            )
+
             ##### Add in missing useful results
             q = self.op_point.dynamic_pressure()
             S = self.airplane.s_ref
@@ -337,12 +412,6 @@ class AVL(ExplicitAnalysis):
             res["l_b"] = q * S * b * res["Cl"]
             res["m_b"] = q * S * c * res["Cm"]
             res["n_b"] = q * S * b * res["Cn"]
-            try:
-                res["Clb Cnr / Clr Cnb"] = (
-                    res["Clb"] * res["Cnr"] / (res["Clr"] * res["Cnb"])
-                )
-            except ZeroDivisionError:
-                res["Clb Cnr / Clr Cnb"] = np.nan
 
             res["F_w"] = [-res["D"], res["Y"], -res["L"]]
             res["F_b"] = self.op_point.convert_axes(
@@ -376,6 +445,67 @@ class AVL(ExplicitAnalysis):
             )
 
             return res
+
+    def _convert_axes_of_results(self, body: dict[str, float]) -> dict[str, float]:
+        """
+        Convert AVL's coefficients and derivatives to the axes of the other analyses.
+
+        Parameters
+        ----------
+        body : dict[str, float]
+            The parsed output of AVL's "SB" command. It has the total coefficients, and their
+            derivatives with respect to the velocity components (u, v, w) / V, the rates and the
+            control variables, all in body axes.
+
+        Returns
+        -------
+        dict[str, float]
+            "CL", "CD" and "CY" in wind axes, and the derivatives of these and of "Cl", "Cm" and
+            "Cn" (body axes) with respect to alpha, beta, the rates and the control variables.
+        """
+        sa, ca = np.sind(self.op_point.alpha), np.cosd(self.op_point.alpha)
+        sb, cb = np.sind(self.op_point.beta), np.cosd(self.op_point.beta)
+
+        def to_wind_axes(CX, CY, CZ):
+            x, y, z = self.op_point.convert_axes(
+                CX, CY, CZ, from_axes="body", to_axes="wind"
+            )
+            return {"CL": -z, "CD": -x, "CY": y}
+
+        ### The derivatives in body axes: `derivatives["a"]["CX"]` is d(CX)/d(alpha), etc.
+        names = ["CX", "CY", "CZ", "Cl", "Cm", "Cn"]
+        derivatives = {
+            key.removeprefix("CX"): {name: body[name + key[2:]] for name in names}
+            for key in body
+            if key.startswith("CX") and key != "CXtot"
+        }
+        d_du, d_dv, d_dw = [derivatives.pop(axis) for axis in "uvw"]
+        # The velocity components are V * [cos(alpha) * cos(beta), sin(beta), sin(alpha) * cos(beta)]
+        derivatives["a"] = {
+            name: cb * (ca * d_dw[name] - sa * d_du[name]) for name in names
+        }
+        derivatives["b"] = {
+            name: cb * d_dv[name] - sb * (ca * d_du[name] + sa * d_dw[name])
+            for name in names
+        }
+
+        ### Convert the forces to wind axes
+        res = to_wind_axes(*[body[name + "tot"] for name in names[:3]])
+        for variable, derivative in derivatives.items():
+            forces = to_wind_axes(*[derivative[name] for name in names[:3]])
+            moments = {name: derivative[name] for name in names[3:]}
+            for name, value in {**forces, **moments}.items():
+                res[name + variable] = value
+
+        ### The wind axes themselves turn with alpha and beta
+        CD_stability = res["CD"] * cb + res["CY"] * sb
+        res["CLa"] -= CD_stability
+        res["CDa"] += res["CL"] * cb
+        res["CYa"] += res["CL"] * sb
+        res["CDb"] -= res["CY"]
+        res["CYb"] += res["CD"]
+
+        return res
 
     def _default_keystroke_file_contents(self) -> list[str]:
         run_file_contents = []
@@ -426,22 +556,16 @@ class AVL(ExplicitAnalysis):
         # Each surface's own deflection is the gain of its CONTROL card in the .avl file (see
         # write_avl()), so setting every AVL control variable (d1, d2, ...) to 1 deflects each
         # surface by its user-specified amount.
-        control_variables = {
-            self._control_variable_name(section=i, surface=j)
-            for wing in self.airplane.wings
-            for i, xsec in enumerate(wing.xsecs[:-1])
-            for j in range(len(xsec.control_surfaces))
-        }
+        control_variables = set(self._get_control_variable_names().values())
         run_file_contents += [
             f"d{n} d{n} 1" for n in range(1, len(control_variables) + 1)
         ]
 
         return run_file_contents
 
-    @staticmethod
-    def _control_variable_name(section: int, surface: int) -> str:
+    def _get_control_variable_names(self) -> dict[tuple[int, int, int], str]:
         """
-        Name the AVL control variable of a control surface.
+        Name the AVL control variable of each control surface.
 
         AVL applies a control variable between two neighboring sections if both of them have a
         CONTROL card for it, and reads only the last such card on each section. A control surface
@@ -449,19 +573,34 @@ class AVL(ExplicitAnalysis):
         between them, need different variables. Cycling through three names does this for any
         number of sections. (One name per surface would not: AVL has room for 30 variables.)
 
-        Parameters
-        ----------
-        section : int
-            The index of the wing section (i.e., of its inboard WingXSec) with the control surface.
-        surface : int
-            The index of the control surface in that WingXSec's `control_surfaces`.
+        Each wing has its own three names, so that the control derivatives of, for example, a flap
+        and an elevator are separate. If this takes more than 30 variables, all wings share them.
 
         Returns
         -------
-        str
-            The name of the control variable.
+        dict[tuple[int, int, int], str]
+            The names of the control variables. The keys are the index of the wing, that of the wing
+            section (i.e., of its inboard WingXSec), and that of the control surface in this WingXSec's
+            `control_surfaces`.
         """
-        return f"deflections_{section % 3}_{surface}"
+        surfaces = [
+            (w, i, j)
+            for w, wing in enumerate(self.airplane.wings)
+            for i, xsec in enumerate(wing.xsecs[:-1])
+            for j in range(len(xsec.control_surfaces))
+        ]
+        wings = [w for w, _, _ in surfaces]
+        names = {
+            (w, i, j): (
+                f"deflections_{i % 3}_{j}"
+                if w == wings[0]
+                else f"deflect_{w}_{i % 3}_{j}"  # AVL confuses names of more than 15 letters
+            )
+            for w, i, j in surfaces
+        }
+        if len(set(names.values())) > 30:
+            names = {(w, i, j): f"deflections_{i % 3}_{j}" for w, i, j in surfaces}
+        return names
 
     def write_avl(
         self,
@@ -482,6 +621,10 @@ class AVL(ExplicitAnalysis):
             files that would normally accompany the .avl file), and the would-be contents of the
             .avl file are only returned as a string.
 
+            The .avl file refers to the sidecar files by their bare names, so AVL finds them
+            only if it is started in the folder of the .avl file. (AVL looks up names relative
+            to the folder it is started in, and cuts off long paths.)
+
         Returns
         -------
         str
@@ -495,6 +638,14 @@ class AVL(ExplicitAnalysis):
             Remove leading and trailing whitespace from each line of a multi-line string.
             """
             return "\n".join([line.strip() for line in s.split("\n")])
+
+        def spacing(name: str | float) -> str | float:
+            """
+            Return AVL's number for a spacing. (Files from AVL may have numbers without a name.)
+            """
+            return (
+                name if isinstance(name, float) else self.AVL_spacing_parameters[name]
+            )
 
         airplane = self.airplane
 
@@ -519,13 +670,14 @@ class AVL(ExplicitAnalysis):
         )
 
         airfoil_counter = 0
+        control_variable_names = self._get_control_variable_names()
 
-        for wing in airplane.wings:
+        for wing_index, wing in enumerate(airplane.wings):
             wing_options = self.get_options(wing)
 
-            spacing_line = f"{wing_options['chordwise_resolution']}   {self.AVL_spacing_parameters[wing_options['chordwise_spacing']]}"
+            spacing_line = f"{wing_options['chordwise_resolution']}   {spacing(wing_options['chordwise_spacing'])}"
             if wing_options["wing_level_spanwise_spacing"]:
-                spacing_line += f"   {wing_options['spanwise_resolution']}   {self.AVL_spacing_parameters[wing_options['spanwise_spacing']]}"
+                spacing_line += f"   {wing_options['spanwise_resolution']}   {spacing(wing_options['spanwise_spacing'])}"
 
             avl_file += clean(
                 f"""\
@@ -605,7 +757,7 @@ class AVL(ExplicitAnalysis):
                         f"""\
                         CONTROL
                         #name, gain, Xhinge, XYZhvec, SgnDup
-                        {self._control_variable_name(section=i, surface=j)} {surf.deflection:.8g} {xhinge:.8g} 0 0 0 {sign_dup}
+                        {control_variable_names[wing_index, i, j]} {surf.deflection:.8g} {xhinge:.8g} 0 0 0 {sign_dup}  # {surf.name}
                         """
                     )
 
@@ -618,7 +770,7 @@ class AVL(ExplicitAnalysis):
 
                 xsec_def_line = f"{xsec.xyz_le[0]:.8g} {xsec.xyz_le[1]:.8g} {xsec.xyz_le[2]:.8g} {xsec.chord:.8g} {xsec.twist:.8g}"
                 if not wing_options["wing_level_spanwise_spacing"]:
-                    xsec_def_line += f"   {xsec_options['spanwise_resolution']}   {self.AVL_spacing_parameters[xsec_options['spanwise_spacing']]}"
+                    xsec_def_line += f"   {xsec_options['spanwise_resolution']}   {spacing(xsec_options['spanwise_spacing'])}"
 
                 if xsec_options["cl_alpha_factor"] is None:
                     claf_line = f"{1 + 0.77 * xsec.airfoil.max_thickness()}  # Computed using rule from avl_doc.txt"
@@ -628,9 +780,10 @@ class AVL(ExplicitAnalysis):
                 af_filepath = Path(str(filepath) + f".af{airfoil_counter}")
                 airfoil_counter += 1
                 if filepath is not None:
-                    xsec.airfoil.repanel(50).write_dat(
-                        filepath=af_filepath, include_name=True
-                    )
+                    airfoil = xsec.airfoil
+                    if len(airfoil.coordinates) > 300:  # AVL has no room for more
+                        airfoil = airfoil.repanel(100)
+                    airfoil.write_dat(filepath=af_filepath, include_name=True)
 
                 avl_file += clean(
                     f"""\
@@ -640,7 +793,7 @@ class AVL(ExplicitAnalysis):
                 {xsec_def_line}
                 
                 AFIL
-                {af_filepath.as_posix()}
+                {af_filepath.name}
                 
                 CLAF
                 {claf_line}
@@ -672,10 +825,10 @@ class AVL(ExplicitAnalysis):
             #{"=" * 50}
             BODY
             {fuse.name}
-            {fuse_options["panel_resolution"]} {self.AVL_spacing_parameters[fuse_options["panel_spacing"]]}
+            {fuse_options["panel_resolution"]} {spacing(fuse_options["panel_spacing"])}
             
             BFIL
-            {fuse_filepath.as_posix()}
+            {fuse_filepath.name}
             
             TRANSLATE
             0 {np.mean([x.xyz_c[1] for x in fuse.xsecs]):.8g} 0

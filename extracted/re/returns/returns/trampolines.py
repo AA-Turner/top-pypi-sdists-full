@@ -1,15 +1,17 @@
 from collections.abc import Callable
 from functools import wraps
-from typing import Generic, TypeVar, final
+from types import MethodType
+from typing import Any, Generic, TypeVar, final
 
 from typing_extensions import ParamSpec
 
 _ReturnType = TypeVar('_ReturnType')
+_ReturnType_co = TypeVar('_ReturnType_co', covariant=True)
 _FuncParams = ParamSpec('_FuncParams')
 
 
 @final
-class Trampoline(Generic[_ReturnType]):
+class Trampoline(Generic[_ReturnType_co]):
     """
     Represents a wrapped function call.
 
@@ -18,19 +20,25 @@ class Trampoline(Generic[_ReturnType]):
 
     __slots__ = ('args', 'func', 'kwargs')
 
+    func: Callable[..., _ReturnType_co]
+    args: tuple[Any, ...]
+    kwargs: dict[str, Any]
+
     def __init__(  # noqa: WPS451
         self,
-        func: Callable[_FuncParams, _ReturnType],
+        func: Callable[_FuncParams, _ReturnType_co],
         /,  # We use pos-only here to be able to store `kwargs` correctly.
         *args: _FuncParams.args,
         **kwargs: _FuncParams.kwargs,
     ) -> None:
         """Save function and given arguments."""
         self.func = getattr(func, '_orig_func', func)
+        if isinstance(func, MethodType) and self.func is not func:
+            self.func = MethodType(self.func, func.__self__)
         self.args = args
         self.kwargs = kwargs
 
-    def __call__(self) -> _ReturnType:
+    def __call__(self) -> _ReturnType_co:
         """Call wrapped function with given arguments."""
         return self.func(*self.args, **self.kwargs)
 
@@ -80,6 +88,9 @@ def trampoline(
         - https://en.wikipedia.org/wiki/Tail_call
 
     """
+    if isinstance(func, classmethod):
+        # `classmethod` objects are not callable, wrap the inner function:
+        return classmethod(trampoline(func.__func__))  # type: ignore[unreachable]
 
     @wraps(func)
     def decorator(

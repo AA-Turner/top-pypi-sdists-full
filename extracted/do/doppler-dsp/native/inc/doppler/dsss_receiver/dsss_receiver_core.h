@@ -6,7 +6,7 @@
  *
  * The single-object form of the chain validated across this repo's
  * "continuous async-DSSS receiver" story
- * (`docs/gallery/async-dsss-receiver-spec.md`,
+ * (`docs/gallery/async-dsss-receiver-415.md`,
  * `docs/gallery/dsss-acq-characterization.md`,
  * `docs/gallery/dsss-receiver.md`): a continuous, non-bursty
  * spreading code whose data-symbol clock need not be synchronous to the
@@ -714,7 +714,7 @@ extern "C"
   /** @brief Magic tag ("DSRX") stamped in a receiver state blob. */
 #define DSSS_RECEIVER_STATE_MAGIC DP_FOURCC ('D', 'S', 'R', 'X')
   /** @brief Layout version of the receiver state blob. */
-#define DSSS_RECEIVER_STATE_VERSION 6u /* v6: the held symbols' store (#2469); v5: the dll child grew (DLL v16 to
+#define DSSS_RECEIVER_STATE_VERSION 7u /* v7: LockDet's stated rates (#4046); v6: the held symbols' store (#2469); v5: the dll child grew (DLL v16 to
                                            v18: the window sum, the rate
                                            table, the last look's terms); v4:
                                            the search child is the

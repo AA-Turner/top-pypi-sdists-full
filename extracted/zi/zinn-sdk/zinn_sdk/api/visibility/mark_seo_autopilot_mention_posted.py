@@ -89,8 +89,10 @@ def sync_detailed(
     """The customer posted the drafted answer; record its public URL and check it.
 
      Records the public URL of the posted answer and checks at once that it shows the brand or its page
-    (`verified`); otherwise the sweep keeps checking it. `422` with code `invalid_url`, `not_queued` or
-    `own_site`; `404` for another organisation's row. Audit-logged.
+    (`verified`); otherwise the sweep keeps checking it. A Quora answer cannot be fetched (Quora walls
+    every server), so it is checked by finding its exact URL in Google's index, daily for 30 days
+    (`detail` `awaiting_index_check`, then `not_indexed_yet` until it is indexed). `422` with code
+    `invalid_url`, `not_queued` or `own_site`; `404` for another organisation's row. Audit-logged.
 
     Args:
         mention_id (UUID):
@@ -125,8 +127,10 @@ def sync(
     """The customer posted the drafted answer; record its public URL and check it.
 
      Records the public URL of the posted answer and checks at once that it shows the brand or its page
-    (`verified`); otherwise the sweep keeps checking it. `422` with code `invalid_url`, `not_queued` or
-    `own_site`; `404` for another organisation's row. Audit-logged.
+    (`verified`); otherwise the sweep keeps checking it. A Quora answer cannot be fetched (Quora walls
+    every server), so it is checked by finding its exact URL in Google's index, daily for 30 days
+    (`detail` `awaiting_index_check`, then `not_indexed_yet` until it is indexed). `422` with code
+    `invalid_url`, `not_queued` or `own_site`; `404` for another organisation's row. Audit-logged.
 
     Args:
         mention_id (UUID):
@@ -156,8 +160,10 @@ async def asyncio_detailed(
     """The customer posted the drafted answer; record its public URL and check it.
 
      Records the public URL of the posted answer and checks at once that it shows the brand or its page
-    (`verified`); otherwise the sweep keeps checking it. `422` with code `invalid_url`, `not_queued` or
-    `own_site`; `404` for another organisation's row. Audit-logged.
+    (`verified`); otherwise the sweep keeps checking it. A Quora answer cannot be fetched (Quora walls
+    every server), so it is checked by finding its exact URL in Google's index, daily for 30 days
+    (`detail` `awaiting_index_check`, then `not_indexed_yet` until it is indexed). `422` with code
+    `invalid_url`, `not_queued` or `own_site`; `404` for another organisation's row. Audit-logged.
 
     Args:
         mention_id (UUID):
@@ -190,8 +196,10 @@ async def asyncio(
     """The customer posted the drafted answer; record its public URL and check it.
 
      Records the public URL of the posted answer and checks at once that it shows the brand or its page
-    (`verified`); otherwise the sweep keeps checking it. `422` with code `invalid_url`, `not_queued` or
-    `own_site`; `404` for another organisation's row. Audit-logged.
+    (`verified`); otherwise the sweep keeps checking it. A Quora answer cannot be fetched (Quora walls
+    every server), so it is checked by finding its exact URL in Google's index, daily for 30 days
+    (`detail` `awaiting_index_check`, then `not_indexed_yet` until it is indexed). `422` with code
+    `invalid_url`, `not_queued` or `own_site`; `404` for another organisation's row. Audit-logged.
 
     Args:
         mention_id (UUID):

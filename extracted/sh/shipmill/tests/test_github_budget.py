@@ -35,7 +35,7 @@ from shipmill.github_budget import (
     Priority,
     Ran,
     Record,
-    call,
+    call_ran,
     ledger_dir,
     priority_of,
     reading_of,
@@ -57,6 +57,7 @@ from shipmill.host_pause import (
     save_host_pause,
 )
 from shipmill.sandbox import SandboxConfig, Where, write_scope
+from shipmill.store.watch_host import host_pauses
 from shipmill.tick_read import AS_APP, WITHOUT_APP, TickReads
 from shipmill.walk import End
 
@@ -144,7 +145,9 @@ def through(
 ) -> int:
     if found.load(bucket) is None:  # S-155-11: as a first answer's headers would seed it
         found.refresh(bucket, gh.probe, fake.at, gh.graphql)
-    return call(found, bucket, read, argv, {"PATH": "/usr/bin"}, gh.run, gh.probe, fake.clock(), graphql=gh.graphql)
+    return call_ran(
+        found, bucket, read, argv, {"PATH": "/usr/bin"}, gh.run, gh.probe, fake.clock(), graphql=gh.graphql
+    ).code
 
 
 # -- S-114-1: a bucket per budget
@@ -237,7 +240,9 @@ def test_s114_3_a_write_goes_first_and_a_read_keeps_its_priority_as_the_env_lowe
 
 def test_s114_3_a_call_inside_another_runs_gh_as_given(tmp_path: Path) -> None:
     gh = FakeGh([rate_text(0, 0, NOW + dt.timedelta(hours=1))])
-    code = call(ledger(tmp_path), APP, Priority.TICK, READ, {BUDGET_ENV: "host"}, gh.run, gh.probe, FakeClock().clock())
+    code = call_ran(
+        ledger(tmp_path), APP, Priority.TICK, READ, {BUDGET_ENV: "host"}, gh.run, gh.probe, FakeClock().clock()
+    ).code
     assert code == 0 and gh.probes == 0 and gh.calls == [READ] and gh.envs == [{BUDGET_ENV: "host"}]
 
 
@@ -471,7 +476,7 @@ def test_s114_6_a_primary_limits_refusal_records_the_buckets_reset(tmp_path: Pat
     # proves: S-155-6: a tick read refused on a reset 50 min away is not waited out
     assert through(found, gh, READ, FakeClock()) == REFUSED_EXIT and len(gh.calls) == 1
     record = found.load(APP)
-    assert record is not None and record.spent_until(NOW) == reset
+    assert record is not None and [b.reset for b in record.budgets.values() if b.remaining <= 0] == [reset]
 
 
 # -- S-114-7: writes one at a time
@@ -489,7 +494,7 @@ def test_s114_7_two_writes_on_one_bucket_run_one_after_the_other(tmp_path: Path)
         return Ran(0, "")
 
     def write() -> None:
-        call(found, APP, Priority.SESSION, WRITE, {}, run, lambda: None)
+        call_ran(found, APP, Priority.SESSION, WRITE, {}, run, lambda: None)
 
     threads = [threading.Thread(target=write) for _ in range(2)]
     for thread in threads:
@@ -615,7 +620,7 @@ def test_s114_10_the_watch_prints_one_row_per_paused_bucket(ws: ModuleType, tmp_
     folder, resets = tmp_path / "host", NOW + dt.timedelta(minutes=40)
     save_host_pause(folder, HostPause(End.GITHUB_LIMIT, "s1", NOW, resets, bucket=APP))
     save_host_pause(folder, HostPause(End.GITHUB_LIMIT, "s2", NOW, None, NOW, bucket=HOST))  # lifted: no row
-    rows = ws.host_paused_rows(folder)
+    rows = ws.host_paused_rows(host_pauses(folder))
     assert [(r.state, r.subject) for r in rows] == [("GATE_PAUSED", "github_limit")]
     assert rows[0].detail == (
         f"until gh api rate_limit shows room, {resets:%Y-%m-%d %H:%M} UTC by the clock: "
@@ -623,7 +628,7 @@ def test_s114_10_the_watch_prints_one_row_per_paused_bucket(ws: ModuleType, tmp_
     )
     (folder / "github_limit" / "host.json").write_text((folder / "github_limit" / f"{APP}.json").read_text())
     with pytest.raises(ws.Refused):
-        ws.host_paused_rows(folder)
+        ws.host_paused_rows(host_pauses(folder))
 
 
 def test_s114_3_a_sandboxed_session_may_write_the_ledger_and_no_other_host_state(tmp_path: Path) -> None:

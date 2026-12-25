@@ -7,7 +7,7 @@ from typing import Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
-from ....models import MetricPointIn
+from .encode import PointGroup, validate_points
 
 #: How long ``finish()`` waits for a lock ``log()`` holds before giving up on the
 #: held rows (#2025 review). A signal handler that calls ``finish()`` -- SLURM
@@ -60,17 +60,26 @@ class _PendingRow:
                 del self.points[ident]
             self.other.update(other)
         if numeric:
+            shared = (dims, labs, span_id, agg)
             coords = json.dumps(dims, sort_keys=True, default=repr)
             labels = json.dumps(labs, sort_keys=True, default=repr)
             for key, value in numeric.items():
                 self.other.pop(key, None)
                 ident = (key, coords, labels)
                 self.points.pop(ident, None)
-                self.points[ident] = (key, value, dims, labs, span_id, agg)
+                self.points[ident] = (key, value, shared)
         self.wall_clock = wall_clock
 
-    def point_list(self) -> list[tuple]:
-        return list(self.points.values())
+    def group_points(self) -> list[PointGroup]:
+        """The row's points in order: neighbours one call logged are one group, so no key repeats inside one."""
+        groups: list[PointGroup] = []
+        latest = None
+        for key, value, shared in self.points.values():
+            if shared is not latest:
+                groups.append(PointGroup({}, *shared))
+                latest = shared
+            groups[-1].values[key] = value
+        return groups
 
 
 class PendingRowsMixin:
@@ -110,11 +119,8 @@ class PendingRowsMixin:
         if commit is False:
             # Validate NOW (#2025 review): a bad point surfacing at the next,
             # innocent call would lose both that call and this row.
-            for key, value in numeric.items():
-                MetricPointIn(
-                    key=key, kind=kind, value=value, wall_clock=stamp, dimensions=dims,
-                    labels=labs or None, span_id=span_id, agg=agg,
-                )
+            if numeric:
+                validate_points(PointGroup(numeric, dims, labs, span_id, agg), kind=kind, wall_clock=stamp)
             if self._closed_status is not None and not self._commit_after_finish_warned:
                 self._commit_after_finish_warned = True
                 _diagnostics.warn(
@@ -167,7 +173,7 @@ class PendingRowsMixin:
             if not row.points and not row.other:
                 return None
             return self._write_row(
-                kind, row.step, row.point_list(), row.other, row.wall_clock, is_strict, stacklevel=stacklevel
+                kind, row.step, row.group_points(), row.other, row.wall_clock, is_strict, stacklevel=stacklevel
             )
         finally:
             if row.media:

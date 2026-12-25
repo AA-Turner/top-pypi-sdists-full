@@ -1,6 +1,6 @@
 """Spec 148, the gate reads in process (#2879): a pool thread's lines land in the capture of the
 thread that submitted its work, intake's in-process run takes its own thread's output alone, and
-the watch reads intake, upstream and chains in this process, in the folder each was given"""
+the watch reads intake and upstream in this process, in the folder each was given"""
 
 import json
 import os
@@ -13,21 +13,30 @@ from pathlib import Path
 import pytest
 
 from shipmill import thread_output
-from shipmill.state import intake, watch
+from shipmill.forge import gh_call
+from shipmill.state import intake
 
+from . import watch_out as watch
+from .conftest import at_origin_head
+from .intake_out import intake_run
 from .test_intake_plans_in_package import fakes
 from .test_intake_reads_parallel import BOT, FLAGS
 from .test_s148_gate_reads_in_process import a_watch_child, started
 
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
+
+INTAKE = Path(__file__).resolve().parents[1] / "skills" / "product-intake" / "scripts" / "intake_state.py"
+
 
 def failing_read() -> None:
-    """A watch read on a pool thread whose command failed: its error line, then exit 2"""
-    watch.checked(["gh", "repo", "view", "o/r"], subprocess.CompletedProcess(["gh"], 1, "", "auth"))
+    """A read on a pool thread whose command failed: its error line, then exit 2"""
+    sys.stderr.write("error: gh repo view o/r: auth\n")
+    raise SystemExit(2)
 
 
 def test_a_pool_threads_error_line_lands_in_its_submitters_capture(capsys: pytest.CaptureFixture[str]) -> None:
-    """The watch's --item and --open-items reads fail on a pool thread: called in process, the
-    error line is the read's, as its child process's stderr held it"""
+    """A read that fails on a pool thread, called in process: the error line is the read's, as its child
+    process's stderr held it"""
 
     def main(words: list[str]) -> int:
         with thread_output.Pool(max_workers=2) as pool:
@@ -98,7 +107,7 @@ def test_a_capture_inside_a_pool_thread_takes_its_own_lines_and_gives_the_rest_b
 
 
 def intake_command(*args: str) -> list[str]:
-    return [sys.executable, str(watch.INTAKE_STATE), *args]
+    return [sys.executable, str(INTAKE), *args]
 
 
 def writing_beside(run: Callable[[], subprocess.CompletedProcess[str]]) -> subprocess.CompletedProcess[str]:
@@ -128,66 +137,51 @@ def test_intake_in_process_takes_its_own_threads_output_alone(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Another thread's prints during the run stay that thread's, never the intake read's, and
-    the run prints and exits as the script's own process did"""
+    the run prints and exits as the script's own process did, as its old readers take it"""
     checkout, folder, env = fakes(tmp_path)
     args = ["o/r", "--bot-login", BOT, *FLAGS]
     alone = subprocess.run(intake_command(*args), cwd=checkout, env=env, capture_output=True, text=True, check=False)
     assert alone.returncode == 1, alone.stderr
+    alone = intake.answered(alone)
     slowed(folder, 0.2)  # long enough for the other thread to print while the run reads
     capsys.readouterr()
-    proc = writing_beside(lambda: intake.in_process(args, checkout, env))
+    proc = writing_beside(lambda: intake_run(checkout, env, *args))
     assert (proc.returncode, proc.stdout, proc.stderr) == (alone.returncode, alone.stdout, alone.stderr)
     assert "the other thread's line" in capsys.readouterr().out
 
 
 def test_the_watch_reads_intake_in_process_in_its_checkout(tmp_path: Path) -> None:
-    """spawn, as intake_run runs it: no child, each gh the read runs a child of this process, in
-    the checkout and with the env the child would have had"""
+    """No child of the watch's, each gh the read runs a child of this process, with the env the child would
+    have had"""
     checkout, folder, env = fakes(tmp_path)
-    args = ["o/r", "--bot-login", BOT, *FLAGS]
+    args = ["o/r", "--bot-login", BOT, "--plans", "--projects", "--no-goal-triggers"]
     alone = subprocess.run(intake_command(*args), cwd=checkout, env=env, capture_output=True, text=True, check=False)
+    answer = json.loads(alone.stdout)
     (folder / "ran.log").unlink()
     cwd, environ = os.getcwd(), dict(os.environ)
-    with started() as commands:
-        proc = watch.spawn(intake_command(*args), checkout, env)
-    assert (proc.returncode, proc.stdout, proc.stderr) == (alone.returncode, alone.stdout, alone.stderr)
+    w = watch.watch(checkout, bot_login=BOT)
+    with started() as commands, gh_call.environment(env):
+        found = watch.intake_read(w, False)
+    assert len(found.rows) == len(answer["rows"]) and [p.number for p in found.plans] == [
+        plan["number"] for plan in answer["plans"]
+    ]
     assert not [c for c in commands if a_watch_child(c)]
     ran = [json.loads(line) for line in (folder / "ran.log").read_text(encoding="utf-8").splitlines()]
-    assert ran and all(row == [str(checkout.resolve()), os.getpid(), "the tick's"] for row in ran), ran
+    assert ran and all(row[1:] == [os.getpid(), "the tick's"] for row in ran), ran
     assert (os.getcwd(), dict(os.environ)) == (cwd, environ)
-    assert intake.Place() == intake.PLACE
 
 
-@pytest.mark.parametrize(
-    ("script", "words"),
-    [
-        (watch.UPSTREAM_STATE, ["o/home", "--json"]),
-        (watch.CHAINS, ["show", "not-a-ref", "--json", "--trusted-only"]),
-    ],
-    ids=["upstream", "chains"],
-)
-def test_the_watch_reads_upstream_and_chains_in_process(script: Path, words: list[str], tmp_path: Path) -> None:
-    """Each prints and exits as its child did in the folder it was given, which it reads rather
-    than this process's own; no child starts for it"""
-    cmd = [sys.executable, str(script), *words]
+def test_the_watch_reads_upstream_in_process(tmp_path: Path) -> None:
+    """The read refuses as its process does in the folder it was given, whose config it names; no child
+    starts"""
+    w = watch.configured(watch.whole('[agents]\napp_id = 1\n[product]\nrepos = ["o/api"]\n'), tmp_path)
+    cmd = [sys.executable, str(watch.UPSTREAM_STATE), "o/home", "--json"]
+    (w.root / ".github" / "shipmill.toml").unlink()
+    at_origin_head(w.root)
     alone = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, check=False)
-    assert alone.returncode == 2, alone.stderr
+    (refusal,) = json.loads(alone.stdout)["refusals"]
     with started() as commands:
-        proc = watch.spawn(cmd, tmp_path)
-    assert (proc.returncode, proc.stdout, proc.stderr) == (alone.returncode, alone.stdout, alone.stderr)
-    assert proc.args[0] == script.name  # main_in_process's run, not a child's
+        (row,) = watch.upstream_rows(w)
+    said = "; ".join(filter(None, (refusal["message"], refusal["fix"])))
+    assert (row.state, row.detail) == ("UPSTREAM_UNREADABLE", f"error: {said}")
     assert not [c for c in commands if a_watch_child(c)]
-
-
-def test_upstream_reads_the_rows_of_the_folder_it_was_given(tmp_path: Path) -> None:
-    """upstream_rows' read in a checkout without the config names that checkout's top, as the
-    child run in it did"""
-    (tmp_path / ".git").mkdir()
-    rows = watch.upstream_rows("o/home", tmp_path)
-    assert [(r.state, r.detail) for r in rows] == [
-        (
-            "UPSTREAM_UNREADABLE",
-            f"error: no .github/shipmill.toml in {tmp_path.resolve()}: run upstream_state.py in the home "
-            "repo's checkout, whose [product] repos lists them",
-        )
-    ]

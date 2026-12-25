@@ -347,9 +347,8 @@ class AppendMixin:
         should_bound_lock: bool = False,
         is_loss_owned: bool = False,
     ) -> str:
-        # The ENVELOPE only: every op carrying a `body` got it from `append_http`, which scrubbed it
-        # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
-        # second full pass over every metric point of every `log()` (plan 1.3).
+        # The ENVELOPE only: `append_http` or `Client.write` already scrubbed a `body`, and scrubbing the whole op again
+        # was a second full pass over every metric point of every `log()` (plan 1.3).
         # scanning disabled: op.update(scrub_envelope(op))
         if op.get("kind") in RUN_CREATE_KINDS and isinstance(op.get("create"), dict):
             # A deferred run's create naming a project or experiment whose create is queued here waits for it and
@@ -363,6 +362,7 @@ class AppendMixin:
             backlog = get_backlog(self.dir)
             if backlog is not None:
                 backlog.wait_until_empty()
+        before_write = follow_rows(self, op, before_write, is_bounded=should_bound_lock)
         try:
             return self._append_locked(
                 op,
@@ -992,8 +992,8 @@ from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- piec
 from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds, report_drop  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.journal.flusher import get_journal_flusher  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.flusher import get_backlog, get_journal_flusher, get_lock_wait_seconds, report_drop  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import follow_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.window import stamp_send_after  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.idempotency import is_covered  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.hung_mount import claim_write, get_time_left, run_bounded, watch_slow_wait  # noqa: E402 -- pieces need each other; the front door loads this one first

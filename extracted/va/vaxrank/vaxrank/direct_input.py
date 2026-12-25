@@ -120,7 +120,14 @@ def maybe_combine_cis_snvs(variants, args):
     return combined
 
 
-def dna_only_isovar_results(variants, germline_variants=None, phase_resolver=None):
+def dna_only_isovar_results(
+    variants,
+    germline_variants=None,
+    phase_resolver=None,
+    *,
+    precomputed_effects=None,
+    dna_annotation_options=None,
+):
     """Build RNA-free IsovarResult shells for DNA-only direct runs without a BAM."""
     from isovar import IsovarResult, ReadEvidence
     from .mutant_protein_fragment import resolve_germline_context
@@ -131,10 +138,22 @@ def dna_only_isovar_results(variants, germline_variants=None, phase_resolver=Non
         from varcode import VariantCollection
 
         collection = VariantCollection(list(variants))
+        extra_orfs = (
+            getattr(dna_annotation_options, "extra_orfs", None)
+            if dna_annotation_options is not None
+            else None
+        )
+        annotator = (
+            getattr(dna_annotation_options, "annotator", None)
+            if dna_annotation_options is not None
+            else None
+        )
         all_effects = collection.effects(
             raise_on_error=False,
             phase_resolver=phase_resolver,
             germline=germline_context,
+            extra_orfs=extra_orfs,
+            annotator=annotator,
             collapse_cis=True,
         )
         phased_effects_by_variant = dict(
@@ -147,6 +166,20 @@ def dna_only_isovar_results(variants, germline_variants=None, phase_resolver=Non
     for variant in variants:
         if variant in phased_effects_by_variant:
             predicted_effect = phased_effects_by_variant[variant]
+        elif precomputed_effects is not None:
+            effects = precomputed_effects.effects_for_variant(variant)
+            predicted_effect = effects.top_priority_effect() if effects else None
+        elif dna_annotation_options is not None:
+            from isovar.effect_prediction import predicted_effects_for_variant
+
+            effects = predicted_effects_for_variant(
+                variant,
+                germline=germline_context,
+                extra_orfs=dna_annotation_options.extra_orfs,
+                annotator=dna_annotation_options.annotator,
+                raise_on_error=dna_annotation_options.raise_on_error,
+            )
+            predicted_effect = effects.top_priority_effect() if effects else None
         else:
             effects = (
                 variant.effects(germline=germline_context)
@@ -168,10 +201,179 @@ def dna_only_isovar_results(variants, germline_variants=None, phase_resolver=Non
                 read_evidence=read_evidence,
                 predicted_effect=predicted_effect,
                 sorted_protein_sequences=[],
-                filter_values={"rna_support": False},
+                filter_values={"rna_support": False, "dna_only_placeholder": True},
             )
         )
     return results
+
+
+def resolve_direct_dna_annotation_options(
+    args,
+    loaded_variants,
+    *,
+    has_bam: bool,
+    dropped_unannotatable=(),
+    cis_combined_applied: bool = False,
+    executed_small_count: int = 0,
+    executed_sv_count: int = 0,
+):
+    """Resolve Varcode DNA annotation options and Vaxrank transformation provenance (#1192).
+
+    Returns ``(options, output_effects_json, has_dna_override)``.
+    """
+    from isovar import DNAAnnotationOptions
+    from isovar.cli import dna_annotation_options_from_args
+
+    output_effects_json = getattr(args, "output_effects_json", None) or None
+    output_phase_refined = getattr(args, "output_phase_refined_effects_json", None) or None
+    has_dna_flags = any(
+        getattr(args, name, None)
+        for name in (
+            "extra_orfs",
+            "output_effects_json",
+            "output_phase_refined_effects_json",
+            "skip_errors",
+            "skip_unannotated_contigs",
+        )
+    )
+    if has_dna_flags:
+        dna_options, resolved_output = dna_annotation_options_from_args(args, loaded_variants)
+        output_effects_json = resolved_output or output_effects_json
+    else:
+        dna_options = DNAAnnotationOptions()
+
+    input_settings = dict(dna_options.input_settings)
+    input_settings["consumer"] = "vaxrank"
+    input_settings["execution_mode"] = "rna_backed" if has_bam else "dna_only"
+    input_settings["unavailable_stages"] = (
+        [] if has_bam else ["rna_reconstruction", "rna_phase_refinement"]
+    )
+    input_settings["vaxrank_transformations"] = {
+        "filtered_unannotatable_variants": [
+            getattr(v, "short_description", str(v)) for v in dropped_unannotatable
+        ],
+        "cis_snv_combination_applied": bool(cis_combined_applied),
+        "input_variant_count": len(loaded_variants),
+        "executed_small_variant_count": int(executed_small_count),
+        "executed_sv_variant_count": int(executed_sv_count),
+    }
+    enriched = DNAAnnotationOptions(
+        extra_orfs=dna_options.extra_orfs,
+        annotator=dna_options.annotator,
+        raise_on_error=dna_options.raise_on_error,
+        input_settings=input_settings,
+    )
+    has_override = bool(
+        dna_options.extra_orfs is not None
+        or dna_options.annotator is not None
+        or dna_options.raise_on_error is not None
+        or output_effects_json is not None
+        or output_phase_refined is not None
+    )
+    return enriched, output_effects_json, has_override
+
+
+def build_direct_isovar_run_config(
+    args,
+    *,
+    read_collector,
+    protein_sequence_creator,
+    filter_thresholds,
+    nc_orf_catalog,
+    phasing_params,
+    sv_options,
+    num_workers,
+    decompression_threads,
+    dna_annotation_options=None,
+):
+    """Build an :class:`isovar.IsovarRunConfig` mirroring the exact resolved Vaxrank run (#1192)."""
+    from isovar import IsovarRunConfig, ProteinSequenceCreator, ReadCollector
+    from varcode import DEFAULT_GERMLINE_OVERLAP, DEFAULT_GERMLINE_WINDOW_BP
+
+    germline_window = getattr(args, "germline_window_bp", None)
+    if germline_window is None:
+        germline_window = DEFAULT_GERMLINE_WINDOW_BP
+    elif isinstance(germline_window, str) and germline_window.strip().lower() == "all":
+        germline_window = None
+    else:
+        germline_window = int(germline_window)
+    kwargs: dict[str, Any] = {
+        "read_collector": (
+            read_collector if isinstance(read_collector, ReadCollector) else ReadCollector()
+        ),
+        "protein_sequence_creator": (
+            protein_sequence_creator
+            if isinstance(protein_sequence_creator, ProteinSequenceCreator)
+            else ProteinSequenceCreator()
+        ),
+        "filter_thresholds": filter_thresholds or {},
+        "nc_orf_catalog": nc_orf_catalog,
+        "phasing_error_rates": (phasing_params or {}).get("phasing_error_rates"),
+        "sv_options": sv_options,
+        "decompression_threads": decompression_threads,
+        "num_workers": num_workers,
+        "germline_window_bp": germline_window,
+        "germline_overlap": getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP),
+        "dna_annotation_options": dna_annotation_options,
+    }
+    if phasing_params and "phasing_error_rate" in phasing_params:
+        kwargs["phasing_error_rate"] = phasing_params["phasing_error_rate"]
+    if phasing_params and "max_p_value_for_phasing" in phasing_params:
+        kwargs["max_p_value_for_phasing"] = phasing_params["max_p_value_for_phasing"]
+    return IsovarRunConfig(**kwargs)
+
+
+def write_direct_isovar_exports(
+    isovar_results,
+    *,
+    table_path=None,
+    rna_candidates_path=None,
+    sample_id=None,
+    source=None,
+    library_ids=None,
+    config=None,
+    hook_isovar_to_df=None,
+    hook_ensure_parent=None,
+):
+    """Write Isovar summary CSV/TSV and/or replayable RNACandidateSet via Isovar's writers (#1192)."""
+    from isovar import isovar_results_to_dataframe, write_live_exports
+    from isovar.cli.output_args import table_separator_for_path
+
+    written: dict[str, Path] = {}
+    candidate_set = None
+
+    use_custom_df_hook = (
+        hook_isovar_to_df is not None
+        and hook_isovar_to_df is not isovar_results_to_dataframe
+    )
+    if table_path and hook_ensure_parent is not None:
+        hook_ensure_parent(table_path)
+    if rna_candidates_path and hook_ensure_parent is not None:
+        hook_ensure_parent(rna_candidates_path)
+
+    if rna_candidates_path or (table_path and not use_custom_df_hook):
+        candidate_set, _, live_written = write_live_exports(
+            isovar_results,
+            table_path=None if use_custom_df_hook else (table_path or None),
+            rna_candidates_path=rna_candidates_path or None,
+            write_rna_candidates_tsv=False,
+            sample_id=sample_id,
+            source=source,
+            config=config,
+            library_ids=library_ids,
+        )
+        written.update(live_written)
+
+    if table_path and use_custom_df_hook:
+        assert hook_isovar_to_df is not None
+        df = hook_isovar_to_df(isovar_results)
+        out_path = Path(table_path).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        sep = table_separator_for_path(out_path)
+        df.to_csv(out_path, sep=sep, index=False, float_format="%.6g", lineterminator="\n")
+        written["table"] = out_path
+
+    return candidate_set, written
 
 
 def _active_target_alleles(args, state):
@@ -209,6 +411,114 @@ def _active_target_alleles(args, state):
         a for a in (alleles or [])
         if normalize_mhc_allele_name(a) not in masked_norm
     ]
+
+
+def _callable_accepts_kwarg(fn, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
+def attach_direct_nc_orf_candidates(
+    dataset,
+    isovar_results,
+    *,
+    args,
+    predictor,
+    genome,
+    epitope_config,
+    merged_config=None,
+    hitlist_lookup=None,
+    state=None,
+    raw_predictions_out=None,
+):
+    """Adapt and predict bundled Isovar ncORF assessments on a direct VCF/BAM run (#1190).
+
+    Routes live ``IsovarResult.nc_orf_result`` / ``nc_orf_protein_candidates``
+    through :func:`vaxrank.isovar_input.nc_orf_antigens_from_isovar_results` and
+    :func:`vaxrank.antigen_input.predict_antigens` using the same Topiary
+    conversion and Vaxrank ``IsovarAdmission`` policy as saved ``--input-isovar``
+    inputs, never inferring tumor specificity from RNA alone.
+    """
+    if dataset is None or not dataset.provenance or not isovar_results:
+        return None
+    has_nc_orf_payload = any(
+        (
+            isinstance(getattr(r, "nc_orf_result", None), dict)
+            and isinstance(r.nc_orf_result.get("result"), dict)
+        )
+        or bool(getattr(r, "nc_orf_protein_candidates", None))
+        for r in isovar_results
+    )
+    if not has_nc_orf_payload:
+        return None
+
+    from .antigen_input import predict_antigens
+    from .config.loader import load_vaxrank_config
+    from .isovar_input import nc_orf_antigens_from_isovar_results
+    from .isovar_options import IsovarSourceOptions, merge_options
+
+    cfg = merged_config if merged_config is not None else load_vaxrank_config(args, state=state)
+    raw_variant_orfs = (cfg.get("isovar") or {}).get("sources", {}).get("variant_orfs")
+    admission_options = IsovarSourceOptions(
+        admission=merge_options(raw_variant_orfs).admission
+    )
+
+    provenance = dataset.provenance[0]
+    species = ""
+    if genome is not None and getattr(genome, "species", None) is not None:
+        species = str(getattr(genome.species, "latin_name", "") or "")
+
+    nc_orf_dataset = nc_orf_antigens_from_isovar_results(
+        isovar_results,
+        scope=provenance.scope,
+        species=species,
+        somatic=False,
+        options=admission_options,
+    )
+    if not nc_orf_dataset.antigens and not nc_orf_dataset.source_evidence:
+        return None
+
+    from topiary import TopiaryPredictor
+
+    topiary_predictor = (
+        predictor
+        if isinstance(predictor, TopiaryPredictor)
+        or callable(getattr(predictor, "predict_from_fragments", None))
+        or callable(getattr(predictor, "predict_from_named_sequences", None))
+        else TopiaryPredictor(models=predictor)
+    )
+    nc_provenance = replace(provenance, scope=nc_orf_dataset.scope)
+    nc_dataset = predict_antigens(
+        nc_orf_dataset.antigens,
+        topiary_predictor,
+        genome=genome,
+        provenance=nc_provenance,
+        config=epitope_config,
+        annotate=hitlist_lookup,
+        source_evidence=nc_orf_dataset.source_evidence,
+        allow_empty_predictions=True,
+        raw_predictions_out=raw_predictions_out,
+        window_scope=getattr(args, "vaxrank_window_scope", None) or "isovar_default",
+        context_source="bundled_nc_orf",
+    )
+    dataset.epitopes = (*dataset.epitopes, *nc_dataset.epitopes)
+    dataset.antigens.update(nc_dataset.antigens)
+    antigen_inputs = dataset.selection.setdefault("antigen_inputs", {})
+    nc_inputs = nc_dataset.selection.get("antigen_inputs", {}).get(provenance.input_id, {})
+    if nc_inputs or provenance.input_id in nc_dataset.selection.get("antigen_inputs", {}):
+        antigen_inputs.setdefault(provenance.input_id, {}).update(nc_inputs)
+    dataset.selection.setdefault("source_evidence", {}).update(
+        nc_dataset.selection.get("source_evidence", {})
+    )
+    nc_hitlist_queries = nc_dataset.selection.get("hitlist_local_queries")
+    if nc_hitlist_queries:
+        dataset.selection.setdefault("hitlist_local_queries", []).extend(nc_hitlist_queries)
+    return nc_orf_dataset
 
 
 def run_direct_variants(
@@ -259,19 +569,20 @@ def run_direct_variants(
     from .epitope_io import ensure_parent_dir
     from .vaf import extract_dna_allele_depths_by_variant, extract_dna_vaf_by_variant
 
-    from isovar import isovar_results_to_dataframe, run_isovar
-    from isovar.cli.filter_args import filter_threshold_dict_from_args
-    from isovar.cli.protein_sequence_args import (
+    from isovar import DEFAULT_NUM_WORKERS, isovar_results_to_dataframe, run_isovar
+    from isovar.cli import (
+        nc_orf_catalog_from_args,
+        phasing_parameters_from_args,
         protein_sequence_creator_from_args,
         sv_kwargs_from_args,
     )
+    from isovar.cli.filter_args import filter_threshold_dict_from_args
     from isovar.cli.rna_args import (
         alignment_file_from_args as isovar_alignment_file_from_args,
         cram_reference_from_args as isovar_cram_reference_from_args,
         normal_rna_kwargs_from_args,
         read_collector_from_args,
     )
-    from isovar.cli.main_args import phasing_parameters_from_args
     from isovar.cli.validation import germline_variants_from_args
     from mhctools.cli import mhc_alleles_from_args
     from varcode import VariantCollection
@@ -359,13 +670,24 @@ def run_direct_variants(
         filtered_variants = loaded_variants
     else:
         filtered_variants = hook_filter_variants(loaded_variants)
+    filtered_set = set(filtered_variants) if len(filtered_variants) != len(loaded_variants) else None
+    dropped_unannotatable = (
+        [v for v in loaded_variants if v not in filtered_set]
+        if filtered_set is not None
+        else []
+    )
     if isinstance(hook_variant_collection_cls, type) and isinstance(filtered_variants, hook_variant_collection_cls):
         small_variants, sv_variants_from_vcf = filtered_variants.partition_structural_variants()
     else:
         small_variants = filtered_variants
         sv_variants_from_vcf = hook_variant_collection_cls([])
+    pre_combine_small = list(small_variants)
     if not variants_already_filtered:
         small_variants = hook_combine_cis(small_variants, args)
+    cis_combined_applied = (
+        len(small_variants) != len(pre_combine_small)
+        or list(small_variants) != pre_combine_small
+    )
     variants = (
         filtered_variants
         if (len(sv_variants_from_vcf) > 0 and not getattr(args, 'bam', None))
@@ -466,7 +788,90 @@ def run_direct_variants(
         full_args = copy(args)
         full_args.germline_window_bp = "all"
         patient_normal = hook_germline_variants(full_args, nominated)
-    if getattr(args, 'bam', None):
+    has_bam = bool(getattr(args, 'bam', None))
+    output_isovar_csv = getattr(args, 'output_isovar_csv', None) or None
+    output_rna_candidates = getattr(args, 'output_rna_candidates', None) or None
+    output_phase_refined_effects = getattr(args, 'output_phase_refined_effects_json', None) or None
+    dna_options, output_effects_json, has_dna_override = resolve_direct_dna_annotation_options(
+        args,
+        loaded_variants,
+        has_bam=has_bam,
+        dropped_unannotatable=dropped_unannotatable,
+        cis_combined_applied=cis_combined_applied,
+        executed_small_count=len(variants),
+        executed_sv_count=len(sv_variants_from_vcf),
+    )
+
+    state.upstream_stage_status = (
+        {
+            "dna_annotation": "available",
+            "rna_reconstruction": "available",
+            "rna_phase_refinement": "available",
+        }
+        if has_bam
+        else {
+            "dna_annotation": "available",
+            "rna_reconstruction": "unavailable_dna_only",
+            "rna_phase_refinement": "unavailable_dna_only",
+        }
+    )
+
+    input_dna_annotation = None
+    phase_refined_annotation = None
+    written_upstream: dict[str, Path] = {}
+    need_input_dna_annotation = bool(
+        output_effects_json is not None
+        or output_phase_refined_effects is not None
+        or (not has_bam and has_dna_override)
+    )
+    if need_input_dna_annotation:
+        from isovar import annotate_input_dna_effects
+        from isovar.main import matched_germline_context
+        from varcode import DEFAULT_GERMLINE_OVERLAP, DEFAULT_GERMLINE_WINDOW_BP
+
+        if output_effects_json is not None:
+            hook_ensure_parent(output_effects_json)
+        dna_genome = (
+            getattr(loaded_variants, "genome", None)
+            if len(loaded_variants) > 0
+            else (references[0] if references else getattr(args, "genome", None))
+        )
+        germline_window_arg = getattr(args, "germline_window_bp", DEFAULT_GERMLINE_WINDOW_BP)
+        if isinstance(germline_window_arg, str) and germline_window_arg.strip().lower() == "all":
+            germline_window_val = None
+        elif germline_window_arg is None:
+            germline_window_val = DEFAULT_GERMLINE_WINDOW_BP
+        else:
+            germline_window_val = int(germline_window_arg)
+        dna_germline_ctx = (
+            matched_germline_context(
+                germline_variants,
+                loaded_variants,
+                dna_genome,
+                window_bp=germline_window_val,
+                overlap_policy=getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP),
+            )
+            if germline_variants is not None
+            else None
+        )
+        input_dna_annotation = annotate_input_dna_effects(
+            loaded_variants,
+            options=dna_options,
+            germline=dna_germline_ctx,
+            stage="input",
+            nc_orf_catalog=nc_orf_catalog_from_args(args) if has_bam else None,
+            output_effects_json=output_effects_json,
+        )
+        state.dna_annotation = input_dna_annotation
+        if output_effects_json is not None:
+            written_upstream["varcode_effects_json"] = Path(output_effects_json).expanduser()
+
+    isovar_run_config = None
+    effective_sample_id = None
+    effective_source = None
+    effective_library_ids = None
+
+    if has_bam:
         sv_inputs = sv_variants_from_vcf
         # Forward all inherited Isovar SV search limits and exploratory ORF flags (#1191).
         isovar_kwargs = dict(sv_kwargs_from_args(args))
@@ -489,51 +894,166 @@ def run_direct_variants(
         with timed_step(
                 logger, "Collecting RNA reads and assembling protein sequences for %d variant(s)",
                 "Assembled RNA-supported sequences for %d variant(s) in %.0fs", len(variants) + len(sv_inputs)):
-            nc_orf_catalog_arg = getattr(args, 'nc_orf_catalog', 'bundled')
-            if isinstance(nc_orf_catalog_arg, str) and nc_orf_catalog_arg.strip().lower() in ('none', 'false'):
-                nc_orf_catalog_arg = None
-
             variant_genome = (
                 variants[0].genome
                 if len(variants) > 0
                 else (sv_inputs[0].genome if sv_inputs else None)
             )
-            if getattr(args, 'rna_sample', None) is not None:
-                alignment_file = args.rna_sample
+            rna_sample = getattr(args, 'rna_sample', None)
+            if rna_sample is not None:
+                alignment_file = rna_sample
                 isovar_kwargs['decompression_threads'] = args.num_rna_decompression_threads
+                effective_library_ids = tuple(getattr(rna_sample, 'library_ids', ()) or ()) or None
             elif hook_alignment_file is isovar_alignment_file_from_args:
                 alignment_file = hook_alignment_file(args, genome=variant_genome)
             else:
                 alignment_file = hook_alignment_file(args)
             cram_ref = isovar_cram_reference_from_args(args, genome=variant_genome)
-            num_workers = getattr(args, "num_workers", 1)
-            if num_workers != 1:
+            num_workers = getattr(args, "num_workers", DEFAULT_NUM_WORKERS)
+            if num_workers != DEFAULT_NUM_WORKERS:
                 isovar_kwargs["num_workers"] = num_workers
-            isovar_results = hook_run_isovar(
-                variants=variants,
-                germline_variants=germline_variants,
-                alignment_file=alignment_file,
-                read_collector=hook_read_collector(args),
-                protein_sequence_creator=protein_sequence_creator,
-                filter_thresholds=hook_filter_thresholds(args),
-                nc_orf_catalog=nc_orf_catalog_arg,
-                **({"reference_filename": cram_ref} if cram_ref is not None else {}),
-                **normal_rna_kwargs_from_args(args),
-                **hook_phasing_params(args, variants),
-                **isovar_kwargs,
+            direct_sample_id = getattr(args, "rna_sample_id", None) or (
+                epitope_dataset.provenance[0].scope.sample_id
+                if epitope_dataset is not None and epitope_dataset.provenance
+                else None
             )
+            if direct_sample_id is None and rna_sample is not None:
+                direct_sample_id = getattr(rna_sample, "sample_id", None)
+            effective_sample_id = str(direct_sample_id) if direct_sample_id else None
+            effective_source = (
+                getattr(args, "rna_source", None)
+                or (
+                    epitope_dataset.provenance[0].scope.library_id
+                    if epitope_dataset is not None and epitope_dataset.provenance
+                    else None
+                )
+                or (
+                    str(args.bam[0])
+                    if isinstance(args.bam, (list, tuple)) and args.bam
+                    else (str(args.bam) if isinstance(args.bam, str) else None)
+                )
+            )
+            resolved_read_collector = hook_read_collector(args)
+            resolved_filter_thresholds = hook_filter_thresholds(args)
+            resolved_nc_orf_catalog = nc_orf_catalog_from_args(args)
+            resolved_phasing_params = hook_phasing_params(args, variants)
+
+            if output_rna_candidates or output_isovar_csv or has_dna_override:
+                isovar_run_config = build_direct_isovar_run_config(
+                    args,
+                    read_collector=resolved_read_collector,
+                    protein_sequence_creator=protein_sequence_creator,
+                    filter_thresholds=resolved_filter_thresholds,
+                    nc_orf_catalog=resolved_nc_orf_catalog,
+                    phasing_params=resolved_phasing_params,
+                    sv_options=isovar_kwargs.get("sv_options"),
+                    num_workers=num_workers,
+                    decompression_threads=getattr(
+                        args, "num_rna_decompression_threads",
+                        isovar_kwargs.get("decompression_threads", 1),
+                    ),
+                    dna_annotation_options=dna_options if has_dna_override else None,
+                )
+
+            use_execute_isovar = (
+                hook_run_isovar is run_isovar
+                and (
+                    has_dna_override
+                    or output_rna_candidates is not None
+                    or output_phase_refined_effects is not None
+                )
+            )
+            if use_execute_isovar:
+                from isovar.main import execute_isovar_run
+
+                if output_phase_refined_effects is not None:
+                    hook_ensure_parent(output_phase_refined_effects)
+                reusable_dna = (
+                    input_dna_annotation
+                    if input_dna_annotation is not None and not cis_combined_applied
+                    else None
+                )
+                exec_kwargs = dict(isovar_kwargs)
+                if effective_sample_id is not None:
+                    exec_kwargs["sample_id"] = effective_sample_id
+                if effective_source is not None:
+                    exec_kwargs["source"] = effective_source
+                if effective_library_ids is not None:
+                    exec_kwargs["library_ids"] = effective_library_ids
+                isovar_results, executed_dna_annotation, phase_refined_annotation = execute_isovar_run(
+                    variants=variants,
+                    germline_variants=germline_variants,
+                    alignment_file=alignment_file,
+                    read_collector=resolved_read_collector,
+                    protein_sequence_creator=protein_sequence_creator,
+                    filter_thresholds=resolved_filter_thresholds,
+                    nc_orf_catalog=resolved_nc_orf_catalog,
+                    dna_annotation_options=dna_options if has_dna_override else None,
+                    dna_annotation=reusable_dna,
+                    output_varcode_effects=None,
+                    output_phase_refined_effects=output_phase_refined_effects,
+                    retain_rna_assessment=True,
+                    **({"reference_filename": cram_ref} if cram_ref is not None else {}),
+                    **normal_rna_kwargs_from_args(args),
+                    **resolved_phasing_params,
+                    **exec_kwargs,
+                )
+                if state.dna_annotation is None and executed_dna_annotation is not None:
+                    state.dna_annotation = executed_dna_annotation
+                state.phase_refined_annotation = phase_refined_annotation
+                if output_phase_refined_effects is not None:
+                    written_upstream["phase_refined_effects_json"] = Path(
+                        output_phase_refined_effects
+                    ).expanduser()
+            else:
+                if effective_sample_id and _callable_accepts_kwarg(hook_run_isovar, "sample_id"):
+                    isovar_kwargs["sample_id"] = effective_sample_id
+                isovar_results = hook_run_isovar(
+                    variants=variants,
+                    germline_variants=germline_variants,
+                    alignment_file=alignment_file,
+                    read_collector=resolved_read_collector,
+                    protein_sequence_creator=protein_sequence_creator,
+                    filter_thresholds=resolved_filter_thresholds,
+                    nc_orf_catalog=resolved_nc_orf_catalog,
+                    **({"reference_filename": cram_ref} if cram_ref is not None else {}),
+                    **normal_rna_kwargs_from_args(args),
+                    **resolved_phasing_params,
+                    **isovar_kwargs,
+                )
     else:
         with timed_step(
                 logger, "Annotating %d somatic variant(s) in DNA-only mode (no --bam supplied)",
                 "Annotated %d somatic variant(s) in DNA-only mode in %.0fs", len(variants)):
+            reusable_effects = (
+                input_dna_annotation.effects
+                if input_dna_annotation is not None and not cis_combined_applied
+                else None
+            )
             isovar_results = dna_only_isovar_results(
-                variants, germline_variants=germline_variants,
+                variants,
+                germline_variants=germline_variants,
+                precomputed_effects=reusable_effects,
+                dna_annotation_options=dna_options if has_dna_override else None,
             )
 
-    if getattr(args, 'output_isovar_csv', None):
-        df = hook_isovar_to_df(isovar_results)
-        hook_ensure_parent(args.output_isovar_csv)
-        df.to_csv(args.output_isovar_csv, index=False)
+    if output_isovar_csv or output_rna_candidates:
+        candidate_set, isovar_written = write_direct_isovar_exports(
+            isovar_results,
+            table_path=output_isovar_csv,
+            rna_candidates_path=output_rna_candidates,
+            sample_id=effective_sample_id,
+            source=effective_source,
+            library_ids=effective_library_ids,
+            config=isovar_run_config,
+            hook_isovar_to_df=hook_isovar_to_df,
+            hook_ensure_parent=hook_ensure_parent,
+        )
+        state.isovar_candidate_set = candidate_set
+        written_upstream.update(isovar_written)
+
+    if written_upstream:
+        state.upstream_exports.update(written_upstream)
 
     state.dna_allele_depths_by_variant = hook_dna_depths(
         loaded_variants,
@@ -580,6 +1100,28 @@ def run_direct_variants(
     effective_fallback = resolve_reference_fallback(ref_fallback_arg, legacy_fallback_arg)
     min_rna_alt_arg = getattr(args, 'min_rna_alt_reads', None)
     min_flank_aa_arg = getattr(args, 'min_flank_aa', None)
+    raw_topiary_frames: list[Any] = []
+    direct_window_scope = getattr(args, "vaxrank_window_scope", None) or (
+        "isovar_default" if has_bam else "dna_fallback_window"
+    )
+    direct_context_source = getattr(args, "vaxrank_context_source", None) or (
+        "isovar_default" if has_bam else "dna_fallback"
+    )
+    direct_sample_name = effective_sample_id or getattr(args, "rna_sample_id", None) or (
+        epitope_dataset.provenance[0].scope.sample_id
+        if epitope_dataset is not None and epitope_dataset.provenance
+        else None
+    )
+    extra_vaxrank_kwargs: dict[str, Any] = {}
+    if _callable_accepts_kwarg(hook_run_vaxrank, "raw_predictions_out"):
+        extra_vaxrank_kwargs["raw_predictions_out"] = raw_topiary_frames
+    if _callable_accepts_kwarg(hook_run_vaxrank, "sample_name") and direct_sample_name:
+        extra_vaxrank_kwargs["sample_name"] = str(direct_sample_name)
+    if _callable_accepts_kwarg(hook_run_vaxrank, "window_scope"):
+        extra_vaxrank_kwargs["window_scope"] = direct_window_scope
+    if _callable_accepts_kwarg(hook_run_vaxrank, "context_source"):
+        extra_vaxrank_kwargs["context_source"] = direct_context_source
+
     vaxrank_results = hook_run_vaxrank(
         isovar_results=isovar_results,
         mhc_predictor=mhc_predictor,
@@ -599,10 +1141,28 @@ def run_direct_variants(
         **({'patient_background': patient_background} if patient_background is not None else {}),
         **({'annotate': hitlist_lookup} if hitlist_lookup is not None else {}),
         **({'germline_variants': patient_normal} if patient_normal is not None else {}),
+        **extra_vaxrank_kwargs,
     )
 
     run_policy = write_run_policy(args, policy_evaluations, epitope_config, vaccine_config, state=state)
     if epitope_dataset is not None:
+        direct_genome = (
+            getattr(variants, "genome", None)
+            if len(variants) > 0
+            else (references[0] if references else getattr(args, "genome", None))
+        )
+        attach_direct_nc_orf_candidates(
+            epitope_dataset,
+            vaxrank_results.isovar_results,
+            args=args,
+            predictor=mhc_predictor,
+            genome=direct_genome,
+            epitope_config=prediction_config,
+            merged_config=merged_config,
+            hitlist_lookup=hitlist_lookup,
+            state=state,
+            raw_predictions_out=raw_topiary_frames,
+        )
         from .input_coverage import record_direct_coverage
         record_direct_coverage(
             epitope_dataset, vaxrank_results, loaded_variants,
@@ -611,6 +1171,14 @@ def run_direct_variants(
             min_peptide_length=vaccine_config.min_peptide_length,
             preferred_peptide_length=vaccine_config.preferred_peptide_length,
         )
+    from .epitope_logic import build_pre_ranking_topiary_result
+    state.topiary_result = build_pre_ranking_topiary_result(
+        raw_topiary_frames,
+        consumer_mode="direct_rna" if has_bam else "direct_dna_only",
+        sample_name=str(direct_sample_name) if direct_sample_name else None,
+        context_source=direct_context_source,
+        window_scope=direct_window_scope,
+    )
     if capture_native and epitope_dataset is not None:
         from .construct_replay import initialize_construct_replay, capture_direct_sources
         epitope_dataset.result = EpitopeDataset.from_predictions(epitope_dataset.epitopes).result
@@ -799,25 +1367,46 @@ def prepare_direct_report(
     frame = epitopes_to_topiary_df(dataset.epitopes)
     if frame.empty:
         frame = dataset.result.df.copy()
-    fields = ('n_rna_alt', 'n_rna_ref', 'n_rna_overlapping',
-              'n_rna_supporting_protein_sequence', 'rna_evidence_method',
-              'rna_evidence_subject', 'gene_name', 'sequence_source',
-              'sequence_source_version', 'dna_vaf')
-    for field in fields:
-        frame[field] = frame.prediction_id.map(
-            {key: getattr(fragment, field) for key, fragment in dataset.mutation_fragments.items()})
-    if any(getattr(f, 'proxy_expression_cancer_code', '') for f in updated_fragments.values()):
-        for field in ('proxy_expression_tpm', 'proxy_expression_cancer_code', 'proxy_expression_source'):
+    if not frame.empty:
+        fields = ('n_rna_alt', 'n_rna_ref', 'n_rna_overlapping',
+                  'n_rna_supporting_protein_sequence', 'rna_evidence_method',
+                  'rna_evidence_subject', 'sequence_source',
+                  'sequence_source_version', 'dna_vaf')
+        for field in fields:
             frame[field] = frame.prediction_id.map(
                 {key: getattr(fragment, field) for key, fragment in dataset.mutation_fragments.items()})
-    for name, value in provenance_columns(provenance).items():
-        frame[name] = value
-    for field in ('gene_id', 'transcript_ids', 'protein_ids', 'species', 'source_identifier'):
-        frame[field] = frame.prediction_id.map(
-            {key: getattr(antigen, field) for key, antigen in dataset.antigens.items()})
-    frame['input_source'] = provenance.input_id
-    frame['input_format'] = 'vcf_bam'
-    frame['input_path'] = provenance.path
+        gene_names = {key: fragment.gene_name for key, fragment in dataset.mutation_fragments.items()}
+        for key, antigen in dataset.antigens.items():
+            gene_names.setdefault(key, antigen.display_gene_name)
+        frame['gene_name'] = frame.prediction_id.map(gene_names)
+        if any(getattr(f, 'proxy_expression_cancer_code', '') for f in updated_fragments.values()):
+            for field in ('proxy_expression_tpm', 'proxy_expression_cancer_code', 'proxy_expression_source'):
+                frame[field] = frame.prediction_id.map(
+                    {key: getattr(fragment, field) for key, fragment in dataset.mutation_fragments.items()})
+        for name, value in provenance_columns(provenance).items():
+            frame[name] = value
+        for field in ('gene_id', 'transcript_ids', 'protein_ids', 'species', 'source_identifier'):
+            frame[field] = frame.prediction_id.map(
+                {key: getattr(antigen, field) for key, antigen in dataset.antigens.items()})
+        source_names = {
+            e.prediction_group_source: e.source_name
+            for e in dataset.epitopes
+            if e.source_name
+        }
+        if source_names:
+            mapped_sources = frame.prediction_id.map(source_names)
+            frame['source_sequence_name'] = mapped_sources.where(
+                mapped_sources.notna(), frame['source_sequence_name']
+            )
+        ref_matches = {e.prediction_group_source: e.occurs_in_reference for e in dataset.epitopes}
+        non_cta_matches = {
+            e.prediction_group_source: e.occurs_in_non_CTA_reference for e in dataset.epitopes
+        }
+        frame['occurs_in_reference'] = frame.prediction_id.map(ref_matches)
+        frame['occurs_in_non_CTA_reference'] = frame.prediction_id.map(non_cta_matches)
+        frame['input_source'] = provenance.input_id
+        frame['input_format'] = 'vcf_bam'
+        frame['input_path'] = provenance.path
     from .epitope_dsl import result_with_kind_support
     dataset.result = combine_sources(
         {provenance.input_id: result_with_kind_support(frame)},
@@ -828,8 +1417,14 @@ def prepare_direct_report(
         raise ValueError('Direct prediction rows disagree about source occurrence identity')
     ids = dict(identities.itertuples(index=False, name=None))
     dataset.epitopes = tuple(replace(e, prediction_id=ids[e.prediction_id]) for e in dataset.epitopes)
-    dataset.antigens = {ids[key]: value for key, value in dataset.antigens.items()}
-    dataset.mutation_fragments = {ids[key]: value for key, value in dataset.mutation_fragments.items()}
+    dataset.antigens = {ids.get(key, key): value for key, value in dataset.antigens.items()}
+    dataset.mutation_fragments = {ids.get(key, key): value for key, value in dataset.mutation_fragments.items()}
+    direct_topiary_frames = (
+        (state.topiary_result.df,)
+        if state.topiary_result is not None and not state.topiary_result.df.empty
+        else ()
+    )
     return ExternalReport('vcf_bam', provenance.path, report_df=dataset.report_frame(),
                           epitopes=dataset.epitopes, dataset=dataset,
-                          input_provenance=provenance)
+                          input_provenance=provenance,
+                          topiary_frames=direct_topiary_frames)

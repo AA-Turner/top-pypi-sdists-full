@@ -5,6 +5,7 @@ coord/cli.py (#747)."""
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import click
@@ -515,6 +516,7 @@ def _dispatch_conflict_fixes(
         classify_conflict,
         conflict_base_move_is_inert,
         is_rebase_refusal,
+        mark_conflict_retry_cap_latch,
     )
     from coord.network import fetch_status  # noqa: PLC0415
     from coord.state import load_board, save_board  # noqa: PLC0415
@@ -672,7 +674,19 @@ def _dispatch_conflict_fixes(
             if has_prior_conflict_fix(
                 fix_board, ev.entry.assignment_id, current_error=ev.entry.error,
             ):
-                ev.entry.state = HUMAN_REQUIRED
+                # #1467: resolve the rebase-refusal recovery hint against the
+                # conflict text that actually triggered this cap, before
+                # #4476's marker prefixes onto it below — `is_rebase_refusal`
+                # still matches either way (substring), but reads clearer
+                # against the pristine message.
+                was_rebase_refusal = is_rebase_refusal(ev.entry.error)
+                # #4476: write the retry-cap reason onto `entry.error` itself
+                # (not just the audit row/echo below) and stamp
+                # `last_attempt` — otherwise the row keeps whatever
+                # unrelated text a later tick's event left there, and
+                # `reconcile_conflict_entries` can never recognize this latch
+                # once that happens (quadraui#3799).
+                mark_conflict_retry_cap_latch(ev.entry)
                 click.echo(
                     f"  {ev.entry.repo_name} #{ev.entry.issue_number}: "
                     "conflict-fix retry cap hit — manual resolution required"
@@ -681,7 +695,7 @@ def _dispatch_conflict_fixes(
                 # is fixed by linearising the branch — spell out the exact
                 # recovery so it isn't left to archaeology, and give the
                 # durable `repo#issue` key (#1477) `--only` accepts.
-                if is_rebase_refusal(ev.entry.error):
+                if was_rebase_refusal:
                     _key = f"{ev.entry.repo_name}#{ev.entry.issue_number}"
                     click.echo(
                         f"    recovery: git checkout {ev.entry.branch} && "
@@ -754,6 +768,11 @@ def _dispatch_conflict_fixes(
                 )
         elif kind == "human":
             ev.entry.state = HUMAN_REQUIRED
+            # #4476: `ev.entry.error` already holds GitHub's own verbatim
+            # permission/branch-protection text (the message `classify_
+            # conflict` just read as `"human"`) — an accurate reason by
+            # construction, so only `last_attempt` needs stamping here.
+            ev.entry.last_attempt = time.time()
             click.echo(
                 f"  {ev.entry.repo_name} #{ev.entry.issue_number}: "
                 "permission/protection error — manual resolution required"
@@ -871,7 +890,12 @@ def _dispatch_ci_fixes(events, config, ci_store=None, *, dry_run: bool) -> None:
         refund_noop_ci_fix,
         sealed_stuck_from_last_fix,
     )
-    from coord.merge_queue import HUMAN_REQUIRED  # noqa: PLC0415
+    from coord.merge_queue import (  # noqa: PLC0415
+        CI_FIX_NOOP_STREAK_SIGNAL,
+        CI_FIX_RETRY_CAP_PREFIX,
+        CI_FIX_SEALED_CONFINED_SIGNAL,
+        HUMAN_REQUIRED,
+    )
     from coord.state import load_board, save_board  # noqa: PLC0415
 
     fix_board = load_board()
@@ -919,14 +943,18 @@ def _dispatch_ci_fixes(events, config, ci_store=None, *, dry_run: bool) -> None:
                     "the sealed check(s)"
                 )
                 reason = (
-                    "needs a design decision: CI failure confined to "
-                    f"sealed path(s) ({lines_text}) — a ci-fix worker "
+                    f"needs a design decision: {CI_FIX_SEALED_CONFINED_SIGNAL}"
+                    f"(s) ({lines_text}) — a ci-fix worker "
                     "reported this itself and stopped rather than attempt "
                     "a fix it isn't authorized to make; never fixable by "
                     "retrying"
                 )
                 entry.state = HUMAN_REQUIRED
                 entry.error = reason
+                # #4476: stamp every HUMAN_REQUIRED transition's attempt
+                # time so `coord gates` never reports "latched time
+                # unknown" for it.
+                entry.last_attempt = time.time()
                 dispatched_any = True
                 click.echo(f"  {entry.repo_name} #{entry.issue_number}: {reason}")
                 record_audit(
@@ -973,6 +1001,15 @@ def _dispatch_ci_fixes(events, config, ci_store=None, *, dry_run: bool) -> None:
             dispatched_any = True
             if entry.ci_fix_noop_streak >= MAX_CI_FIX_NOOP_STREAK:
                 entry.state = HUMAN_REQUIRED
+                entry.error = (
+                    f"{entry.ci_fix_noop_streak} {CI_FIX_NOOP_STREAK_SIGNAL} "
+                    "— not attributable to this branch, "
+                    f"manual resolution required ({entry.error or 'no prior CI error recorded'})"
+                )
+                # #4476: stamp every HUMAN_REQUIRED transition's attempt
+                # time so `coord gates` never reports "latched time
+                # unknown" for it.
+                entry.last_attempt = time.time()
                 click.echo(
                     f"  {entry.repo_name} #{entry.issue_number}: "
                     f"{entry.ci_fix_noop_streak} consecutive ci-fix workers "
@@ -1095,9 +1132,17 @@ def _dispatch_ci_fixes(events, config, ci_store=None, *, dry_run: bool) -> None:
             continue
         if entry.ci_fix_dispatches >= MAX_CI_FIX_DISPATCHES:
             entry.state = HUMAN_REQUIRED
+            entry.error = (
+                f"{CI_FIX_RETRY_CAP_PREFIX} ({entry.ci_fix_dispatches}/"
+                f"{MAX_CI_FIX_DISPATCHES}) — manual resolution required"
+                f" ({entry.error or 'no prior CI error recorded'})"
+            )
+            # #4476: stamp every HUMAN_REQUIRED transition's attempt time
+            # so `coord gates` never reports "latched time unknown" for it.
+            entry.last_attempt = time.time()
             click.echo(
                 f"  {entry.repo_name} #{entry.issue_number}: "
-                f"ci-fix retry cap hit ({entry.ci_fix_dispatches}/"
+                f"{CI_FIX_RETRY_CAP_PREFIX} ({entry.ci_fix_dispatches}/"
                 f"{MAX_CI_FIX_DISPATCHES}) — manual resolution required"
             )
             record_audit(

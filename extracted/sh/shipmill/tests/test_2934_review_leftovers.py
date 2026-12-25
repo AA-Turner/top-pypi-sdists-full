@@ -1,39 +1,31 @@
 """#2934: the leftovers of spec 158's build reviews. Every login check reads a login as GitHub
 serves it (a legacy login's trailing hyphen or `--`, a managed user's `_shortcode`, #2926); the
 facts take an unfilled placeholder only in the `{Bk}` form specs.py split writes, and a revert
-marker only naming pull requests from #1; and an operation that wrote, then failed, or whose
-cache didn't open after its write, still drops its items' rows and reports its own result"""
+marker only naming pull requests from #1"""
 
-import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from shipmill import (
     agents,
-    app_gh,
     app_login,
-    asking,
     command_marks,
     gate,
-    item_cache,
+    item_facts,
     question_family,
     status,
     walk,
 )
 from shipmill.agent_marker import marked
+from shipmill.domain.marks.mention import bare_mention
 from shipmill.errors import ReleaseError
-from shipmill.model import ItemRef
-from shipmill.state import intake as ist
+from shipmill.ops.composed import nobody
 from shipmill.state import triage
-from shipmill.state import watch as ws
 
 from . import threads
-from .test_app import REPO
-from .test_app_gh import checkout, host
-from .test_s158_settle import ASK, BY, CONTROL, HOST_CONFIG, Gh, cached, run, seed
+from . import watch_out as ws
+from .test_app_gh import host
 from .test_s158_triage_facts import REPO as FACTS_REPO
 from .test_s158_triage_facts import issue, said
 
@@ -59,20 +51,14 @@ def test_a_role_holder_is_still_no_bot_team_or_text(login: str) -> None:
 
 @pytest.mark.parametrize("login", SERVED)
 def test_ask_to_takes_any_login_github_serves(login: str) -> None:
-    assert asking._login("decision ask", f"@{login}") is None
-    assert asking._login("decision ask", "amy b") is not None
+    assert nobody(f"@{login}") is None
+    assert nobody("amy b") is not None
 
 
 @pytest.mark.parametrize("login", SERVED)
 def test_a_bare_mention_of_any_login_github_serves_is_caught(login: str) -> None:
-    assert app_gh.bare_mention(f"Thanks @{login} for the report") == login
-    assert app_gh.bare_mention(f"Thanks `@{login}` for the report") is None
-
-
-@pytest.mark.parametrize("login", SERVED)
-def test_the_hosts_status_login_may_be_any_login_github_serves(login: str) -> None:
-    write = app_gh.StatusWrite("gh issue comment", None, 7, "Rebased")
-    assert app_gh.status_login(lambda argv, env: (0, f"{login}\n"), Path("gh"), {}, write) == login
+    assert bare_mention(f"Thanks @{login} for the report") == login
+    assert bare_mention(f"Thanks `@{login}` for the report") is None
 
 
 @pytest.mark.parametrize("login", SERVED)
@@ -91,59 +77,11 @@ def test_the_walk_reads_an_assignee_of_any_login_github_serves(login: str) -> No
 def test_a_revert_marker_naming_pull_request_0_is_no_revert() -> None:
     marker = marked("#0 was reverted by #5.\n<!-- shipmill:reverted pull=#0 by=#5 -->")
     assert command_marks.reverted(marker) is None
-    facts = triage.issue_facts(issue(said(marker)), FACTS_REPO)
+    facts = item_facts.issue_facts(issue(said(marker)), FACTS_REPO)
     # the marker's comment and the body's reading
     assert [command_marks.reverted_of(c.opening, "/".join(FACTS_REPO)) for c in facts.comments] == [None, None]
     assert command_marks.reverted(marked("#4 was reverted by #05.\n<!-- shipmill:reverted pull=#4 by=#05 -->")) is None
     assert command_marks.reverted(threads.reverted(4, 5)) == command_marks.RevertMark(4, 5)
-
-
-# -- 4. a write that failed after it wrote, and a cache that doesn't open after a write --------
-
-
-@dataclass
-class EditFails(Gh):
-    """gh whose `issue edit` fails: a label step after the comment"""
-
-    def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
-        if list(argv[1:3]) == ["issue", "edit"]:
-            self.calls.append(list(argv[1:]))
-            return 1, "HTTP 502"
-        return super().__call__(argv, env)
-
-
-@pytest.mark.parametrize(
-    ("operation", "args"),
-    (
-        ("decision ask", ("decision", "ask", "7", *ASK)),  # operations.Written
-        ("project hold", ("project", "hold", "7", *BY)),  # moves.StepFailed
-    ),
-)
-def test_an_operation_that_wrote_then_failed_drops_its_items_row(
-    tmp_path: Path, host: object, capsys: pytest.CaptureFixture[str], operation: str, args: tuple[str, ...]
-) -> None:
-    root = checkout(tmp_path, HOST_CONFIG)
-    folder = seed(root, [ItemRef(REPO, 7)])
-    code = run(root, host, EditFails(labels=("project",)), [*args, "--json"])  # type: ignore[arg-type]
-    found = json.loads(capsys.readouterr().out)
-    assert code != 0 and found["ok"] is False and found["operation"] == operation
-    assert found["written"] == f"https://github.com/{REPO}/issues/7#issuecomment-1"
-    assert cached(folder, [ItemRef(REPO, 7), CONTROL]) == {CONTROL}
-
-
-def test_a_cache_that_doesnt_open_after_a_write_leaves_the_writes_result(
-    tmp_path: Path, host: object, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = checkout(tmp_path, HOST_CONFIG)
-    folder = item_cache.state_folder(root)
-    assert folder is not None
-    (folder / item_cache.NAME).mkdir(parents=True)  # sqlite can't open a folder
-    code = run(root, host, Gh(), ["decision", "note", "7", "--text", "keep it", *BY, "--json"])  # type: ignore[arg-type]
-    out, err = capsys.readouterr()
-    found = json.loads(out)
-    assert code == 0 and found["ok"] is True
-    assert found["result"]["comment"] == f"https://github.com/{REPO}/issues/7#issuecomment-1"
-    assert "item cache" in err and str(ItemRef(REPO, 7)) in err
 
 
 # -- 1, F-1 of the review: the relays' DECISION_BY, the mentions and the remaining login checks --
@@ -160,7 +98,7 @@ def test_a_relay_by_any_login_github_serves_names_it(login: str, form: str) -> N
 @pytest.mark.parametrize("login", SERVED)
 def test_a_mention_of_any_login_github_serves_is_read(login: str) -> None:
     # a check-waiting's login is its pair's `who` now, no mention read from prose (spec 160 part 3d)
-    assert triage.USER.fullmatch(login) is not None and ist.USER.fullmatch(login) is not None
+    assert triage.USER.fullmatch(login) is not None
 
 
 @pytest.mark.parametrize("login", SERVED)

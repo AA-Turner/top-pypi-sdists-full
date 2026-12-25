@@ -111,8 +111,17 @@ _REGISTRY: dict[str, FlagSpec] = {
         "str",
         "Directory containing the explicitly prepared real calibration corpus. "
         "Empty → ${HF_HOME:-~/.cache/huggingface}/turbo-attn/calibration/real-corpus-v2 "
-        "when prepared there, else the shared read-only "
-        "/mnt/k8scache/calibration-corpus/real-corpus-v2 when it exists.",
+        "when prepared there, else ${TKV_SHARED_CORPUS_ROOT}/real-corpus-v2 when set "
+        "and present.",
+        _parse_str_stripped,
+    ),
+    "calibration_shared_corpus_root": _spec(
+        "TKV_SHARED_CORPUS_ROOT",
+        "",
+        "str",
+        "Optional shared read-only parent directory holding a pre-fetched "
+        "real-corpus-v2 calibration corpus. Checked only when TKV_CALIBRATION_CORPUS_DIR "
+        "is unset and no local corpus exists.",
         _parse_str_stripped,
     ),
     "auto_calibrate_model": _spec(
@@ -644,6 +653,7 @@ class TkvFlags:
     forced_allocation: str = ""
     calibration_cache: str = ""
     calibration_corpus_dir: str = ""
+    calibration_shared_corpus_root: str = ""
     auto_calibrate_model: str = ""
     auto_calibrate: bool = True
     disable_prescale: bool = False
@@ -671,8 +681,6 @@ class TkvFlags:
     verify_mma_max_k: int | None = None
     mixed_verify_split: str = "on"
     verify_route: str = "auto"
-    mma_layout_strict: bool = True
-    verify_tile_strict: bool = True
     decode_balance: bool = True
     decode_headpack: str = "0"
     log_resolved_splits: bool = False

@@ -333,6 +333,22 @@ class TestParseLine(unittest.TestCase):
             ('form', 'The'),
         ]))
 
+    def test_parse_line_tabs_keep_double_spaces(self):
+        line = "1\tNew  York\tNew  York\tPROPN"
+        self.assertEqual(parse_line(line, fields=DEFAULT_FIELDS), Token([
+            ('id', 1),
+            ('form', 'New  York'),
+            ('lemma', 'New  York'),
+            ('upos', 'PROPN'),
+        ]))
+
+    def test_double_spaces_round_trip_in_tab_separated_fields(self):
+        line = "1\tNew  York\tNew  York\tPROPN\t_\t_\t0\troot\t_\tGloss=New  York"
+        sentence = parse_token_and_metadata(line)
+        self.assertEqual(sentence[0]["head"], 0)
+        self.assertEqual(sentence[0]["misc"], {"Gloss": "New  York"})
+        self.assertEqual(sentence.serialize(), line + "\n\n")
+
     def test_parse_custom_fieldparsers(self):
         line = "1\t2"
         custom_fieldparsers = {

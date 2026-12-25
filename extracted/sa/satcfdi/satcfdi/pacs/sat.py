@@ -10,6 +10,7 @@ import logging
 import requests
 import warnings
 import unicodedata
+from urllib.parse import quote
 from uuid import UUID
 from lxml import etree
 from ..cfdi import CFDI
@@ -586,6 +587,11 @@ class SAT(PAC):
         total = cfdi["Total"]
         uuid = cfdi["Complemento"]["TimbreFiscalDigital"]["UUID"]
 
+        rfc_emisor = quote(str(rfc_emisor), safe='')
+        rfc_receptor = quote(str(rfc_receptor), safe='')
+        total = quote(str(total), safe='')
+        uuid = quote(str(uuid), safe='')
+
         template = f'<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/"><Body><tem:Consulta><tem:expresionImpresa>' \
                    f'<![CDATA[?re={rfc_emisor}&rr={rfc_receptor}&tt={total}&id={uuid}]]>' \
                    f'</tem:expresionImpresa></tem:Consulta></Body></Envelope>'
@@ -745,7 +751,7 @@ class SAT(PAC):
             return False
 
         # El rango de la fecha de generación no debe de ser mayor a 72 horas para la emisión del timbre.
-        if not date <= stamp_date + timedelta(hours=72):
+        if not date - timedelta(hours=72) <= stamp_date <= date + timedelta(hours=72):
             return False
 
         return True

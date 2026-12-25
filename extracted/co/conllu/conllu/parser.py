@@ -94,7 +94,8 @@ def parse_line(line: str,
     if "upos" not in field_parsers and "upostag" in field_parsers:
         field_parsers["upos"] = field_parsers["upostag"]
 
-    line_split = re.split(r"\t| {2,}", line)
+    # Only use spaces as separators when the line has no tabs.
+    line_split = line.split("\t") if "\t" in line else re.split(r" {2,}", line)
 
     if len(line_split) == 1:
         raise ParseException("Invalid line format, line must contain either tabs or two spaces.")

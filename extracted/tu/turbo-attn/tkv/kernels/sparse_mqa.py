@@ -23,6 +23,8 @@ import os
 
 import torch
 
+from tkv.kernels.persistent_pool import persistent_pool
+
 try:
     import triton
     import triton.language as tl
@@ -760,7 +762,8 @@ def _wht256_matrix(device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         h = torch.tensor([[1.0, 1.0], [1.0, -1.0]], dtype=torch.float32)
         for _ in range(7):  # 2^8 = 256
             h = torch.kron(h, torch.tensor([[1.0, 1.0], [1.0, -1.0]], dtype=torch.float32))
-        mat = (h * (1.0 / 16.0)).to(device=device, dtype=dtype).contiguous()
+        with persistent_pool():
+            mat = (h * (1.0 / 16.0)).to(device=device, dtype=dtype).contiguous()
         _WHT256_CACHE[key] = mat
     return mat
 

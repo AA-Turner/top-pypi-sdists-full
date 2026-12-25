@@ -20,6 +20,57 @@ async def async_sleep(sec):
 
 class SingleThreadTests(YappiUnitTestCase):
 
+    def test_concurrent_coroutine_wall_time(self):
+        # For timings, see tests/manual/_test_coroutine_performance.py.
+        async def worker(gate):
+            await gate.wait()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        async def batch():
+            early = asyncio.Event()
+            late = asyncio.Event()
+            first = [asyncio.create_task(worker(early)) for _ in range(32)]
+            pending = [asyncio.create_task(worker(late)) for _ in range(32)]
+            await asyncio.sleep(0)
+            early.set()
+            await asyncio.gather(*first)
+
+            # Grow the index after some frames returned and others stayed live.
+            pending.extend(asyncio.create_task(worker(late)) for _ in range(128))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0.02)
+            late.set()
+            await asyncio.gather(*pending)
+
+        yappi.set_clock_type("wall")
+        with yappi.run():
+            asyncio.get_event_loop().run_until_complete(batch())
+        stat = find_stat_by_name(yappi.get_func_stats(), 'worker')
+        self.assertEqual(stat.ncall, 192)
+        self.assertEqual(stat.nactualcall, 192)
+        self.assertGreaterEqual(stat.ttot, 160 * 0.015)
+
+    def test_suspended_frames_released_on_clear(self):
+        async def worker():
+            await asyncio.sleep(0)
+
+        yappi.set_clock_type("wall")
+        with yappi.run():
+            pass
+        yappi.clear_stats()
+        baseline = yappi.get_mem_usage()
+        pending = [worker() for _ in range(128)]
+        try:
+            with yappi.run():
+                for coro in pending:
+                    coro.send(None)
+            yappi.clear_stats()
+            self.assertEqual(yappi.get_mem_usage(), baseline)
+        finally:
+            for coro in pending:
+                coro.close()
+
     def test_issue58(self):
 
         async def mt(d):
@@ -68,6 +119,41 @@ class SingleThreadTests(YappiUnitTestCase):
         '''
         stats = yappi.get_func_stats()
         self.assert_traces_almost_equal(r1, stats)
+
+    def test_mem_leak(self):
+        import gc
+        import types
+
+        async def noop():
+            return
+
+        async def run_batch(n):
+            await asyncio.gather(*(noop() for _ in range(n)))
+
+        def exhausted_coroutines():
+            gc.collect()
+            return sum(
+                1
+                for o in gc.get_objects()
+                if isinstance(o, types.CoroutineType) and o.cr_frame is None
+            )
+
+        batch_size = 1000
+
+        yappi.set_clock_type("cpu")
+        yappi.start()
+        asyncio.get_event_loop().run_until_complete(run_batch(batch_size))
+        yappi.stop()
+        yappi.clear_stats()
+        baseline = exhausted_coroutines()
+
+        yappi.start()
+        asyncio.get_event_loop().run_until_complete(run_batch(batch_size))
+        yappi.stop()
+        yappi.clear_stats()
+        after = exhausted_coroutines()
+
+        self.assertLess(after - baseline, batch_size // 3)
 
     def test_basic_old_style(self):
 

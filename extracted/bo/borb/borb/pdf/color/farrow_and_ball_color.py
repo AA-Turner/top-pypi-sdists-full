@@ -1,12 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Represents a color from Farrow & Ball, a British manufacturer of paints and wallpapers.
-
-Farrow & Ball specializes in historic color palettes and archives, offering a wide range
-of unique colors and finishes. The company is particularly renowned for the distinctive
-names of its products, which often reflect their heritage and artistic inspiration.
-"""
+"""Define named colors in the FarrowAndBallColor palette."""
 
 import typing
 
@@ -15,13 +9,7 @@ from borb.pdf.color.hex_color import HexColor
 
 
 class FarrowAndBallColor:
-    """
-    Represents a color from Farrow & Ball, a British manufacturer of paints and wallpapers.
-
-    Farrow & Ball specializes in historic color palettes and archives, offering a wide range
-    of unique colors and finishes. The company is particularly renowned for the distinctive
-    names of its products, which often reflect their heritage and artistic inspiration.
-    """
+    """Store named palette colors as class attributes."""
 
     #
     # CONSTRUCTOR
@@ -190,18 +178,11 @@ class FarrowAndBallColor:
 
     @staticmethod
     def get_matching_color(color: Color) -> typing.Tuple[str, Color]:
-        """
-        Find the closest Farrow & Ball color that visually matches the given color.
+        """Return the name and color of the nearest palette entry.
 
-        This method takes an input `Color` object and determines the closest
-        `FarrowAndBallColor` based on visual similarity. It returns a tuple
-        containing the name of the closest matching Farrow & Ball color and
-        the corresponding `FarrowAndBallColor` object.
+        Distance is the sum of squared differences between RGB channels.
 
-        :param color: The Color object to match.
-        :return: A tuple containing the name of the closest
-                 Farrow & Ball color and the corresponding
-                 FarrowAndBallColor object.
+        :param color: The color to match.
         """
         from borb.pdf.color.rgb_color import RGBColor
 
@@ -224,7 +205,7 @@ class FarrowAndBallColor:
             except:
                 pass
         # fmt: off
-        assert min_color_name is not None, "No matching color name was found; min_color_name is None."
-        assert min_color is not None, "No matching color object was found; min_color is None."
+        assert min_color_name is not None, "No matching color name was found."
+        assert min_color is not None, "No matching color was found."
         # fmt: on
         return min_color_name, min_color

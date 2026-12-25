@@ -1,6 +1,24 @@
+import time
 import unittest
+import unittest.mock
 
-from pythonosc.dispatcher import Dispatcher, Handler
+from pythonosc.dispatcher import Dispatcher, Handler, _compile_address_pattern
+from pythonosc.osc_bundle_builder import IMMEDIATELY, OscBundleBuilder
+from pythonosc.osc_message_builder import OscMessageBuilder
+
+
+class _DummyHandler:
+    def __init__(self, handler_id: int) -> None:
+        self.handler_id = handler_id
+
+    def __call__(self, *args: object) -> None:
+        pass
+
+    def __lt__(self, other: "_DummyHandler") -> bool:
+        return self.handler_id < other.handler_id
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _DummyHandler) and self.handler_id == other.handler_id
 
 
 class TestDispatcher(unittest.IsolatedAsyncioTestCase):
@@ -41,15 +59,21 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_use_default_handler_when_set_and_no_match(self):
-        handler = object()
+        handler = _DummyHandler(0)
         self.dispatcher.set_default_handler(handler)
 
         self.sortAndAssertSequenceEqual(
             [Handler(handler, [])], self.dispatcher.handlers_for_address("/test")
         )
 
+    def test_clear_default_handler_with_none(self) -> None:
+        self.dispatcher.set_default_handler(lambda address, *args: None)
+        self.dispatcher.set_default_handler(None)
+
+        self.assertEqual([], list(self.dispatcher.handlers_for_address("/test")))
+
     def test_simple_map_and_match(self):
-        handler = object()
+        handler = _DummyHandler(0)
         self.dispatcher.map("/test", handler, 1, 2, 3)
         self.dispatcher.map("/test2", handler)
         self.sortAndAssertSequenceEqual(
@@ -69,100 +93,113 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             "/third/c",
         ]
         for index, address in enumerate(addresses):
-            self.dispatcher.map(address, index)
+            self.dispatcher.map(address, _DummyHandler(index))
 
         for index, address in enumerate(addresses):
             self.sortAndAssertSequenceEqual(
-                [Handler(index, [])], self.dispatcher.handlers_for_address(address)
+                [Handler(_DummyHandler(index), [])],
+                self.dispatcher.handlers_for_address(address),
             )
 
         self.sortAndAssertSequenceEqual(
-            [Handler(1, []), Handler(2, [])],
+            [Handler(_DummyHandler(1), []), Handler(_DummyHandler(2), [])],
             self.dispatcher.handlers_for_address("/second/?"),
         )
 
         self.sortAndAssertSequenceEqual(
-            [Handler(3, []), Handler(4, []), Handler(5, [])],
+            [
+                Handler(_DummyHandler(3), []),
+                Handler(_DummyHandler(4), []),
+                Handler(_DummyHandler(5), []),
+            ],
             self.dispatcher.handlers_for_address("/third/*"),
         )
 
     def test_do_not_match_over_slash(self):
-        self.dispatcher.map("/foo/bar/1", 1)
-        self.dispatcher.map("/foo/bar/2", 2)
+        self.dispatcher.map("/foo/bar/1", _DummyHandler(1))
+        self.dispatcher.map("/foo/bar/2", _DummyHandler(2))
 
         self.sortAndAssertSequenceEqual([], self.dispatcher.handlers_for_address("/*"))
 
     def test_match_middle_star(self):
-        self.dispatcher.map("/foo/bar/1", 1)
-        self.dispatcher.map("/foo/bar/2", 2)
+        self.dispatcher.map("/foo/bar/1", _DummyHandler(1))
+        self.dispatcher.map("/foo/bar/2", _DummyHandler(2))
 
         self.sortAndAssertSequenceEqual(
-            [Handler(2, [])], self.dispatcher.handlers_for_address("/foo/*/2")
+            [Handler(_DummyHandler(2), [])],
+            self.dispatcher.handlers_for_address("/foo/*/2"),
         )
 
     def test_match_multiple_stars(self):
-        self.dispatcher.map("/foo/bar/1", 1)
-        self.dispatcher.map("/foo/bar/2", 2)
+        self.dispatcher.map("/foo/bar/1", _DummyHandler(1))
+        self.dispatcher.map("/foo/bar/2", _DummyHandler(2))
 
         self.sortAndAssertSequenceEqual(
-            [Handler(1, []), Handler(2, [])],
+            [Handler(_DummyHandler(1), []), Handler(_DummyHandler(2), [])],
             self.dispatcher.handlers_for_address("/*/*/*"),
         )
 
     def test_match_address_contains_plus_as_character(self):
-        self.dispatcher.map("/footest/bar+tender/1", 1)
+        self.dispatcher.map("/footest/bar+tender/1", _DummyHandler(1))
 
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/foo*/bar+*/*")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/foo*/bar+*/*"),
         )
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/foo*/bar*/*")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/foo*/bar*/*"),
         )
 
     def test_call_correct_dispatcher_on_star(self):
-        self.dispatcher.map("/a+b", 1)
-        self.dispatcher.map("/aaab", 2)
+        self.dispatcher.map("/a+b", _DummyHandler(1))
+        self.dispatcher.map("/aaab", _DummyHandler(2))
         self.sortAndAssertSequenceEqual(
-            [Handler(2, [])], self.dispatcher.handlers_for_address("/aaab")
+            [Handler(_DummyHandler(2), [])],
+            self.dispatcher.handlers_for_address("/aaab"),
         )
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/a+b")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/a+b"),
         )
 
     def test_map_star(self):
-        self.dispatcher.map("/starbase/*", 1)
+        self.dispatcher.map("/starbase/*", _DummyHandler(1))
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/starbase/bar")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/starbase/bar"),
         )
 
     def test_map_root_star(self):
-        self.dispatcher.map("/*", 1)
+        self.dispatcher.map("/*", _DummyHandler(1))
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/anything/matches")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/anything/matches"),
         )
 
     def test_map_double_stars(self):
-        self.dispatcher.map("/foo/*/bar/*", 1)
+        self.dispatcher.map("/foo/*/bar/*", _DummyHandler(1))
         self.sortAndAssertSequenceEqual(
-            [Handler(1, [])], self.dispatcher.handlers_for_address("/foo/wild/bar/wild")
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/foo/wild/bar/wild"),
         )
         self.sortAndAssertSequenceEqual(
             [], self.dispatcher.handlers_for_address("/foo/wild/nomatch/wild")
         )
 
     def test_multiple_handlers(self):
-        self.dispatcher.map("/foo/bar", 1)
-        self.dispatcher.map("/foo/bar", 2)
+        self.dispatcher.map("/foo/bar", _DummyHandler(1))
+        self.dispatcher.map("/foo/bar", _DummyHandler(2))
         self.sortAndAssertSequenceEqual(
-            [Handler(1, []), Handler(2, [])],
+            [Handler(_DummyHandler(1), []), Handler(_DummyHandler(2), [])],
             self.dispatcher.handlers_for_address("/foo/bar"),
         )
 
     def test_multiple_handlers_with_wildcard_map(self):
-        self.dispatcher.map("/foo/bar", 1)
-        self.dispatcher.map("/*", 2)
+        self.dispatcher.map("/foo/bar", _DummyHandler(1))
+        self.dispatcher.map("/*", _DummyHandler(2))
         self.sortAndAssertSequenceEqual(
-            [Handler(1, []), Handler(2, [])],
+            [Handler(_DummyHandler(1), []), Handler(_DummyHandler(2), [])],
             self.dispatcher.handlers_for_address("/foo/bar"),
         )
 
@@ -202,8 +239,69 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.dispatcher.unmap("/unmap/exception", handlerobj)
 
+    def test_unmap_last_handler_removes_entry_and_uses_default_handler(self):
+        called = []
+
+        def default_handler(address, *args):
+            called.append(("default", address))
+
+        def first_handler(address, *args):
+            called.append(("first", address))
+
+        def second_handler(address, *args):
+            called.append(("second", address))
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher.map("/foo", first_handler)
+        self.dispatcher.map("/foo", second_handler)
+
+        self.dispatcher.unmap("/foo", first_handler)
+        self.assertIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(second_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        self.dispatcher.unmap("/foo", second_handler)
+        self.assertNotIn("/foo", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])], self.dispatcher.handlers_for_address("/foo")
+        )
+
+        msg = OscMessageBuilder("/foo").build()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual([("default", "/foo")], called)
+
+    def test_failed_unmap_does_not_insert_entry_or_block_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        def dummyhandler():
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/never_mapped", dummyhandler)
+
+        self.assertNotIn("/never_mapped", self.dispatcher._map)
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/never_mapped"),
+        )
+
+    def test_empty_handler_list_falls_back_to_default_handler(self):
+        def default_handler(address, *args):
+            pass
+
+        self.dispatcher.set_default_handler(default_handler)
+        self.dispatcher._map["/empty"] = []
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(default_handler, [])],
+            self.dispatcher.handlers_for_address("/empty"),
+        )
+
     def test_handlers_for_address_wildcard_no_partial_match(self):
-        self.dispatcher.map("/qwer/*/zxcv", 1)
+        self.dispatcher.map("/qwer/*/zxcv", _DummyHandler(1))
         # Should not match
         handlers = list(
             self.dispatcher.handlers_for_address("/qwer/whatever/zxcvsomethingmore")
@@ -261,6 +359,288 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
             dgram_async, ("127.0.0.1", 1234)
         )
         self.assertTrue(async_called)
+
+    def test_dynamic_map_during_dispatch(self):
+        called = []
+
+        def other_handler(address, *args):
+            called.append((address, args))
+
+        def new_callback(address, *args):
+            called.append((address, args))
+            self.dispatcher.map("/other_address", other_handler)
+
+        self.dispatcher.map("/new_callback", new_callback)
+
+        msg1 = OscMessageBuilder("/new_callback").build()
+        self.dispatcher.call_handlers_for_packet(msg1.dgram, ("127.0.0.1", 1234))
+
+        msg2 = OscMessageBuilder("/other_address").build()
+        self.dispatcher.call_handlers_for_packet(msg2.dgram, ("127.0.0.1", 1234))
+
+        self.assertEqual([("/new_callback", ()), ("/other_address", ())], called)
+
+    def test_dynamic_map_and_unmap_same_address_during_dispatch(self):
+        called = []
+
+        def added_handler(address, *args):
+            called.append("added")
+
+        def first_handler(address, *args):
+            called.append("first")
+            self.dispatcher.unmap("/same", first_handler)
+            self.dispatcher.map("/same", added_handler)
+
+        def second_handler(address, *args):
+            called.append("second")
+
+        self.dispatcher.map("/same", first_handler)
+        self.dispatcher.map("/same", second_handler)
+
+        msg = OscMessageBuilder("/same").build()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual(["first", "second"], called)
+
+        called.clear()
+        self.dispatcher.call_handlers_for_packet(msg.dgram, ("127.0.0.1", 1234))
+        self.assertEqual(["second", "added"], called)
+
+    async def test_dynamic_map_during_async_dispatch(self):
+        called = []
+
+        async def other_handler(address, *args):
+            called.append((address, args))
+
+        async def new_callback(address, *args):
+            called.append((address, args))
+            self.dispatcher.map("/other_async", other_handler)
+
+        self.dispatcher.map("/new_async", new_callback)
+
+        msg1 = OscMessageBuilder("/new_async").build()
+        await self.dispatcher.async_call_handlers_for_packet(
+            msg1.dgram, ("127.0.0.1", 1234)
+        )
+
+        msg2 = OscMessageBuilder("/other_async").build()
+        await self.dispatcher.async_call_handlers_for_packet(
+            msg2.dgram, ("127.0.0.1", 1234)
+        )
+
+        self.assertEqual([("/new_async", ()), ("/other_async", ())], called)
+
+    def test_address_pattern_regex_cache_is_reused_and_bounded(self):
+        _compile_address_pattern.cache_clear()
+        self.assertEqual(_compile_address_pattern.cache_info().maxsize, 1024)
+
+        self.dispatcher.map("/cached/1", _DummyHandler(1))
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/cached/1"),
+        )
+        info_after_first = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_first.misses, 1)
+        self.assertEqual(info_after_first.hits, 0)
+
+        self.sortAndAssertSequenceEqual(
+            [Handler(_DummyHandler(1), [])],
+            self.dispatcher.handlers_for_address("/cached/1"),
+        )
+        info_after_second = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_second.misses, 1)
+        self.assertEqual(info_after_second.hits, 1)
+
+        # Invalid regex patterns return None and are also cached.
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bad[z-a]")
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/bad[z-a]")
+        )
+        info_after_invalid = _compile_address_pattern.cache_info()
+        self.assertEqual(info_after_invalid.misses, 2)
+        self.assertEqual(info_after_invalid.hits, 2)
+
+        # Cache size stays bounded by maxsize=1024.
+        for i in range(1100):
+            _compile_address_pattern(f"/dynamic/{i}")
+        self.assertLessEqual(_compile_address_pattern.cache_info().currsize, 1024)
+
+    def test_mappings_snapshot_reused_and_invalidated_on_map_unmap(self):
+        def handler_a(address, *args):
+            pass
+
+        def handler_b(address, *args):
+            pass
+
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.dispatcher.map("/a", handler_a)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+
+        # First lookup lazily builds the immutable snapshot.
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_a, [])], self.dispatcher.handlers_for_address("/a")
+        )
+        snapshot1 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot1)
+
+        # Repeated lookups reuse the exact same snapshot without rebuilding.
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_a, [])], self.dispatcher.handlers_for_address("/a")
+        )
+        self.sortAndAssertSequenceEqual(
+            [], self.dispatcher.handlers_for_address("/unmapped")
+        )
+        self.assertIs(self.dispatcher._mappings_snapshot, snapshot1)
+
+        # map() invalidates the snapshot and rebuilds on next lookup.
+        self.dispatcher.map("/b", handler_b)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.sortAndAssertSequenceEqual(
+            [Handler(handler_b, [])], self.dispatcher.handlers_for_address("/b")
+        )
+        snapshot2 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot2)
+        self.assertIsNot(snapshot2, snapshot1)
+
+        # unmap() invalidates the snapshot and rebuilds on next lookup.
+        self.dispatcher.unmap("/b", handler_b)
+        self.assertIsNone(self.dispatcher._mappings_snapshot)
+        self.sortAndAssertSequenceEqual([], self.dispatcher.handlers_for_address("/b"))
+        snapshot3 = self.dispatcher._mappings_snapshot
+        self.assertIsNotNone(snapshot3)
+        self.assertIsNot(snapshot3, snapshot2)
+
+        # Failed unmap() preserves the cached snapshot.
+        with self.assertRaises(ValueError):
+            self.dispatcher.unmap("/b", handler_b)
+        self.assertIs(self.dispatcher._mappings_snapshot, snapshot3)
+
+    def test_wildcard_mapped_address_escapes_regex_metacharacters(self):
+        cases = [
+            ("/foo(bar/*", "/foo(bar/1", "/foobar/1"),
+            ("/foo)bar/*", "/foo)bar/1", "/foobar/1"),
+            ("/foo[bar/*", "/foo[bar/1", "/foob/1"),
+            ("/foo[ab]/*", "/foo[ab]/1", "/fooa/1"),
+            ("/v1.0/*", "/v1.0/value", "/v1X0/value"),
+            ("/a+b/*", "/a+b/1", "/aaab/1"),
+            ("/foo?/*", "/foo?/1", "/fo/1"),
+            ("/a|b/*", "/a|b/1", "/a/1"),
+            ("/a^b$/*", "/a^b$/1", "/ab/1"),
+            (r"/a\b/*", r"/a\b/1", "/ab/1"),
+            ("/a{1,2}/*", "/a{1,2}/1", "/a/1"),
+            ("/foo(bar/*/v1.0/*", "/foo(bar/mid/v1.0/end", "/foo(bar/mid/v1X0/end"),
+        ]
+        for mapped_addr, matching_addr, non_matching_addr in cases:
+            with self.subTest(mapped_addr=mapped_addr):
+                disp = Dispatcher()
+                disp.map(mapped_addr, _DummyHandler(1))
+                self.sortAndAssertSequenceEqual(
+                    [Handler(_DummyHandler(1), [])],
+                    disp.handlers_for_address(matching_addr),
+                )
+                self.sortAndAssertSequenceEqual(
+                    [], disp.handlers_for_address(non_matching_addr)
+                )
+
+    def test_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            results = self.dispatcher.call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    async def test_async_unmatched_future_bundle_does_not_sleep(self):
+        self.dispatcher.map("/other", lambda address, *args: None)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/unmatched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            results = await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        self.assertEqual([], results)
+        mock_sleep.assert_not_called()
+
+    def test_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertGreater(mock_sleep.call_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    async def test_async_matched_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+
+        async def handler(address, *args):
+            called.append(address)
+
+        self.dispatcher.map("/matched", handler)
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/matched").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch(
+            "pythonosc.dispatcher.asyncio.sleep", new_callable=unittest.mock.AsyncMock
+        ) as mock_sleep:
+            await self.dispatcher.async_call_handlers_for_packet(
+                bundle.dgram, ("127.0.0.1", 1234)
+            )
+
+        mock_sleep.assert_awaited_once()
+        assert mock_sleep.await_args is not None
+        self.assertGreater(mock_sleep.await_args.args[0], 0)
+        self.assertEqual(["/matched"], called)
+
+    def test_default_handler_future_bundle_sleeps_when_strict_timing(self):
+        called = []
+        self.dispatcher.set_default_handler(
+            lambda address, *args: called.append(address)
+        )
+        bundle_builder = OscBundleBuilder(time.time() + 3600.0)
+        bundle_builder.add_content(OscMessageBuilder("/anything").build())
+        bundle = bundle_builder.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_called_once()
+        self.assertEqual(["/anything"], called)
+
+    def test_bundle_skips_unmatched_future_and_dispatches_matched_immediate(self):
+        called = []
+        self.dispatcher.map("/matched", lambda address, *args: called.append(address))
+
+        outer = OscBundleBuilder(IMMEDIATELY)
+        outer.add_content(OscMessageBuilder("/matched").build())
+        inner_future = OscBundleBuilder(time.time() + 3600.0)
+        inner_future.add_content(OscMessageBuilder("/unmatched").build())
+        outer.add_content(inner_future.build())
+        bundle = outer.build()
+
+        with unittest.mock.patch("pythonosc.dispatcher.time.sleep") as mock_sleep:
+            self.dispatcher.call_handlers_for_packet(bundle.dgram, ("127.0.0.1", 1234))
+
+        mock_sleep.assert_not_called()
+        self.assertEqual(["/matched"], called)
 
 
 if __name__ == "__main__":

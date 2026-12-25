@@ -10,9 +10,12 @@ from typing import Any
 
 import pytest
 
-from shipmill import answer as answer_mod
-from shipmill import credit, github, item_list, model, pool
+from shipmill import github, item_list, model
+from shipmill.domain.gate import pull_change
+from shipmill.domain.items.credit import FiledIssue
+from shipmill.domain.items.pool_item import PoolItem
 from shipmill.errors import ReleaseError
+from shipmill.forge.credit_reads import issue_of
 from shipmill.label_registry import (
     NAME_LIMIT,
     NEEDS_DECISION,
@@ -25,8 +28,8 @@ from shipmill.label_registry import (
     Writer,
     WriterKind,
 )
-from shipmill.land_window import LandWindow
 from shipmill.model import LabelName, Labels
+from shipmill.policy.land_window import LandWindow
 from shipmill.status import Pull, read_pulls
 
 from . import source_tree
@@ -107,8 +110,8 @@ def record(name: str) -> Label:
 
 def test_s151_3_the_registry_declares_no_label_name_and_its_records_hold_the_model_s() -> None:
     assert "LabelName" not in classes("label_registry")
-    # spec 166: LabelName is lifted into domain.label, and model imports it back
-    assert "LabelName" in classes("domain/label") and model.LabelName is LabelName
+    # spec 166: LabelName is lifted into domain.items.label, and model imports it back
+    assert "LabelName" in classes("domain/items/label") and model.LabelName is LabelName
     names = [label.identity for label in REGISTRY if not isinstance(label.identity, Prefix)]
     assert any(type(i) is LabelName for i in names)
     assert REGISTRY.by_name("Needs-Decision") is REGISTRY.by_name(NEEDS_DECISION)
@@ -229,14 +232,13 @@ def test_s151_5_the_list_read_holds_github_s_spelling() -> None:
 
 DECLARED: list[tuple[type, object]] = [
     (item_list.Listed, Labels),
-    (answer_mod.Item, Labels),
-    (credit.Filed, Labels),
-    (pool.Item, Labels),
+    (FiledIssue, Labels),
+    (PoolItem, Labels),
     (github.Issue, Labels),
     (github.OpenIssue, Labels),
     (github.Outcome, Labels),
-    (github.SpecIssue, Labels | None),
-    (github.IssueParent, Labels | None),
+    (pull_change.SpecIssue, Labels | None),
+    (pull_change.IssueParent, Labels | None),
 ]
 
 
@@ -256,7 +258,7 @@ def test_s151_6_credit_keeps_the_spelling_and_holds_the_lowercase_names() -> Non
         "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": "Opportunity"}, {"name": "Planned"}]},
         "parent": None,
     }
-    found = credit.issue_of({"data": {"repository": {"nameWithOwner": REPO, "issueOrPullRequest": node}}}, 5)
+    found = issue_of({"data": {"repository": {"nameWithOwner": REPO, "issueOrPullRequest": node}}}, 5)
     assert found is not None
     assert found.labels.names == ("Opportunity", "Planned")
     assert "opportunity" in found.labels and "planned" in found.labels
@@ -266,7 +268,7 @@ def test_s151_6_credit_keeps_the_spelling_and_holds_the_lowercase_names() -> Non
 
 
 def test_s151_7_pull_change_labels_stay_a_tuple_of_github_s_spelling() -> None:
-    assert typing.get_type_hints(github.PullChange)["labels"] == tuple[str, ...]
+    assert typing.get_type_hints(pull_change.PullChange)["labels"] == tuple[str, ...]
 
 
 @pytest.mark.parametrize("label", ["Needs-Decision", "NEEDS-DECISION"])

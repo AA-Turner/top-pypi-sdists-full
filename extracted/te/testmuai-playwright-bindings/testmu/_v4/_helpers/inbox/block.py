@@ -19,9 +19,21 @@ from typing import Any
 
 from playwright.async_api import Page
 
+from testmu._v4._vars import _email_inbox
+
 from .provider import DEFAULT_VIEWPORT, get_provider
 from .rule import EmailRule
 from .session import InboxError
+
+
+def _end_email_inbox(token: Any) -> None:
+    """The block ended: values set from here on are not the email's. A block entered in
+    another context (Appium runs enter and exit as separate tasks on its helper loop) set
+    nothing in this one, so there is nothing to undo."""
+    try:
+        _email_inbox.reset(token)
+    except ValueError:
+        pass
 
 
 def _viewport(page: Page | None, viewport: dict[str, int] | None) -> dict[str, int]:
@@ -87,7 +99,9 @@ async def email_page(page: Page | None, *, inbox: str, rule: dict[str, Any] | Em
     email = opened = None
     try:
         provider = get_provider()
-        if provider.address_of(inbox) is None:
+        # A fixed inbox is read as it is (another test may have sent its email); a unique
+        # inbox has an address only once a step of this run typed it.
+        if provider.address_of(inbox) is None and await provider.open_fixed(inbox) is None:
             raise InboxError(409, f"no address for inbox {inbox} in this run: a step that types "
                                   f"{{{{inbox.{inbox}}}}} has to run before this read")
         email_rule = rule if isinstance(rule, EmailRule) else EmailRule.from_dict(rule or {})
@@ -96,9 +110,14 @@ async def email_page(page: Page | None, *, inbox: str, rule: dict[str, Any] | Em
     except Exception as exc:  # noqa: BLE001 - re-raised on first use of the stand-in
         failure = exc
 
+    # set_var in the body also stores inbox.<inbox>.<name> (testmu._v4._vars.email_value_name)
+    inbox_token = _email_inbox.set(inbox)
     if failure is not None:
         stand_in = FailedEmailPage(failure)
-        yield stand_in  # a body error propagates from here; nothing to close
+        try:
+            yield stand_in  # a body error propagates from here; nothing to close
+        finally:
+            _end_email_inbox(inbox_token)
         if not object.__getattribute__(stand_in, "_touched"):
             raise failure  # the body never used the page: do not pass silently
         return
@@ -106,7 +125,10 @@ async def email_page(page: Page | None, *, inbox: str, rule: dict[str, Any] | Em
     swallowed = count()
     passed = False
     try:
-        yield opened.page
+        try:
+            yield opened.page
+        finally:
+            _end_email_inbox(inbox_token)
         passed = count() == swallowed
     finally:
         try:

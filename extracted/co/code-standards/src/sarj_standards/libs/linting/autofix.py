@@ -6,7 +6,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from importlib import import_module
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] -- only its exception type is used.
+import sys
+from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 from repo_standards.repository import GitIdentity
 from sarj_rule_contracts import AutofixPolicy, RuleDocumentation
@@ -19,10 +22,22 @@ from .policy import Policy
 
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Collection, Generator
+
+    from sarj_iac_lint.declaration_fixes import KeptDeclaration
 
     from sarj_standards.libs.adoption.lifecycle import Command
     from sarj_standards.libs.diagnostics import AnalysisReport
+
+    from .old_file_fixes import OldFileFixes, RefusedFile
+
+
+REFUSED_MODULE: Final = (
+    "its .tf files read other files, run a provisioner or use an external data source, so an edit to them could "
+    "change the plan; review and fix them by hand"
+)
+_DECLARATION_CODE: Final = "SARJ224"
+_GIT_STATUS_PREFIX_LENGTH: Final = len("XY ")
 
 
 class _Rule(Protocol):
@@ -69,18 +84,34 @@ class _FixPlan:
     inputs: Mapping[Path, bytes]
     directories: Mapping[Path, tuple[str, ...]]
     index: GitIdentity | None = None
+    refused_modules: tuple[Path, ...] = ()
+    kept_declarations: tuple[KeptDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class FixResult:
     status: int
     changed: tuple[Path, ...]
+    refused_modules: tuple[Path, ...] = ()
+    only_missing_tools: tuple[str, ...] = ()
+    refused_files: tuple[RefusedFile, ...] = ()
+    kept_declarations: tuple[KeptDeclaration, ...] = ()
+    unproven_guards: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NativeFixes:
+    changed: tuple[Path, ...]
+    refused_modules: tuple[Path, ...]
+    kept_declarations: tuple[KeptDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class BaselineFixResult:
     files: int
     removed: int
+    refused_modules: tuple[Path, ...] = ()
+    kept_declarations: tuple[KeptDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +131,7 @@ def run(
     format_only_paths: frozenset[str] = frozenset(),
     staged: bool = False,
     rules: frozenset[str] = frozenset(),
+    past_missing_tools: bool = False,
 ) -> FixResult:
     from sarj_standards.libs.adoption import lifecycle  # ruff: ignore[import-outside-top-level] -- third-party execution is needed only for explicit fix operations.
 
@@ -107,19 +139,32 @@ def run(
     policy = Policy.from_manifest(root, adopted)
     selection = _selection(root, paths, policy=policy, default_scope=default_scope)
     selected = selection.formatter
+    layout_only = format_only_paths
     format_only_paths |= _historical_paths(root, selected)
     targets = tuple(Path(path) for path in selected)
     transaction.validate_targets(root, targets)
     originals = {path: path.read_bytes() for path in targets}
+    every_rule = policy
     if rules:
         policy = _only_rules(policy, selection.native, rules)
-    fix_paths(
+    old_files = _old_file_fixes(
+        root,
+        selection.native,
+        policy=every_rule,
+        fixable=policy,
+        adopted=adopted,
+        old=format_only_paths - layout_only if staged else None,
+    )
+    native = apply_native_fixes(
         root,
         tuple(path for path in selection.native if policy.relative(path) not in format_only_paths),
         policy=policy,
         staged=staged,
         terraform=adopted is None or "terraform" in adopted.enabled_capabilities,
     )
+    changes = tuple(_Change(item.path, item.original, item.replacement) for item in old_files.fixed)
+    with _applied_plan(root, _FixPlan(changes, {}, {})):
+        pass
     commands = (
         []
         if rules
@@ -130,16 +175,62 @@ def run(
             )
         ]
     )
+    executed = _execute_all(commands, machine_output=machine_output, past_missing_tools=past_missing_tools)
+    return replace(
+        executed,
+        status=max(executed.status, int(bool(native.refused_modules))),
+        changed=tuple(path for path, original in originals.items() if path.read_bytes() != original),
+        refused_modules=native.refused_modules,
+        refused_files=old_files.refused,
+        kept_declarations=native.kept_declarations,
+    )
+
+
+def _old_file_fixes(
+    root: Path,
+    paths: Sequence[str],
+    *,
+    policy: Policy,
+    fixable: Policy,
+    adopted: manifest.Manifest | None,
+    old: frozenset[str] | None,
+) -> OldFileFixes:
+    from . import old_file_fixes  # ruff: ignore[import-outside-top-level] -- only staged files with accepted findings need the comparison.
+
+    if not old or adopted is None or adopted.diagnostic_baseline is None:
+        return old_file_fixes.OldFileFixes()
+    selected = [str(root / path) for path in paths if policy.relative(path) in old]
+    grouped = runner.group_paths(selected, policy=policy)
+    engine = next((item for item in _engines(grouped, root) if item.source == "sarj-python-lint"), None)
+    if engine is None:
+        return old_file_fixes.OldFileFixes()
+    return old_file_fixes.plan(
+        root,
+        tuple(Path(path) for path in engine.paths),
+        policy=policy,
+        ledger=root / adopted.diagnostic_baseline,
+        fixer=old_file_fixes.PythonFixer(
+            engine.codes, lambda path: _selected_rules(fixable, engine, path, guarded=False), engine.fix
+        ),
+    )
+
+
+def _execute_all(commands: Sequence[Command], *, machine_output: bool, past_missing_tools: bool) -> FixResult:
+    from sarj_standards.libs.adoption import lifecycle  # ruff: ignore[import-outside-top-level] -- third-party execution is needed only for explicit fix operations.
+
     status = 0
+    missing: dict[str, None] = {}
     for command in commands:
         result = (
             lifecycle.execute((command,), stdout_to_stderr=True) if machine_output else lifecycle.execute((command,))
         )
         result = 2 if result < 0 else result
         status = max(status, result)
+        if result > 1 and not (past_missing_tools and shutil.which(command.argv[0]) is None):
+            return FixResult(status, ())
         if result > 1:
-            break
-    return FixResult(status, tuple(path for path, original in originals.items() if path.read_bytes() != original))
+            missing[command.argv[0]] = None
+    return FixResult(status, (), only_missing_tools=tuple(missing))
 
 
 def _only_rules(policy: Policy, paths: Sequence[str], rules: frozenset[str]) -> Policy:
@@ -234,12 +325,18 @@ def selected_paths(root: Path, paths: Sequence[str], *, policy: Policy) -> tuple
 def fix_paths(
     root: Path, paths: Sequence[str], *, policy: Policy | None = None, staged: bool = False, terraform: bool = False
 ) -> tuple[Path, ...]:
+    return apply_native_fixes(root, paths, policy=policy, staged=staged, terraform=terraform).changed
+
+
+def apply_native_fixes(
+    root: Path, paths: Sequence[str], *, policy: Policy | None = None, staged: bool = False, terraform: bool = False
+) -> NativeFixes:
     repository = root.resolve()
     effective = policy if policy is not None else Policy.from_manifest(repository, manifest.load(repository))
     grouped = runner.group_paths([str(repository / path) for path in paths], policy=effective)
     plan = _plan(repository, effective, grouped, staged=staged, terraform=terraform)
     with _applied_plan(repository, plan):
-        return tuple(change.path for change in plan.changes)
+        return NativeFixes(tuple(change.path for change in plan.changes), plan.refused_modules, plan.kept_declarations)
 
 
 def fix_baselined(
@@ -248,7 +345,7 @@ def fix_baselined(
     *,
     selector: str,
     source: str,
-    analyze: Callable[[Sequence[str]], AnalysisReport],
+    analyze: Callable[[Sequence[str], tuple[str, ...] | None], AnalysisReport],
 ) -> BaselineFixResult:
     from sarj_standards.libs.diagnostics import baseline  # ruff: ignore[import-outside-top-level] -- baseline handling is needed only for this explicit fix.
 
@@ -260,34 +357,75 @@ def fix_baselined(
     ledger = root / adopted.diagnostic_baseline
     transaction.validate_targets(root, (ledger,))
     original_ledger = ledger.read_bytes()
-    plan = _baselined_plan(Policy.from_manifest(root, adopted), paths, ledger=ledger, selector=selector, source=source)
+    scope = _baselined_scope(
+        Policy.from_manifest(root, adopted), paths, ledger=ledger, selector=selector, source=source
+    )
+    held = (
+        _held_lines(root, ledger, scope, analyze(scope.compared, None), source=source) if scope.moves_blocks else None
+    )
+    plan = _plan(
+        root,
+        scope.policy,
+        runner.group_paths(scope.candidates, policy=scope.policy),
+        staged=False,
+        terraform=False,
+        held=held,
+    )
     transaction.assert_expected(root, ledger, original_ledger)
     if not plan.changes:
-        return BaselineFixResult(0, 0)
+        return BaselineFixResult(0, 0, plan.refused_modules, plan.kept_declarations)
+    if scope.moves_blocks and (edited := _uncommitted(root, scope.compared)):
+        msg = (
+            f"rules that compare modules read the last commit; commit or undo these changes first: {', '.join(edited)}"
+        )
+        raise ValueError(msg)
 
     changed = [str(change.path) for change in plan.changes]
-    before = _rule_counts(root, changed, analyze(changed), selector=selector, source=source)
+    compared = scope.compared if scope.moves_blocks else changed
+    rules = None if scope.moves_blocks else (selector,)
+    before = _finding_counts(root, compared, analyze(compared, rules), selector=selector, source=source)
     with _applied_plan(root, plan, extra=(ledger,)) as mutation:
         if mutation.before[ledger].contents != original_ledger:
             msg = f"diagnostic baseline changed while planning: {ledger}"
             raise OSError(msg)
-        after = _rule_counts(root, changed, analyze(changed), selector=selector, source=source)
+        after = _finding_counts(root, compared, analyze(compared, rules), selector=selector, source=source)
         for change in plan.changes:
             transaction.assert_expected(root, change.path, change.replacement)
         if introduced := after - before:
-            msg = f"the fix would leave {introduced.total()} new {selector} finding(s); fix these files by hand"
+            names = ", ".join(sorted({f"{finding.path}: {finding.rule}" for finding in introduced}))
+            msg = f"the fix would leave {introduced.total()} new finding(s) ({names}); fix these files by hand"
             raise ValueError(msg)
         remaining = {
-            fingerprint: after[fingerprint] for fingerprint, count in before.items() if after[fingerprint] < count
+            finding.fingerprint: after[finding]
+            for finding, count in before.items()
+            if finding.rule == scope.rule and after[finding] < count
         }
         transaction.assert_expected(root, ledger, original_ledger)
         pruned = baseline.prune_resolved(ledger, remaining)
         if pruned.removed:
             mutation.write_text(ledger, pruned.contents)
-    return BaselineFixResult(len(changed), pruned.removed)
+    return BaselineFixResult(len(changed), pruned.removed, plan.refused_modules, plan.kept_declarations)
 
 
-def _baselined_plan(policy: Policy, paths: Sequence[str], *, ledger: Path, selector: str, source: str) -> _FixPlan:
+@dataclass(frozen=True, slots=True)
+class _BaselinedScope:
+    policy: Policy
+    rule: str
+    candidates: Sequence[str]
+    compared: Sequence[str]
+    moves_blocks: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Finding:
+    path: str
+    rule: str
+    fingerprint: str
+
+
+def _baselined_scope(
+    policy: Policy, paths: Sequence[str], *, ledger: Path, selector: str, source: str
+) -> _BaselinedScope:
     from sarj_standards.libs.diagnostics import baseline  # ruff: ignore[import-outside-top-level] -- load ledger selection only for baselined fixes.
 
     namespace, _, rule = selector.partition(":")
@@ -302,12 +440,76 @@ def _baselined_plan(policy: Policy, paths: Sequence[str], *, ledger: Path, selec
     candidates = [path for path in engine.paths if policy.relative(path) in historical]
     other_rules = frozenset(f"{namespace}:{name}" for name in engine.codes if name != rule)
     scoped = replace(policy, excluded_rules=policy.excluded_rules | other_rules)
-    return _plan(policy.root, scoped, runner.group_paths(candidates, policy=scoped), staged=False, terraform=False)
+    if engine.codes[rule] == _DECLARATION_CODE:
+        return _declaration_scope(scoped, rule, engine.paths, candidates)
+    return _BaselinedScope(scoped, rule, candidates, candidates, moves_blocks=False)
 
 
-def _rule_counts(
+def _declaration_scope(policy: Policy, rule: str, paths: Sequence[str], accepted: Sequence[str]) -> _BaselinedScope:
+    from sarj_iac_lint.declaration_fixes import target_paths  # ruff: ignore[import-outside-top-level] -- only a declaration move also edits files without the finding.
+
+    sources = set(map(Path, accepted))
+    wanted = target_paths(sources) | sources
+    modules = {path.parent for path in sources}
+    return _BaselinedScope(
+        policy,
+        rule,
+        [path for path in paths if Path(path) in wanted],
+        [path for path in paths if Path(path).parent in modules],
+        moves_blocks=True,
+    )
+
+
+def _uncommitted(root: Path, paths: Sequence[str]) -> tuple[str, ...]:
+    from sarj_standards.libs.staged_git import isolated_environment  # ruff: ignore[import-outside-top-level] -- only a declaration move compares files with the last commit.
+
+    from .external import DEFAULT_EXECUTOR, process_request  # ruff: ignore[import-outside-top-level] -- only a declaration move compares files with the last commit.
+
+    if (git := shutil.which("git")) is None:
+        msg = "Git is required to compare Terraform files with the last commit"
+        raise ValueError(msg)
+    options = ("--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching")
+    status = DEFAULT_EXECUTOR.run(
+        process_request(
+            (git, "--no-optional-locks", "--literal-pathspecs", "status", *options, "--", *paths),
+            cwd=root,
+            environment=isolated_environment(),
+        )
+    )
+    if status.returncode:
+        msg = "Git could not compare the Terraform files with the last commit"
+        raise ValueError(msg)
+    return tuple(entry[_GIT_STATUS_PREFIX_LENGTH:] for entry in status.stdout.split("\0") if entry)
+
+
+def _held_lines(
+    root: Path, ledger: Path, scope: _BaselinedScope, report: AnalysisReport, *, source: str
+) -> dict[Path, Collection[int]]:
+    from sarj_standards.libs.diagnostics import baseline  # ruff: ignore[import-outside-top-level] -- only baselined fixes read accepted rows.
+
+    held: dict[Path, set[int]] = {Path(path): set() for path in scope.candidates}
+    whole = {
+        root / row.path
+        for row in baseline.matching_rows(ledger, selectors=frozenset(), paths=frozenset())
+        if row.source != source
+    }
+    for diagnostic in report.iter_diagnostics():
+        path = root / diagnostic.location.path
+        if path not in held or (diagnostic.source == source and diagnostic.rule_id == scope.rule):
+            continue
+        region, position = diagnostic.location.region, diagnostic.location.position
+        if region is not None:
+            held[path].update(range(region.start.line + 1, region.end.line + 2))
+        elif position is not None:
+            held[path].add(position.line + 1)
+        else:
+            whole.add(path)
+    return {path: range(1, sys.maxsize) if path in whole else lines for path, lines in held.items()}
+
+
+def _finding_counts(
     root: Path, paths: Sequence[str], report: AnalysisReport, *, selector: str, source: str
-) -> Counter[str]:
+) -> Counter[_Finding]:
     from sarj_standards.libs.diagnostics import baseline  # ruff: ignore[import-outside-top-level] -- only baselined fixes compare findings.
 
     problems = [issue.message for issue in report.issues]
@@ -317,7 +519,7 @@ def _rule_counts(
         raise ValueError(msg)
     selected = {Path(path).relative_to(root).as_posix() for path in paths}
     return Counter(
-        diagnostic.fingerprint
+        _Finding(diagnostic.location.path, diagnostic.rule_id or diagnostic.code, diagnostic.fingerprint)
         for diagnostic in report.iter_diagnostics()
         if diagnostic.source == source
         and diagnostic.location.path in selected
@@ -354,7 +556,15 @@ def _applied_plan(
         raise
 
 
-def _plan(root: Path, policy: Policy, grouped: runner.GroupedPaths, *, staged: bool, terraform: bool) -> _FixPlan:
+def _plan(
+    root: Path,
+    policy: Policy,
+    grouped: runner.GroupedPaths,
+    *,
+    staged: bool,
+    terraform: bool,
+    held: Mapping[Path, Collection[int]] | None = None,
+) -> _FixPlan:
     guarded = _guarded_repository(root, staged=staged) if grouped.iac else False
     module = _declaration_inputs(root, grouped.iac, policy=policy, staged=staged, terraform=terraform)
     if module.inputs:
@@ -364,17 +574,21 @@ def _plan(root: Path, policy: Policy, grouped: runner.GroupedPaths, *, staged: b
     else:
         overridden = frozenset()
     changes = _native_changes(root, policy, grouped, guarded=guarded, overridden=overridden)
+    refused: frozenset[Path] = frozenset()
+    kept: tuple[KeptDeclaration, ...] = ()
     if module.inputs:
-        _preserve_observed_sources(changes, module.inputs)
-        _project_changes(changes, module.inputs, policy=policy)
+        refused = _refuse_observed_sources(changes, module.inputs)
+        kept = _project_changes(changes, module.inputs, policy=policy, guarded=guarded, held=held or {})
         if terraform:
-            _format_terraform(changes, module.inputs, policy=policy)
+            refused |= _format_terraform(changes, module.inputs, policy=policy)
     module = _environment_input_changes(root, changes, module, policy=policy, staged=staged)
     return _FixPlan(
         tuple(change for change in changes.values() if change.original != change.replacement),
         module.inputs,
         module.directories,
         module.index,
+        tuple(sorted(refused)),
+        kept,
     )
 
 
@@ -478,13 +692,14 @@ def _native_changes(
     return changes
 
 
-def _preserve_observed_sources(changes: Mapping[Path, _Change], inputs: Mapping[Path, bytes]) -> None:
+def _refuse_observed_sources(changes: dict[Path, _Change], inputs: Mapping[Path, bytes]) -> frozenset[Path]:
     from sarj_iac_lint.declaration_fixes import observes_source  # ruff: ignore[import-outside-top-level] -- reuse the source-observation proof shared with declaration movement.
     from sarj_iac_lint.terraform import terraform_blocks  # ruff: ignore[import-outside-top-level] -- use the established complete-module parser.
 
     directories = {
         path.parent for path, change in changes.items() if path in inputs and change.original != change.replacement
     }
+    refused: set[Path] = set()
     for directory in directories:
         parsed = {
             path: terraform_blocks(path, raw.decode(_encoding(path, raw)))
@@ -492,12 +707,22 @@ def _preserve_observed_sources(changes: Mapping[Path, _Change], inputs: Mapping[
             if path.parent == directory
         }
         if observes_source(parsed):
-            message = f"Terraform fixes require review of source-reading functions in {directory}; no files changed"
-            raise ValueError(message)
+            refused.add(directory)
+    for path, change in changes.items():
+        if path in inputs and path.parent in refused:
+            changes[path] = replace(change, replacement=change.original)
+    return frozenset(refused)
 
 
-def _project_changes(changes: dict[Path, _Change], inputs: Mapping[Path, bytes], *, policy: Policy) -> None:
-    from sarj_iac_lint.declaration_fixes import consolidate_declarations  # ruff: ignore[import-outside-top-level] -- only selected Terraform project fixes need module facts.
+def _project_changes(
+    changes: dict[Path, _Change],
+    inputs: Mapping[Path, bytes],
+    *,
+    policy: Policy,
+    guarded: bool,
+    held: Mapping[Path, Collection[int]],
+) -> tuple[KeptDeclaration, ...]:
+    from sarj_iac_lint.declaration_fixes import plan_consolidation  # ruff: ignore[import-outside-top-level] -- only selected Terraform project fixes need module facts.
 
     sources = {path: raw.decode(_encoding(path, raw)) for path, raw in inputs.items()}
     for path, change in changes.items():
@@ -508,12 +733,14 @@ def _project_changes(changes: dict[Path, _Change], inputs: Mapping[Path, bytes],
             raise OSError(message)
         sources[path] = change.replacement.decode(_encoding(path, change.original))
     selected = tuple(path for path in changes if path in sources and _allows_declaration_fix(policy, path))
-    for path, source in consolidate_declarations(sources, selected=selected).items():
+    plan = plan_consolidation(sources, selected=selected, keep_guards=guarded, held=held)
+    for path, source in plan.changes.items():
         original = changes[path].original
         changes[path] = _Change(path, original, source.encode(_encoding(path, original)))
+    return plan.kept
 
 
-def _format_terraform(changes: dict[Path, _Change], inputs: Mapping[Path, bytes], *, policy: Policy) -> None:
+def _format_terraform(changes: dict[Path, _Change], inputs: Mapping[Path, bytes], *, policy: Policy) -> frozenset[Path]:
     from .terraform_format import format_sources  # ruff: ignore[import-outside-top-level] -- native Terraform is needed only for the actual CLI formatter operation.
 
     sources = {path: raw.decode(_encoding(path, raw)) for path, raw in inputs.items()}
@@ -528,9 +755,11 @@ def _format_terraform(changes: dict[Path, _Change], inputs: Mapping[Path, bytes]
             Diagnostic("fmt", "", Severity.INFO, "terraform", Location(policy.relative(path)), "fmt")
         )
     )
-    for path, source in format_sources(policy.root, sources, selected=selected).items():
+    formatted = format_sources(policy.root, sources, selected=selected)
+    for path, source in formatted.changes.items():
         original = changes[path].original
         changes[path] = _Change(path, original, source.encode(_encoding(path, original)))
+    return formatted.refused_modules
 
 
 def _selected_rules(policy: Policy, engine: _Engine, path: Path, *, guarded: bool) -> tuple[str, ...]:
@@ -546,9 +775,17 @@ def _selected_rules(policy: Policy, engine: _Engine, path: Path, *, guarded: boo
 
 
 def _guarded_repository(root: Path, *, staged: bool) -> bool:
-    from .iac_guard_contracts import CoreIAC  # ruff: ignore[import-outside-top-level] -- validate existing safeguard provenance before selecting any guard-removal fix.
+    from .iac_guard_contracts import CoreIAC, UnprovenGuardsError  # ruff: ignore[import-outside-top-level] -- validate existing safeguard provenance before selecting any guard-removal fix.
 
-    return CoreIAC(root, staged=staged).prepare() is not None
+    try:
+        return CoreIAC(root, staged=staged).prepare() is not None
+    except (ValueError, subprocess.SubprocessError) as exc:
+        from .guard_history import undownloaded_history  # ruff: ignore[import-outside-top-level] -- only a failed guard proof asks what this clone lacks.
+
+        if (history := undownloaded_history(root, manifest.load(root), staged=staged)) is None:
+            raise UnprovenGuardsError(str(exc)) from exc
+        message = f"{exc}\n{history.explanation}"
+        raise UnprovenGuardsError(message) from exc
 
 
 def _declaration_inputs(
@@ -586,7 +823,7 @@ def _requires_module_proof(path: Path, *, policy: Policy) -> bool:
 def _allows_declaration_fix(policy: Policy, path: Path) -> bool:
     return policy.allows_path(path) and policy.allows_rule(
         Diagnostic(
-            "SARJ224",
+            _DECLARATION_CODE,
             "",
             Severity.INFO,
             "sarj-iac-lint",

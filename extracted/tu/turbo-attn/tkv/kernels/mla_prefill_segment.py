@@ -29,9 +29,10 @@ def _gather_k4_segment(
     pos = row + start
     page = tl.load(table + (pos // PAGE) * TABLE_STRIDE).to(tl.int64)
     slot = cache + page * PAGE_STRIDE + (pos % PAGE) * SLOT
+    half_cols = tl.arange(0, NOPE // 2)
+    packed = tl.load(slot + half_cols)
+    code = tl.interleave(packed & 15, (packed >> 4) & 15)
     cols = tl.arange(0, NOPE)
-    packed = tl.load(slot + cols // 2)
-    code = (packed >> (4 * (cols % 2))) & 15
     scale_ptr = (slot + NOPE // 2).to(tl.pointer_type(tl.bfloat16))
     norm = tl.load(scale_ptr).to(tl.float32)
     tl.store(rotated + row * NOPE + cols, tl.load(centroids + code).to(tl.float32) * norm)

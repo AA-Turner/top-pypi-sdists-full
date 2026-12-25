@@ -32,12 +32,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import auth, delegation, envvars, filestamp, locks, run_identity
+from . import auth, delegation, envvars, filestamp, isolation, locks, run_identity
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
+from .executor import Executor, NoExecutor, RemoteExecutor
 from .pool import WarmPool
 from .sources import SourcePool
-from .project import VIEW_DIR, Project, clean_name, is_link
+from .project import ACTION_DIR, VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -120,10 +121,12 @@ class Hub:
         # create_hub_app), and the keyring for those variables' secrets.
         self.groups: Any = None
         self.resources: Any = None
+        self.turns: Any = None  # on its connections (turns.py; set with it)
         self.integrations: Any = None
         # When each person last opened and changed each project (activity.py;
         # set by create_hub_app, in the groups' database).
         self.activity: Any = None
+        self.audit: Any = None  # the audit log (audit.py)
         # Read-only keys for the data API (datakeys.py; set by create_hub_app).
         self.data_keys: Any = None
         # The names that open a view as an app at a hostname of its own
@@ -152,6 +155,10 @@ class Hub:
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # Projects whose code is managed outside the hub (locks.py).
         self.locks = locks.from_env()
+        # The isolated worker pools the operator defined, and which project
+        # must run in which (isolation.py; set by create_hub_app).
+        self.executor_pools = isolation.pools_from_env()
+        self.isolation: Any = None
         # The runs of runs_on nodes, waiting for or held by runners on
         # people's machines, for every project (runners.py).
         from .runners import Broker
@@ -166,7 +173,7 @@ class Hub:
         # hub (start) and closed with it; a project stopping leaves them be.
         # None when nodes run on a remote executor (EXUVIA_EXECUTOR_URL).
         self.pool: WarmPool | None = (
-            None if os.environ.get("EXUVIA_EXECUTOR_URL") else WarmPool(self.root / HUB_RUNNERS, warm_runners())
+            None if os.environ.get("EXUVIA_EXECUTOR_URL") or self.executor_pools else WarmPool(self.root / HUB_RUNNERS, warm_runners())
         )
         self.source_pool = SourcePool()
         self._pool_started = False
@@ -600,10 +607,14 @@ class Hub:
                     packages_store=self.root / HUB_PACKAGES,
                     npm_store=self.root / HUB_NPM,
                     pool=self.pool,
+                    executor=self._executor(),
                     active_attempts=self.active_attempts,
                 )
                 ws.api_prefix = f"/p/{project_id}/api"
                 ws.runners, ws.project_id = self.runners, project_id
+                if self.isolation is not None:
+                    ws.isolation = lambda local, pid=project_id: self.isolation.pool_for(pid, local=local)
+                ws.packages.builds = ws.packages.local  # a build runs a package's code: not here, when nodes don't
                 if self.project_instances is not None:
                     ws.project_instance_id = self.project_instances.ensure(project_id)
                 ws.lock = self.locks.get(project_id)
@@ -618,6 +629,7 @@ class Hub:
                     ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
                     ws.resources = self.resources
                     ws.source_pool = self.source_pool
+                    ws.turns = self.turns
                 if self.integrations is not None:
                     ws.integrations = self.integrations
                     ws.refresh_integrations = lambda pid=project_id: self.integrations.refresh_expiring(pid, self.keyring)
@@ -639,6 +651,16 @@ class Hub:
                 ctx.agent.mcp = self.mcp
                 self._ctxs[project_id] = ctx
             return ctx
+
+    def _executor(self) -> Executor | None:
+        """Where a project's nodes run unless it must run in a pool. None: on
+        this machine, with the warm runners of ``self.pool``."""
+        url = os.environ.get("EXUVIA_EXECUTOR_URL")
+        if url:
+            return RemoteExecutor(url, os.environ.get("EXUVIA_EXECUTOR_TOKEN"), contained=True)
+        if self.isolation is not None and self.isolation.local_off():
+            return NoExecutor()
+        return None
 
     async def create(
         self, project_id: str, name: str | None = None, template: str | None = None,
@@ -692,6 +714,8 @@ class Hub:
             self.resources.forget_project(project_id)
         if self.integrations is not None:
             self.integrations.forget_project(project_id)
+        if self.isolation is not None:
+            self.isolation.forget_project(project_id)
         self.source_pool.invalidate([project_id])
         self._structural += 1
 
@@ -914,6 +938,8 @@ class Hub:
                 await _remove_tree(target)
                 raise
             self._init_access(project_id, owner, access)
+            if how == "fork" and self.isolation is not None:
+                self.isolation.inherit(origin["project"], project_id)
             self._load_origin[project_id] = how
             self._load_author[project_id] = (auth.current_id(), auth.current_uid())
         copy_ws = (await self.get(project_id)).ws
@@ -953,6 +979,7 @@ class Hub:
                 if path.is_file() and path.name not in keep:
                     path.unlink()
             await _remove_tree(target / VIEW_DIR)
+            await _remove_tree(target / ACTION_DIR)
             shutil.copytree(
                 source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", ".exuvia")
             )
@@ -1175,6 +1202,8 @@ class Hub:
                 self.resources.forget_project(project_id)
             if self.integrations is not None:
                 self.integrations.forget_project(project_id)
+            if self.isolation is not None:
+                self.isolation.forget_project(project_id)
             if self.project_instances is not None:
                 self.project_instances.forget(project_id)
             if self.active_attempts is not None:

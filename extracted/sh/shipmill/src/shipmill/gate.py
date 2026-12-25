@@ -39,7 +39,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from shipmill import gh_call, item_list, land_window
+from shipmill import gh_call, item_list, script_commands
 from shipmill import history as journal
 from shipmill.agents import MAINTAINER as MAINTAINER_ROLE
 from shipmill.agents import AgentsConfig, Mode, ProductConfig, RolesConfig, app_id_of
@@ -48,20 +48,6 @@ from shipmill.autonomy import AGENT_STAGES, Autonomy, AutonomyPolicy, Hold, Stag
 from shipmill.bundle import skills_dir as skills_dir
 from shipmill.catch_up import CatchUp
 from shipmill.catch_up import catch_up as fast_forward  # gate's own catch_up names the [agents] key's reader
-from shipmill.claims import (
-    HOLDER_ENV,
-    Claim,
-    ClaimRead,
-    ClaimsHub,
-    Holder,
-    Until,
-    claim_each,
-    delete_lapsed,
-    others,
-    read_claims,
-    release_held,
-    renew_each,
-)
 from shipmill.claude_auth import FIX as AUTH_FIX
 from shipmill.claude_auth import ClaudeAuth
 from shipmill.claude_pause import (
@@ -74,59 +60,59 @@ from shipmill.claude_pause import (
     save_pause,
 )
 from shipmill.claude_pause import LOGIN as LOGIN_CREDENTIAL
-from shipmill.claude_pause import NAMED as CREDENTIAL_NAMED
-from shipmill.claude_token import HOST as TOKEN_FS
 from shipmill.claude_token import (
-    KEY_FLAG,
     ApiKey,
     Credential,
-    KeySource,
     Kind,
     Token,
-    TokenFs,
-    TokenRefused,
-    inspect,
-    job_source,
     key_rejected_fix,
     rejected_fix,
     session_env,
 )
 from shipmill.config import CONFIG_PATH, Table, config_path, loads, read
+from shipmill.domain.gate.claim import Claim, Holder, Until
+from shipmill.domain.gate.claim_hub import ClaimsHub
 
 # S-169-21: the gate's records are the core's, kept here under their old names
-from shipmill.domain.gate_records import ERROR as ERROR
-from shipmill.domain.gate_records import LIVE as LIVE
-from shipmill.domain.gate_records import MAX_SESSIONS as MAX_SESSIONS
-from shipmill.domain.gate_records import PATCH_DRIFTED as PATCH_DRIFTED
-from shipmill.domain.gate_records import PHASES_KEY as PHASES_KEY
-from shipmill.domain.gate_records import PRECHECK_WHY as PRECHECK_WHY
-from shipmill.domain.gate_records import PRECHECKED as PRECHECKED
-from shipmill.domain.gate_records import READS_AS as READS_AS
-from shipmill.domain.gate_records import REFUSED as REFUSED
-from shipmill.domain.gate_records import SANDBOX_GRANT as SANDBOX_GRANT
-from shipmill.domain.gate_records import SANDBOX_REFUSALS as SANDBOX_REFUSALS
-from shipmill.domain.gate_records import SWEPT_KEY as SWEPT_KEY
-from shipmill.domain.gate_records import SWITCHED_KEY as SWITCHED_KEY
-from shipmill.domain.gate_records import Action as Action
-from shipmill.domain.gate_records import After as After
-from shipmill.domain.gate_records import Failing as Failing
-from shipmill.domain.gate_records import HandedPull as HandedPull
-from shipmill.domain.gate_records import HandWhy as HandWhy
-from shipmill.domain.gate_records import InFlight as InFlight
-from shipmill.domain.gate_records import LastResult as LastResult
-from shipmill.domain.gate_records import LiveRecord as LiveRecord
-from shipmill.domain.gate_records import LiveRunning as LiveRunning
-from shipmill.domain.gate_records import PrecheckRun as PrecheckRun
-from shipmill.domain.gate_records import PruneDue as PruneDue
-from shipmill.domain.gate_records import PruneRun as PruneRun
-from shipmill.domain.gate_records import Refused as Refused
-from shipmill.domain.gate_records import Running as Running
-from shipmill.domain.gate_records import SandboxRefused as SandboxRefused
-from shipmill.domain.gate_records import SweepMark as SweepMark
-from shipmill.domain.gate_records import TickRecord as TickRecord
-from shipmill.domain.gate_records import ago as ago
-from shipmill.domain.gate_records import handed_pulls as handed_pulls
-from shipmill.domain.gate_records import live_keys as live_keys
+from shipmill.domain.gate.gate_records import ERROR as ERROR
+from shipmill.domain.gate.gate_records import HOLDS_ON_MAINTAINER as HOLDS_ON_MAINTAINER
+from shipmill.domain.gate.gate_records import LIVE as LIVE
+from shipmill.domain.gate.gate_records import MAX_SESSIONS as MAX_SESSIONS
+from shipmill.domain.gate.gate_records import NO_GITHUB_SHAPE
+from shipmill.domain.gate.gate_records import PATCH_DRIFTED as PATCH_DRIFTED
+from shipmill.domain.gate.gate_records import PHASES_KEY as PHASES_KEY
+from shipmill.domain.gate.gate_records import PRECHECK_WHY as PRECHECK_WHY
+from shipmill.domain.gate.gate_records import PRECHECKED as PRECHECKED
+from shipmill.domain.gate.gate_records import READS_AS as READS_AS
+from shipmill.domain.gate.gate_records import REFUSED as REFUSED
+from shipmill.domain.gate.gate_records import SANDBOX_GRANT as SANDBOX_GRANT
+from shipmill.domain.gate.gate_records import SANDBOX_REFUSALS as SANDBOX_REFUSALS
+from shipmill.domain.gate.gate_records import SWEPT_KEY as SWEPT_KEY
+from shipmill.domain.gate.gate_records import SWITCHED_KEY as SWITCHED_KEY
+from shipmill.domain.gate.gate_records import Action as Action
+from shipmill.domain.gate.gate_records import After as After
+from shipmill.domain.gate.gate_records import Failing as Failing
+from shipmill.domain.gate.gate_records import HandedPull as HandedPull
+from shipmill.domain.gate.gate_records import HandWhy as HandWhy
+from shipmill.domain.gate.gate_records import InFlight as InFlight
+from shipmill.domain.gate.gate_records import LastResult as LastResult
+from shipmill.domain.gate.gate_records import LiveRecord as LiveRecord
+from shipmill.domain.gate.gate_records import LiveRunning as LiveRunning
+from shipmill.domain.gate.gate_records import PrecheckRun as PrecheckRun
+from shipmill.domain.gate.gate_records import PruneDue as PruneDue
+from shipmill.domain.gate.gate_records import PruneRecord as PruneRecord
+from shipmill.domain.gate.gate_records import PruneRun as PruneRun
+from shipmill.domain.gate.gate_records import Refused as Refused
+from shipmill.domain.gate.gate_records import Running as Running
+from shipmill.domain.gate.gate_records import SandboxRefused as SandboxRefused
+from shipmill.domain.gate.gate_records import SweepMark as SweepMark
+from shipmill.domain.gate.gate_records import TickRecord as TickRecord
+from shipmill.domain.gate.gate_records import ago as ago
+from shipmill.domain.gate.gate_records import handed_pulls as handed_pulls
+from shipmill.domain.gate.gate_records import live_keys as live_keys
+from shipmill.domain.gate.gate_records import minutes_between as minutes_between
+from shipmill.domain.gate.gate_records import refused_suffix as refused_suffix
+from shipmill.domain.gate.gate_records import upgrade_fix as upgrade_fix
 from shipmill.environments import OperateConfig
 from shipmill.errors import ReleaseError
 from shipmill.findings import HEAD_SHA as HEAD_SHA
@@ -137,6 +123,7 @@ from shipmill.findings import Finding as Finding
 from shipmill.findings import fingerprint as fingerprint
 from shipmill.findings import parse_findings as parse_findings
 from shipmill.findings import waiting_items as waiting_items
+from shipmill.forge.held_merges import last_held_merge
 from shipmill.gate_files import TICK as TICK
 from shipmill.gate_files import TICK_KEYS as TICK_KEYS
 from shipmill.gate_files import items_of as items_of
@@ -165,9 +152,18 @@ from shipmill.host_pause import (
     probe_passed,
     start_preflight,
 )
-from shipmill.land_window import LandWindow
-from shipmill.launchd import EVERY_MAX, EVERY_MIN, SANDBOX_FLAG
+from shipmill.launchd import EVERY_MAX, EVERY_MIN
 from shipmill.model import LOGIN, ItemRef, Labels
+from shipmill.ops.claim import (
+    HOLDER_ENV,
+    ClaimRead,
+    claim_each,
+    delete_lapsed,
+    others,
+    read_claims,
+    release_held,
+    renew_each,
+)
 from shipmill.permission_notice import Seams, SweptPermissions, sweep_permissions
 from shipmill.plugin import (
     CLI_RECORD,
@@ -180,6 +176,8 @@ from shipmill.plugin import (
     save_cli,
     session_project,
 )
+from shipmill.policy.land_window import LandWindow
+from shipmill.policy.land_window import read as read_window
 from shipmill.refused import CATALOGUE, Refusal
 from shipmill.requires import running as running_version
 from shipmill.roles import GATE_MAINTAINER, LoginReader, ResolvedRole, arguments
@@ -205,10 +203,41 @@ from shipmill.store import gate_records
 from shipmill.store.gate_records import AFTER_KEYS as AFTER_KEYS
 from shipmill.store.gate_records import LAST_RESULT_KEYS as LAST_RESULT_KEYS
 from shipmill.store.gate_records import LIVE_KEYS as LIVE_KEYS
+from shipmill.store.gate_records import PRUNE as PRUNE
+from shipmill.store.gate_records import PRUNE_KEYS as PRUNE_KEYS
 from shipmill.store.gate_records import in_flight_of as in_flight_of
 from shipmill.store.gate_records import last_result_of as last_result_of
+from shipmill.store.gate_records import load_prune as load_prune
+from shipmill.store.gate_records import save_prune as save_prune
 from shipmill.store.gate_records import save_tick as save_tick
 from shipmill.store.gate_records import text as _text
+from shipmill.store.gates import HEADLESS_ONLY as HEADLESS_ONLY
+from shipmill.store.gates import HEADLESS_ONLY_FIX as HEADLESS_ONLY_FIX
+from shipmill.store.gates import NEEDS_SANDBOX as NEEDS_SANDBOX
+from shipmill.store.gates import for_mode as for_mode
+from shipmill.store.gates import job_credential as job_credential
+from shipmill.store.gates import needs_sandbox_fix as needs_sandbox_fix
+from shipmill.store.gates import unsandboxed as unsandboxed
+from shipmill.store.launches import RECORD as RECORD
+from shipmill.store.launches import SESSION_TREE as SESSION_TREE
+from shipmill.store.launches import SESSION_TREES as SESSION_TREES
+from shipmill.store.launches import Claimed as Claimed
+from shipmill.store.launches import Deaths as Deaths
+from shipmill.store.launches import Launch as Launch
+from shipmill.store.launches import Launches as Launches
+from shipmill.store.launches import Process as Process
+from shipmill.store.launches import StartTime as StartTime
+from shipmill.store.launches import launch_of as launch_of
+from shipmill.store.launches import launch_record as launch_record
+from shipmill.store.launches import load_launch as load_launch
+from shipmill.store.launches import load_launches as load_launches
+from shipmill.store.launches import running_launches as running_launches
+from shipmill.store.launches import save_launch as save_launch
+from shipmill.store.launches import save_launches as save_launches
+from shipmill.store.launches import session_tree as session_tree
+from shipmill.store.launches import start_time as start_time
+from shipmill.store.launches import tree_kept as tree_kept
+from shipmill.store.launches import tree_session as tree_session
 from shipmill.tick_read import ReadsAs, TickReads
 from shipmill.upgrades import Proposals, offers, propose
 from shipmill.upgrades import pending as pending_upgrades
@@ -299,16 +328,13 @@ from shipmill.worktrees import Judged, Sessions, Unpushed, Verdict, judge, parse
 from shipmill.worktrees import unpushed as unpushed_trees
 
 if TYPE_CHECKING:
-    from shipmill.progress import ProgressHub
-    from shipmill.state import watch
+    from shipmill.commands import state_watch as watch
 
-RECORD = "gate.json"
 DENIED_RECORD = "denied.json"  # each tool a headless session was denied, notified once (spec 095)
 WAITING = "waiting.json"  # one entry per blocked gate session (spec 003)
 DECISIONS = "needs-decision.json"  # one entry per item that waits on a decision (spec 005)
 SESSIONS = "sessions"  # a headless session's log, <uuid>.log, under the state directory (D-17)
 AUTH = "claude-auth.json"  # the failing Claude Code login's episode: since, and its one notification (#500)
-PRUNE = "prune.json"  # the last prune's attempt: when, whether it worked, and since when it fails (spec 045)
 LAST_RESULT = "last-result.json"  # the last session that ended with a result: its id, item, and end (spec 048)
 VERIFY = "verify.json"  # the last check of [agents] verify: its fingerprint, time, and entries (spec 064)
 SANDBOX_READ = "sandbox-read.json"  # the last sandboxed session whose log a tick read for refusals (S-087-14)
@@ -496,71 +522,6 @@ class Session:
         return self.state in ("done", "failed") and self.status != "busy"
 
 
-@dataclass(frozen=True, slots=True)
-class Process:
-    """A headless session's process: its pid and its start time as `ps -o lstart=` prints it,
-    None when the process was gone before it could be read. A pid alone could be reused"""
-
-    pid: int
-    started: str | None
-
-    def __post_init__(self) -> None:
-        if isinstance(self.pid, bool) or not isinstance(self.pid, int) or self.pid < 1:
-            raise ValueError(f"pid must be a positive integer, got {self.pid!r}")
-        if self.started is not None and (not isinstance(self.started, str) or not self.started.strip()):
-            raise ValueError(f"started must be a non-empty string or null, got {self.started!r}")
-
-
-@dataclass(frozen=True, slots=True)
-class Deaths:
-    """A run of sessions in a row that ended dead (#500): how many, and the launch of
-    the first"""
-
-    count: int
-    since: dt.datetime
-
-    def __post_init__(self) -> None:
-        if isinstance(self.count, bool) or not isinstance(self.count, int) or self.count < 1:
-            raise ValueError(f"dead count must be a positive integer, got {self.count!r}")
-
-
-@dataclass(frozen=True, slots=True)
-class Claimed:
-    """Spec 102: the claims a launch wrote, gate.json's claims: their holder, `gate <session
-    id>`, the numbers, and the until they were last written with, which tells a still-working
-    tick when a renewal is due without reading GitHub"""
-
-    holder: Holder
-    numbers: tuple[int, ...]
-    until: dt.datetime
-
-    def __post_init__(self) -> None:
-        if not self.numbers or any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in self.numbers):
-            raise ValueError(f"claims.numbers must be issue or pull request numbers, got {self.numbers!r}")
-        moment = self.until
-        if moment.utcoffset() != dt.timedelta(0) or moment.second or moment.microsecond:
-            raise ValueError(f"claims.until must be a UTC time to the minute, got {moment.isoformat()}")
-
-    def record(self) -> dict[str, object]:
-        return {"holder": str(self.holder), "numbers": list(self.numbers), "until": self.until.isoformat()}
-
-    @classmethod
-    def of(cls, data: object) -> Claimed:
-        if not isinstance(data, dict) or set(data) != {"holder", "numbers", "until"}:
-            raise ValueError("claims: expected exactly holder, numbers, and until")
-        if not isinstance(data["holder"], str) or not isinstance(data["numbers"], list):
-            raise ValueError("claims: holder must be a string and numbers a list")
-        try:
-            holder = Holder(data["holder"])
-        except ReleaseError as exc:
-            raise ValueError(f"claims: {exc}") from None
-        return cls(holder, tuple(data["numbers"]), _moment(data["until"], "claims.until"))
-
-    def due(self, now: dt.datetime, minutes: int) -> bool:
-        """S-102-9: the claims are less than half of claim_minutes from their until"""
-        return self.until - now < dt.timedelta(minutes=minutes) / 2
-
-
 def gate_holder(session: str) -> Holder:
     """A gate session's claims' holder (spec 102)"""
     return Holder(f"gate {session}")
@@ -745,67 +706,6 @@ def claim_cut(decision: Decision, numbers: Sequence[int], won: Sequence[int]) ->
 
 
 @dataclass(frozen=True, slots=True)
-class Launch:
-    """The last session the gate started, and the findings it started it for; process is set
-    for a headless launch (D-17) and None for an interactive one; deaths, the dead sessions in
-    a row right before it (#500), None when the one before it ran; item, the item's brief()
-    line (`NEW #774`), None in a gate.json written before spec 048 (S-048-14); stopped, when a
-    STALLED tick first sent its process group SIGTERM (spec 048), None while the gate never did;
-    credential, the credential it ran with as its pause names it (spec 089), never the token;
-    sandboxed, a headless launch that ran in spec 087's sandbox, whose log the first tick after
-    its end reads for the sandbox's refusals (S-087-14); claims, the claims it wrote before it
-    started the session (spec 102), None when it wrote none or once the tick after its end
-    released them; worktree, the directory its session started in, recorded only with
-    [agents] max_sessions above 1 (spec 116), None otherwise"""
-
-    fingerprint: str
-    session: str
-    at: dt.datetime
-    process: Process | None = None
-    deaths: Deaths | None = None
-    item: str | None = None
-    stopped: dt.datetime | None = None
-    credential: str | None = None  # spec 089: credential_id of what it ran with; None before spec 089
-    sandboxed: bool = False  # spec 087: absent, false, in one written before it or launched without --sandbox
-    claims: Claimed | None = None  # spec 102: absent in one written before it, or with no claim left
-    worktree: Path | None = None  # spec 116: absent at max_sessions 1, and in one written before it
-
-    def __post_init__(self) -> None:
-        if self.worktree is not None and (not isinstance(self.worktree, Path) or not self.worktree.is_absolute()):
-            raise ValueError(f"worktree must be an absolute path, got {self.worktree!r}")
-        if not isinstance(self.sandboxed, bool):
-            raise ValueError(f"sandboxed must be true or false, got {self.sandboxed!r}")
-        if self.sandboxed and self.process is None:
-            raise ValueError("sandboxed needs a headless launch's process; an interactive session is never sandboxed")
-        if self.credential is not None and (
-            not isinstance(self.credential, str) or CREDENTIAL_NAMED.fullmatch(self.credential) is None
-        ):
-            raise ValueError(f"credential must be login or 16 hex digits, got {self.credential!r}")
-        if self.item is not None and (not isinstance(self.item, str) or not self.item.strip()):
-            raise ValueError(f"item must be a non-empty string, got {self.item!r}")
-        if self.stopped is not None and self.process is None:
-            raise ValueError("stopped needs a headless launch's process; an interactive session is never STALLED")
-
-    @property
-    def mode(self) -> Mode:
-        return Mode.INTERACTIVE if self.process is None else Mode.HEADLESS
-
-    @property
-    def named(self) -> str:
-        """The item as a RUNNING line names it"""
-        return "item not recorded" if self.item is None else self.item
-
-    def minutes(self, now: dt.datetime) -> int:
-        """Whole minutes since the launch, as of now"""
-        return minutes_between(self.at, now)
-
-
-def minutes_between(start: dt.datetime, end: dt.datetime) -> int:
-    """Whole minutes from start to end, never below 0"""
-    return max(0, int((end - start).total_seconds() // 60))
-
-
-@dataclass(frozen=True, slots=True)
 class Detached:
     """A --refresh tick found the gate's linked worktree on a branch, left there by a session,
     and detached it (#247); the branch and its commits stay"""
@@ -981,11 +881,6 @@ def tick_waits(
     return [r.wait(start(r.session)).record() for r in ready]
 
 
-def refused_suffix(refusals: Iterable[Refused]) -> str:
-    """What a tick's decision line ends with, one `; refused: <key> (spec NNN)` per refusal (S-052-10)"""
-    return "".join(f"; refused: {r.named}" for r in refusals)
-
-
 def held(hold: Hold, sessions: Sequence[Session]) -> Decision | None:
     """D-15: a hold starts nothing. A session already running finishes; the reason names it
     so a person can stop it. A session the waiting step stopped is no longer passed in"""
@@ -1130,7 +1025,6 @@ def newest_idle(item: Finding, handed: Handed, subject: str, hand: Hand) -> tupl
 
 
 MAINTAINER_LABELS = frozenset({HUMAN_LABEL, f"{ROLE_PREFIX}{MAINTAINER_ROLE}"})  # D-153: human counts as it
-HOLDS_ON_MAINTAINER = "every handed item waits on the maintainer"  # #2602: status reads this part
 
 
 def maintainer_holds(handed: Handed, changes: Changes, maintainers: Sequence[str]) -> str | None:
@@ -1221,7 +1115,8 @@ def details_line(
     watch_state.py reads again when the forge moved since; then UNTRUSTED. watch_state.py still
     compares the session's flags with the snapshot's (D-16). None, as in tests that don't
     exercise it, names watch_state.py and repo alone. scripts names watch_state.py's command, `state
-    watch` at the plugin's pin (#2219, spec 148)"""
+    watch` at the plugin's pin (#2219, spec 148), whose release may be older than the gate's, so the line
+    passes no flag an older one refuses"""
     if snapshot is None:
         return f"Run {shlex.join([*scripts.watch(), repo])} for the details. {UNTRUSTED}"
     named = shlex.join([*scripts.watch(), repo, "--snapshot", str(snapshot.absolute()), *flags])
@@ -1648,7 +1543,6 @@ class Claude(Protocol):
 Runner = Callable[[list[str], Path], str]  # (command, cwd) -> its stdout
 EnvRunner = Callable[[list[str], Path, Mapping[str, str]], str]  # (command, cwd, env) -> its stdout
 Spawner = Callable[[list[str], Path, Path, Mapping[str, str]], int]  # (command, cwd, log, env) -> its pid
-StartTime = Callable[[int], str | None]  # pid -> its process's start time; None when no such process
 Stop = Callable[[int], bool]  # pid -> SIGTERM sent to the process group it leads; False when no such group
 
 # Claude Code stops a `claude -p` session's background subagents this long after its last
@@ -1714,17 +1608,6 @@ def spawn_detached(cmd: list[str], cwd: Path, log: Path, env: Mapping[str, str])
     except OSError as exc:
         raise ReleaseError(f"{' '.join(cmd[:2])} could not start: {exc}") from None
     return proc.pid
-
-
-def start_time(pid: int) -> str | None:
-    """The process's start time, `ps -p <pid> -o lstart=` (macOS and Linux), in the C locale so
-    every tick reads it the same; None when no process has that pid"""
-    env = {**os.environ, "LC_ALL": "C"}
-    proc = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, check=False, env=env)
-    started = proc.stdout.strip()
-    if proc.returncode != 0 or not started:
-        return None
-    return started
 
 
 def stop_group(pid: int) -> bool:
@@ -1883,7 +1766,7 @@ def watch_command(
     known: Path | None = None,
     patch: Path | None = None,
 ) -> list[str]:
-    """The gate reads JSON lines; `shipmill status` prints the table unless asked (S-008-7).
+    """The gate reads JSON; `shipmill status` prints the table unless asked (S-008-7).
     Without host the host's sessions and shipmill rows are left out, for status's picture to
     read each on its own (#745). The gate's walk reads one tier, given what its change check
     read as known, or the sweep (spec 046), and tier 6 patched by snapshot.json (patch, spec
@@ -1895,7 +1778,7 @@ def watch_command(
         repo,
         "--repo-dir",
         str(workspace),
-        *(["--json"] if json else []),
+        "--json" if json else "--text",
         *([] if host or tier is not None or sweep else ["--no-host"]),
         *([] if tier is None else ["--tier", str(tier)]),
         *(["--known", str(known)] if known is not None else []),
@@ -1909,8 +1792,10 @@ def watch_command(
 
 def state_failed(proc: subprocess.CompletedProcess[str]) -> bool:
     """watch_state.py prints its rows only once all are read, so exit 1 with none is an
-    uncaught exception, not a report (S-008-11); 0 and 1 with rows are its answers"""
-    return proc.returncode not in (0, 1) or (proc.returncode == 1 and not proc.stdout.strip())
+    uncaught exception, not a report (S-008-11); 0 and 1 with rows are its answers. `state watch` in
+    `commands/` prints one there too, exit 1 with an object whose `ok` is false (S-169-30)"""
+    unread = proc.returncode == 1 and not proc.stdout.strip()
+    return proc.returncode not in (0, 1) or unread or script_commands.gave_no_result(proc)
 
 
 def run_state(cmd: list[str], env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -1930,7 +1815,7 @@ def read_in_process(words: list[str], env: Mapping[str, str] | None, known: Mapp
     """S-148-10, S-148-12: a --tier or --sweep read made in this process, watch_state.py's logic
     called on the words after its program with no child, every command it starts in env, known the
     change check's data as a value rather than known.json; watch.GateReadFailed when it raised"""
-    from shipmill.state import watch  # noqa: PLC0415 - the watch's import stays off the CLI's start-up
+    from shipmill.commands import state_watch as watch  # noqa: PLC0415 - its import stays off the CLI's start-up
 
     return watch.gate_read(words, env, known if "--tier" in words else None)
 
@@ -1948,12 +1833,12 @@ def incident_label(root: Path) -> str:
 def land_window_of(root: Path) -> LandWindow | None:
     """[land.window] (spec 056) of the checkout's config, as incident_label reads the config"""
     path = config_path(root)
-    return land_window.read(Table(read(path), str(path)))
+    return read_window(Table(read(path), str(path)))
 
 
 @dataclass(frozen=True, slots=True)
 class Repository:
-    """GitHub's GraphQL for the repository, with $owner and $name set, as land_window reads it"""
+    """GitHub's GraphQL for the repository, with $owner and $name set, as held_merges reads it"""
 
     ask: Callable[[str], dict[str, object]]
 
@@ -2035,7 +1920,7 @@ class WatchState:
         owner, _, name = self._repo.partition("/")
         github = Repository(lambda q: self._graphql(q, {"owner": owner, "name": name}))
         held = queued(found, window.queued_label)
-        last = partial(land_window.last_held_merge, github, window.labels)
+        last = partial(last_held_merge, github, window.labels)
         return replace(found, window=window_change(window, held, since + CURSOR_OVERLAP, self._now, last))
 
     def tier(self, number: int, changes: Changes) -> list[Finding]:
@@ -2063,7 +1948,7 @@ class WatchState:
     def _gate_read(self, words: list[str], known: Mapping[str, object], what: str) -> watch.GateRead:
         """S-148-11: a read that raised fails the tick as a failed child did, a ReleaseError naming
         the read, with its exit code and the tail of its stderr, which the tick record keeps"""
-        from shipmill.state import watch  # noqa: PLC0415 - the watch's import stays off the CLI's start-up
+        from shipmill.commands import state_watch as watch  # noqa: PLC0415 - its import stays off the CLI's start-up
 
         try:
             return self._reader(words, self._env(), known)
@@ -2211,147 +2096,10 @@ def state_dir(git: Git) -> Path:
     return git.common_dir() / "shipmill"
 
 
-@dataclass(frozen=True, slots=True)
-class Launches:
-    """gate.json (spec 116): newest, the newest launch, today's object, and live, every other
-    launch whose session's end isn't recorded yet, each a headless one, tracked by its own
-    process (D-17); live is None for a gate.json without the key, as written at max_sessions 1
-    or before spec 116, which reads as its one launch and no other (S-116-3)"""
-
-    newest: Launch
-    live: tuple[Launch, ...] | None = None
-
-    def __post_init__(self) -> None:
-        others = () if self.live is None else self.live
-        if any(launch.process is None for launch in others):
-            raise ValueError("live: every launch in it must be a headless one, with its pid and start time")
-        sessions = [self.newest.session, *(launch.session for launch in others)]
-        if len(set(sessions)) != len(sessions):
-            raise ValueError("live: a session must appear once in gate.json, its newest launch included")
-
-    @property
-    def others(self) -> tuple[Launch, ...]:
-        """The launches besides the newest whose end isn't recorded: none without live"""
-        return () if self.live is None else self.live
-
-
 def kept_live(live: Sequence[Launch], cap: int) -> tuple[Launch, ...] | None:
     """gate.json's live as written: a list with [agents] max_sessions above 1, and at 1 only while
     a launch in it is still live, so a gate at 1 writes no live key (S-116-2)"""
     return tuple(live) if cap > 1 or live else None
-
-
-def launch_of(data: object) -> Launch:
-    """One launch object of gate.json; one without mode, as written before headless mode, is an
-    interactive launch, one without dead, as written before #500, follows a session that ran,
-    one without item, as written before spec 048, names no item (S-048-14), one without stopped
-    follows a session the gate never stopped, and one without worktree was written at
-    max_sessions 1 or before spec 116"""
-    if not isinstance(data, dict):
-        raise ValueError("expected a JSON object")
-    process = None
-    if Mode(data.get("mode", Mode.INTERACTIVE.value)) is Mode.HEADLESS:
-        if not isinstance(data["session"], str):
-            raise TypeError(f"session must be a string, got {data['session']!r}")
-        uuid.UUID(data["session"])
-        process = Process(data["pid"], data["started"])
-    deaths = None
-    if "dead" in data:
-        dead = data["dead"]
-        if not isinstance(dead, dict) or set(dead) != {"count", "since"}:
-            raise ValueError("dead: expected exactly count and since")
-        deaths = Deaths(dead["count"], _moment(dead["since"], "dead.since"))
-    at = dt.datetime.fromisoformat(data["at"])
-    item = data.get("item")  # S-048-14: absent in one written before spec 048
-    stopped = _moment(data["stopped"], "stopped") if "stopped" in data else None
-    credential = data.get("credential")  # spec 089: absent in one written before it
-    sandboxed = data.get("sandboxed", False)  # spec 087: absent in one written before it, or unsandboxed
-    claims = Claimed.of(data["claims"]) if "claims" in data else None  # spec 102
-    worktree = None
-    if "worktree" in data:  # spec 116: absent at max_sessions 1, and in one written before it
-        if not isinstance(data["worktree"], str) or not data["worktree"]:
-            raise ValueError(f"worktree must be a non-empty path, got {data['worktree']!r}")
-        worktree = Path(data["worktree"])
-    return Launch(
-        str(data["fingerprint"]),
-        str(data["session"]),
-        at,
-        process,
-        deaths,
-        item,
-        stopped,
-        credential,
-        sandboxed,
-        claims,
-        worktree,
-    )
-
-
-def load_launches(path: Path) -> Launches | None:
-    """gate.json, its newest launch and its live list (spec 116); None without the file"""
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("expected a JSON object")
-        live = None
-        if LIVE in data:
-            if not isinstance(data[LIVE], list):
-                raise ValueError(f"live must be a list of launches, got {data[LIVE]!r}")
-            live = tuple(launch_of(entry) for entry in data[LIVE])
-        newest = launch_of({k: v for k, v in data.items() if k != LIVE})
-        return Launches(newest, live)
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-        raise malformed(path, exc) from None
-
-
-def load_launch(path: Path) -> Launch | None:
-    """gate.json's newest launch, as launch_of reads it; None without the file"""
-    found = load_launches(path)
-    return None if found is None else found.newest
-
-
-def save_launch(path: Path, launch: Launch) -> None:
-    """gate.json with launch as its newest, keeping the live list the file holds, if any"""
-    found = load_launches(path)
-    others = None if found is None else found.live
-    kept = None if others is None else tuple(o for o in others if o.session != launch.session)
-    save_launches(path, Launches(launch, kept))
-
-
-def save_launches(path: Path, launches: Launches) -> None:
-    """gate.json: the newest launch's object, and live only when launches has it (spec 116)"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    record = launch_record(launches.newest)
-    if launches.live is not None:
-        record[LIVE] = [launch_record(launch) for launch in launches.live]
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-
-
-def launch_record(launch: Launch) -> dict[str, object]:
-    """An interactive launch's record is the one written before headless mode; dead is written
-    only after a run of dead sessions (#500), stopped only once a STALLED tick stopped it, and
-    worktree only with max_sessions above 1 (spec 116)"""
-    record: dict[str, object] = {"fingerprint": launch.fingerprint, "session": launch.session}
-    if launch.item is not None:  # S-048-14: beside its fingerprint
-        record["item"] = launch.item
-    record["at"] = launch.at.isoformat()
-    if launch.process is not None:
-        record |= {"mode": launch.mode.value, "pid": launch.process.pid, "started": launch.process.started}
-    if launch.deaths is not None:
-        record["dead"] = {"count": launch.deaths.count, "since": launch.deaths.since.isoformat()}
-    if launch.stopped is not None:
-        record["stopped"] = launch.stopped.isoformat()
-    if launch.credential is not None:
-        record["credential"] = launch.credential
-    if launch.sandboxed:  # spec 087: an unsandboxed launch's record is the one before it
-        record["sandboxed"] = True
-    if launch.claims is not None:  # spec 102: a launch that claimed nothing has the record before it
-        record["claims"] = launch.claims.record()
-    if launch.worktree is not None:  # spec 116: written only with max_sessions above 1
-        record["worktree"] = str(launch.worktree)
-    return record
 
 
 def session_log(state: Path, session: str) -> Path:
@@ -2382,31 +2130,6 @@ def clear_drafts(root: Path) -> None:
             ) from exc
 
 
-SESSION_TREES = Path(".claude") / "worktrees"  # spec 116: under the gate's checkout, each session's worktree
-SESSION_TREE = "gate-"  # a session's worktree's name, before its session id
-
-
-def session_tree(root: Path, session: str) -> Path:
-    """Spec 116 (S-116-10): the worktree a session started above max_sessions 1 runs in,
-    `<gate checkout>/.claude/worktrees/gate-<session id>`"""
-    return root.absolute() / SESSION_TREES / f"{SESSION_TREE}{uuid.UUID(session)}"
-
-
-def tree_session(path: Path) -> str | None:
-    """The session id a worktree's path names as session_tree places it,
-    `<checkout>/.claude/worktrees/gate-<session id>`; None for any other path"""
-    if path.parent.name != SESSION_TREES.name or path.parent.parent.name != SESSION_TREES.parent.name:
-        return None
-    named = path.name.removeprefix(SESSION_TREE)
-    if named == path.name:
-        return None
-    try:
-        session = str(uuid.UUID(named))
-    except ValueError:
-        return None
-    return session if session == named else None
-
-
 def add_session_tree(git: Git, session: str) -> Path:
     """S-116-10: the session's worktree, created detached at the commit the gate's checkout
     holds, the one the tick's refresh checked out; the gate's checkout itself isn't touched"""
@@ -2414,27 +2137,6 @@ def add_session_tree(git: Git, session: str) -> Path:
     head = git.run("rev-parse", "--verify", "HEAD^{commit}").strip()
     git.run("worktree", "add", "--detach", str(path), head)
     return path
-
-
-def tree_kept(git: Git, path: Path, trees: Collection[Path], default: Callable[[], str]) -> str | None:
-    """S-116-12: why a session's worktree stays, None once it is proved clean and landed: no
-    worktree of trees lies inside it, `git status --porcelain` in it prints nothing, untracked
-    files included, and its HEAD is contained in a local branch or in origin/<default>, with
-    default() read only when no local branch holds it"""
-    inside = sorted(t for t in trees if path.resolve() in t.resolve().parents)
-    if inside:
-        return f"holds worktree {inside[0]}"
-    tree = Git(path)
-    changed = tree.run("status", "--porcelain", "--untracked-files=all").splitlines()
-    if changed:
-        return f"uncommitted changes ({len(changed)} {'path' if len(changed) == 1 else 'paths'})"
-    head = tree.run("rev-parse", "--verify", "HEAD^{commit}").strip()
-    if git.run("for-each-ref", "--count=1", "--contains", head, "refs/heads").strip():
-        return None
-    branch = default()  # inside a ref pattern only, never an argument git could read as an option (#889)
-    if git.run("for-each-ref", "--count=1", "--contains", head, f"refs/remotes/origin/{branch}").strip():
-        return None
-    return f"HEAD {head[:12]} is on no local branch and not in origin/{branch}"
 
 
 def worktree_paths(git: Git) -> list[Path]:
@@ -2521,18 +2223,6 @@ def dropped_tree(git: Git, session: str) -> None:
         return
     for line in found.lines():
         to_stderr(f"shipmill: {line}")
-
-
-def running_launches(launches: Launches | None, started: StartTime, now: dt.datetime) -> set[str]:
-    """The sessions of gate.json whose process runs (D-17), and those launched at now, this
-    tick's, whose process has only just started"""
-    every = () if launches is None else (launches.newest, *launches.others)
-    return {
-        o.session
-        for o in every
-        if o.at == now
-        or (o.process is not None and o.process.started is not None and started(o.process.pid) == o.process.started)
-    }
 
 
 def live_record(state: Path, started: StartTime, now: dt.datetime, cap: Callable[[], int]) -> LiveRecord | None:
@@ -2727,9 +2417,8 @@ def pauses_host(dead: Dead | None, live: LiveNoted) -> bool:
 
 
 UnpushedRead = Callable[[dt.datetime, dt.datetime], Sequence[Unpushed]]  # (launched, ended) -> the worktrees
-# spec 147's writer, made at its first write; None: nothing writes. Named, as StateReader's read, so
-# inspect.signature resolves it without importing progress, whose app_gh import reaches gate's own
-ProgressWriter = Callable[[], "ProgressHub | None"]
+StatusWriter = Callable[[int, str], object]  # writes the item's status comment, its text given
+ProgressWriter = Callable[[], StatusWriter | None]  # made at its first write; None: nothing writes
 
 
 @dataclass(frozen=True, slots=True)
@@ -2788,16 +2477,13 @@ def limit_reported(
     except ReleaseError as exc:
         report.warn(f"session {launch.session}'s worktrees can't be read for its limit report: {error_line(exc)}")
         trees = None
-    hub = report.progress()
-    if hub is None:
+    write = report.progress()
+    if write is None:
         return
-    # spec 147's operation; its import, through app_gh, stays off gate's own, which app_gh's reaches
-    from shipmill import progress  # noqa: PLC0415
-
     for number in released:
         text = limit_status(launch.session, number, ended, trees)
         try:
-            progress.run(progress.ProgressRequest(number, text), hub, lambda _url: None)
+            write(number, text)
         except ReleaseError as exc:
             report.warn(f"#{number}'s status comment after session {launch.session}'s limit end: {error_line(exc)}")
 
@@ -2883,10 +2569,7 @@ def no_github_fix(log: Path) -> str:
     )
 
 
-NO_GITHUB_FIX = re.compile(
-    r"allow gh and uvx shipmill gh in the gate's allowlist and \[agents\.sandbox\], or fix the GitHub token"
-    r" its sessions get; its calls are in \S+\.log"
-)
+NO_GITHUB_FIX = re.compile(NO_GITHUB_SHAPE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -4217,11 +3900,6 @@ class Upgrader:
     reader: Callable[[], GitHub]
 
 
-def upgrade_fix(repo: str) -> str:
-    """What to do when GitHub refused the App's upgrade issue, as upgrades._named gives it"""
-    return f"grant the gate's GitHub App `issues: write` on {repo} in its settings, then accept it on its installation"
-
-
 def head_config(git: Git) -> Mapping[str, Any]:
     """S-047-2: the config at the head of the branch releases land on (Git.landing_branch, the
     branch the gate's refresh moves to), fetched first and read from git at that ref, never
@@ -5169,58 +4847,6 @@ def waiting_rows(ticked: Ticked, source: Source, path: Path, repo: str) -> list[
     return [Finding(NEEDS_DECISION, repo, " ".join(f"#{n}" for n in stored), False)] if stored else []
 
 
-@dataclass(frozen=True, slots=True)
-class PruneRecord:
-    """prune.json: the last attempt, when it started, whether it worked and its error, since
-    when the current run of failures fails (None after a success), and how many it removed"""
-
-    at: dt.datetime
-    ok: bool
-    error: str | None
-    failing_since: dt.datetime | None
-    removed: int
-
-    def __post_init__(self) -> None:
-        if self.ok != (self.error is None) or self.ok != (self.failing_since is None):
-            raise ValueError("ok must go with no error and no failing_since, a failure with both")
-        if self.removed < 0:
-            raise ValueError("removed must not be negative")
-
-
-PRUNE_KEYS = {"at", "ok", "error", "failing_since", "removed"}
-
-
-def load_prune(path: Path) -> PruneRecord | None:
-    """prune.json; None before a prune wrote one. A malformed file fails"""
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or set(data) != PRUNE_KEYS:
-            raise ValueError(f"expected exactly {', '.join(sorted(PRUNE_KEYS))}")
-        ok, error, since, removed = data["ok"], data["error"], data["failing_since"], data["removed"]
-        if not isinstance(ok, bool):
-            raise ValueError("ok must be true or false")
-        if error is not None and not isinstance(error, str):
-            raise ValueError("error must be a string or null")
-        if not isinstance(removed, int) or isinstance(removed, bool):
-            raise ValueError("removed must be an integer")
-        at = _moment(data["at"], "at")
-        return PruneRecord(at, ok, error, None if since is None else _moment(since, "failing_since"), removed)
-    except ValueError as exc:  # json.JSONDecodeError is one
-        raise malformed(path, exc) from None
-
-
-def save_prune(path: Path, record: PruneRecord) -> None:
-    """Written to a temporary file and moved into place, so a tick never leaves half a file"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    since = None if record.failing_since is None else record.failing_since.isoformat()
-    data = {"at": record.at.isoformat(), "ok": record.ok, "error": record.error, "failing_since": since}
-    temp = path.with_name(f".{path.name}.tmp")
-    temp.write_text(json.dumps(data | {"removed": record.removed}, indent=2) + "\n", encoding="utf-8")
-    os.replace(temp, path)
-
-
 def error_line(exc: ReleaseError) -> str:
     lines = str(exc).strip().splitlines()
     return lines[0] if lines else type(exc).__name__
@@ -5420,52 +5046,11 @@ def self_tested(decision: Decision, hooks: Callable[[], HookTest] | None, headle
     )
 
 
-HEADLESS_ONLY = "an API key file bills headless sessions only"
-HEADLESS_ONLY_FIX = f'set [agents] mode = "headless", or drop {KEY_FLAG}'
-
-
 def headless_only(key: ApiKey) -> Decision:
     """Spec 100 (S-100-8): an interactive gate given a key file starts no session: the credit
     covers `claude -p` only, and `claude --bg` stops to ask whether to use the key"""
     found = ClaudeAuth(HEADLESS_ONLY, token=key.path, remedy=HEADLESS_ONLY_FIX)
     return Decision(Action.CLAUDE_AUTH, found.reason(), (), mode=Mode.INTERACTIVE, auth=found, credential=Kind.API_KEY)
-
-
-NEEDS_SANDBOX = "an API key file needs the sandbox: an unsandboxed session's Bash can read it"
-
-
-def needs_sandbox_fix(repo: str, path: Path) -> str:
-    """S-100-21: the reinstall that gives a key gate's job the sandbox"""
-    return f"reinstall the job with shipmill launchd {repo} {SANDBOX_FLAG} {KEY_FLAG} {path}"
-
-
-def unsandboxed(source: KeySource, repo: str) -> Credential:
-    """Spec 100 (S-100-21, D-144): the key file of a gate run without --sandbox, refused before
-    it is looked at: an unsandboxed session's Bash allowlist (git diff --no-index, gh
-    --body-file, uv run python) can read any file its user can, so only the sandbox's denyRead
-    keeps the key from it. The tick then starts no session and stops none, as for any refused
-    key file"""
-    return Credential(source, None, TokenRefused(source.path, NEEDS_SANDBOX, needs_sandbox_fix(repo, source.path)))
-
-
-def job_credential(
-    args: Sequence[str] | None, home: Path, repo: str, fs: TokenFs = TOKEN_FS, uid: int | None = None
-) -> Credential:
-    """The credential the gate's launchd job reads, as status and doctor show it: its key file
-    refused unopened when the job doesn't pass --sandbox (S-100-23), else inspect's answer for
-    the source the job's arguments name"""
-    source = job_source(args, home)
-    if isinstance(source, KeySource) and (args is None or SANDBOX_FLAG not in args):
-        return unsandboxed(source, repo)
-    return inspect(source, fs, uid)
-
-
-def for_mode(found: Credential, mode: Mode) -> Credential:
-    """S-100-8 as status and doctor read it: a key file the gate reads, on a gate whose [agents]
-    mode is interactive, is refused with the reason and fix headless_only gives the tick"""
-    if isinstance(found.token, ApiKey) and mode is Mode.INTERACTIVE:
-        return Credential(found.source, None, TokenRefused(found.source.path, HEADLESS_ONLY, HEADLESS_ONLY_FIX))
-    return found
 
 
 def preflight(
@@ -6754,7 +6339,7 @@ def gate(
     phase, and only then does its line go in ticks.jsonl (history_step), so a prune's failure
     still changes neither the decision's record nor the exit code (D-56)
 
-    progress writes an item's status comment as the App (spec 147's operation, ProgressHub), made
+    progress writes an item's status comment as the App (spec 147's operation), made
     at its first write, None from the factory where nothing writes; None, as in tests that don't
     exercise it, writes none. unpushed reads the checkout's worktrees a session created between
     two times whose branch has commits not on origin (worktrees.unpushed). Spec 157: a real tick

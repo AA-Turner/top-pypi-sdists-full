@@ -245,13 +245,13 @@ class McpTools:
             out.append(f"Latest reply: {_clip(s.last_message, REPLY_CHARS)}")
         return "\n".join(out)
 
-    def _not_a_trust_prompt(self, s: Session) -> None:
-        if self.directory.shows_trust_prompt(s.id):
-            raise Conflict(f"{s.name} shows a trust prompt: a trust prompt is the owner's to answer")
+    def _not_the_owners(self, s: Session) -> None:
+        if why := self.directory.owners_prompt(s.id):
+            raise Conflict(f"{s.name} waits on a prompt: {why}")
 
     def send_message(self, args: MessageArgs) -> str:
         s = self._target(args.session_id)
-        self._not_a_trust_prompt(s)  # typed in, its Enter could trust a folder
+        self._not_the_owners(s)  # typed in, its Enter could trust a folder, or pick how to sign in
         caller = CALLER.get()
         label = caller_label(caller, self.directory, self.teams)
         text = headed(args.text, label, s.on_prompt, self._offered(s))
@@ -264,6 +264,8 @@ class McpTools:
         except Conflict as exc:
             if not box_not_known(exc):
                 raise
+            if not text.startswith(HEAD):  # a task's text is headed: as one it would be no command
+                raise BoxNotKnown("nothing was typed. Try again once the box shows, empty") from None
             raise BoxNotKnown("nothing was typed. Use send_task: it waits until the box shows, empty") from None
         if self.directory.sent_after(s.id, mark) is False:
             raise Conflict(
@@ -293,7 +295,7 @@ class McpTools:
 
     def approve(self, args: ApproveArgs) -> str:
         s = self._target(args.session_id)
-        self._not_a_trust_prompt(s)
+        self._not_the_owners(s)
         result = self.directory.approve(s.id, args.option, args.answers, args.expected)
         return f"{s.name}: answered {result.option or 'the default'}."
 

@@ -219,7 +219,7 @@ def _load_storage_from_import(storage_map, key, out):
         storage_map.add_remote(FileStorage(key, dep.fs, dep.fs_path, read_only=True))
 
 
-def _load_storage_from_out(storage_map, key, out):
+def _load_storage_from_out(storage_map, key, out, remotes=None):
     from dvc.cachemgr import LEGACY_HASH_NAMES
     from dvc.config import NoRemoteError
     from dvc_data.index import FileStorage, ObjectStorage
@@ -228,7 +228,14 @@ def _load_storage_from_out(storage_map, key, out):
         storage_map.add_cache(ObjectStorage(key, out.cache))
 
     try:
-        remote = out.repo.cloud.get_remote(out.remote)
+        # Reuse one Remote (and so one filesystem client) per remote name,
+        # instead of creating a new one for every output.
+        if remotes is not None and out.remote in remotes:
+            remote = remotes[out.remote]
+        else:
+            remote = out.repo.cloud.get_remote(out.remote)
+            if remotes is not None:
+                remotes[out.remote] = remote
         if remote.fs.version_aware:
             storage_map.add_remote(
                 FileStorage(
@@ -574,6 +581,7 @@ class Index:
         by_workspace["repo"] = index.view((*prefix, "repo"))
         by_workspace["local"] = index.view((*prefix, "local"))
 
+        remotes: dict[Optional[str], Any] = {}
         for out in self.outs:
             if not out.use_cache:
                 continue
@@ -586,7 +594,7 @@ class Index:
                 by_workspace[ws] = index.view((*prefix, ws))
 
             data_index = by_workspace[ws]
-            _load_storage_from_out(data_index.storage_map, key, out)
+            _load_storage_from_out(data_index.storage_map, key, out, remotes)
 
         return by_workspace
 
@@ -966,12 +974,17 @@ def index_from_targets(
                     continue
                 file, name = parse_target(target)
                 if file and not name:
-                    index = Index.from_file(repo, file)
+                    idx = Index.from_file(repo, file)
                 else:
                     stages = repo.stage.collect(target)
-                    index = Index(repo, stages=list(stages))
-                indexes.append(index)
+                    idx = Index(repo, stages=list(stages))
+                indexes.append(idx)
         except (StageFileDoesNotExistError, StageNotFound):
+            # A target that is not a stage/.dvc file, such as a granular path
+            # inside a tracked directory, aborts the per-target merge partway
+            # through. Fall back to the full repo index with the original
+            # targets: a partial index built only from the targets parsed
+            # before the failure silently drops the rest (#11075).
             pass
         else:
             index = Index.from_indexes(repo, indexes)

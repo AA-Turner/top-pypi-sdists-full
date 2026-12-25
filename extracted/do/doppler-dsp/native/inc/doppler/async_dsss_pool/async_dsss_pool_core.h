@@ -86,7 +86,10 @@
  *    - **seeds the idle receivers.** The search's picks of the period just
  *      fed, strongest first, go to the idle receivers in index order
  *      (dp_async_dsss_receiver_seed()), each with its code phase at the
- *      receivers' next sample.
+ *      receivers' next sample. A receiver whose refine declines its seed
+ *      is idle again by itself. That seed's phase was excluded from the
+ *      search until then, so it comes back only if a later dwell finds
+ *      it.
  *    - **sets the search's levers.** Every holder's code phase, the ones
  *      just seeded included, becomes the search's exclusions
  *      (dp_async_dsss_receiver_set_exclusions()), so it never names a
@@ -131,7 +134,7 @@
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
 #include "doppler/dll/dll_core.h"
-#include "doppler/costas/costas_core.h"
+#include "doppler/lo/lo_core.h"
 #include "doppler/RateConverter/RateConverter_core.h"
 #include "doppler/mpsk_receiver/mpsk_receiver_core.h"
 #include "doppler/cic/cic_core.h"
@@ -170,7 +173,7 @@ extern "C"
  * (v0.48.0 - v0.73.0), and v0.74.0 shipped this pool as v2. Each version
  * of a magic names one layout, so this pool steps past every number the
  * magic has carried (#2569; scripts/check_state_versions.py). */
-#define ASYNC_DSSS_POOL_STATE_VERSION 8u /* v8: the carry is a group of
+#define ASYNC_DSSS_POOL_STATE_VERSION 9u /* v9: LockDet's stated rates (#4046); v8: the carry is a group of
                                               periods, and its receivers'
                                               blobs carry the exclusions'
                                               and picks' samples (ADRX
@@ -300,11 +303,17 @@ extern "C"
    * @param sps          Demodulator samples per symbol.
    * @param differential Differential detection (nonzero) or coherent.
    * @param refine_max_error_db  Refine stage's allowed loss, dB.
-   * @param refine_samples_per_symbol  Refine stage's samples per symbol.
-   * @param refine_design_margin_db  Refine stage's design margin, dB.
-   * @param refine_n_fft  Refine stage's FFT length.
-   * @param refine_zero_pad  Refine stage's zero-pad factor.
-   * @param refine_sequential  Refine stage's sequential mode.
+   * @param refine_samples_per_symbol  With @p refine_n_fft, the refine
+   *                     stage's block (AsyncDsssReceiver's).
+   * @param refine_design_margin_db  Refine stage's design margin, dB; acts
+   *                     only with the fine estimate off (m = 4, or no
+   *                     design at this configuration).
+   * @param refine_n_fft  With @p refine_samples_per_symbol, the refine
+   *                     stage's block.
+   * @param refine_zero_pad  Refine stage's zero-pad factor; acts only with
+   *                     the fine estimate off.
+   * @param refine_sequential  Refine stage's sequential mode; acts only
+   *                     with the fine estimate off.
    * @param refine_max_n_blocks  Refine stage's block cap.
    * @param carrier_freq_hz  RF carrier for code aiding, Hz; 0 = none.
    * @param lost_confirm_s  The release rule's confirm time, s (default 2.0
@@ -374,11 +383,15 @@ extern "C"
    *                         #ASYNC_DSSS_POOL_MAX_RECEIVERS.
    * @param carrier_freq_hz  The carrier, F_fwd: 2.2 to 2.8 GHz at the point;
    *                         built from #DP_CCSDS_415_RX_FC_MIN to
-   *                         #DP_CCSDS_415_RX_FC_MAX.
+   *                         #DP_CCSDS_415_RX_FC_MAX at @p sample_rate.
    * @param lost_confirm_s   A receiver whose flags are down longer than this
    *                         is released, as on the full create.
    * @param threads          Worker threads; 0 is the pool's own choice.
    * @param refine           The refine stage on (true) or off.
+   * @param sample_rate      The rate of the samples push() is fed, complex
+   *                         samples a second: 11 MSa/s (#DP_CCSDS_415_FS)
+   *                         by default. The receivers' error rate is
+   *                         measured at 11 MSa/s only.
    * @param why              Set to the refusal's sentence; may be NULL.
    * @return The pool, or NULL with @p why set: dp_ccsds_415_rx()'s
    *         refusals, @p n_receivers out of range, or @p threads < 0.
@@ -396,7 +409,7 @@ extern "C"
   dp_async_dsss_pool_state_t *dp_async_dsss_pool_create_ccsds415 (
       const uint8_t *code, size_t code_len, size_t n_receivers,
       double carrier_freq_hz, double lost_confirm_s, int threads,
-      bool refine, const char **why);
+      bool refine, double sample_rate, const char **why);
 
   /**
    * @brief Destroy a pool and every receiver.

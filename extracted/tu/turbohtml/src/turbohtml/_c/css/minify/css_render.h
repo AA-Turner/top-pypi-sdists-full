@@ -530,7 +530,8 @@ static void css_handle_box(const css_buf *pool, comp_vec *comps) {
         return;
     }
     for (Py_ssize_t index = 0; index < count; index++) {
-        if (comps->items[index].kind == CK_FUNC) {
+        css_compkind kind = comps->items[index].kind;
+        if (kind != CK_IDENT && kind != CK_NUM && kind != CK_DIM) {
             return;
         }
     }
@@ -1172,6 +1173,9 @@ static const css_char *css_filter_closed_span(token_vec *vec, Py_ssize_t end, Py
     if (close_index < end) {
         return vec->items[close_index].text + vec->items[close_index].text_len;
     }
+    while (end > 1 && css_is_synthetic(&vec->items[end - 1])) { /* GCOVR_EXCL_BR_LINE: filter names precede calc */
+        end--;
+    }
     const css_token *last = &vec->items[end - 1];
     return last->text + last->text_len + last->unit_len + 1;
 }
@@ -1183,6 +1187,7 @@ static void css_handle_filter(css_buf *pool, token_vec *vec, Py_ssize_t start, P
     Py_ssize_t *closers = NULL;
     int is_ms = css_run_ieq(prop, prop_len, "-ms-filter");
     Py_ssize_t keep_ws_end = -1;
+    Py_ssize_t open_end = end;
     int pending_ws = 0;
     int last_is_ident = 0;
     for (Py_ssize_t index = start; index < end; index++) {
@@ -1203,15 +1208,13 @@ static void css_handle_filter(css_buf *pool, token_vec *vec, Py_ssize_t start, P
         if (token->kind == CSS_IDENT && token->text_len == 11 && !is_ms &&
             css_run_ieq(token->text, token->text_len, "drop-shadow") && index + 1 < end &&
             vec->items[index + 1].kind == CSS_DELIM && vec->items[index + 1].delim == '(') {
-            Py_ssize_t close_index = css_filter_closer(vec, start, end, index + 1, &closers);
-            if (close_index < end) {
-                keep_ws_end = close_index;
-            }
+            keep_ws_end = css_filter_closer(vec, start, end, index + 1, &closers);
         } else if (!is_ms && token->kind == CSS_IDENT && css_lower(token->text[0]) != 'b' && index + 1 < end &&
                    vec->items[index + 1].kind == CSS_DELIM && vec->items[index + 1].delim == '(' &&
                    token->text_len <= 5 && css_is_math_func(token->text, token->text_len)) {
+            /* a call the value ends inside runs to end, and keeps its spaces as it does once its closer is written */
             Py_ssize_t close_index = css_filter_closer(vec, start, end, index + 1, &closers);
-            if (close_index < end && index >= keep_ws_end) {
+            if (index >= keep_ws_end) {
                 keep_ws_end = close_index;
             }
             if (token->text_len == 4 && css_run_ieq(token->text, token->text_len, "calc")) {
@@ -1222,6 +1225,10 @@ static void css_handle_filter(css_buf *pool, token_vec *vec, Py_ssize_t start, P
                 if (css_try_calc(pool, vec, index + 2, close_index, &context, &off, &len, &kind) &&
                     len < css_filter_closed_span(vec, end, close_index) - token->text) {
                     css_put_folded(&joined, pool->data + off, len, vec, close_index + 1, end);
+                    /* the fold replaced the call, so a call left open closes only the blocks around it */
+                    if (close_index >= end) {
+                        open_end = index;
+                    }
                     index = close_index;
                     last_is_ident = 0;
                     continue;
@@ -1257,7 +1264,7 @@ static void css_handle_filter(css_buf *pool, token_vec *vec, Py_ssize_t start, P
         return;             /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     if (end == vec->len) {
-        css_close_raw_blocks(vec, start, end, &joined);
+        css_close_raw_blocks(vec, start, open_end, &joined);
     }
     const char *legacy = "progid:dximagetransform.microsoft.alpha(opacity=";
     Py_ssize_t legacy_len = (Py_ssize_t)strlen(legacy);

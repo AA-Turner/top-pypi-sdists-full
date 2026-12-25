@@ -19172,7 +19172,7 @@ def machines_list_cli() -> None:
     for m in machines:
         cpu = f"{m['cpu_percent']:.0f}%" if isinstance(m.get("cpu_percent"), (int, float)) else "?"
         runners = ", ".join(f"{r.get('name')} ({r.get('state')})" for r in m.get("runners", [])) or "no runners"
-        console.print(f"  {'●' if m['online'] else '○'} {m['name']:<20} {m['platform']}/{m['arch']:<8} CPU {cpu:<5} RAM {_gb(m.get('memory_used'))} of {_gb(m.get('memory_total'))}  {runners}", soft_wrap=True, markup=False)
+        console.print(f"  {'●' if m['online'] else '○'} {m['name']:<20} {m['platform']}/{m['arch']:<8} {m.get('form') or '':<7} CPU {cpu:<5} RAM {_gb(m.get('memory_used'))} of {_gb(m.get('memory_total'))}  {runners}", soft_wrap=True, markup=False)
         for line in _gpu_lines(m.get("gpus")):
             console.print(f"      {line}", soft_wrap=True, markup=False)
 

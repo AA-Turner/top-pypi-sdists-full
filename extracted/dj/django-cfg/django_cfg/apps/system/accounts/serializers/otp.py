@@ -40,6 +40,11 @@ class OTPRequestSerializer(serializers.Serializer):
         max_length=64,
         help_text="Version of the consent disclosure text shown (e.g. product-updates-reg-v1)",
     )
+    existing_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Sign in only: an address without an account gets no email and no account. The answer does not tell",
+    )
 
     def validate_identifier(self, value):
         """Validate and normalize email address."""
@@ -135,6 +140,9 @@ class OTPVerifyResponseSerializer(serializers.Serializer):
     should_prompt_2fa = serializers.BooleanField(
         required=False,
         help_text="Whether user should be prompted to enable 2FA"
+    )
+    is_new_user = serializers.BooleanField(
+        default=False, help_text="The account was made in this sign-in; also true while a second factor is still to be set up",
     )
 
 

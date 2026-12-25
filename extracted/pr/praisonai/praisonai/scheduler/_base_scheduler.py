@@ -363,6 +363,7 @@ class _BaseAgentScheduler:
     # never a plain success.
     _delivered_count: int = 0
     _undelivered_count: int = 0
+    _agent_cost_counted: float = 0.0
 
     @property
     def _delivery_lock(self):
@@ -381,7 +382,7 @@ class _BaseAgentScheduler:
                     self._delivery_lock_obj = lock
         return lock
 
-    def _rerun_is_replay_safe(self) -> bool:
+    def _rerun_is_replay_safe(self, error: Optional[BaseException] = None) -> bool:
         """Whether a failed run may be re-executed from the top (Issue #6639).
 
         A scheduler retry re-runs the *whole* task, so if the agent carries a
@@ -391,7 +392,12 @@ class _BaseAgentScheduler:
         re-running would duplicate it. Such runs are surfaced as failures
         instead of silently retried. Undeclared tools keep the old behaviour;
         mark an idempotent tool ``restart_safe=True`` to keep it retryable.
+
+        ``error`` is what ended the run. An agent stopped by its own time limit or
+        a cancel is never run again: its tools may have run, and the limit is spent.
         """
+        if isinstance(error, InterruptedError):
+            return False
         agent = getattr(self, "agent", None)
         members = getattr(agent, "agents", None)
         agents = [agent] + (list(members) if isinstance(members, (list, tuple)) else [])
@@ -571,6 +577,19 @@ class _BaseAgentScheduler:
             )
         except Exception as e:
             logger.error(f"Scheduler delivery setup error: {e}")
+
+    def _run_cost(self, result: Any = None) -> Tuple[float, int, int, str]:
+        """Return (cost, input_tokens, output_tokens, model) since the last call.
+
+        An ``Agent`` answers with plain text and keeps what it spent, retries
+        included, in ``total_cost``. Anything else reports usage on ``result``.
+        """
+        cost, in_tok, out_tok, model = _compute_run_cost(result)
+        total = getattr(self.agent, "total_cost", None)
+        if isinstance(total, (int, float)):
+            cost = max(0.0, total - self._agent_cost_counted)
+            self._agent_cost_counted = total
+        return cost, in_tok, out_tok, model
 
     def _budget_exceeded(self) -> bool:
         """Return True when the accumulated cost has reached ``max_cost``.

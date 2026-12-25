@@ -14,6 +14,7 @@ fragment, which is where credentials hide (``postgresql://user:pw@host/db``,
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -94,6 +95,11 @@ def _smtp_login() -> dict[str, Any]:
                  note="Set the user name and password in the URL, or in these two settings (each also as _FILE).")
 
 
+def _listed(env: str, none: str) -> str:
+    """A comma-separated setting, spaced."""
+    return ", ".join(p.strip() for p in _env(env).split(",") if p.strip()) or none
+
+
 def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     from .auth import DEFAULT_EMAIL_HEADER, DEFAULT_USER_HEADER, distinct_headers
     from .sharing import new_project_general
@@ -113,6 +119,12 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
         _item("Verified email required", "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
               "yes" if _env("EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL").lower() in ("on", "true", "1", "yes") else "no",
               note="An email the provider has not verified is never stored or mailed either way."),
+        _item("Email domains let in", "EXUVIA_OIDC_ALLOWED_DOMAINS", _listed("EXUVIA_OIDC_ALLOWED_DOMAINS", "any"),
+              note="Judged by the verified email, at each sign-in."),
+        _item("Groups let in", "EXUVIA_OIDC_ALLOWED_GROUPS", _listed("EXUVIA_OIDC_ALLOWED_GROUPS", "any")),
+        _item("Admin groups", "EXUVIA_OIDC_ADMIN_GROUPS", _listed("EXUVIA_OIDC_ADMIN_GROUPS", "none"),
+              note="With any, each sign-in sets who is an admin, over what the Users section says."),
+        _item("Groups from", "EXUVIA_OIDC_GROUPS_CLAIM", _env("EXUVIA_OIDC_GROUPS_CLAIM") or "groups"),
         _item("Sessions last", "EXUVIA_OIDC_SESSION_HOURS", f"{_env('EXUVIA_OIDC_SESSION_HOURS') or '12'} hours"),
     ] if auth_method == "oidc" else []
     return [
@@ -132,16 +144,30 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     ]
 
 
+def _names(env: str) -> list[str]:
+    """The names in a setting that is a JSON object (checked when the hub started)."""
+    try:
+        return sorted(json.loads(_env(env) or "{}"))
+    except ValueError:
+        return []
+
+
 def _runs() -> list[dict[str, Any]]:
+    from . import credfiles, isolation
     from .workspace import scheduler_mode
 
     executor = _env("EXUVIA_EXECUTOR_URL")
+    pools, files = _names(isolation.POOLS_ENV), _names(credfiles.ENV)
     render_source = _env("EXUVIA_RENDER_SOURCE_URL")
     public_url = _env("EXUVIA_PUBLIC_URL")
     return [
         _item("Schedules", "EXUVIA_SCHEDULER",
               "advance here" if scheduler_mode() == "internal" else "advance only when POST /api/schedule/tick is called"),
-        _item("Where nodes run", "EXUVIA_EXECUTOR_URL", shown_url(executor) if executor else "on this server"),
+        _item("Where nodes run", "EXUVIA_EXECUTOR_URL", shown_url(executor) if executor else "in their pools only" if pools else "on this server"),
+        _item("Isolated worker pools", isolation.POOLS_ENV, ", ".join(pools) if pools else "none",
+              is_set=bool(pools), note="Workers set aside for the projects an admin assigns to them (Isolation)."),
+        _item("Database credential files", credfiles.ENV, ", ".join(files) if files else "none",
+              is_set=bool(files), note="The names a database connection can be bound to (Databases)."),
         _item("Node runs at once", "EXUVIA_MAX_PARALLEL", _env("EXUVIA_MAX_PARALLEL") or "4"),
         _item("Warm runners on a hub", "EXUVIA_HUB_WARM_RUNNERS",
               _env("EXUVIA_HUB_WARM_RUNNERS") or _env("EXUVIA_MAX_PARALLEL") or "4",
@@ -174,6 +200,7 @@ def _runs() -> list[dict[str, Any]]:
 
 
 def _storage() -> list[dict[str, Any]]:
+    from .audit import audit_days, audit_stdout
     from .db import database_url
 
     db = database_url()
@@ -207,6 +234,9 @@ def _storage() -> list[dict[str, Any]]:
               "the server's key" if _env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE") else "a key per project",
               is_set=bool(_env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE")),
               note="What encrypts the projects', groups' and hub's secrets."),
+        _item("Audit log kept", "EXUVIA_AUDIT_DAYS", f"{audit_days():g} days" if audit_days() else "for good"),
+        _item("Audit log printed too", "EXUVIA_AUDIT_STDOUT", "yes" if audit_stdout() else "no",
+              note="A line of JSON per entry on standard output, for a log collector."),
     ]
 
 
@@ -287,6 +317,14 @@ def _hosting() -> list[dict[str, Any]]:
     home = hosting.home()
     acts = hosting.actions()
     acct_links = hosting.account_links()
+    brand = hosting.brand()
+    nav = hosting.nav_items()
+    adm_links = hosting.admin_links()
+    host_cfg_parts = [
+        *(["brand: " + brand.name] if brand and brand.name else []),
+        *(["nav: " + ", ".join(n.label for n in nav)] if nav else []),
+        *(["admin: " + ", ".join(a.label for a in adm_links)] if adm_links else []),
+    ]
     host_integs = list(integrations.env_integrations().values())
     host_plugins = integrations.env_plugins()
     return [
@@ -299,6 +337,8 @@ def _hosting() -> list[dict[str, Any]]:
               note="Full exports carry outputs; only an admin imports one."),
         _item("Export links on private addresses", transfer.PRIVATE_ENV,
               "allowed" if transfer.private_allowed("") else "refused when people sign in"),
+        _item("Host shell config", hosting.HOST_CONFIG_ENV, "; ".join(host_cfg_parts) if host_cfg_parts else "none",
+              note="Optional schema_version 1 JSON (inline or file path) configuring hub branding, pinned nav items, and admin links."),
         _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
         _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
               note="Links the host app adds to each project's top bar."),

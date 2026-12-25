@@ -222,6 +222,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listExternalPosts": OperationSpec(
         method="GET", path="/accounts/{accountId}/external-posts", cursor="query"
     ),
+    "listTeamExternalPosts": OperationSpec(
+        method="GET", path="/external-posts", cursor="query"
+    ),
     "listPostReactions": OperationSpec(
         method="GET",
         path="/accounts/{accountId}/posts/{postId}/reactions",
@@ -778,6 +781,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "answerManagedBusinessInfoRequest": OperationSpec(
         method="POST", path="/ads/managed-businesses/{enrollmentId}/info-answer"
+    ),
+    "verifyManagedBusinessDns": OperationSpec(
+        method="POST", path="/ads/managed-businesses/{enrollmentId}/verify-dns"
     ),
     "lookupManagedAdsRegistry": OperationSpec(
         method="POST", path="/ads/managed-registry-lookups"

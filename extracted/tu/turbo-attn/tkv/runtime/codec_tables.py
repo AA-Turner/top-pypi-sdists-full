@@ -6,6 +6,7 @@ from __future__ import annotations
 import torch
 
 from tkv.core import codec_table_identity, codec_table_revision
+from tkv.kernels.persistent_pool import persistent_pool
 
 
 def require_stageable_codec_tables(sources, device, vq_mode: bool) -> None:
@@ -38,7 +39,7 @@ def codec_table_stamp(source, what: str) -> tuple | None:
 
 def stage_codec_table(source, device, *, flatten: bool) -> torch.Tensor:
     "Convert a codec table to contiguous fp32 on the target device, optionally flattening it."
-    with torch.inference_mode(False):
+    with torch.inference_mode(False), persistent_pool():
         staged = source.to(device=device).contiguous().float()
         return staged.reshape(-1) if flatten else staged
 

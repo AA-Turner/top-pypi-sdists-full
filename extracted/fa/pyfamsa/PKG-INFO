@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyfamsa
-Version: 0.7.0
+Version: 0.7.1
 Summary: Cython bindings and Python interface to FAMSA, an algorithm for ultra-scale multiple sequence alignments.
 Keywords: bioinformatics,sequence,alignment,protein,MSA
 Author-Email: Martin Larralde <martin.larralde@embl.de>

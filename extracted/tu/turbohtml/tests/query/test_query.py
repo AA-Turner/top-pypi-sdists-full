@@ -3,6 +3,7 @@ from __future__ import annotations
 import operator
 import sys
 from functools import partial
+from random import Random
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 import pytest
@@ -12,16 +13,21 @@ from bench.operations import INPUTS
 import turbohtml
 from turbohtml import Element, Node, _html, parse  # ruff:ignore[import-private-name]  # the native entry takes any list
 from turbohtml.clean import linkify_node
-from turbohtml.query import Query, SelectorSyntaxError
+from turbohtml.query import Query, SelectorSyntaxError, select
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from types import ModuleType
 
+    from traced_bytes import RetainedBytes
     from work_steps import WorkSteps
 
     from turbohtml import Document
 
+
+# a <b> holding four nested ones and an <i>: their walks take over the records each sibling key keeps per parent, so
+# the walks of the outer run store a sibling answer for every key
+_NESTED_B: Final[str] = f"{'<b>' * 5}<i></i>{'</b>' * 5}"
 
 _DOC: Final[str] = (
     "<ul id=list><li class=item>a</li><li class='item on'>b</li><li class=item>c</li></ul><p id=p>after</p>"
@@ -74,6 +80,75 @@ def test_find_across_multiple_nodes_deduplicates() -> None:
     divs = Query(parse("<div id=outer><div id=inner><a>x</a></div></div>").select("div"))
     assert len(divs) == 2
     assert _tags(divs.find("a")) == ["a"]
+
+
+def test_limited_selector_after_a_long_walk_keeps_document_order() -> None:
+    document = parse(f"{'<p></p>' * 100}<b class=target>one</b><b class=target>two</b>")
+    assert [item.text for item in select("b.target", document, limit=1)] == ["one"]
+    assert [item.text for item in select("b.target", document, limit=2)] == ["one", "two"]
+
+
+def test_first_match_near_root_uses_bounded_memory() -> None:
+    tracing: Final[ModuleType] = pytest.importorskip("tracemalloc")
+    document = parse("<p>" * 50_000)
+    tracing.start()
+    try:
+        match = document.select_one("head")
+        peak = tracing.get_traced_memory()[1]
+    finally:
+        tracing.stop()
+    assert match is not None
+    assert match.tag == "head"
+    assert peak < 150_000
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        pytest.param(lambda doc: doc.select_one("head"), id="select-one"),
+        pytest.param(lambda doc: select("head", doc, limit=1)[0], id="limited-select"),
+        pytest.param(lambda doc: doc.find_all("head", limit=1)[0], id="limited-find"),
+    ],
+)
+def test_limited_lookups_after_edits_scale_linearly(
+    lookup: Callable[[Document], Element | None], work_steps: WorkSteps
+) -> None:
+    def move(document: Document) -> None:
+        links = document.select("link")
+        for link in links:
+            head = lookup(document)
+            assert head is not None
+            head.append(link)
+        assert document.select("head link") == links
+
+    work_steps.assert_linear(lambda size: partial(move, parse("<p><link>" * size)), (250, 1000))
+
+
+def test_filter_alternating_documents_scales_linearly(work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], Query]:
+        left = parse("<p>" * size).select("p")
+        right = parse("<p>" * size).select("p")
+        return partial(
+            Query(node for pair in zip(left, right, strict=True) for node in pair).filter, "p:nth-of-type(odd)"
+        )
+
+    work_steps.assert_linear(build, (500, 2000))
+
+
+def test_find_spaced_roots_walks_siblings_once(work_steps: WorkSteps) -> None:
+    nodes = parse("<p><img>" * 5000).select("p")
+    roots = nodes[500::450]
+    search = Query(reversed(roots)).find
+    work_steps.assert_within(partial(search, "img"), partial(Query(reversed(nodes[::150])).find, "img"), factor=2)
+    assert list(search("img")) == [node.select("img")[0] for node in roots]
+
+
+def test_find_nearby_roots_scales_linearly(work_steps: WorkSteps) -> None:
+    def search(nodes: list[Element]) -> None:
+        for end in range(10, len(nodes)):
+            Query(reversed(nodes[end - 10 : end])).find("img")
+
+    work_steps.assert_linear(lambda size: partial(search, parse("<p>" * size).select("p")), (200, 800))
 
 
 def test_find_across_reversed_nested_roots_keeps_document_order() -> None:
@@ -386,6 +461,25 @@ def test_query_closest_scope_from_nodes_that_are_not_elements(selector: str, cou
     assert len(found) == count
 
 
+@pytest.mark.parametrize(
+    ("selector", "count"),
+    [
+        pytest.param("li:nth-child(odd of .i):not(:scope)", 0, id="first"),
+        pytest.param("li:nth-last-child(odd of .i):not(:scope)", 0, id="last"),
+        pytest.param("li:nth-child(odd of .i, :scope)", 13, id="scope-in-list"),
+    ],
+)
+def test_query_closest_nth_of_from_sibling_starts(selector: str, count: int) -> None:
+    # each start is the :scope of its own test, so the nth position kept for one sibling serves the next only when S
+    # leaves :scope out
+    document: Final[Document] = parse(f"<ul>{''.join(f'<li class={kind}>' for kind in 'iyyiiyiyyyiiyiyyiyiiiyyiyy')}")
+    starts: Final[list[Element]] = document.select("li")
+    nearest: Final[list[Element | None]] = [start.closest(selector) for start in starts]
+    found: Final[list[Element]] = list(Query(starts).closest(selector))
+    assert found == [node for node in nearest if node is not None]
+    assert len(found) == count
+
+
 def _tree(name: str, depth: int) -> list[Element]:
     return turbohtml.parse_xml(f"<book id='{name}'>{'<part>' * depth}{'</part>' * depth}</book>").select("part")
 
@@ -627,6 +721,94 @@ def test_the_query_facade_still_composes() -> None:
     assert query.remove_class("a").attr("class") == "z"
 
 
+def test_query_limits_scoped_has_sibling_walk() -> None:
+    selector = ":has(~:is(:scope~p~p).x~:is(:scope~p~p))"
+    with pytest.raises(ValueError, match="walk allowance"):
+        parse("<p>" * 8000).select(selector)
+
+
+def test_scoped_sibling_filter_work_stays_linear(work_steps: WorkSteps) -> None:
+    selector = ":is(h1, h2, h3, h4, h5, h6) ~ :scope"
+
+    def candidates(count: int) -> list[Element]:
+        return parse(f"<h1></h1>{'<p></p>' * count}").select("p")
+
+    assert len(Query(candidates(20)).filter(selector)) == 20
+    work_steps.assert_linear(lambda count: partial(Query(candidates(count)).filter, selector), (250, 1000))
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        pytest.param(":is(h1, h2, h3, h4, h5, h6) ~ :scope", id="tags"),
+        pytest.param(f":is({','.join(f'.c{index}' for index in range(1000))}) ~ :scope", id="classes"),
+    ],
+)
+def test_scoped_sibling_filter_and_closest_keep_results(selector: str, work_steps: WorkSteps) -> None:
+    def candidates(count: int) -> list[Element]:
+        return parse(f"<h1 class=c999></h1>{'<p></p>' * count}").select("p")
+
+    nodes = candidates(20)
+    assert list(Query(nodes).filter(selector)) == [node for node in nodes if node.matches(selector)]
+    assert list(Query(nodes).closest(selector)) == [node.closest(selector) for node in nodes]
+    work_steps.assert_linear(lambda count: partial(Query(candidates(count)).filter, selector), (250, 1000))
+    work_steps.assert_linear(lambda count: partial(Query(candidates(count)).closest, selector), (250, 1000))
+
+
+@pytest.mark.parametrize("seed", [pytest.param(index, id=str(index)) for index in range(20)])
+@pytest.mark.parametrize(
+    "selector",
+    [
+        pytest.param(":is(h1, h2) ~ :scope", id="tag-list"),
+        pytest.param(":is(.c0, .c1) ~ :scope", id="class-list"),
+        pytest.param("h1 ~ p ~ :scope", id="chain"),
+        pytest.param(":not(h1) ~ :scope", id="negated"),
+        pytest.param(":is(h1, h2) ~ :scope.c2", id="scoped-class"),
+        pytest.param("h1:has(+ p) ~ :scope", id="nested-has"),
+    ],
+)
+def test_scoped_sibling_queries_match_each_element_on_mixed_runs(seed: int, selector: str) -> None:
+    rng = Random(seed)  # ruff:ignore[suspicious-non-cryptographic-random-usage]  # deterministic test data
+    children = "".join(f'<{rng.choice(("h1", "h2", "p"))} class="c{rng.randrange(3)}"/>' for _ in range(12))
+    nodes = turbohtml.parse_xml(f"<r>{children}</r>").select("r > *")
+    assert list(Query(nodes).filter(selector)) == [node for node in nodes if node.matches(selector)]
+    expected = [node.closest(selector) for node in nodes]
+    assert list(Query(nodes).closest(selector)) == list(dict.fromkeys(node for node in expected if node is not None))
+
+
+def test_has_sibling_chains_keep_query_work_linear(work_steps: WorkSteps) -> None:
+    document = parse(f"<ul>{'<li>' * 600}")
+    work_steps.assert_linear(lambda links: partial(document.select, f"li:has({'~li' * links}~x)"), (150, 600))
+
+
+def test_has_sibling_chain_preserves_scope_results() -> None:
+    document = parse("<ul><li><li><li></ul>")
+    first = document.select("li")[0]
+    assert first.matches("li:has(~ li)")
+    assert first.matches("li:has(~ li ~ li)")
+    assert document.select("li:has(~ li:scope)") == []
+    assert len(document.select("li:has(~ li:scope ~ li)")) == 2
+
+
+def test_query_text_bounds_nested_subtree_copies() -> None:
+    document = turbohtml.parse_xml(f"<root>{'<p>abc' * 8000}{'</p>' * 8000}</root>")
+    with pytest.raises(ValueError, match="allowance"):
+        Query(document.select("p")).text()
+
+
+def test_query_text_reads_html_nested_to_the_parser_cap() -> None:
+    divs = turbohtml.parse(f"{'<div>' * 600}{'x' * 140_000}").select("div")
+    expected = sum(len(div.text) + 1 for div in divs) - 1
+    assert expected > 64 * 2**20
+    assert len(Query(divs).text()) == expected
+
+
+def test_query_text_reads_members_that_do_not_nest_past_the_allowance() -> None:
+    paragraph = f"<p>{'a' * 2**20}</p>"
+    document = turbohtml.parse_xml(f"<root>{paragraph * 66}</root>")
+    assert Query(document.select("p")).text() == " ".join(["a" * 2**20] * 66)
+
+
 @pytest.mark.parametrize("kind", [pytest.param("css", id="css"), pytest.param("xpath", id="xpath")])
 @pytest.mark.parametrize(
     "size", [pytest.param(1, id="single"), pytest.param(2, id="pair"), pytest.param(100, id="wide")]
@@ -740,6 +922,134 @@ def _reorder(nodes: list[Element], order: str) -> list[Element]:
     return nodes[::2] + nodes[1::2] if order == "shuffled" else nodes
 
 
+@pytest.mark.parametrize("order", ["sorted", "reversed"])
+@pytest.mark.parametrize(
+    ("selector", "expected"),
+    [
+        pytest.param(":scope > .x ~ .y", ["c", "d"], id="sibling"),
+        pytest.param(":scope > p", ["a", "b", "c", "d"], id="child"),
+        pytest.param(":scope p", ["a", "b", "c", "d"], id="descendant"),
+        pytest.param("section > p", ["b", "c"], id="unscoped"),
+    ],
+)
+def test_find_scoped_from_nested_roots_matches_each_root(order: str, selector: str, expected: list[str]) -> None:
+    document = parse(
+        '<div id="outer"><p id="a" class="x"></p>'
+        '<section id="inner"><p id="b" class="x"></p><p id="c" class="y"></p></section>'
+        '<p id="d" class="y"></p></div>'
+    )
+    roots = _reorder(document.select("#outer, #inner"), order)
+    assert [element.attrs["id"] for element in Query(roots).find(selector)] == expected
+
+
+@pytest.mark.parametrize(
+    ("markup", "selector", "message"),
+    [
+        pytest.param(
+            f"<main>{'<p>' * 8000}</main><main></main>",
+            ":has(~:is(:scope~p~p).x~:is(:scope~p~p))",
+            "walk allowance",
+            id="walk",
+        ),
+        pytest.param("<p>" * 5500, f":scope > :has(~x{',~x' * 5500})", "memo allowance", id="memo"),
+        pytest.param(
+            f"<main>{'<p>' * 8000}</main><main></main>",
+            ":is(:scope) :has(~:is(:scope~p~p).x~:is(:scope~p~p))",
+            "walk allowance",
+            id="walk-each-root",
+        ),
+        pytest.param("<p>" * 5500, f":is(:scope) > :has(~x{',~x' * 5500})", "memo allowance", id="memo-each-root"),
+    ],
+)
+def test_find_scoped_from_nested_roots_keeps_allowances(markup: str, selector: str, message: str) -> None:
+    roots = parse(markup).select("body, body > *")
+    with pytest.raises(ValueError, match=message):
+        Query(roots).find(selector)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        ":scope > .x",
+        ":scope .y",
+        ":scope > .x ~ .y",
+        ":scope > * + *",
+        ":scope > p:first-child",
+        ":scope :has(~ .y)",
+        ":scope > :nth-child(1 of .y) ~ *",
+        ":scope div > p ~ b",
+        "div :scope > p",
+        ".x :scope .y",
+        ":scope:not(.x) > *",
+        ":scope > *:has(> .y)",
+        ":scope > div, :scope ~ p",
+        ":scope .x, .y",
+        ":is(:scope > *) ~ .y",
+        ":not(:scope) > .x",
+        ":is(div, :scope) > .x",
+        ":scope ~ *",
+        ":scope + * .x",
+        ":scope",
+        "div > :scope",
+        ":scope :scope > *",
+        ":has(:scope)",
+        ".x ~ .y",
+    ],
+)
+def test_find_scoped_from_nested_roots_equals_select_of_each_root(selector: str) -> None:
+    cases = [_nested_roots(seed) for seed in range(60)]
+    # the native entry keeps a root listed twice, which Query drops
+    assert [_html.select_many(cast("list[Element]", roots), selector) for roots, _ in cases] == [
+        _select_each(roots, order, selector) for roots, order in cases
+    ]
+
+
+def _nested_roots(seed: int) -> tuple[list[Document | Element], list[Element]]:
+    rng = Random(seed)  # ruff:ignore[suspicious-non-cryptographic-random-usage]  # deterministic test data
+    markup = _random_markup(rng, 0)
+    document = turbohtml.parse_xml(f"<r>{markup}</r>") if seed % 3 == 0 else parse(markup)
+    elements = document.select("*")
+    roots: list[Document | Element] = rng.sample(elements, min(len(elements), rng.randint(1, 8)))
+    extra: list[Document | Element] = [document, roots[0]]
+    return roots + extra[: seed % 3], elements
+
+
+def _random_markup(rng: Random, depth: int) -> str:
+    return "".join(_random_element(rng, depth) for _ in range(rng.randint(0, 3 if depth < 5 else 0)))
+
+
+def _random_element(rng: Random, depth: int) -> str:
+    tag = rng.choice(("div", "p", "b", "section", "li"))
+    return f'<{tag} class="{rng.choice(("x", "y", ""))}">{_random_markup(rng, depth + 1)}</{tag}>text'
+
+
+def _select_each(roots: list[Document | Element], order: list[Element], selector: str) -> list[Element]:
+    matched = {node for root in roots for node in root.select(selector)}
+    return [node for node in order if node in matched]
+
+
+@pytest.mark.parametrize("selector", [":scope > a", ":scope > a > a ~ a", "b :scope > a"])
+def test_find_scoped_from_nested_roots_walks_once(selector: str, work_steps: WorkSteps) -> None:
+    def build(depth: int) -> Callable[[], Query]:
+        return partial(Query(turbohtml.parse_xml(f"<b>{'<a>' * depth}{'</a>' * depth}</b>"))("a").find, selector)
+
+    work_steps.assert_linear(build, (500, 2000))
+
+
+@pytest.mark.parametrize("selector", [":scope *", ":scope a"])
+def test_find_scoped_descendants_from_nested_roots_cost_one_select(selector: str, work_steps: WorkSteps) -> None:
+    # a select() on a deep tree pays a fixed setup that hides the per-root walks from a growth check, so compare to one
+    document = turbohtml.parse_xml(f"<b>{'<a>' * 2000}{'</a>' * 2000}</b>")
+    outer = document.select("b")[0]
+    work_steps.assert_within(partial(Query(document)("a").find, selector), partial(outer.select, selector), factor=2)
+
+
+def test_find_scoped_from_nested_roots_charges_each_root_walk() -> None:
+    roots = turbohtml.parse_xml(f"{'<a>' * 5000}{'</a>' * 5000}").select("a")
+    with pytest.raises(ValueError, match="selector query exceeds walk allowance"):
+        Query(roots).find(":is(:scope) a")
+
+
 @pytest.mark.parametrize(
     ("kind", "prefix"),
     [pytest.param("css", "html > body > ", id="css"), pytest.param("xpath", "/html/body/", id="xpath")],
@@ -845,6 +1155,90 @@ def test_find_root_document_order(count: int, order: Callable[[list[Element]], l
         parse(f"""<main>{"".join(f'<div><i id="{index}"></i></div>' for index in range(count))}</main>""").select("div")
     )
     assert [node.attrs["id"] for node in Query(nodes).find(selector)] == [str(index) for index in range(count)]
+
+
+@pytest.mark.parametrize("selector", ["p:nth-of-type(2) a", "p:nth-of-type(2) :scope > a"])
+def test_find_many_roots_reuses_sibling_positions(selector: str, work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], Query]:
+        return partial(Query(parse(f"{'<p>' * size}<object>{'<li><a></a>' * size}"))("li").find, selector)
+
+    work_steps.assert_linear(build, (250, 1000))
+
+
+def test_find_many_roots_shares_sibling_walks(work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], Query]:
+        document = parse(f"{'<p>' * size}<object><li><a>x{'<li>x' * (size - 1)}")
+        return partial(Query(document)("li").find, "p:first-of-type ~ p:last-of-type a")
+
+    work_steps.assert_linear(build, (250, 1000))
+
+
+@pytest.mark.parametrize(
+    ("markup", "selector"),
+    [
+        # 1,000 sibling walks from each of 1,700 siblings keep more answers than one root's memo holds, which a memo
+        # shared without a limit would hide
+        pytest.param(
+            f"<main>{_NESTED_B * 1700}</main><main></main>",
+            ",".join(f".t{index} ~ b" for index in range(1000)),
+            id="sibling-walks",
+        ),
+        pytest.param(f"<main>{'<p>' * 5500}</main><main></main>", f":has(~x{',~x' * 5500})", id="has"),
+    ],
+)
+def test_find_many_roots_limits_sibling_memo(markup: str, selector: str) -> None:
+    roots = parse(markup).find_all("main")
+    with pytest.raises(ValueError, match="selector query exceeds memo allowance"):
+        Query(roots).find(selector)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        pytest.param(f"<main>{_NESTED_B * 1000}</main>" * 2, id="no-match"),
+        pytest.param(f"<main>{_NESTED_B * 1000}<i class=t7></i><b></b></main>" * 2, id="match"),
+    ],
+)
+def test_find_many_roots_falls_back_to_a_memo_per_root(markup: str) -> None:
+    # each root's 1,000 sibling walks from 1,000 siblings fit its own memo, but not the two roots' together
+    selector = ",".join(f".t{index} ~ b" for index in range(1000))
+    roots = parse(markup).find_all("main")
+    assert list(Query(roots).find(selector)) == [node for root in roots for node in root.select(selector)]
+
+
+def test_find_many_roots_stops_at_the_first_root_over_its_memo(work_steps: WorkSteps) -> None:
+    selector = ",".join(f".t{index} ~ b" for index in range(1000))
+    full = f"<main>{_NESTED_B * 1700}</main>"
+    work_steps.assert_within(
+        partial(_find_over_memo, Query(parse(full * 4))("main"), selector),
+        partial(_find_over_memo, Query(parse(f"{full}<main></main>"))("main"), selector),
+        factor=1.5,
+    )
+
+
+def _find_over_memo(roots: Query, selector: str) -> None:
+    with pytest.raises(ValueError, match="selector query exceeds memo allowance"):
+        roots.find(selector)
+
+
+def test_find_scoped_positions_across_roots() -> None:
+    roots = Query(parse("<p><a>1</a><p><a>2</a><p><a>3</a>"))("p")
+    assert [node.text for node in roots.find(":scope:nth-of-type(2) > a")] == ["2"]
+    assert [node.text for node in roots.find(":scope:has(a):nth-of-type(2) > a")] == ["2"]
+
+
+def test_find_releases_has_results_between_roots() -> None:
+    tracing: Final[ModuleType] = pytest.importorskip("tracemalloc")
+    section = f"<section>{'<div>' * 100}{'</div>' * 100}</section>"
+    roots = Query(parse(f"{section * 100}<section><div><a>link</a></div></section>"))("section")
+    tracing.start()
+    try:
+        found = roots.find("div:has(a)")
+        peak = tracing.get_traced_memory()[1]
+    finally:
+        tracing.stop()
+    assert [node.text for node in found] == ["link"]
+    assert peak < 200_000
 
 
 def test_find_duplicate_roots_preserve_document_order() -> None:
@@ -1121,3 +1515,276 @@ def test_paths_and_index_follow_linkify_node() -> None:
     ]
     assert [first.xpath_path(), second.xpath_path()] == ["/html/body/div/a[1]", "/html/body/div/a[2]"]
     assert document.select(second.css_path()) == [second]
+
+
+@pytest.mark.parametrize("method", ["select_one", "remove", "prune"])
+def test_node_queries_limit_scoped_has_sibling_walk(method: str) -> None:
+    document = parse("<p>" * 8000)
+    with pytest.raises(ValueError, match="walk allowance"):
+        getattr(document, method)(":has(~:is(:scope~p~p).x~:is(:scope~p~p))")
+
+
+def test_query_filter_limits_scoped_has_sibling_walk() -> None:
+    document = parse("<p>" * 8000)
+    with pytest.raises(ValueError, match="walk allowance"):
+        Query(document.find_all("p")).filter(":has(~:is(:scope~p~p).x~:is(:scope~p~p))")
+
+
+def test_query_find_limits_scoped_has_sibling_walk() -> None:
+    document = parse(f"<main>{'<p>' * 8000}</main><main></main>")
+    with pytest.raises(ValueError, match="walk allowance"):
+        Query(document.find_all("main")).find(":has(~:is(:scope~p~p).x~:is(:scope~p~p))")
+
+
+@pytest.mark.parametrize("scope", ["", ":scope"])
+def test_query_closest_limits_scoped_has_sibling_walk(scope: str) -> None:
+    document = parse("<p>" * 8000)
+    with pytest.raises(ValueError, match="walk allowance"):
+        Query(document.find_all("p")).closest(f"{scope}:has(~:is(:scope~p~p).x~:is(:scope~p~p))")
+
+
+def test_query_closest_from_text_limits_scoped_has_sibling_walk() -> None:
+    document = parse("<p>x" * 8000)
+    nodes = cast("list[Element]", [paragraph.children[0] for paragraph in document.find_all("p")])
+    with pytest.raises(ValueError, match="walk allowance"):
+        Query(nodes).closest(":is(:scope, :has(~:is(:scope~p~p).x~:is(:scope~p~p)))")
+
+
+def test_element_closest_limits_scoped_has_sibling_walk() -> None:
+    document = turbohtml.parse_xml(f"<r>{'<li/>' * 50000}</r>")
+    with pytest.raises(ValueError, match=r"(memo|walk) allowance"):
+        document.select("li")[0].closest(f"li{':has(~ li:nth-child(49999 of :scope ~ li))' * 1200}")
+
+
+def test_query_memo_limits_many_has_alternatives() -> None:
+    selector = f":has(~x{',~x' * 5500})"
+    with pytest.raises(ValueError, match="memo allowance"):
+        parse("<p>" * 5500).select(selector)
+
+
+def test_query_filter_memo_limits_many_has_alternatives() -> None:
+    document = parse("<p>" * 5500)
+    with pytest.raises(ValueError, match="memo allowance"):
+        Query(document.find_all("p")).filter(f":has(~x{',~x' * 5500})")
+
+
+@pytest.mark.parametrize("method", ["select_one", "remove", "prune"])
+def test_node_queries_limit_many_has_alternatives(method: str) -> None:
+    document = parse("<p>" * 5500)
+    selector = f":has(~x{',~x' * 5500})"
+    with pytest.raises(ValueError, match="memo allowance"):
+        getattr(document, method)(selector)
+    assert len(document.find_all("p")) == 5500
+
+
+def test_query_closest_limits_many_has_alternatives() -> None:
+    document = parse("<p>" * 5500)
+    with pytest.raises(ValueError, match="memo allowance"):
+        Query(document.find_all("p")).closest(f":has(~x{',~x' * 5500})")
+
+
+def test_query_scoped_closest_limits_many_has_alternatives() -> None:
+    document = parse("<p>" * 5500)
+    with pytest.raises(ValueError, match="memo allowance"):
+        Query(document.find_all("p")).closest(f":scope:has(~x{',~x' * 5500})")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(Element.select, id="select"),
+        pytest.param(Element.select_one, id="select_one"),
+        pytest.param(lambda main, selector: Query([main]).find(selector), id="find"),
+        pytest.param(lambda main, selector: Query(main.find_all("b")).filter(selector), id="filter"),
+        pytest.param(lambda main, selector: Query(main.find_all("b")).closest(selector), id="closest"),
+        pytest.param(
+            lambda main, selector: Query(main.find_all("b")).closest(f":scope, {selector}"), id="closest-scoped"
+        ),
+        pytest.param(lambda main, selector: main.find_all("b")[-1].matches(selector), id="matches"),
+        pytest.param(Element.prune, id="prune"),
+        pytest.param(Element.remove, id="remove"),
+        pytest.param(Element.strip_tags, id="strip_tags"),
+    ],
+)
+@pytest.mark.parametrize("selector", ["a ~ b", "b:has(~ b)"])
+def test_queries_free_the_sibling_records(
+    retained_bytes: RetainedBytes, query: Callable[[Element, str], object], selector: str
+) -> None:
+    # walks in document order end on their records and store no memo entry, so the records are all the memo holds
+    def run() -> None:
+        query(cast("Element", parse(f"<main>{'<a></a><b></b>' * 3}</main>").select_one("main")), selector)
+
+    for _ in range(64):
+        run()
+    before = retained_bytes(__file__)
+    for _ in range(4096):
+        run()
+    assert retained_bytes(__file__) - before < 32 * 1024
+
+
+def test_query_scoped_closest_limits_text_start_sibling_memo() -> None:
+    first = parse("<p>x" * 2000).find_all("p")[0].children[0]
+    with pytest.raises(ValueError, match="memo allowance"):
+        Query([first]).closest(f":scope,:has(~x i{',~x i' * 1000})")  # ty: ignore[invalid-argument-type]  # the C walk takes text
+
+
+@pytest.mark.parametrize(
+    ("query", "selector"),
+    [
+        pytest.param(lambda main, selector: Query(main.find_all("b")).filter(selector), "~ b", id="filter"),
+        pytest.param(lambda main, selector: Query(main.find_all("b")).closest(selector), "~ b", id="closest"),
+        # the climbs from each <i> test its <b> under the stand-in scope, through the sibling memo
+        pytest.param(
+            lambda main, selector: Query(main.find_all("i")).closest(selector), "~ b:not(:scope)", id="closest-scoped"
+        ),
+        pytest.param(Element.prune, "~ b", id="prune"),
+        pytest.param(Element.remove, "~ b", id="remove"),
+        pytest.param(Element.strip_tags, "~ b", id="strip_tags"),
+    ],
+)
+def test_queries_stop_once_the_sibling_memo_fills(
+    work_steps: WorkSteps, query: Callable[[Element, str], object], selector: str
+) -> None:
+    # each outer <b> past the first 32 stores one sibling answer per alternative, so the memo fills near the 1,600th;
+    # past it every remaining <b> would walk all its siblings once per alternative
+    alternatives = ",".join(f"a{index} {selector}" for index in range(1000))
+    work_steps.assert_within(
+        partial(_query_over_memo, query, _sibling_run(4000), alternatives),
+        partial(_query_over_memo, query, _sibling_run(2000), alternatives),
+        factor=1.5,
+    )
+
+
+def _query_over_memo(query: Callable[[Element, str], object], main: Element, selector: str) -> None:
+    with pytest.raises(ValueError, match="selector query exceeds memo allowance"):
+        query(main, selector)
+
+
+def _sibling_run(count: int) -> Element:
+    return cast("Element", parse(f"<main>{_NESTED_B * count}</main>").select_one("main"))
+
+
+@pytest.mark.parametrize(
+    ("query", "selector"),
+    [
+        pytest.param(lambda runs, selector: Query(runs.find_all("b")).filter(selector), "~ b", id="filter"),
+        pytest.param(lambda runs, selector: Query(runs.find_all("b")).closest(selector), "~ b", id="closest"),
+        pytest.param(
+            lambda runs, selector: Query(runs.find_all("i")).closest(selector), "~ b:not(:scope)", id="closest-scoped"
+        ),
+        pytest.param(lambda runs, selector: Query(runs.find_all("main")).find(selector), "~ b", id="find"),
+        pytest.param(Element.select_one, "~ b", id="select_one"),
+        pytest.param(Element.prune, "~ b", id="prune"),
+        pytest.param(Element.remove, "~ b", id="remove"),
+        pytest.param(Element.strip_tags, "~ b", id="strip_tags"),
+    ],
+)
+def test_queries_answer_many_sibling_alternatives(
+    work_steps: WorkSteps, query: Callable[[Element, str], object], selector: str
+) -> None:
+    # the records of each alternative serve the walks of a flat run in document order, where an answer per sibling
+    # and alternative would fill the memo near the 3,200th <b>; the last <b> of each run matches
+    alternatives = ",".join(f"a{index} {selector}" for index in range(500))
+
+    def build(count: int) -> Callable[[], object]:
+        run = f"<main>{'<b><i></i></b>' * count}<a499></a499><b><i></i></b></main>"
+        return partial(query, cast("Element", parse(f"<div>{run * 2}</div>").select_one("div")), alternatives)
+
+    work_steps.assert_linear(build, (2000, 8000))
+
+
+def test_css_paths_interleaved_with_appends_scale_linearly(work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], None]:
+        paragraphs = parse(f'<section id="main">{"<p>" * size}</section>').select("p")
+
+        def append() -> None:
+            for paragraph in paragraphs:
+                paragraph.append(Element("a", {"data-s": paragraph.css_path()}))
+
+        return append
+
+    work_steps.assert_linear(build, (250, 1000))
+
+
+def test_css_path_tracks_duplicate_id_in_inserted_subtree() -> None:
+    first, second = parse('<p id="x">one</p><p>two</p>').select("p")
+    assert first.css_path() == "#x"
+    second.append(Element("b", children=[Element("i", {"id": "x"})]))
+    assert first.css_path() == "html > body > p:nth-of-type(1)"
+    second.clear()
+    assert first.css_path() == "#x"
+    first.attrs["id"] = "new"
+    first.append(turbohtml.Text("text"))
+    assert first.css_path() == "#new"
+    first.append(turbohtml.Text("more"))
+    assert first.css_path() == "#new"
+
+
+def test_positional_paths_track_sibling_changes() -> None:
+    parent = Element("p")
+    target = Element("x:y")
+    parent.append(target)
+    assert target.xpath_path() == "/p/*[1]"
+    first = Element("x:y")
+    target.insert_before(first)
+    assert target.xpath_path() == "/p/*[2]"
+    assert first.xpath_path() == "/p/*[1]"
+    target.extract()
+    assert target.xpath_path() == "/*[1]"
+    target.tag = "span"
+    assert target.xpath_path() == "/span"
+
+
+def test_moving_large_subtree_after_css_path_scales_linearly(work_steps: WorkSteps) -> None:
+    def build(size: int) -> Callable[[], None]:
+        document = parse(f"<div></div><div><section>{'<p>' * size}</section></div>")
+        (section,) = document.select("section")
+        first, second = document.select("div")
+        section.css_path()
+
+        def move() -> None:
+            for index in range(size):
+                (second if index % 2 else first).append(section)
+            section.css_path()
+
+        return move
+
+    work_steps.assert_linear(build, (500, 2000))
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        pytest.param(lambda query: query.find(1), "selector", id="find"),
+        pytest.param(lambda query: query.filter(1), "selector", id="filter"),
+        pytest.param(lambda query: query.children(1), "selector", id="children"),
+        pytest.param(lambda query: query.siblings(1), "selector", id="siblings"),
+        pytest.param(lambda query: query.closest(1), "selector", id="closest"),
+        pytest.param(lambda query: query.attr(1), "attribute name", id="attr"),
+        pytest.param(lambda query: query.has_class(1), "class name", id="has_class"),
+        pytest.param(lambda query: query.add_class(1), "class name", id="add_class"),
+        pytest.param(lambda query: query.remove_class(1), "class name", id="remove_class"),
+        pytest.param(lambda query: query.toggle_class(1), "class name", id="toggle_class"),
+    ],
+)
+def test_query_names_an_argument_of_another_type(call: Callable[[Query], object], message: str) -> None:
+    with pytest.raises(TypeError, match=f"^{message} must be a str$"):
+        call(Query(_DOC)("li"))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda query: query.attr("id"), id="attr"),
+        pytest.param(lambda query: query.has_class("x"), id="has_class"),
+        pytest.param(lambda query: query.add_class("x"), id="add_class"),
+        pytest.param(lambda query: query.remove_class("x"), id="remove_class"),
+        pytest.param(lambda query: query.toggle_class("x"), id="toggle_class"),
+    ],
+)
+def test_query_attribute_methods_reject_a_text_member(call: Callable[[Query], object]) -> None:
+    paragraph = parse("<p>a</p>").find("p")
+    assert paragraph is not None
+    query = Query(cast("list[Element]", list(paragraph.children)))
+    with pytest.raises(TypeError, match=r"^Query members must be Element instances, not Text$"):
+        call(query)

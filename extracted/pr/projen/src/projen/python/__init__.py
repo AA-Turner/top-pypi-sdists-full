@@ -1939,6 +1939,7 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "flit": "flit",
         "hatch": "hatch",
         "inwards": "inwards",
+        "isort": "isort",
         "maturin": "maturin",
         "mypy": "mypy",
         "pdm": "pdm",
@@ -1977,6 +1978,7 @@ class PyprojectTomlTool:
         flit: typing.Any = None,
         hatch: typing.Any = None,
         inwards: typing.Any = None,
+        isort: typing.Any = None,
         maturin: typing.Any = None,
         mypy: typing.Any = None,
         pdm: typing.Any = None,
@@ -2014,6 +2016,7 @@ class PyprojectTomlTool:
         :param flit: (experimental) Simple packaging tool for pure Python modules and packages.
         :param hatch: (experimental) Modern, extensible Python project management.
         :param inwards: (experimental) Architecture linter for Python: layers, bounded contexts and package shapes. https://sircypkowskyy.github.io/inwards/guides/configuration/
+        :param isort: (experimental) A Python utility to sort imports.
         :param maturin: (experimental) Build and publish crates with pyo3, cffi and uniffi bindings as well as rust binaries as python packages.
         :param mypy: (experimental) Optional static typing for Python.
         :param pdm: (experimental) A modern Python package manager with PEP 621 support.
@@ -2052,6 +2055,7 @@ class PyprojectTomlTool:
             check_type(argname="argument flit", value=flit, expected_type=type_hints["flit"])
             check_type(argname="argument hatch", value=hatch, expected_type=type_hints["hatch"])
             check_type(argname="argument inwards", value=inwards, expected_type=type_hints["inwards"])
+            check_type(argname="argument isort", value=isort, expected_type=type_hints["isort"])
             check_type(argname="argument maturin", value=maturin, expected_type=type_hints["maturin"])
             check_type(argname="argument mypy", value=mypy, expected_type=type_hints["mypy"])
             check_type(argname="argument pdm", value=pdm, expected_type=type_hints["pdm"])
@@ -2095,6 +2099,8 @@ class PyprojectTomlTool:
             self._values["hatch"] = hatch
         if inwards is not None:
             self._values["inwards"] = inwards
+        if isort is not None:
+            self._values["isort"] = isort
         if maturin is not None:
             self._values["maturin"] = maturin
         if mypy is not None:
@@ -2239,6 +2245,16 @@ class PyprojectTomlTool:
         :schema: PyprojectTomlTool#inwards
         '''
         result = self._values.get("inwards")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
+    def isort(self) -> typing.Any:
+        '''(experimental) A Python utility to sort imports.
+
+        :stability: experimental
+        :schema: PyprojectTomlTool#isort
+        '''
+        result = self._values.get("isort")
         return typing.cast(typing.Any, result)
 
     @builtins.property
@@ -6410,6 +6426,7 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     flit: typing.Any = None,
     hatch: typing.Any = None,
     inwards: typing.Any = None,
+    isort: typing.Any = None,
     maturin: typing.Any = None,
     mypy: typing.Any = None,
     pdm: typing.Any = None,

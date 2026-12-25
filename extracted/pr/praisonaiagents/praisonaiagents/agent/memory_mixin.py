@@ -8,7 +8,7 @@ for maintainability.
 
 import os
 import inspect
-import logging
+from praisonaiagents._logging import get_logger
 import threading
 import contextvars
 from typing import Any, Awaitable, Callable, Optional, Dict
@@ -42,7 +42,9 @@ _auto_memory_init_lock = threading.Lock()
 
 def _memory_write_metadata(config, metadata):
     """Fill missing identity fields for the same scope used by memory recall."""
-    user_id = getattr(config, "user_id", None)
+    from ..memory.scope import get_memory_user_id
+
+    user_id = get_memory_user_id(config)
     session_id = getattr(config, "session_id", None)
     if not user_id and not session_id:
         return metadata
@@ -100,7 +102,7 @@ def _exchange_spans(history: list) -> list:
 # Shared lazy display helpers (cached, thread-safe; avoid circular imports)
 from ._lazy_display import _get_console, _get_live, _get_display_functions
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 
@@ -181,7 +183,7 @@ class MemoryMixin:
             if owned is not None:
                 owned.append(msg)
 
-    def _add_to_chat_history_if_not_duplicate(self, role, content) -> bool:
+    def _add_to_chat_history_if_not_duplicate(self, role, content) -> Optional[dict]:
         """Thread-safe method to add messages to chat history only if not duplicate.
         
         Atomically checks for duplicate and adds message under the same lock to prevent TOCTOU races.
@@ -191,14 +193,14 @@ class MemoryMixin:
             content: Message content
             
         Returns:
-            bool: True if message was added, False if duplicate was detected
+            The message that was added, or None if it is a duplicate of the last one
         """
         with self._history_lock:
             # Check for duplicate within the same critical section
             if (self.chat_history and 
                 self.chat_history[-1].get("role") == role and 
                 self.chat_history[-1].get("content") == content):
-                return False
+                return None
             
             # Not a duplicate, add the message
             msg = {"role": role, "content": content}
@@ -206,12 +208,21 @@ class MemoryMixin:
             owned = _active_turn_owned.get()
             if owned is not None:
                 owned.append(msg)
-            return True
+            return msg
 
-    def _get_chat_history_length(self):
-        """Thread-safe method to get chat history length."""
+    def _remove_unanswered_prompt(self, prompt):
+        """Remove a stream's own user message (None: it added none)."""
+        self._remove_from_chat_history((prompt,))
+
+    def _remove_from_chat_history(self, messages):
+        """Remove the entries a stream added, by identity.
+
+        Everything else stays: another turn, or a deferred tool result, may have
+        added messages since, even one with the same text.
+        """
         with self._history_lock:
-            return len(self.chat_history)
+            own = {id(message) for message in messages}
+            self.chat_history[:] = [m for m in self.chat_history if id(m) not in own]
 
     def _truncate_chat_history(self, length):
         """Thread-safe method to truncate chat history to specified length.
@@ -482,6 +493,10 @@ class MemoryMixin:
     def _is_ephemeral(self) -> bool:
         """True while this agent is inside an ``ephemeral()`` block."""
         return any(a is self for a in _ephemeral_agents.get())
+
+    def _memory_writes_disabled(self) -> bool:
+        """True for eval copies and inside ``ephemeral()``: recall works, writes do not."""
+        return bool(getattr(self, "_memory_read_only", False)) or self._is_ephemeral()
 
     def _init_db_session(self):
         """Initialize DB session if db adapter is provided (lazy, first chat only)."""
@@ -806,7 +821,7 @@ class MemoryMixin:
         tool_calls=None,
         tool_call_id: Optional[str] = None,
     ):
-        """Persist a message to the DB or session store.
+        """Persist a message to the DB or session store; True if it was written.
 
         Args:
             role: Message role ("user", "assistant", "system", "tool").
@@ -819,7 +834,7 @@ class MemoryMixin:
                 the assistant tool call it answers (Issue #3089).
         """
         if self._is_ephemeral():
-            return  # ephemeral() turns are never permanently stored
+            return False  # ephemeral() turns are never permanently stored
         # Try DB adapter first
         if self._db is not None:
             try:
@@ -848,7 +863,8 @@ class MemoryMixin:
                         )
             except Exception as e:
                 logger.warning(f"Failed to persist message to DB: {e}")
-            return
+                return False
+            return True
         
         # Fall back to session store (JSON-based)
         if self._session_store is not None and self._session_id is not None:
@@ -880,8 +896,10 @@ class MemoryMixin:
                             getattr(self, "_auto_save_last_index", 0) + 1
                         )
                 self._persist_session_stats()
+                return True
             except Exception as e:
                 logger.warning(f"Failed to persist message to session store: {e}")
+        return False
 
     def _async_db_message_hook(self, role, tool_calls, tool_call_id):
         if role == "user":
@@ -1097,9 +1115,9 @@ class MemoryMixin:
             user_message: The user's input message
             assistant_response: The agent's response
         """
-        if not self._auto_memory or not self._memory_instance:
+        if not self._auto_memory or not self._memory_instance or self._memory_writes_disabled():
             return
-        
+
         try:
             from ..memory.auto_memory import AutoMemory
             # Lazy-create AutoMemory wrapper on first use
@@ -1108,14 +1126,23 @@ class MemoryMixin:
                     self._auto_memory_instance = AutoMemory(
                         self._memory_instance,
                         enabled=True,
-                        verbose=1 if getattr(self, 'verbose', False) else 0
+                        verbose=1 if getattr(self, 'verbose', False) else 0,
                     )
             self._auto_memory_instance.process_interaction(
                 user_message=str(user_message),
                 assistant_response=str(assistant_response),
+                # Per turn: one agent can serve several people.
+                metadata=self._turn_memory_metadata(),
             )
         except Exception as e:
             logger.warning("Auto-memory extraction failed for agent %s: %s", getattr(self, "name", None), e)
+
+    def _turn_memory_metadata(self) -> dict:
+        """Agent, user and session of records written after a turn, as recall filters them."""
+        return _memory_write_metadata(
+            getattr(self, "_memory_config", None),
+            {"agent_id": getattr(self, "agent_id", getattr(self, "name", None))},
+        )
 
     def _persist_memory_turn(self, user_message: str, assistant_response: str):
         """Persist a raw conversation turn to the memory store.
@@ -1139,17 +1166,14 @@ class MemoryMixin:
         (AGENTS.md §4.5). On the sync path (no running loop) it writes inline.
         """
         memory = getattr(self, "_memory_instance", None)
-        if memory is None or not assistant_response:
+        if memory is None or not assistant_response or self._memory_writes_disabled():
             return
         long_store = getattr(memory, "store_long_term", None) or getattr(memory, "add_long_term", None)
         short_store = getattr(memory, "store_short_term", None) or getattr(memory, "add_short_term", None)
         if long_store is None and short_store is None:
             return
         text = f"User: {user_message}\nAssistant: {assistant_response}"
-        metadata = _memory_write_metadata(
-            getattr(self, "_memory_config", None),
-            {"agent_id": getattr(self, "agent_id", getattr(self, "name", None))},
-        )
+        metadata = self._turn_memory_metadata()
 
         def _do_store():
             # Write each tier under its own guard. The two tiers are independent
@@ -1192,8 +1216,7 @@ class MemoryMixin:
         (persona, insights, patterns) from the conversation. No-op when learning
         is disabled or mode is not AGENTIC.
         """
-        # Quick exit if no learn config or mode is not AGENTIC
-        if not self._learn_config:
+        if not self._learn_config or self._memory_writes_disabled():
             return
         
         # Check if mode is AGENTIC (auto-extract learnings)
@@ -1211,11 +1234,12 @@ class MemoryMixin:
                     recent_messages = self.chat_history[-2:] if len(self.chat_history) >= 2 else self.chat_history
                     if recent_messages:
                         # Use same extraction as AGENTIC, but don't auto-store
-                        result = learn_manager.process_conversation(
-                            messages=recent_messages,
-                            llm=getattr(self._learn_config, 'llm', None) or self.llm,
-                            extract_only=True,
-                        )
+                        with self._bind_model_middleware():
+                            result = learn_manager.process_conversation(
+                                messages=recent_messages,
+                                llm=getattr(self._learn_config, 'llm', None) or self.llm,
+                                extract_only=True,
+                            )
                         # Move extracted items to pending queue
                         if result:
                             for p in result.get("persona", []):
@@ -1248,10 +1272,11 @@ class MemoryMixin:
             # Process recent conversation (last 2 messages: user + assistant)
             recent_messages = self.chat_history[-2:] if len(self.chat_history) >= 2 else self.chat_history
             if recent_messages:
-                learn_manager.process_conversation(
-                    messages=recent_messages,
-                    llm=getattr(self._learn_config, 'llm', None) or self.llm,
-                )
+                with self._bind_model_middleware():
+                    learn_manager.process_conversation(
+                        messages=recent_messages,
+                        llm=getattr(self._learn_config, 'llm', None) or self.llm,
+                    )
         except Exception as e:
             logger.warning("Auto-learning extraction failed for agent %s: %s", getattr(self, "name", None), e)
 

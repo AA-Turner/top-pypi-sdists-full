@@ -39,13 +39,14 @@ class FsyncMode(StrEnum):
     INTERVAL = "interval"  # the flusher, within ~2 s; a process death still loses nothing
 
 
+_FSYNC_MODES = {mode.value: mode for mode in FsyncMode}
+
+
 def get_fsync_mode() -> FsyncMode:
     """`PROBE_OUTBOX_FSYNC`, default `interval`. Windows stays `each`: its fsync needs a
     writable handle, and one held open would make the drain's delete of the op fail."""
     raw = (os.environ.get(FSYNC_ENV) or "").strip().lower()
-    if raw in (FsyncMode.EACH, FsyncMode.INTERVAL):
-        return FsyncMode(raw)
-    return FsyncMode.EACH if os.name == "nt" else FsyncMode.INTERVAL
+    return _FSYNC_MODES.get(raw) or (FsyncMode.EACH if os.name == "nt" else FsyncMode.INTERVAL)
 
 
 class JournalFlusher:
@@ -67,6 +68,8 @@ class JournalFlusher:
         #: once half the backlog cap waits, so a fast disk never trips the cap.
         self._tick = threading.Event()
         self._paths: list[str] = []
+        #: Files still being written (`record_growing`) that `_paths` holds already.
+        self._growing: set[str] = set()
         #: When the oldest of `_paths` was recorded (monotonic), None while empty.
         self._paths_since: float | None = None
         #: The batch a running flush took, kept until it is down so a caller that cannot wait
@@ -133,6 +136,14 @@ class JournalFlusher:
             self.flush(deadline=time.monotonic() + _CATCH_UP_SECONDS)  # under the append lock
         except Exception:  # noqa: BLE001 -- the write stands; only its durability is at risk
             pass
+
+    def record_growing(self, path) -> None:
+        """`record` for a file that takes many writes (a row file), after each: one fsync covers all since the last."""
+        key = str(path)
+        if key in self._growing:
+            return  # emptied before the fsync, so the write just made is in it
+        self._growing.add(key)
+        self.record(key)
 
     def _start(self) -> None:
         # Registered first: a thread that cannot start still leaves files for exit to sync.
@@ -221,6 +232,7 @@ class JournalFlusher:
         try:
             # Published BEFORE either list is cleared: a SIGTERM landing in between finds every
             # file in one of the three lists `flush(wait=False)` copies (final review of #3794).
+            self._growing = set()  # before the copy: a write from here on is recorded again
             self._in_flight = [*self._retry, *self._paths]
             # Its oldest file's age: a put-back file is stamped when put back, often after the
             # others were recorded.

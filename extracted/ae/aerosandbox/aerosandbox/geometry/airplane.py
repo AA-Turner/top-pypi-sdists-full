@@ -1,12 +1,14 @@
 import itertools
+from aerosandbox._optional_packages import optional_package
 from aerosandbox import AeroSandboxObject
-from typing import Any, Literal, Sequence, TYPE_CHECKING
+from typing import Any, Literal, Mapping, Sequence, TYPE_CHECKING
 import aerosandbox.numpy as np
 import aerosandbox.geometry.mesh_utilities as mesh_utils
 from aerosandbox.geometry.airfoil import Airfoil
 from aerosandbox.geometry.wing import Wing
 from aerosandbox.geometry.fuselage import Fuselage
 from aerosandbox.geometry.propulsor import Propulsor
+from aerosandbox.numpy.typing import Scalar
 from aerosandbox.weights.mass_properties import MassProperties
 import copy
 from pathlib import Path
@@ -91,8 +93,8 @@ class Airplane(AeroSandboxObject):
             This is more easily demonstrated / understood with an example:
 
             >>> analysis_specific_options = {
-            >>>     asb.AeroBuildup: dict(
-            >>>         include_wave_drag=True,
+            >>>     asb.AVL: dict(
+            >>>         profile_drag_coefficient=0.01,
             >>>     )
             >>> }
         """
@@ -182,6 +184,18 @@ class Airplane(AeroSandboxObject):
 
     # TODO def add_wing(wing: 'Wing') -> None
 
+    def _with_deflected_shape(self) -> "Airplane":
+        """
+        Return this airplane with its control surface deflections as a part of its shape.
+
+        For drawings and exports only; see `Wing._with_deflected_shape()`.
+        """
+        airplane = self.copy()
+        airplane.wings = [
+            new_wing for wing in self.wings for new_wing in wing._with_deflected_shape()
+        ]
+        return airplane
+
     def mesh_body(
         self,
         method="quad",
@@ -259,6 +273,8 @@ class Airplane(AeroSandboxObject):
         """
         Produce an interactive 3D visualization of the airplane.
 
+        Control surfaces are shown with their deflections (except for leading-edge devices).
+
         Parameters
         ----------
         backend : Literal["matplotlib", "pyvista", "plotly", "trimesh"]
@@ -287,7 +303,11 @@ class Airplane(AeroSandboxObject):
         if show_kwargs is None:
             show_kwargs = {}
 
-        points, faces = self.mesh_body(method="quad", thin_wings=thin_wings)
+        airplane = self._with_deflected_shape()
+        meshes = airplane.mesh_body(
+            method="quad", thin_wings=thin_wings, stack_meshes=False
+        )
+        propulsor_meshes = [_mesh_propulsor(prop) for prop in airplane.propulsors]
 
         if backend == "matplotlib":
             import matplotlib.pyplot as plt
@@ -319,36 +339,57 @@ class Airplane(AeroSandboxObject):
                 ax.yaxis.pane.set_alpha(set_background_pane_alpha)
                 ax.zaxis.pane.set_alpha(set_background_pane_alpha)
 
-            ax.add_collection(
-                Poly3DCollection(
-                    points[faces],
-                    facecolors="lightgray",
-                    edgecolors=(0, 0, 0, 0.1),
-                    linewidths=0.5,
-                    alpha=0.8,
-                    shade=True,
-                ),
-            )
+            def get_color(component, default: str):
+                # (Objects from old files may not have this attribute.)
+                color = getattr(component, "color", None)
+                return default if color is None else color
 
-            for prop in self.propulsors:
-                ### Disk
-                if prop.length == 0:
-                    ax.add_collection(
-                        Poly3DCollection(
-                            np.stack(
-                                [np.stack(prop.get_disk_3D_coordinates(), axis=1)],
-                                axis=0,
-                            ),
-                            facecolors="darkgray",
-                            edgecolors=(0, 0, 0, 0.2),
-                            linewidths=0.5,
-                            alpha=0.35,
-                            shade=True,
-                            zorder=4,
-                        )
+            points, faces = mesh_utils.stack_meshes(*meshes)
+            if len(faces) > 0:
+                face_colors = [
+                    get_color(component, default="lightgray")
+                    for component, (_, component_faces) in zip(
+                        [*airplane.wings, *airplane.fuselages], meshes
                     )
+                    for _ in component_faces
+                ]
+                ax.add_collection(
+                    Poly3DCollection(
+                        points[faces],
+                        facecolors=face_colors,
+                        edgecolors=(0, 0, 0, 0.1),
+                        linewidths=0.5,
+                        alpha=0.8,
+                        shade=True,
+                    ),
+                )
+
+            for prop in airplane.propulsors:
+                ### End faces, and the sides in between (if any)
+                theta = np.linspace(0, 2 * np.pi, 60 + 1)
+                ends = [
+                    np.stack(prop.get_disk_3D_coordinates(theta, l), axis=1)
+                    for l in ([0] if prop.length == 0 else [0, 1])
+                ]
+                polygons = [end[:-1] for end in ends]
+                if len(ends) == 2:
+                    a, b = ends
+                    polygons.extend(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1))
+
+                ax.add_collection(
+                    Poly3DCollection(
+                        polygons,
+                        facecolors=get_color(prop, default="darkgray"),
+                        edgecolors=(0, 0, 0, 0.2),
+                        linewidths=0.5,
+                        alpha=0.35,
+                        shade=True,
+                        zorder=4,
+                    )
+                )
 
             if set_lims:
+                points, _ = mesh_utils.stack_meshes(*meshes, *propulsor_meshes)
                 ax.set_xlim(points[:, 0].min(), points[:, 0].max())
                 ax.set_ylim(points[:, 1].min(), points[:, 1].max())
                 ax.set_zlim(points[:, 2].min(), points[:, 2].max())
@@ -365,7 +406,11 @@ class Airplane(AeroSandboxObject):
             if show:
                 p.show_plot()
 
-        elif backend == "plotly":
+            return ax
+
+        points, faces = mesh_utils.stack_meshes(*meshes, *propulsor_meshes)
+
+        if backend == "plotly":
             from aerosandbox.visualization.plotly_Figure3D import Figure3D
 
             fig = Figure3D()
@@ -383,7 +428,8 @@ class Airplane(AeroSandboxObject):
             return fig.draw(**show_kwargs)
 
         elif backend == "pyvista":
-            import pyvista as pv
+            with optional_package():
+                import pyvista as pv
 
             fig = pv.PolyData(
                 *mesh_utils.convert_mesh_to_polydata_format(points, faces)
@@ -398,7 +444,8 @@ class Airplane(AeroSandboxObject):
             return fig
 
         elif backend == "trimesh":
-            import trimesh as tri
+            with optional_package():
+                import trimesh as tri
 
             fig = tri.Trimesh(points, faces)
             if show:
@@ -427,6 +474,8 @@ class Airplane(AeroSandboxObject):
     ) -> "matplotlib.axes.Axes":
         """
         Draw a wireframe of the airplane on a Matplotlib 3D axis.
+
+        Control surfaces are shown with their deflections (except for leading-edge devices).
 
         Parameters
         ----------
@@ -504,8 +553,10 @@ class Airplane(AeroSandboxObject):
         def reshape(x):
             return np.reshape(np.array(x), (1, 3))
 
+        airplane = self._with_deflected_shape()
+
         ##### Wings
-        for wing in self.wings:
+        for wing in airplane.wings:
             try:
                 if wing.color is not None:
                     color_to_use = wing.color
@@ -667,9 +718,29 @@ class Airplane(AeroSandboxObject):
                 plot_line(
                     np.stack(prop.get_disk_3D_coordinates(), axis=1), color=color_to_use
                 )
+            ### Cylinder
+            else:
+                for l in [0, 1]:
+                    theta = np.linspace(0, 2 * np.pi, 60 + 1)
+                    plot_line(
+                        np.stack(prop.get_disk_3D_coordinates(theta, l), axis=1),
+                        color=color_to_use,
+                    )
+                for theta in np.linspace(0, 2 * np.pi, 8 + 1)[:-1]:
+                    plot_line(
+                        np.stack(
+                            prop.get_disk_3D_coordinates(theta, np.array([0, 1])),
+                            axis=1,
+                        ),
+                        linewidth=thin_linewidth,
+                        color=color_to_use,
+                    )
 
         if set_lims:
-            points, _ = self.mesh_body()
+            points, _ = mesh_utils.stack_meshes(
+                *airplane.mesh_body(stack_meshes=False),
+                *[_mesh_propulsor(prop) for prop in self.propulsors],
+            )
             ax.set_xlim(points[:, 0].min(), points[:, 0].max())
             ax.set_ylim(points[:, 1].min(), points[:, 1].max())
             ax.set_zlim(points[:, 2].min(), points[:, 2].max())
@@ -698,6 +769,8 @@ class Airplane(AeroSandboxObject):
         Draw a standard 4-panel three-view diagram of the airplane using Matplotlib backend.
 
         Creates a new figure.
+
+        Control surfaces are shown with their deflections (except for leading-edge devices).
 
         Parameters
         ----------
@@ -752,8 +825,8 @@ class Airplane(AeroSandboxObject):
                     f"`axs` must have at least as many columns as preset_view_angles ({preset_view_angles.shape[1]})."
                 )
 
-        for i in range(axs.shape[0]):
-            for j in range(axs.shape[1]):
+        for i in range(preset_view_angles.shape[0]):
+            for j in range(preset_view_angles.shape[1]):
                 ax = axs[i, j]
                 preset_view = preset_view_angles[i, j]
 
@@ -853,13 +926,67 @@ class Airplane(AeroSandboxObject):
         The (x, y, z) coordinates of the aerodynamic center of the airplane.
         """
         wing_areas = [wing.area(type="projected") for wing in self.wings]
-        ACs = [wing.aerodynamic_center() for wing in self.wings]
+        ACs = [wing.aerodynamic_center(chord_fraction) for wing in self.wings]
 
         wing_AC_area_products = [AC * area for AC, area in zip(ACs, wing_areas)]
 
         aerodynamic_center = sum(wing_AC_area_products) / sum(wing_areas)
 
         return aerodynamic_center
+
+    def mass_properties(
+        self,
+        density: Scalar = 0.0,
+        areal_density: Scalar = 0.0,
+        linear_density: Scalar = 0.0,
+    ) -> MassProperties:
+        """
+        Compute the mass, center of gravity, and inertia of an airplane made of one material.
+
+        This is the sum of `mass_properties()` of all wings and fuselages, with the same densities
+        for each. Where they overlap (e.g., a wing that passes through a fuselage), both count.
+        Propulsors are not included. If the parts have different densities, add them up instead,
+        as in the example.
+
+        Parameters
+        ----------
+        density : Scalar
+            Mass per volume of the inside of all wings and fuselages [kg/m^3], e.g., of solid foam.
+        areal_density : Scalar
+            Mass per area of their skin [kg/m^2].
+        linear_density : Scalar
+            Mass per length along the quarter-chord line of each wing, and along the center line of
+            each fuselage [kg/m].
+
+        Returns
+        -------
+        MassProperties
+            The mass properties, in geometry axes. To add other parts, use `+`.
+
+        Examples
+        --------
+        >>> airplane.mass_properties(density=20)  # An airplane of solid foam
+        >>>
+        >>> # Different densities for different parts, with a point mass for the battery
+        >>> mass_props = (
+        >>>     sum(wing.mass_properties(density=20) for wing in airplane.wings)
+        >>>     + sum(fuse.mass_properties(areal_density=0.4) for fuse in airplane.fuselages)
+        >>>     + asb.MassProperties(mass=0.3, x_cg=0.15)
+        >>> )
+        """
+        components = [*self.wings, *self.fuselages]
+        if not components:
+            raise ValueError(
+                f"Airplane '{self.name}' has no wings or fuselages to compute the mass of."
+            )
+        return sum(
+            component.mass_properties(
+                density=density,
+                areal_density=areal_density,
+                linear_density=linear_density,
+            )
+            for component in components
+        )
 
     def with_control_deflections(
         self, control_surface_deflection_mappings: dict[str, float]
@@ -902,6 +1029,14 @@ class Airplane(AeroSandboxObject):
         """
         Use the CADQuery library (OpenCASCADE backend) to generate a 3D CAD model of the airplane.
 
+        Each wing (or each half of a symmetric wing) and each fuselage becomes a solid. (A wing
+        with a step, e.g., in chord or at the end of a deflected control surface, becomes one
+        part with several solids that touch each other.) Each propulsor becomes a solid
+        cylinder, or a circular face if its length is 0. All dimensions are in millimeters, the
+        default unit of STEP files.
+
+        Control surfaces are shown with their deflections (except for leading-edge devices).
+
         Parameters
         ----------
         minimum_airfoil_TE_thickness : float
@@ -909,13 +1044,17 @@ class Airplane(AeroSandboxObject):
             airfoil's chord. This will be enforced by thickening the trailing edge of the
             airfoils if necessary. This is useful for avoiding numerical issues in CAD
             software that can arise from extremely thin (i.e., <1e-6 meters) trailing edges.
+            Lofts between airfoils with a sharp trailing edge are often invalid solids, so
+            keep this above 0.
         fuselage_tol : float
             The geometric tolerance (meters) to use when generating the fuselage geometry.
             Fuselage cross-sections whose width or height is below this value are enlarged to
             this value, to avoid degenerate (point-like) cross-sections.
         split_leading_edge : bool
             Whether to split each airfoil's outline at the leading edge into separate upper
-            and lower splines.
+            and lower splines. If False, the solids have the right shape, but the volume and
+            mass properties that OpenCASCADE computes for wings can be far too low (by up to
+            about 40%, depending on the airfoil).
 
         Returns
         -------
@@ -923,92 +1062,86 @@ class Airplane(AeroSandboxObject):
             A CADQuery Assembly object containing the CAD parts of the airplane as named
             parts.
         """
-        try:
+        with optional_package():
             import cadquery as cq
-        except ModuleNotFoundError:
-            raise ModuleNotFoundError(
-                "The `cadquery` library is required to use this function. Please install it with `pip install cadquery`."
-            )
 
         assembly = cq.Assembly()
 
-        def add_to_assembly(assembly, part, name):
-            part = part.clean().val().scale(1000)  # Default STEP units are mm
-            if name not in assembly:
-                assembly.add(part, name=name)
-                return
+        def add_to_assembly(part, name):
+            unique_name = name
             for i in itertools.count(start=1):
-                if f"{name}_{i}" not in assembly:
-                    assembly.add(part, name=f"{name}_{i}")
-                    return
+                if unique_name not in assembly:
+                    break
+                unique_name = f"{name}_{i}"
+            assembly.add(part, name=unique_name)
 
-        for wing in self.wings:
+        # Default STEP units are mm. The scaling is done before any curve is built, as
+        # OpenCASCADE's tolerances are absolute (1e-7), so it is more robust on larger numbers.
+        def spline(points):
+            return cq.Edge.makeSpline(
+                [cq.Vector(*(1000 * float(x) for x in xyz)) for xyz in points]
+            )
+
+        for wing in self._with_deflected_shape().wings:
             xsec_wires = []
 
             for i, xsec in enumerate(wing.xsecs):
-                csys = wing._compute_frame_of_WingXSec(i)
+                xg_local, _, zg_local = wing._compute_frame_of_WingXSec(i)
 
                 af = xsec.airfoil
                 # Called via the class, as `KulfanAirfoil.TE_thickness` is a number, not a method.
                 if Airfoil.TE_thickness(af) < minimum_airfoil_TE_thickness:
                     af = af.set_TE_thickness(thickness=minimum_airfoil_TE_thickness)
 
-                LE_index = af.LE_index()
-
-                workplane = cq.Workplane(
-                    inPlane=cq.Plane(
-                        origin=tuple(xsec.xyz_le),
-                        xDir=tuple(csys[0]),
-                        normal=tuple(-csys[1]),
-                    )
+                # Pointed tips are enlarged to a tiny chord, to avoid a degenerate face there.
+                # (The chord is negative if a deflected trailing edge is ahead of the nose.)
+                chord = xsec.chord if np.abs(xsec.chord) > 1e-4 else 1e-4
+                points = (
+                    xsec.xyz_le
+                    + chord * af.x().reshape((-1, 1)) * xg_local
+                    + chord * af.y().reshape((-1, 1)) * zg_local
                 )
+
                 if split_leading_edge:
-                    xsec_wires.append(
-                        workplane.spline(
-                            listOfXYTuple=[
-                                tuple(xy * xsec.chord)
-                                for xy in af.coordinates[:LE_index, :]
-                            ]
-                        )
-                        .spline(
-                            listOfXYTuple=[
-                                tuple(xy * xsec.chord)
-                                for xy in af.coordinates[LE_index:, :]
-                            ]
-                        )
-                        .close()
-                    )
+                    # Both splines include the leading-edge point, so that the wire is closed.
+                    LE_index = af.LE_index()
+                    edges = [spline(points[: LE_index + 1]), spline(points[LE_index:])]
                 else:
-                    xsec_wires.append(
-                        workplane.spline(
-                            listOfXYTuple=[
-                                tuple(xy * xsec.chord) for xy in af.coordinates
-                            ]
-                        ).close()
+                    edges = [spline(points)]
+
+                if not np.allclose(points[0], points[-1], rtol=0, atol=1e-9):
+                    edges.append(
+                        cq.Edge.makeLine(edges[-1].endPoint(), edges[0].startPoint())
                     )
 
-            wire_collection = xsec_wires[0]
-            for s in xsec_wires[1:]:
-                wire_collection.ctx.pendingWires.extend(s.ctx.pendingWires)
+                xsec_wires.append(cq.Wire.assembleEdges(edges))
 
-            loft = wire_collection.loft(ruled=True, clean=False)
+            # Where the wing has a step (e.g., in chord, or at the end of a deflected control
+            # surface), it is divided into solids that touch each other. (Fusing them into one is not
+            # robust, as their end faces almost coincide.)
+            groups = [[xsec_wires[0]]]
+            for i, wire in enumerate(xsec_wires[1:]):
+                if wing._section_has_span(i):
+                    groups[-1].append(wire)
+                else:
+                    groups.append([wire])
+            solids = [
+                cq.Solid.makeLoft(group, ruled=True).clean()
+                for group in groups
+                if len(group) > 1
+            ]
+            part = solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
 
             # DRY cleanup: set Wing.DEFAULT_NAME to "Untitled"
-            add_to_assembly(
-                assembly, loft, "wing" if wing.name == "Untitled" else wing.name
-            )
-
+            name = "wing" if wing.name == "Untitled" else wing.name
+            add_to_assembly(part, name)
             if wing.symmetric:
-                loft = loft.mirror(mirrorPlane="XZ", union=False)
-
-                add_to_assembly(
-                    assembly, loft, "wing" if wing.name == "Untitled" else wing.name
-                )
+                add_to_assembly(part.mirror("XZ"), name)
 
         for fuse in self.fuselages:
             xsec_wires = []
 
-            for i, xsec in enumerate(fuse.xsecs):
+            for xsec in fuse.xsecs:
                 if (
                     xsec.height < fuselage_tol or xsec.width < fuselage_tol
                 ):  # If the xsec is so small as to effectively be a point
@@ -1018,36 +1151,36 @@ class Airplane(AeroSandboxObject):
                     xsec.height = np.maximum(xsec.height, fuselage_tol)
                     xsec.width = np.maximum(xsec.width, fuselage_tol)
 
-                xsec_wires.append(
-                    cq.Workplane(
-                        inPlane=cq.Plane(
-                            origin=tuple(xsec.xyz_c), xDir=(0, 1, 0), normal=(-1, 0, 0)
-                        )
-                    )
-                    .spline(
-                        listOfXYTuple=[
-                            (y - xsec.xyz_c[1], z - xsec.xyz_c[2])
-                            for x, y, z in zip(
-                                *xsec.get_3D_coordinates(
-                                    theta=np.linspace(
-                                        np.pi / 2, np.pi / 2 + 2 * np.pi, 181
-                                    )
-                                )
-                            )
-                        ]
-                    )
-                    .close()
+                points = np.stack(
+                    xsec.get_3D_coordinates(
+                        theta=np.linspace(np.pi / 2, np.pi / 2 + 2 * np.pi, 181)
+                    ),
+                    axis=1,
                 )
+                points[-1] = points[0]  # Close the curve exactly
 
-            wire_collection = xsec_wires[0]
-            for s in xsec_wires[1:]:
-                wire_collection.ctx.pendingWires.extend(s.ctx.pendingWires)
-
-            loft = wire_collection.loft(ruled=True, clean=False)
+                xsec_wires.append(cq.Wire.assembleEdges([spline(points)]))
 
             add_to_assembly(
-                assembly, loft, "fuselage" if fuse.name == "Untitled" else fuse.name
+                cq.Solid.makeLoft(xsec_wires, ruled=True).clean(),
+                "fuselage" if fuse.name == "Untitled" else fuse.name,
             )
+
+        for prop in self.propulsors:
+            center = cq.Vector(*(1000 * float(x) for x in prop.xyz_c))
+            normal = cq.Vector(*(float(x) for x in prop.compute_frame()[0]))
+            radius = 1000 * float(prop.radius)
+
+            if prop.length == 0:
+                part = cq.Face.makeFromWires(
+                    cq.Wire.makeCircle(radius, center=center, normal=normal)
+                )
+            else:
+                part = cq.Solid.makeCylinder(
+                    radius, 1000 * float(prop.length), pnt=center, dir=normal
+                )
+
+            add_to_assembly(part, "propulsor" if prop.name == "Untitled" else prop.name)
 
         return assembly
 
@@ -1060,6 +1193,8 @@ class Airplane(AeroSandboxObject):
         """
         Export the airplane geometry to a STEP file.
 
+        Control surfaces are shown with their deflections (except for leading-edge devices).
+
         Parameters
         ----------
         filename : Path | str
@@ -1071,7 +1206,9 @@ class Airplane(AeroSandboxObject):
             software that can arise from extremely thin (i.e., <1e-6 meters) trailing edges.
         split_leading_edge : bool
             Whether to split each airfoil's outline at the leading edge into separate upper
-            and lower splines.
+            and lower splines. If False, the solids have the right shape, but the volume and
+            mass properties that OpenCASCADE computes for wings can be far too low (by up to
+            about 40%, depending on the airfoil).
 
         Returns
         -------
@@ -1084,6 +1221,101 @@ class Airplane(AeroSandboxObject):
         )
         assembly.export(filename)
 
+    @classmethod
+    def from_AVL(
+        cls, path: Path | str, airfoils: Mapping[str, Airfoil] | None = None
+    ) -> "Airplane":
+        """
+        Read an airplane from an AVL input file (`.avl`).
+
+        If AeroSandbox cannot represent something in the file, one warning lists it with its line
+        numbers.
+
+        Examples
+        --------
+        >>> airplane = asb.Airplane.from_AVL("my_airplane.avl")
+        >>> airplane.draw_three_view()
+        >>> aero = asb.VortexLatticeMethod(
+        >>>     airplane=airplane,
+        >>>     op_point=asb.OperatingPoint(velocity=20, alpha=4),
+        >>> ).run()
+
+        Parameters
+        ----------
+        path : Path | str
+            The path of the `.avl` file. The files that it refers to (airfoils, bodies) are looked up
+            relative to its folder.
+
+            AVL files can use any unit of length. If there is a mass file next to the `.avl` file
+            with the same name (`my_airplane.mass`), its `Lunit` is used, as in AVL, to convert the
+            airplane to meters. Otherwise, all lengths stay as they are in the file. To read the
+            masses, use `asb.MassProperties.from_AVL("my_airplane.mass")`.
+        airfoils : Mapping[str, Airfoil] | None
+            Airfoils to use instead of airfoil files, by the name of the file without its extension;
+            for example, `{"ag35": asb.Airfoil("ag35")}`. If a file is missing and not given here,
+            AeroSandbox's own airfoil of that name is used, with a warning.
+
+        Returns
+        -------
+        Airplane
+            The airplane.
+
+            * A surface with `YDUPLICATE 0` becomes one symmetric wing; one that is mirrored about
+              another plane becomes two wings. A body becomes a fuselage with circular cross-sections.
+              Sections without an airfoil become flat plates ("naca0000"), as in AVL.
+
+            * Control surfaces have the names of AVL's control variables, and no deflection. Set it
+              with `airplane.with_control_deflections({"elevator": -3})`.
+
+            * What only AVL uses, such as the numbers of vortices, `CLAF`, and `CDCL`, goes into
+              the `analysis_specific_options` for `asb.AVL`.
+        """
+        from aerosandbox.geometry.airplane_readers import read_AVL
+
+        return read_AVL(path, airfoils)
+
+    @classmethod
+    def from_XFLR5(
+        cls, path: Path | str, airfoils: Mapping[str, Airfoil] | None = None
+    ) -> "Airplane":
+        """
+        Read an airplane from an XFLR5 plane file (`.xml`).
+
+        To make such a file in XFLR5, export the plane to an XML file. (Project files, `.xfl`, can't be
+        read.)
+
+        If AeroSandbox cannot represent something in the file, one warning lists it with its line
+        numbers.
+
+        Examples
+        --------
+        >>> airplane = asb.Airplane.from_XFLR5(
+        >>>     "my_glider.xml",
+        >>>     airfoils={"My Foil": asb.Airfoil("my_foil", coordinates="foils/my_foil.dat")},
+        >>> )
+
+        Parameters
+        ----------
+        path : Path | str
+            The path of the `.xml` file.
+        airfoils : Mapping[str, Airfoil] | None
+            The airfoils, by their names in XFLR5, as the file has only their names. Those that are not
+            given here are looked up in the `*.dat` files in the folder of the `.xml` file (by the name
+            of the file, or by the title in its first line), and then in AeroSandbox's database. Case,
+            spaces, hyphens and underscores make no difference.
+
+        Returns
+        -------
+        Airplane
+            The airplane, in meters. Its `xyz_ref` is the center of gravity, if the file has masses; to
+            read the masses, use `asb.MassProperties.from_XFLR5()`.
+
+            Descriptions, colors, and the numbers and distributions of panels are not read.
+        """
+        from aerosandbox.geometry.airplane_readers import read_XFLR5
+
+        return read_XFLR5(path, airfoils)[0]
+
     def export_AVL(self, filename, include_fuselages: bool = True):
         """
         Export this airplane's geometry to an AVL input file.
@@ -1095,10 +1327,7 @@ class Airplane(AeroSandboxObject):
             fuselage geometry "BFILEs", if any) are written alongside it as `<filename>.af0`,
             `<filename>.fuse0`, etc.
         include_fuselages : bool
-            Note: this parameter currently has no effect. The AVL writer unconditionally
-            includes all of `Airplane.fuselages` in the export (as AVL BODYs, via BFILEs),
-            regardless of this value. The parameter is retained for backwards compatibility
-            only.
+            If True, includes all of `Airplane.fuselages` in the export (as AVL BODYs, via BFILEs).
 
         Returns
         -------
@@ -1110,7 +1339,12 @@ class Airplane(AeroSandboxObject):
 
         from aerosandbox.aerodynamics.aero_3D.avl import AVL
 
-        avl = AVL(airplane=self, op_point=None, xyz_ref=self.xyz_ref)
+        airplane = self
+        if not include_fuselages:
+            airplane = self.copy()
+            airplane.fuselages = []
+
+        avl = AVL(airplane=airplane, op_point=None, xyz_ref=self.xyz_ref)
         avl.write_avl(filepath=filename)
 
     def export_XFLR(self, *args, **kwargs) -> str:
@@ -1133,7 +1367,8 @@ class Airplane(AeroSandboxObject):
             "Please update your code to use `Airplane.export_XFLR5_xml()` instead.\n"
             "\n"
             "This function will be removed in a future version of AeroSandbox.",
-            PendingDeprecationWarning,
+            DeprecationWarning,
+            stacklevel=2,
         )
         return self.export_XFLR5_xml(*args, **kwargs)
 
@@ -1196,12 +1431,11 @@ class Airplane(AeroSandboxObject):
             elevator is not None,
             fin is not None,
         ]
-        if all(wings_specified):
-            pass
-        elif any(wings_specified):
-            raise ValueError(
-                "If any wings are specified (`mainwing`, `elevator`, `fin`), then all wings must be specified."
-            )
+        if any(wings_specified):
+            if sum(wings_specified) < min(3, len(self.wings)):
+                raise ValueError(
+                    "If any wings are specified (`mainwing`, `elevator`, `fin`), then all wings must be specified."
+                )
         else:
             n_wings = len(self.wings)
 
@@ -1279,49 +1513,114 @@ class Airplane(AeroSandboxObject):
                 subelement.text = str(v)
 
         ### Add the wings
-        if mainwing is not None:
-            wing = mainwing
-            wingxml = ET.SubElement(plane, "wing")
+        for wing, wing_type in [
+            (mainwing, "MAINWING"),
+            (elevator, "ELEVATOR"),
+            (fin, "FIN"),
+        ]:
+            if wing is None:
+                continue
 
-            xyz_le_root = wing._compute_xyz_of_WingXSec(index=0, x_nondim=0, z_nondim=0)
+            is_fin = wing_type == "FIN"
+            is_double_fin = is_fin and wing.symmetric
+
+            if not is_fin and not wing.symmetric:
+                import warnings
+
+                warnings.warn(
+                    f"XFLR5 mirrors every main wing and elevator, but the wing '{wing.name}' is not symmetric.\n"
+                    "In XFLR5, it will have a second half. (To export a wing that is given from tip to tip,\n"
+                    "give its right half instead, with `symmetric=True`.)",
+                    stacklevel=2,
+                )
+
+            # XFLR5 twists each cross-section about its quarter-chord point, so the untwisted wing that
+            # it starts from has its quarter-chord points where those of this (twisted) wing are.
+            # (See `Wing::createSurfaces()` and `Surface::setTwist()` in the source code of XFLR5 v6.)
+            quarter_chords = [
+                wing._compute_xyz_of_WingXSec(index=i, x_nondim=0.25, z_nondim=0)
+                for i in range(len(wing.xsecs))
+            ]
+            x_offsets = [
+                quarter_chord[0] - 0.25 * xsec.chord
+                for quarter_chord, xsec in zip(quarter_chords, wing.xsecs)
+            ]
+            position = [x_offsets[0], quarter_chords[0][1], quarter_chords[0][2]]
+
+            if is_fin:
+                y_position = 0.0
+            else:  # XFLR5 ignores the y-coordinate of the position of these wings
+                y_position = position[1]
+                position[1] = 0.0
+
+            wingxml = ET.SubElement(plane, "wing")
 
             for k, v in {
                 "Name": wing.name,
-                "Type": "MAINWING",
-                "Position": ",".join([str(x) for x in xyz_le_root]),
+                "Type": wing_type,
+                "Position": ",".join([str(x) for x in position]),
                 "Tilt_angle": 0.0,
-                "Symetric": wing.symmetric,  # This tag is a typo in XFLR...
-                "isFin": "false",
-                "isSymFin": "false",
+                "Symetric": is_fin or wing.symmetric,  # This tag is a typo in XFLR...
+                "isFin": is_fin,
+                "isDoubleFin": is_double_fin,
+                "isSymFin": False,  # This would be a fin that is mirrored about its root
             }.items():
                 subelement = ET.SubElement(wingxml, k)
-                subelement.text = str(v)
+                subelement.text = str(v).lower() if isinstance(v, bool) else str(v)
 
             sections = ET.SubElement(wingxml, "Sections")
 
-            xyz_le_sects_rel = [
-                wing._compute_xyz_of_WingXSec(index=i, x_nondim=0, z_nondim=0)
-                - xyz_le_root
-                for i in range(len(wing.xsecs))
-            ]
+            lengths, dihedrals = [], []
+            for i in range(len(wing.xsecs) - 1):
+                if wing._section_has_span(i):
+                    _, dy, dz = quarter_chords[i + 1] - quarter_chords[i]
+                else:  # A step; XFLR5 puts the leading edges on both sides at the same y and z
+                    dy, dz = 0.0, 0.0
+                lengths.append((dy**2 + dz**2) ** 0.5)
+                if is_double_fin:  # Positive dihedral leans the fins inboard
+                    dihedrals.append(np.arctan2d(-dy, dz))
+                elif is_fin:  # Positive dihedral leans the fin to the right
+                    dihedrals.append(np.arctan2d(dy, dz))
+                else:
+                    dihedrals.append(np.arctan2d(dz, dy))
+            lengths.append(0.0)
+            dihedrals.append(0.0)
+
+            # XFLR5 twists the root about the y-axis (about the z-axis for fins), also if there is dihedral.
+            # So, it needs more twist there for the same incidence of the first panel.
+            twists = [xsec.twist for xsec in wing.xsecs]
+            i_root = next(i for i in range(len(lengths)) if wing._section_has_span(i))
+            if twists[i_root] != 0 and np.abs(np.cosd(dihedrals[i_root])) < 0.1:
+                raise ValueError(
+                    f"XFLR5 cannot twist the root of the wing '{wing.name}', as the wing is "
+                    f"{'horizontal' if is_fin else 'vertical'} there.\n"
+                    "Set its twist there to 0, or choose another role for it: see the arguments `mainwing`, "
+                    "`elevator`, and `fin`."
+                )
+            twists[i_root] = np.arctan2d(
+                np.tand(twists[i_root]) / np.cosd(dihedrals[i_root]), 1
+            )
+            sideways = abs(twists[i_root] * np.sind(dihedrals[i_root]))
+            if sideways > 1:
+                import warnings
+
+                warnings.warn(
+                    f"XFLR5 cannot twist the root of the wing '{wing.name}' about its span, as the wing has\n"
+                    "dihedral there. In XFLR5, the first panel has the same incidence, but the chord line of the\n"
+                    f"root also points {sideways:.1f} degrees sideways.",
+                    stacklevel=2,
+                )
 
             for i, xsec in enumerate(wing.xsecs):
                 sect = ET.SubElement(sections, "Section")
 
-                if i == len(wing.xsecs) - 1:
-                    dihedral = 0
-                else:
-                    dihedral = np.arctan2d(
-                        xyz_le_sects_rel[i + 1][2] - xyz_le_sects_rel[i][2],
-                        xyz_le_sects_rel[i + 1][1] - xyz_le_sects_rel[i][1],
-                    )
-
                 for k, v in {
-                    "y_position": xyz_le_sects_rel[i][1],
+                    "y_position": y_position,
                     "Chord": xsec.chord,
-                    "xOffset": xyz_le_sects_rel[i][0],
-                    "Dihedral": dihedral,
-                    "Twist": xsec.twist,
+                    "xOffset": x_offsets[i] - x_offsets[0],
+                    "Dihedral": dihedrals[i],
+                    # The upper side of a single fin is on the right in XFLR5, and on the left here
+                    "Twist": -twists[i] if is_fin and not is_double_fin else twists[i],
                     "Left_Side_FoilName": xsec.airfoil.name,
                     "Right_Side_FoilName": xsec.airfoil.name,
                     "x_number_of_panels": 8,
@@ -1330,107 +1629,8 @@ class Airplane(AeroSandboxObject):
                     subelement = ET.SubElement(sect, k)
                     subelement.text = str(v)
 
-        if elevator is not None:
-            wing = elevator
-            wingxml = ET.SubElement(plane, "wing")
-
-            xyz_le_root = wing._compute_xyz_of_WingXSec(index=0, x_nondim=0, z_nondim=0)
-
-            for k, v in {
-                "Name": wing.name,
-                "Type": "ELEVATOR",
-                "Position": ",".join([str(x) for x in xyz_le_root]),
-                "Tilt_angle": 0.0,
-                "Symetric": wing.symmetric,  # This tag is a typo in XFLR...
-                "isFin": "false",
-                "isSymFin": "false",
-            }.items():
-                subelement = ET.SubElement(wingxml, k)
-                subelement.text = str(v)
-
-            sections = ET.SubElement(wingxml, "Sections")
-
-            xyz_le_sects_rel = [
-                wing._compute_xyz_of_WingXSec(index=i, x_nondim=0, z_nondim=0)
-                - xyz_le_root
-                for i in range(len(wing.xsecs))
-            ]
-
-            for i, xsec in enumerate(wing.xsecs):
-                sect = ET.SubElement(sections, "Section")
-
-                if i == len(wing.xsecs) - 1:
-                    dihedral = 0
-                else:
-                    dihedral = np.arctan2d(
-                        xyz_le_sects_rel[i + 1][2] - xyz_le_sects_rel[i][2],
-                        xyz_le_sects_rel[i + 1][1] - xyz_le_sects_rel[i][1],
-                    )
-
-                for k, v in {
-                    "y_position": xyz_le_sects_rel[i][1],
-                    "Chord": xsec.chord,
-                    "xOffset": xyz_le_sects_rel[i][0],
-                    "Dihedral": dihedral,
-                    "Twist": xsec.twist,
-                    "Left_Side_FoilName": xsec.airfoil.name,
-                    "Right_Side_FoilName": xsec.airfoil.name,
-                    "x_number_of_panels": 8,
-                    "y_number_of_panels": 8,
-                }.items():
-                    subelement = ET.SubElement(sect, k)
-                    subelement.text = str(v)
-
-        if fin is not None:
-            wing = fin
-            wingxml = ET.SubElement(plane, "wing")
-
-            xyz_le_root = wing._compute_xyz_of_WingXSec(index=0, x_nondim=0, z_nondim=0)
-
-            for k, v in {
-                "Name": wing.name,
-                "Type": "FIN",
-                "Position": ",".join([str(x) for x in xyz_le_root]),
-                "Tilt_angle": 0.0,
-                "Symetric": "true",  # This tag is a typo in XFLR...
-                "isFin": "true",
-                "isSymFin": wing.symmetric,
-            }.items():
-                subelement = ET.SubElement(wingxml, k)
-                subelement.text = str(v)
-
-            sections = ET.SubElement(wingxml, "Sections")
-
-            xyz_le_sects_rel = [
-                wing._compute_xyz_of_WingXSec(index=i, x_nondim=0, z_nondim=0)
-                - xyz_le_root
-                for i in range(len(wing.xsecs))
-            ]
-
-            for i, xsec in enumerate(wing.xsecs):
-                sect = ET.SubElement(sections, "Section")
-
-                if i == len(wing.xsecs) - 1:
-                    dihedral = 0
-                else:
-                    dihedral = np.arctan2d(
-                        xyz_le_sects_rel[i + 1][1] - xyz_le_sects_rel[i][1],
-                        xyz_le_sects_rel[i + 1][2] - xyz_le_sects_rel[i][2],
-                    )
-
-                for k, v in {
-                    "y_position": xyz_le_sects_rel[i][2],
-                    "Chord": xsec.chord,
-                    "xOffset": xyz_le_sects_rel[i][0],
-                    "Dihedral": dihedral,
-                    "Twist": xsec.twist,
-                    "Left_Side_FoilName": xsec.airfoil.name,
-                    "Right_Side_FoilName": xsec.airfoil.name,
-                    "x_number_of_panels": 8,
-                    "y_number_of_panels": 8,
-                }.items():
-                    subelement = ET.SubElement(sect, k)
-                    subelement.text = str(v)
+                # XFLR5 measures y_position along the wing, not along the y-axis
+                y_position = y_position + lengths[i]
 
         ### Indents the XML file properly
         def indent(elem, level=0):
@@ -1489,6 +1689,31 @@ class Airplane(AeroSandboxObject):
             f.write(vspscript_code)
 
         return vspscript_code
+
+
+def _mesh_propulsor(propulsor: Propulsor) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Mesh a propulsor with quadrilaterals, as a flat disk, or as a closed cylinder if it has a length.
+
+    Returns a (points, faces) tuple in standard mesh format; see `mesh_utilities`.
+    """
+    n = 60
+    theta = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    ends = [0] if propulsor.length == 0 else [0, 1]
+    points = np.concatenate(
+        [np.stack(propulsor.get_disk_3D_coordinates(theta, l), axis=1) for l in ends]
+    )
+    # Each end face is divided into parallel strips
+    faces = [
+        [n * end + i, n * end + i + 1, n * end + n - 2 - i, n * end + n - 1 - i]
+        for end in ends
+        for i in range(n // 2 - 1)
+    ]
+    if len(ends) == 2:
+        # Turn the first end face around, so that all faces point outward
+        faces = [f[::-1] for f in faces[: n // 2 - 1]] + faces[n // 2 - 1 :]
+        faces += [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+    return points, np.array(faces)
 
 
 if __name__ == "__main__":

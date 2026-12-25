@@ -76,10 +76,10 @@ RECORD = ("forced", "second", "alone")
 #: The machine the committed record (data/*.csv) was taken on. FORCED's
 #: scene is chaotic in floating point: an ulp-level difference grows into a
 #: different ending, so its per-draw outcomes are this machine's sample, not
-#: a property of the pool (doppler#3409: on x86_64 the same sweep flips 40 of
-#: 200 FORCED endings, and every limit holds on both).
+#: a property of the pool (doppler#3409: another architecture flips some
+#: FORCED endings, and every limit holds on both).
 RECORD_BOX = (
-    "aarch64 (Qualcomm, WSL2), GCC 15.2.0, Release, DOPPLER_NATIVE off"
+    "x86_64 (AMD Ryzen AI 9 465), GCC 16.2.1, Release, DOPPLER_NATIVE off"
 )
 
 #: The harness's image tolerance, Hz (`GH_IMAGE_TOL_HZ`): the ghost rule's
@@ -305,9 +305,9 @@ CLAIMS = [
     ),
     (
         "a k = 0 ghost is not this rule's: it leaves by the loss release, "
-        "and is held while it decodes",
+        "and is held while it decodes; once its emitter ends, it is freed",
         "`_test_ghost_is_released`, "
-        "`_test_shipped_pool_frees_a_dropped_ghost`",
+        "`_test_shipped_pool_holds_a_ghost_while_its_emitter_stays`",
         "2.1",
     ),
     (
@@ -338,6 +338,14 @@ CLAIMS = [
         "each receiver's search one thread; NULL on a refusal",
         "`_test_create_domain`",
         "2.4",
+    ),
+    (
+        "a receiver whose refine declines its seed is idle again by "
+        "itself, and that phase is seeded again only if a later dwell "
+        "finds it",
+        "`_test_declined_seed_is_idle_again`, "
+        "`_test_false_alarm_seed_is_declined`",
+        "—",
     ),
     (
         "`refine` passes to every receiver; off is refused under a deep "
@@ -461,11 +469,12 @@ def section_forced(rows: Rows) -> None:
     R.md()
     R.md(
         f"**The record is one machine's sample**, taken on {RECORD_BOX}. "
-        "FORCED's scene is chaotic in floating point: on x86_64 the same "
-        "sweep ends 40 of these 200 draws differently, while every limit in "
-        "section 4 holds on both machines (#3409). So each count below is "
-        "this machine's, and its interval, not its exact value, is what "
-        "carries over. No limit reads a FORCED per-draw outcome."
+        "FORCED's scene is chaotic in floating point: on another "
+        "architecture the same sweep ends some of these 200 draws "
+        "differently, while every limit in section 4 holds on both machines"
+        " (#3409). So each count below is this machine's, and its interval,"
+        " not its exact value, is what carries over. No limit reads a "
+        "FORCED per-draw outcome."
     )
     R.md()
     out = []
@@ -738,16 +747,22 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
     k0 = [r for r in forced if int(r["k"]) == 0]
     held0 = sum(int(r["outcome"]) == 0 for r in k0)
     held = sum(int(r["outcome"]) == 0 for r in forced)
+    off = sum(int(r["off_phase"]) != 0 for r in alone)
     R.find(
         "k0_ghost_held_on_its_parent",
         "CONFIRMED",
         f"A sidelobe ghost the fine hand-over carries onto its parent's own "
         f"carrier is left by the ghost rule, as the header declares, and "
-        f"leaves only by the loss release once both its flags are down: "
-        f"while it decodes the parent's data it is held. {held} of "
-        f"{len(forced)} forced ghosts were still held at 10 s, {held0} of "
-        f"{len(k0)} at k = 0 (section 2.1). This is the declared near-far "
-        f"limit; the rule that closes it is #3263's.",
+        f"leaves only by the loss release, once both its flags have been "
+        f"down for `lost_confirm_s`. To every flag but the code lock it "
+        f"looks like a weak emitter, so it is held while its parent is on "
+        f"the air: {held} of {len(forced)} forced ghosts were still held at "
+        f"10 s, {held0} of {len(k0)} at k = 0 (section 2.1). When the parent "
+        f"ends, both receivers are freed (the C test). These ghosts were "
+        f"forced: a receiver was seeded on the sidelobe by hand. Left to its "
+        f"own search, a pool took one in {_rate(off, len(alone))} runs "
+        f"(section 2.3). This is the declared near-far limit; the rule that "
+        f"closes it is #3263's.",
     )
     ak = [r for r in sc if int(r["any_k"])]
     R.find(
@@ -835,25 +850,19 @@ def review(forced: Rows, second: Rows, alone: Rows) -> None:
         "section 1 names.",
     )
     R.find(
-        "false_alarm_seed_released_lost",
+        "false_alarm_seed_is_declined",
         "BY DESIGN",
         "A search false alarm, at the search's own Pfa (1e-3 a dwell), "
         "seeds a receiver wherever the noise crossed the gate, 1.5 chips "
-        "from a holder included. The seed never gets code lock: what the "
-        "held emitter puts on a cell 1.5 chips from its own is its "
-        "sidelobe, measured in the #3401 scene with "
-        "`dp_correlator_cell_corr()` at 0.5 to 7% of its own lag's "
-        "correlation epoch by epoch, against noise reading 90 to 2,080 "
-        "there, so the seed's code loop tracks noise. It holds a slot "
-        "until its loss "
-        "release, one refine plus `lost_confirm_s` (about 143 ms in the "
-        "demo), and the pool releases it, by design. It is not a duplicate: "
+        "from a holder included. A chip's correlation is zero past one "
+        "chip, so the refine has no signal to confirm: it declines the "
+        "seed, and the receiver is idle again (#3791). It holds a slot for "
+        "the refine's dwell, by design. It is not a duplicate: "
         "the pool's key, `dp_correlator_same_code_phase()` "
         "(`DP_CORRELATOR_SAME_PHASE_CHIPS`, one chip), finds no second "
         "holder, and widening the key would hide a real second emitter "
         "near a holder. Both demo twins name a holder by the same key. "
-        "Pinned by `_test_false_alarm_seed_is_released_lost`; the demo "
-        "passes with A's first epoch anywhere in 85 to 95 (#3401).",
+        "Pinned by `_test_false_alarm_seed_is_declined` (#3401).",
     )
 
 
@@ -1034,7 +1043,9 @@ def _takeaways(forced: Rows, second: Rows, alone: Rows) -> list[str]:
         f"decode; at the floor, 31 dB under, {sum(map(_decodes, low))} of "
         f"{len(low)} ({R.ref('near_far_short_of_spec')}, #3067).",
         f"**A ghost the hand-over puts on its parent's carrier is held "
-        f"while it decodes:** {held} of {len(forced)} forced ghosts at 10 s "
+        f"until its parent ends:** {held} of {len(forced)} forced ghosts at "
+        f"10 s. Left to its own search, a pool took one in "
+        f"{sum(int(r['off_phase']) != 0 for r in alone)} of {len(alone)} runs "
         f"({R.ref('k0_ghost_held_on_its_parent')}, #3263). Size the pool "
         f"with a spare slot near a strong emitter.",
         f"**Admitting k = 0 would cost {sum(map(_decodes, ak))} decoding "

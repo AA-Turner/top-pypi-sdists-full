@@ -30,6 +30,12 @@ class SendPolicy:
     raise_permanent: bool
     durable: bool
 
+    @property
+    def is_stored_answer_read(self) -> bool:
+        """This caller reads the stored answer: the counts, the ignored points or the refusal. A 202 has none of them,
+        and `finish()` later tells only the refusal. The one rule for which metrics POSTs wait until stored (T21, D23)."""
+        return self.strict or self.raise_permanent
+
     def should_raise_on_invalid_body(self) -> bool:
         """Rule 6."""
         return self.strict or self.raise_permanent or not self.durable
@@ -50,11 +56,15 @@ def _is_refused_write(exc: BaseException) -> bool:
     return isinstance(exc, ScopeError) and not credential_refused(403, str(exc))
 
 
+def is_strict_write(client: Any, is_strict: bool | None) -> bool:
+    """Rule 1 alone, for a caller that decides per `log()`: ``is_strict``, else the client's own setting."""
+    return not client.fail_open if is_strict is None else bool(is_strict)
+
+
 def resolve_policy(
     client: Any, *, strict: bool | None, sync: bool, durable: bool, raise_permanent: bool | None
 ) -> SendPolicy:
     """The policy of one `Client.write` call (rules 1 and 3)."""
     if raise_permanent is None:
         raise_permanent = bool(getattr(client, "raise_permanent", False))
-    strict = (not client.fail_open) if strict is None else strict
-    return SendPolicy(strict=bool(strict), sync=bool(sync), raise_permanent=bool(raise_permanent), durable=bool(durable))
+    return SendPolicy(strict=is_strict_write(client, strict), sync=bool(sync), raise_permanent=bool(raise_permanent), durable=bool(durable))

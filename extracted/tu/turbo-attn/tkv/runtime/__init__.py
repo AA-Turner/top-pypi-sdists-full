@@ -54,7 +54,7 @@ from tkv.runtime.sparse_index import (
     score_select,
     score_workspace_numel,
 )
-from tkv.runtime.sparse_selection import sparse_topk_ids
+from tkv.runtime.sparse_selection import UnionValve, sparse_topk_ids, tile_union_ratio
 
 __all__ = [
     "NORM_BYTES",
@@ -93,6 +93,8 @@ __all__ = [
     "bypass_latent_slot",
     "publish_tq_buffers_on_metadata",
     "sparse_topk_ids",
+    "tile_union_ratio",
+    "UnionValve",
     "SparseIndexBuffers",
     "SparseIndexCsr",
     "SparseIndexPlan",

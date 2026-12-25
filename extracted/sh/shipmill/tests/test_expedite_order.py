@@ -14,11 +14,17 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.items import triage_context, triage_rows
 from shipmill.errors import ReleaseError
 from shipmill.findings import Finding, fingerprint, parse_findings
+from shipmill.forge import triage_reads
+from shipmill.state import triage as triage_state
 from shipmill.walk import Changes, Handed, Rows, Swept, order, walk
 
+from . import watch_out
 from .test_watch_tiers import HEAD, checkout, known, pr
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCH = ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
@@ -40,12 +46,12 @@ def load(path: Path, name: str) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load(WATCH, "watch_state_expedite")
+    return watch_out
 
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    return load(TRIAGE, "triage_state_expedite")
+    return triage_state
 
 
 def person(login: str) -> dict[str, str]:
@@ -235,7 +241,7 @@ def tier_3(tmp_path: Path, expedite: list[dict[str, Any]], prs: list[dict[str, o
         "FAKE_CLOSING": json.dumps(closing),
     }
     cmd = [sys.executable, str(WATCH), "o/r", "--repo-dir", str(work), "--json", "--tier", "3", "--known", str(path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+    proc = watch_out.watched(subprocess.run(cmd, capture_output=True, text=True, env=env, check=False))
     assert proc.returncode in (0, 1), proc.stderr
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     return parse_findings(proc.stdout), calls
@@ -314,7 +320,7 @@ def test_s070_4_the_gate_reads_the_expedite_mark_and_its_fingerprint_is_unchange
 # -- S-070-6: triage_state.py --wip --------------------------------------------------------
 
 
-def test_s070_6_wip_lists_expedite_issues_first_and_counts_them_in_progress(ts: ModuleType) -> None:
+def test_s070_6_wip_lists_expedite_issues_first_and_counts_them_in_progress() -> None:
     rows = [
         {"number": 3, "state": "NEEDS_PR"},
         {"number": 9, "state": "UNBLOCKED"},
@@ -322,14 +328,14 @@ def test_s070_6_wip_lists_expedite_issues_first_and_counts_them_in_progress(ts: 
         {"number": 101, "state": "IN_PROGRESS"},  # an expedite issue with an open pull request
         {"number": 102, "state": "NEEDS_PR"},
     ]
-    room = ts.wip_room(rows, 2, expedite=frozenset({9, 101, 102}))
+    room = triage_rows.wip_room(rows, 2, expedite=frozenset({9, 101, 102}))
     assert room == {"wip": 2, "in_progress": 1, "room": 1, "ready": [9, 102, 3, 5]}
     # full: the expedite issues wait for a slot like any other, and the room never goes below 0
     busy = [*rows, {"number": 104, "state": "IN_PROGRESS"}, {"number": 105, "state": "AGENT_DRAFT"}]
-    assert ts.wip_room(busy, 2, expedite=frozenset({101, 102}))["room"] == 0
-    assert ts.wip_room(busy, 2, expedite=frozenset({101, 102}))["in_progress"] == 3
+    assert triage_rows.wip_room(busy, 2, expedite=frozenset({101, 102}))["room"] == 0
+    assert triage_rows.wip_room(busy, 2, expedite=frozenset({101, 102}))["in_progress"] == 3
     # with no expedite outcome the order is S-046-12's, as before spec 070
-    assert ts.wip_room(rows, 2)["ready"] == [3, 5, 9, 102]
+    assert triage_rows.wip_room(rows, 2)["ready"] == [3, 5, 9, 102]
 
 
 def open_issue(number: int, *labels: str, parent: tuple[int, str] | None = None) -> dict[str, Any]:
@@ -339,7 +345,7 @@ def open_issue(number: int, *labels: str, parent: tuple[int, str] | None = None)
     return found
 
 
-def test_s070_6_the_expedite_outcomes_are_read_by_the_label_events(ts: ModuleType) -> None:
+def test_s070_6_the_expedite_outcomes_are_read_by_the_label_events() -> None:
     accepted = ("opportunity", "planned")
     issues = [
         open_issue(5, *accepted, "expedite"),
@@ -364,9 +370,9 @@ def test_s070_6_the_expedite_outcomes_are_read_by_the_label_events(ts: ModuleTyp
         repository = {k: {"timelineItems": {"nodes": v}} for k, v in events.items()}
         return {"data": {"repository": repository}}
 
-    outcomes = ts.expedite_outcomes("o/r", issues, BOT, run)
+    outcomes = triage_reads.expedite_outcomes("o/r", issues, BOT, run)
     assert outcomes == frozenset({5})
     assert len(queries) == 1 and "n5: issue(number: 5)" in queries[0] and "n8:" not in queries[0]
-    assert ts.expedite_issues(issues, outcomes, "o/r") == frozenset({5, 101})
+    assert triage_context.expedite_issues(issues, outcomes, "o/r") == frozenset({5, 101})
     # no open issue labelled opportunity, planned, and expedite: no read at all
-    assert ts.expedite_outcomes("o/r", issues[4:], BOT, run) == frozenset() and len(queries) == 1
+    assert triage_reads.expedite_outcomes("o/r", issues[4:], BOT, run) == frozenset() and len(queries) == 1

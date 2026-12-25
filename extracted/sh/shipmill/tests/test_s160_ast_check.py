@@ -15,26 +15,57 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "shipmill"
 # the check finds is listed in KEPT with why it stays
 READERS = (
     "state/triage.py",
-    "domain/triage_text.py",  # spec 169: the triage read's rules and facts, moved out of it into domain/ and forge/
-    "domain/closed_rules.py",
-    "domain/triage_context.py",
-    "domain/triage_patch.py",
-    "domain/triage_rows.py",
+    # spec 169: the triage read's rules and facts, moved out of it into domain/ and forge/
+    "domain/items/triage_text.py",
+    "domain/items/closed_rules.py",
+    "domain/items/triage_context.py",
+    "domain/items/triage_patch.py",
+    "domain/items/triage_rows.py",
     "forge/triage_facts.py",
     "forge/item_facts.py",  # #3113: the triage read's item codec, moved out of it (into forge/, spec 166)
-    "domain/item_rules.py",  # #3114: the triage read's rules, moved out of it (into domain/, spec 169)
-    "domain/item_text.py",  # spec 169: what those rules read of an item's text, moved out of forge/item_facts.py
+    "domain/items/item_rules.py",  # #3114: the triage read's rules, moved out of it (into domain/, spec 169)
+    "domain/items/item_text.py",  # spec 169: what those rules read of an item's text, moved out of forge/item_facts.py
     "model.py",
-    "domain/item.py",  # spec 166: the model's facts, changes and rules lifted into domain/, read as model was
-    "domain/change.py",
-    "domain/state.py",
-    "items_show.py",
+    "domain/items/item.py",  # spec 166: the model's facts, changes and rules lifted into domain/, read as model was
+    "domain/items/change.py",
+    "domain/items/state.py",
+    "ops/item_answer.py",  # spec 169: `items show`'s answer, moved out of items_show.py
+    "commands/items_show.py",
     "walk.py",
     "gate.py",
     "scripts/pr_gate.py",
+    "domain/items/allowed_files.py",  # spec 171 slice 5: the plan, allowed files and closing readers
+    "domain/items/pull_plan.py",
+    "domain/items/pull_text.py",
+    "ops/gate_closing.py",
+    "ops/gate_files.py",
+    "ops/gate_plan.py",
+    "ops/gate_specs.py",
+    "ops/gate_thread.py",
     "state/intake.py",
+    "domain/items/intake_text.py",  # spec 169: the intake read's rules, moved out of it into domain
+    "domain/items/intake_answers.py",
+    "domain/items/intake_rows.py",
+    "domain/items/plan_answers.py",
+    "domain/items/plan_rows.py",
+    "domain/items/project_rows.py",
+    "domain/items/goal_state_rows.py",
+    "forge/intake_runs.py",
+    "forge/intake_reads.py",
+    "forge/plan_filing.py",
+    "forge/plan_reads.py",
+    "forge/project_reads.py",
+    "forge/product_counts.py",
+    "forge/goal_reads.py",
     "veto.py",
     "scripts/retro.py",
+    "domain/measures/thread_answers.py",  # spec 169: the retro's counts and reads, moved out of it
+    "domain/measures/goal_work.py",
+    "domain/measures/decision_tally.py",
+    "domain/measures/review_tally.py",
+    "commands/_script_retro/review_findings.py",  # spec 169, slice 14: the retro's findings and rule
+    "commands/_script_retro/proposals.py",  # proposals, moved out of it into its helper (D-226 (3))
+    "domain/marks/rule_proposal.py",
 )
 
 # Spec 160 section 4's "Retired from them" lists: the regexes (and the string patterns beside
@@ -93,7 +124,7 @@ RETIRED = frozenset(
 
 # Retired names a reader still defines, each with why (none may be added without a reason)
 STILL_DEFINED = {
-    ("domain/grammar.py", "SPEC_FILE"): "spec 160 section 4 keeps spec_files until #2983",
+    ("domain/grammar.py", "SPEC_FILE"): "spec 160 section 4 keeps spec_files (#2983)",
 }
 
 # The codec: the modules that read a text as its marker pairs alone, each through marker_text
@@ -102,7 +133,7 @@ STILL_DEFINED = {
 CODEC_MODULES = frozenset(
     {
         "marker_text",
-        "codec",  # spec 166 (M-3): domain.codec, the codec marker_text re-exports
+        "codec",  # spec 166 (M-3): domain.marks.codec, the codec marker_text re-exports
         "agent_marker",
         "verdicts",
         "item_marks",
@@ -112,6 +143,7 @@ CODEC_MODULES = frozenset(
         "review_marks",
         "config_marks",
         "release_marks",
+        "intake_marks",  # spec 169: its two intake kinds, read in domain
         "pool_marks",
         "readings",
     }
@@ -126,6 +158,7 @@ NO_WORD = frozenset({"isinstance", "len", "bool", "id", "any", "all"})
 # The agent marker on a line of its own (spec 050, D-62), the check the codec makes of a signed text
 AGENT_LINE = frozenset(
     {("triage", "by_agent"), ("item_facts", "by_agent"), ("item_text", "by_agent"), ("retro", "by_agent")}
+    | {("thread_answers", "by_agent")}
 )
 # A value carried whole into a record, a container or a function's result is read where it's taken
 # out, by the `.body` and the names the check follows there
@@ -143,6 +176,8 @@ CARRIED = (
 SAME = frozenset({"str", "list", "tuple", "next", "reversed", "sorted", "iter"})
 # A method that stores a value whole in a container
 STORES = frozenset({"append", "add", "extend", "update", "setdefault", "fromkeys", "insert"})
+# The packages of domain's areas (spec 170), whose names a reader imports as modules
+AREA_PACKAGES = tuple(f"shipmill.domain.{area}" for area in ("marks", "items", "gate", "measures", "release"))
 # How the readers name one another: pr_gate.py loads the triage and retro scripts as modules
 LOADERS = {"triage_state": "triage", "retro": "retro"}
 ALIASES = {"ts": "triage", "rt": "retro", "triage": "triage", "intake": "intake", "PG": "pr_gate"}
@@ -150,33 +185,61 @@ ALIASES = {"ts": "triage", "rt": "retro", "triage": "triage", "intake": "intake"
 # The readers spec 160 section 4 keeps over a text, by (module, function), with why. A read
 # passes when it flows into one of them, or stands in one
 KEPT = {
-    ("scripts/pr_gate.py", "files_lines"): "a pull request's `Files:` line (D-177), kept until #2983",
-    ("scripts/pr_gate.py", "allowing_line"): "the `Files:` comment's first line (D-177), kept until #2983",
-    ("scripts/pr_gate.py", "plan_problems"): "a pull request's `## Plan` (spec 024), kept until #2983",
-    ("scripts/pr_gate.py", "plan_serves"): "a pull request's `Serves:` line (spec 024), kept until #2983",
-    ("scripts/retro.py", "plan_serves"): "a pull request's `Serves:` line (spec 024), kept until #2983",
-    ("state/intake.py", "plan_serves"): "a pull request's `Serves:` line (spec 024), kept until #2983",
-    ("scripts/pr_gate.py", "is_revert"): "a revert's `Reverts #N` line, kept until #2983",
-    ("scripts/retro.py", "reverted"): "a revert's `Reverts #N` line, kept until #2983",
-    ("domain/triage_text.py", "spec_files"): "the spec paths a body names (spec_files), kept until #2983",
-    ("state/intake.py", "dropped_items"): "a dropped Work item's words, read as their writer reads them",
+    ("domain/items/allowed_files.py", "files_lines"): "a verdict's `Files:` line (D-177), kept as text (#2983)",
+    (
+        "domain/items/allowed_files.py",
+        "allowing_line",
+    ): "the `Files:` comment's first line (D-177), kept as text (#2983)",
+    ("domain/items/pull_plan.py", "plan_problems"): "a pull request's `## Plan` (spec 024), kept as text (#2983)",
+    (
+        "domain/items/pull_plan.py",
+        "plan_serves",
+    ): "a pull request's `Serves:` line (spec 024), kept as text (#2983)",
+    (
+        "domain/measures/goal_work.py",
+        "plan_serves",
+    ): "a pull request's `Serves:` line (spec 024), kept as text (#2983)",
+    (
+        "domain/items/plan_rows.py",
+        "plan_serves",
+    ): "a pull request's `Serves:` line (spec 024), kept as text (#2983)",
+    ("scripts/pr_gate.py", "is_revert"): "a revert's `Reverts #N` line, kept as text (#2983)",
+    ("domain/measures/decision_tally.py", "reverted"): "a revert's `Reverts #N` line, kept as text (#2983)",
+    ("domain/items/triage_text.py", "spec_files"): "the spec paths a body names (spec_files), kept as text (#2983)",
+    ("domain/items/plan_rows.py", "dropped_items"): "a dropped Work item's words, read as their writer reads them",
     # plan_rule.Answer.body is the line plan_rule renders from a relay's or reading's keys, no text
     # on GitHub
-    ("state/intake.py", "read_hold"): "an answer's rendered line, made from its keys",
-    ("state/intake.py", "held_row"): "an answer's rendered line, made from its keys",
+    ("domain/items/plan_answers.py", "read_hold"): "an answer's rendered line, made from its keys",
+    ("domain/items/plan_answers.py", "held_row"): "an answer's rendered line, made from its keys",
+    (
+        "domain/items/item_rules.py",
+        "comment_turn",
+    ): "its own question's `Asked for:` lines (D-182), of a trusted author",
+    ("domain/items/item_text.py", "text_asks"): "its own question's `Asked for:` lines (S-160-18), as above",
     # shipmill's own words, read only where D-62 says shipmill wrote them: the pair on a signed text
     # (the codec's check) and the App as author where a --bot-login names it (spec 160 section 4)
-    ("state/intake.py", "option_texts"): "its own question's options, a question is_question finds by the App",
-    ("state/intake.py", "cleanup_note"): "its own check issue's `## Cleanup`, through cleanup_of's App check",
-    ("state/intake.py", "still_missing"): "its own outcome's `Still missing:`, a comment plan_outcome finds by the App",
-    ("scripts/retro.py", "asked_for"): "its own question's `Asked for:` lines (D-182), through own_question",
+    (
+        "domain/items/intake_answers.py",
+        "option_texts",
+    ): "its own question's options, a question is_question finds by the App",
+    (
+        "domain/items/project_rows.py",
+        "cleanup_note",
+    ): "its own check issue's `## Cleanup`, through cleanup_of's App check",
+    (
+        "domain/items/plan_answers.py",
+        "still_missing",
+    ): "its own outcome's `Still missing:`, found by the App",
     # the retro's review report shows a review's words under its author's login and decides no state
-    ("scripts/retro.py", "cleaned"): "a review's words shown in the retro's report, deciding no state",
+    (
+        "commands/_script_retro/review_findings.py",
+        "cleaned",
+    ): "a review's words shown in the retro's report, deciding no state",
     # spec 158 section 11: a write's text goes to the codec the cache hands in (Cache.extract,
     # item_facts.text_marks), as model may not import item_facts
-    # (spec 166: lifted from model.py into domain/change.py)
-    ("domain/change.py", "apply_change"): "a written comment's body, read by the codec handed in as extract",
-    ("domain/change.py", "created_facts"): "a filed issue's body, read by the codec handed in as extract",
+    # (spec 166: lifted from model.py into domain/items/change.py)
+    ("domain/items/change.py", "apply_change"): "a written comment's body, read by the codec handed in as extract",
+    ("domain/items/change.py", "created_facts"): "a filed issue's body, read by the codec handed in as extract",
 }
 
 
@@ -213,7 +276,7 @@ class Module:
             if isinstance(node, ast.ImportFrom) and node.module is not None:
                 for alias in node.names:
                     local = alias.asname or alias.name
-                    if node.module in ("shipmill", "shipmill.domain"):
+                    if node.module in ("shipmill", "shipmill.domain", *AREA_PACKAGES):
                         self.modules[local] = alias.name
                     elif node.module.startswith("shipmill."):
                         self.names[local] = (node.module.rsplit(".", 1)[1], alias.name)

@@ -30,8 +30,8 @@
  * both 415.1 carriers that is one stage, whose delay is published
  * (dp_RateConverter_get_group_delay()). At 2 it interpolates from the
  * generation rate, and the held chips' images inside its transition band
- * come through: the scene then keeps 0.9993 of the chip power, where 4
- * keeps 0.946 (2.2 GHz) and 0.917 (2.8 GHz) (test_dp_air.c). From
+ * come through: at 11 MSa/s the scene then keeps 0.9993 of the chip power,
+ * where 4 keeps 0.946 (2.2 GHz) and 0.917 (2.8 GHz) (test_dp_air.c). From
  * 1 to 8 the plan at both carriers is that one Resampler (test_dp_air.c), so
  * the code truth below has its delay. DP_AIR_SPC is 4.
  *
@@ -42,8 +42,8 @@
  * always a C/N0, both rails counted (#689). It is the emitter's C/N0 at the
  * antenna, before the front end: the band keeps the chip spectrum's
  * in-band fraction, 0.946 at 2.2 GHz and 0.917 at 2.8 GHz for a brickwall
- * at fs/2 (0.24 and 0.38 dB less), a little more through the resampler
- * (test_dp_air.c).
+ * at fs/2 and 11 MSa/s (0.24 and 0.38 dB less), a little more through the
+ * resampler (test_dp_air.c).
  *
  * ## Truth
  *
@@ -84,8 +84,8 @@
  *     ratio inputs an output when ratio >= 1, else s = ratio 2^32 outputs
  *     an input. What is sent drifts by chip_rate (s - w) / s chips a second:
  *     OLDER than the truth at ratio >= 1, NEWER under it. So it depends on
- *     `spc`, sign included. At fs = DP_CCSDS_415_FS (11 MHz), spc 1 to 8
- *     and both 415.1 carriers, the plan is one Resampler and the drift is
+ *     `spc`, sign included. At fs 10, 11 and 12 MHz, spc 1 to 8 and both
+ *     415.1 carriers, the plan is one Resampler and the drift is
  *     DP_AIR_CONVERTER_DRIFT, below: one row per spc, with its sign and
  *     units. test_dp_air.c reads that same table and holds each value to a
  *     built converter's step. Another rate, carrier or plan has its own:
@@ -143,26 +143,45 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/** The converter's drift at 11 MHz (the header's "Truth" section), in
- *  1e-4 chip a second: + the signal sent is OLDER than the truth says,
- *  - it is NEWER. Row spc - 1 (samples a chip), columns 2.2 and 2.8 GHz.
- *  The one copy: the text points here and test_dp_air.c reads it. */
+/** The converter's drift (the header's "Truth" section), in 1e-4 chip a
+ *  second: + the signal sent is OLDER than the truth says, - it is NEWER.
+ *  Block fs (10, 11, 12 MHz), row spc - 1 (samples a chip), columns 2.2 and
+ *  2.8 GHz. The one copy: the text points here and test_dp_air.c reads it. */
 /* One row to a line: reflowed, a value can land on another row. */
 /* clang-format off */
 #define DP_AIR_CONVERTER_DRIFT                                               \
   {                                                                          \
-    /* 2.2 GHz   2.8 GHz       spc */                                        \
-    {   20.78,   14.81 }, /* 1 */                                            \
-    {   7.977,   2.003 }, /* 2 */                                            \
-    {   3.708,  -0.690 }, /* 3 */                                            \
-    {  -0.542,  -0.690 }, /* 4 (DP_AIR_SPC) */                               \
-    {  -4.916,  -11.32 }, /* 5 */                                            \
-    {  -0.542,  -0.690 }, /* 6 */                                            \
-    {  -0.542,  -4.233 }, /* 7 */                                            \
-    {  -0.542,  -0.690 }  /* 8 */                                            \
+    /* 10 MHz: 2.2, 2.8 GHz; spc 1 to 8 (4 is DP_AIR_SPC) */                 \
+    { {    6.813,    17.14 },                                                \
+      {    6.813,    5.496 },                                                \
+      {    6.813,   -0.690 },                                                \
+      {   -4.916,   -0.690 },                                                \
+      {   -4.916,   -0.690 },                                                \
+      {   -9.728,   -0.690 },                                                \
+      {   -9.728,   -24.07 },                                                \
+      {   -14.54,   -0.690 } },                                              \
+    /* 11 MHz: 2.2, 2.8 GHz; spc 1 to 8 (4 is DP_AIR_SPC) */                 \
+    { {    20.78,    14.81 },                                                \
+      {    7.977,    2.003 },                                                \
+      {    3.708,   -0.690 },                                                \
+      {   -0.542,   -0.690 },                                                \
+      {   -4.916,   -11.32 },                                                \
+      {   -0.542,   -0.690 },                                                \
+      {   -0.542,   -4.233 },                                                \
+      {   -0.542,   -0.690 } },                                              \
+    /* 12 MHz: 2.2, 2.8 GHz; spc 1 to 8 (4 is DP_AIR_SPC) */                 \
+    { {    16.13,    7.824 },                                                \
+      {    2.156,    7.824 },                                                \
+      {    6.813,   -0.690 },                                                \
+      {   -4.916,   -0.690 },                                                \
+      {   -4.916,   -3.937 },                                                \
+      {   -4.916,   -0.690 },                                                \
+      {   -6.921,   -10.43 },                                                \
+      {   -4.916,   -0.690 } }                                               \
   }
 /* clang-format on */
 
@@ -207,7 +226,9 @@ typedef struct
   uint32_t       seed;          /**< its data PRBS                        */
   const uint8_t *bits;          /**< its payload, 0/1, or NULL for PRBS:
                                      one bit per DATA symbol (the window's
-                                     symbols take none), sent once      */
+                                     symbols take none), sent once. At most
+                                     one emitter of a scene may leave it
+                                     NULL (dp_air_init())               */
   size_t   n_bits;              /**< payload bits                         */
   unsigned spc; /**< whole samples a chip it is rendered at; 0 means
                      DP_AIR_SPC. To show what the front end's band does:
@@ -269,11 +290,26 @@ dp_air_free (dp_air_t *a)
   memset (a, 0, sizeof *a);
 }
 
+/* Whether an emitter sends the synth's own PRBS: no payload given, and a
+   data symbol in its frame to carry one. */
+static inline int
+dp_air_sends_prbs (const dp_air_emitter_t *e)
+{
+  return !e->bits && !(e->frame_sym && e->code_only_sym >= e->frame_sym);
+}
+
 /**
  * Build a scene of `k` emitters received at `fs`, the noise sized for a
  * unit-power emitter at `ref_cn0_dbhz` (NAN: no noise). `block` is the
  * most dp_air_next() is asked for at once. Returns 1, or 0 with the scene
- * freed on a refusal from any shipped object.
+ * freed on a refusal from any shipped object, or for a `lag_s` that is not a
+ * silence: negative or not a number.
+ *
+ * Refused too, with the reason printed: two or more emitters left on the
+ * PRBS. Every seed starts the synth's one 2^15 - 1 bit sequence somewhere
+ * else, so two of them send the same data some symbols apart, and all of it
+ * comes round in 10.9 s at 3,000 sym/s. Emitters that share data are not
+ * independent signals. An emitter of code alone has no data to share.
  */
 static inline int
 dp_air_init (dp_air_t *a, const dp_air_emitter_t *em, int k, double fs,
@@ -282,6 +318,18 @@ dp_air_init (dp_air_t *a, const dp_air_emitter_t *em, int k, double fs,
   memset (a, 0, sizeof *a);
   if (k < 0 || k > DP_AIR_MAX_K)
     return 0;
+  int prbs = 0;
+  for (int i = 0; i < k; i++)
+    prbs += dp_air_sends_prbs (&em[i]);
+  if (prbs > 1)
+    {
+      (void)fprintf (stderr,
+                     "dp_air_init: %d emitters have no payload and would send "
+                     "one PRBS at different shifts; give each its own "
+                     "(dp_air_emitter_t.bits, n_bits)\n",
+                     prbs);
+      return 0;
+    }
   a->k            = k;
   a->fs           = fs;
   a->ref_cn0_dbhz = ref_cn0_dbhz;
@@ -303,10 +351,12 @@ dp_air_init (dp_air_t *a, const dp_air_emitter_t *em, int k, double fs,
   for (int i = 0; i < k; i++)
     {
       const dp_air_emitter_t *e = &em[i];
-      a->em[i]                  = *e;
-      a->spc[i]                 = e->spc ? e->spc : DP_AIR_SPC;
-      a->fs_gen[i]              = (double)a->spc[i] * e->chip_rate;
-      a->amp[i]                 = (float)pow (
+      if (!(e->lag_s >= 0.0))
+        goto fail;
+      a->em[i]     = *e;
+      a->spc[i]    = e->spc ? e->spc : DP_AIR_SPC;
+      a->fs_gen[i] = (double)a->spc[i] * e->chip_rate;
+      a->amp[i]    = (float)pow (
           10.0,
           (e->cn0_dbhz - (isnan (ref_cn0_dbhz) ? e->cn0_dbhz : ref_cn0_dbhz))
               / 20.0);

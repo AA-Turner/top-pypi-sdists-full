@@ -60,9 +60,9 @@ class _UpstreamRuleEngine(StrEnum):
 LINT_CONFIGS: Final = "code-standards"
 _PYTHON_LINT: Final = "sarj-python-lint"
 SIBLING_PACKAGES: Final = (_PYTHON_LINT, "sarj-sql-lint", "sarj-iac-lint")
-REPO_STANDARDS_VERSION: Final = "8.27.0"
-REPO_STANDARDS_ACTION_VERSION: Final = "8.27.0"
-REPO_STANDARDS_REVISION: Final = "97ddf75c22a1a358d534bdde44a26d79380d3bd6"
+REPO_STANDARDS_VERSION: Final = "8.31.0"
+REPO_STANDARDS_ACTION_VERSION: Final = "8.31.0"
+REPO_STANDARDS_REVISION: Final = "6d52085ff1946c789ccfbf7bc3843f5139be6155"
 
 
 def adopted_version() -> str:
@@ -827,7 +827,7 @@ def _rule_selectors(
     table: Mapping[str, object],
     key: str,
     *,
-    discard_removed: bool = False,
+    discard_removed: bool,
 ) -> tuple[str, ...]:
     from sarj_standards.libs.rules import (  # ruff: ignore[import-outside-top-level] -- avoid a manifest/rules import cycle.
         oxlint_ids,
@@ -1003,7 +1003,7 @@ def _exclusion_overrides(
     root: Path,
     table: Mapping[str, object],
     *,
-    discard_removed: bool = False,
+    discard_removed: bool,
 ) -> tuple[ExclusionOverride, ...]:
     values = list_field(table, "overrides")
     overrides: list[ExclusionOverride] = []

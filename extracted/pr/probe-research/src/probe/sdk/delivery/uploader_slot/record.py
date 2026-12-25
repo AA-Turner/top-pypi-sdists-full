@@ -117,7 +117,15 @@ def is_session_unsent(index: dict[str, int], session_id: str) -> bool:
 
 def build_unsent_index(queue_dir: Path) -> dict[str, int]:
     """Session -> how often one of its writes was seen in the queue (`SCAN_ORDER`; ops/ twice): unsent when any."""
+    from ..journal.row_log.row_log import read_unlanded_rows
+
     index: dict[str, int] = {}
+    rows, unreadable = read_unlanded_rows(queue_dir)  # before the folders: they land in ops/
+    for one in rows:
+        if isinstance(session := one.op.get(UPLOADER_SESSION_KEY), str):
+            index[session] = index.get(session, 0) + one.count
+    if unreadable:
+        index[UNKNOWN] = 1
     for name in SCAN_ORDER:
         folder = Path(queue_dir) / name
         try:

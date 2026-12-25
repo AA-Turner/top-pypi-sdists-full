@@ -155,6 +155,8 @@ class LinkSession:
                 news: ConversationNews = payload
                 items = [i.model_dump(mode="json") for i in news.items]
                 told = {"session_id": topic.split(":", 1)[1], "items": items, "thread": news.thread}
+                if news.thoughts:  # apart: an older hub, which knows no such items, does not read them
+                    told["thoughts"] = [i.model_dump(mode="json") for i in news.thoughts]
                 await self.ws.send(protocol.event("conversation", told))  # an older hub reads no `thread`
             elif topic.startswith("fresh_start_failed:"):  # the hub tells the owner (an older hub: nobody)
                 told = {"session_id": topic.split(":", 1)[1], "why": str(payload or "")}
@@ -183,6 +185,8 @@ class LinkSession:
             result: Any = None
             if method in ("watch_screen", "unwatch_screen"):
                 self.watch(str(params.get("session_id")), int(params.get("history", 200)), method == "watch_screen")
+            elif method == "list_folders":  # never in a worker thread: its folder may be on a drive that hangs
+                result = await self.api.folders.list(str(params.get("typed", "")))
             else:
                 result = await asyncio.to_thread(self.api.handle, method, params)
                 if method in CHANGES_LIST:

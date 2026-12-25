@@ -37,8 +37,7 @@ def grid_boundaries(centroids: list[float]) -> list[float]:
 
 
 def on_fp16_grid(centroids: list[float]) -> list[float]:
-    """A fitted fp32 table moved to the fp16 grid, refusing one that the
-    rounding would collapse (two entries onto one value)."""
+    """Round a fitted table to fp16 precision and reject entries that collide."""
     c = fp16_grid(torch.tensor(centroids, dtype=torch.float32))
     if not bool((c[1:] > c[:-1]).all()):
         raise ValueError(

@@ -15,9 +15,11 @@ import pytest
 from shipmill import UVX, item_marks
 from shipmill.agent_marker import marked
 from shipmill.cli import main
+from shipmill.domain.gate import merge_verdict
 from shipmill.errors import ReleaseError
 from shipmill.model import Kind
-from shipmill.scripts import pr_gate
+from shipmill.ops import gate_specs
+from shipmill.ops.gate_reason import Reason
 from shipmill.spec_adopt import Pull, Request, adopt
 from shipmill.spec_open import Record
 
@@ -148,7 +150,7 @@ def test_3441_the_fix_the_gate_prints_lands_the_approved_pull_request_on_the_sam
 ) -> None:
     work = checkout(tmp_path, {"docs/product.md": DIRECTION, ".github/shipmill.toml": AGENTS})
     before = gate(tmp_path, work, OLD_BODY, "--json")
-    assert before.returncode == pr_gate.REFUSED, before.stdout + before.stderr
+    assert before.returncode == merge_verdict.REFUSED, before.stdout + before.stderr
     found = json.loads(before.stdout)["prs"][0]["refusals"]
     [refusal] = [one for one in found if one["code"] == "SPEC_NO_ISSUE"]
     assert refusal["fix"] == f"{UVX} spec adopt 7"
@@ -164,23 +166,24 @@ def test_3441_the_fix_the_gate_prints_lands_the_approved_pull_request_on_the_sam
 
     # the same head and the same thread: the answer given before the edit still accepts it
     after = gate(tmp_path, work, body)
-    assert after.returncode == pr_gate.READY, after.stdout + after.stderr
+    assert after.returncode == merge_verdict.READY, after.stdout + after.stderr
 
 
 @pytest.mark.parametrize(
     ("body", "author", "message", "fix"),
     [
-        ("Spec for #12", APP, pr_gate.ADOPT, "spec adopt 7"),
-        ("Adds the spec", APP, pr_gate.ADOPT, "spec adopt 7"),  # adopt says which line to add
-        ("Spec for #12", "amy", pr_gate.NOT_THE_APPS, None),
-        ("Spec for #12", "other-app[bot]", pr_gate.NOT_THE_APPS, None),
-        (f"{item_marks.pair(REPO, spec_for='#13')}\nSpec for #13", APP, pr_gate.NOT_OPEN, None),
+        ("Spec for #12", APP, gate_specs.ADOPT, "spec adopt 7"),
+        ("Adds the spec", APP, gate_specs.ADOPT, "spec adopt 7"),  # adopt says which line to add
+        ("Spec for #12", "amy", gate_specs.NOT_THE_APPS, None),
+        ("Spec for #12", "other-app[bot]", gate_specs.NOT_THE_APPS, None),
+        (f"{item_marks.pair(REPO, spec_for='#13')}\nSpec for #13", APP, gate_specs.NOT_OPEN, None),
     ],
 )
 def test_3441_the_gate_prints_adopt_only_where_adopt_can_work(
     body: str, author: str, message: str, fix: str | None
 ) -> None:
-    reason = pr_gate.own_refusal({"author": {"login": author}}, marked(body), 7, APP)
+    reason = gate_specs.own_refusal(marked(body), author, 7, APP, UVX)
+    assert isinstance(reason, Reason)
     assert (str(reason), reason.fix) == (message, "" if fix is None else f"{UVX} {fix}")
 
 
@@ -189,7 +192,7 @@ def test_3441_a_refusal_no_command_clears_prints_no_fix(tmp_path: Path) -> None:
     assert closed is not None
     proc = run_gate(tmp_path, None, {7: spec_pr(body=closed)}, "--bot-login", BOT, "--json", issues=ISSUES)
     [refusal] = [r for r in json.loads(proc.stdout)["prs"][0]["refusals"] if r["code"] == "SPEC_NO_ISSUE"]
-    assert (refusal["message"], refusal["fix"]) == (pr_gate.NOT_OPEN, None)
+    assert (refusal["message"], refusal["fix"]) == (gate_specs.NOT_OPEN, None)
 
 
 # --- whose body it writes into ----------------------------------------------------------------------

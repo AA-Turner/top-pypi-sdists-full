@@ -18,8 +18,10 @@ import shutil
 import sqlite3
 import sys
 from collections import Counter
+from typing import Any
 
 from muxtower import __version__
+from muxtower.cli import mac_folders
 from muxtower.cli.client import Daemon, DaemonError, LocalDaemon
 from muxtower.cli.expose import add_expose_parser
 from muxtower.cli.pair import cmd_pair
@@ -27,13 +29,17 @@ from muxtower.cli.recover import offer, sessions_of, start_again
 from muxtower.cli.serve import add_serve_parser
 from muxtower.cli.setup import add_setup_parser, offer_first
 from muxtower.cli.trigger import add_trigger_parser
-from muxtower.config import load_settings
+from muxtower.config import ConfigRefused, load_settings
 from muxtower.continuing.models import RestoredContinued
 from muxtower.hooks.agy_install import LOCAL_HOOKS
 from muxtower.infra.db import Database
+from muxtower.infra.mac_folders import blocked_here
+from muxtower.nodes.by_hand import UpdateByHand
 from muxtower.nodes.protocol import OLDEST, PROTOCOL
+from muxtower.runtimes.spec import load_runtimes
 from muxtower.sessions.models import Listing, Session
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore
+from muxtower.terminal.ports import TERMINAL_SERVER
 
 
 def _attach(session: Session) -> int:
@@ -79,7 +85,9 @@ def cmd_status(_: argparse.Namespace, daemon: Daemon) -> int:
         state = "connected" if hub["connected"] else f"not connected ({hub.get('error') or 'linking'})"
         print(f"node {hub['name']} of {hub['url']}: {state}")
         if hub.get("update"):
-            print(f"  the hub runs muxtower {hub['update']}: pipx install --force muxtower=={hub['update']}")
+            how = hub.get("update_how")  # none from a daemon older than this command, not restarted since
+            said = UpdateByHand.model_validate(how).said() if how else "update muxtower with the tool that installed it"
+            print(f"  the hub runs muxtower {hub['update']}: {said}")
     for node in daemon.request("GET", "/v1/nodes"):
         archived = f", {node['archived']} archived" if node.get("archived") else ""  # none from an older hub
         state = "online" if node["online"] else "offline"
@@ -100,10 +108,43 @@ def cmd_status(_: argparse.Namespace, daemon: Daemon) -> int:
 
 
 def cmd_run(args: argparse.Namespace, daemon: LocalDaemon) -> int:
+    cwd = os.getcwd()
+    body = {"runtime": args.agent, "cwd": cwd, "name": args.name, "args": args.args}
+    binary = None
+    if sys.stdin.isatty() and blocked_here(cwd):
+        runtimes = load_runtimes(daemon.settings.config_dir / "runtimes").values()
+        # None: one it does not know, the daemon says which it does
+        binary = next((r.config.binary for r in runtimes if args.agent in (r.name, r.config.binary)), None)
+    if binary is not None:
+        return _run_from_terminal(args, daemon, body, binary)
     daemon.ensure_running()
-    body = {"runtime": args.agent, "cwd": os.getcwd(), "name": args.name, "args": args.args}
-    session = Session.model_validate(daemon.request("POST", "/v1/sessions", body))
-    print(f"started {session.name} ({session.runtime})")
+    return _started(args, daemon.request("POST", "/v1/sessions", body))
+
+
+def _run_from_terminal(args: argparse.Namespace, daemon: LocalDaemon, body: dict[str, Any], binary: str) -> int:
+    """In a folder macOS may block to what the background service starts. Nothing starts without a yes."""
+    if mac_folders.can_work(daemon):
+        if not mac_folders.ready(daemon):
+            return 1
+        try:
+            started = mac_folders.start_in_terminal_server(daemon, body)
+        except mac_folders.CannotWork as exc:
+            if why := str(exc):
+                print(f"muxtower: {why}\n", file=sys.stderr)
+        else:
+            return _started(args, started, f" in the tmux server your terminal started ({TERMINAL_SERVER})")
+    command = mac_folders.tmux_command(binary, args.args, args.name, args.detach)
+    chosen = mac_folders.offer(command, mac_folders.DEFAULT_SERVER in daemon.settings.adopt_sockets)
+    if chosen == "stop" or not mac_folders.ready(daemon):
+        return 1
+    if chosen == "terminal":
+        mac_folders.start_in_terminal(command)
+    return _started(args, daemon.request("POST", "/v1/sessions", body))
+
+
+def _started(args: argparse.Namespace, made: Any, where: str = "") -> int:
+    session = Session.model_validate(made)
+    print(f"started {session.name} ({session.runtime}){where}")
     if args.detach or not sys.stdin.isatty():
         print(f"attach with: muxtower attach {session.name}")
         return 0
@@ -173,6 +214,14 @@ def _offers_setup(args: argparse.Namespace) -> bool:
 
 
 def main(argv: list[str] | None = None) -> None:
+    try:
+        _main(argv)
+    except ConfigRefused as exc:
+        print(f"muxtower: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _main(argv: list[str] | None) -> None:
     p = argparse.ArgumentParser(prog="muxtower", description="Approve and drive coding agents from your phone.")
     links = str(PROTOCOL) if OLDEST == PROTOCOL else f"{OLDEST}..{PROTOCOL}"
     p.add_argument("--version", action="version", version=f"muxtower {__version__} (hub link protocol {links})")

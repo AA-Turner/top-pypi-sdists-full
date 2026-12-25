@@ -104,13 +104,13 @@ class RunOps:
         return final and not (stale and self._min_epoch is None)
 
     def _older_attempts(self, op: dict) -> bool:
-        if self._min_epoch is None:
-            return False
-        epoch = _write_epoch_of(op)
-        return epoch is not None and epoch < self._min_epoch
+        return is_past_attempt(op, self._min_epoch)
 
     def pending(self) -> list[Path]:
-        return [path for queue in self._queues for path in self._scan(queue.ops_dir)]
+        """The run's queued ops, and the file of each of its logged rows not in line yet."""
+        rows = [path for queue in self._queues for path, op in list_unlanded_ops(queue.dir, self._run_ref)
+                if (op.get("blocking", True) or not self._blocking_only) and not self._older_attempts(op)]
+        return [path for queue in self._queues for path in self._scan(queue.ops_dir)] + rows
 
     def failed(self) -> list[Path]:
         """Every dead letter of the run, final or not."""
@@ -164,6 +164,7 @@ class RunOpsMixin:
         return RunOps(self, run_ref, queues=self.other_queues(), min_epoch=min_epoch)
 
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import is_past_attempt  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

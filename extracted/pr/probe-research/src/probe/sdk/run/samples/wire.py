@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from ....foundation.compat.compat import StrEnum
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
+from .scrub import scrub_arguments, scrub_content
 from ...values.unstorable import ESCAPE as NUL_ESCAPE
 from ...values.unstorable import NUL
 from ....generated.samples import (
@@ -282,11 +283,15 @@ TOKEN_INPUTS = {"tokens": "token_arrays", "trainer_tokens": "trainer_token_array
 def to_plain(value: Any) -> dict:
     """A sample given as a dict or a pydantic model, as a plain dict with no None fields."""
     if isinstance(value, Mapping):
-        return {key: item for key, item in value.items() if item is not None}
-    dump = getattr(value, "model_dump", None)
-    if callable(dump):
-        return dump(mode="json", exclude_none=True)
-    raise TypeError(f"a sample is a dict or a model, not {type(value).__name__}")
+        part = {key: item for key, item in value.items() if item is not None}
+    elif callable(dump := getattr(value, "model_dump", None)):
+        part = dump(mode="json", exclude_none=True)
+    else:
+        raise TypeError(f"a sample is a dict or a model, not {type(value).__name__}")
+    if "content" in part:
+        # Convert typed parts before scrubbing. A JSON null is a value, even in a typed sample.
+        part["content"] = _to_plain(getattr(value, "content", part["content"]), should_keep_nulls=True)
+    return part
 
 
 def cut_tail(text: str, limit: int) -> tuple[str, bool]:
@@ -315,15 +320,15 @@ def fit_turns(turns: list) -> list:
     return [_fit_turn(_to_plain(turn)) for turn in turns]
 
 
-def _to_plain(value: Any) -> Any:
+def _to_plain(value: Any, *, should_keep_nulls: bool = False) -> Any:
     """`value` with every pydantic model in it dumped to JSON data; dicts copied, tuples and lists made lists (the
     scrubber walks lists), anything else kept."""
     if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", exclude_none=True)
+        return value.model_dump(mode="json", exclude_none=not should_keep_nulls, exclude_unset=should_keep_nulls)
     if isinstance(value, Mapping):
-        return {key: _to_plain(item) for key, item in value.items()}
+        return {key: _to_plain(item, should_keep_nulls=should_keep_nulls) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_to_plain(item) for item in value]
+        return [_to_plain(item, should_keep_nulls=should_keep_nulls) for item in value]
     return value
 
 
@@ -461,6 +466,8 @@ def scrub_part(part: dict, scrub) -> dict:
             part[name] = scrub(part[name])
     if isinstance(part.get("log_tail"), str):
         part["log_tail"] = cut_tail(part["log_tail"], MAX_LOG_TAIL_BYTES)[0]
+    if isinstance(part.get("content"), Mapping):
+        part["content"] = scrub_content(part["content"], scrub)
     turns = part.get("turns")
     if isinstance(turns, list):
         part["turns"] = [_scrub_turn(turn, scrub) for turn in turns]
@@ -505,46 +512,6 @@ def _scrub_message(message: Any, scrub) -> Any:
             for call in calls
         ]
     return copied
-
-
-def scrub_arguments(text: str, scrub) -> str:
-    """Tool-call arguments scrubbed by value, never by key (D6): JSON text has each string leaf and each key's own text
-    scrubbed and is re-serialized only when one changed (else the bytes as sent); text that is not JSON is scrubbed
-    whole. Scrubbing the JSON text itself would redact a harmless value under a key named `password`. Objects are
-    parsed as their pairs, so a key that repeats is scrubbed in every copy (a dict keeps only the last, and the
-    scrubber's own JSON pass reads it that way too)."""
-    try:
-        parsed = json.loads(text, object_pairs_hook=_Pairs)
-    except (ValueError, TypeError, RecursionError):
-        return scrub(text)
-    if not isinstance(parsed, list):
-        return scrub(text)
-    scrubbed = _scrub_leaves(parsed, scrub)
-    return text if scrubbed == parsed else _to_json_text(scrubbed)
-
-
-class _Pairs(list):
-    """A JSON object as its (key, value) pairs in order, a repeated key kept each time."""
-
-
-def _scrub_leaves(value: Any, scrub) -> Any:
-    if isinstance(value, str):
-        return scrub(value)
-    if isinstance(value, _Pairs):
-        return _Pairs((scrub(key), _scrub_leaves(item, scrub)) for key, item in value)
-    if isinstance(value, list):
-        return [_scrub_leaves(item, scrub) for item in value]
-    return value
-
-
-def _to_json_text(value: Any) -> str:
-    """`json.dumps` (its separators) that writes `_Pairs` as an object with every pair, repeats included."""
-    if isinstance(value, _Pairs):
-        return "{" + ", ".join(f"{json.dumps(key, ensure_ascii=False)}: {_to_json_text(item)}"
-                               for key, item in value) + "}"  # fmt: skip
-    if isinstance(value, list):
-        return "[" + ", ".join(_to_json_text(item) for item in value) + "]"
-    return json.dumps(value, ensure_ascii=False)
 
 
 #: The turn fields an older server would drop with a 2xx (`samples_turn_capture`, D7), by where they sit.

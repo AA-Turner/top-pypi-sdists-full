@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from cayu.cli._agent_commands import organization_words
 from cayu.cli._cloud_actor import (
     actor_headers,
     add_acting_agent_argument,
@@ -31,7 +32,9 @@ from cayu.cli._cloud_actor import (
 )
 from cayu.cli._inbox_client import (
     _KINDS,
+    CLOUD_SESSION_HELP,
     DECISION_OUTCOMES,
+    DENY_ANSWER_HELP,
     REASON_MAX_CHARS,
     CloudInbox,
     InboxClient,
@@ -162,7 +165,8 @@ def add_inbox_parser(subparsers: Any) -> None:
         _add_item_options(command)
         command.add_argument(
             "--reason",
-            help=f"Why, recorded with the decision (at most {REASON_MAX_CHARS} characters).",
+            help=f"Why, recorded with the decision (at most {REASON_MAX_CHARS} characters)."
+            + (f" {DENY_ANSWER_HELP}" if decision == "deny" else ""),
         )
         command.add_argument(
             "--adopt-profile",
@@ -256,7 +260,7 @@ def add_inbox_parser(subparsers: Any) -> None:
             "text. For a call with no effect record, say what happened with --outcome and "
             "--message. A person's word alone never settles an external call, so an external "
             "call with no reconciler can only be dismissed. Locally the session then "
-            "continues in this process until it pauses or ends."
+            f"continues in this process until it pauses or ends. {CLOUD_SESSION_HELP}"
         ),
     )
     _add_item_options(recover)
@@ -281,7 +285,8 @@ def add_inbox_parser(subparsers: Any) -> None:
             "closes its session, as `cayu session close` does: nothing is approved, denied "
             "or answered. Either way the session fails with your reason recorded, keeps its "
             "history, and can't be resumed. A session that is still active, whose tasks or "
-            "child sessions are running, or that waits on something else is refused."
+            "child sessions are running, or that waits on something else is refused. "
+            f"{CLOUD_SESSION_HELP}"
         ),
     )
     _add_item_options(dismiss)
@@ -959,6 +964,8 @@ async def _show(args: argparse.Namespace, inbox: InboxClient) -> int:
         _print_arguments(item, review, review_error, long_text)
     if isinstance(item, dict) and item.get("kind") == "recovery":
         print()
+        if args.application is not None:
+            print(CLOUD_SESSION_HELP)
         print(_recovery_hint(args, item))
     return 0
 
@@ -996,9 +1003,14 @@ async def _ask(args: argparse.Namespace, inbox: InboxClient) -> int:
     return 0
 
 
+_RECOVERY_READ_ONLY = "Ask someone with full access to recover this call or end the session."
+
+
 def _recovery_hint(args: argparse.Namespace, item: dict[str, Any]) -> str:
     """What recovering a recovery item takes, and the command that does it."""
 
+    if item.get("decisions") == []:
+        return _RECOVERY_READ_ONLY
     where = _where(args)
     command = f"cayu inbox recover {_plain(item.get('id'))} --reason TEXT"
     recovery = item.get("recovery")
@@ -1155,6 +1167,8 @@ async def _decide(args: argparse.Namespace, inbox: InboxClient) -> int:
 def _check_recovery(args: argparse.Namespace, item: dict[str, Any], state: dict[str, Any]) -> None:
     """Refuse, before sending, evidence the item says it doesn't take."""
 
+    if item.get("decisions") == []:
+        raise InboxClientError("not_recoverable", _RECOVERY_READ_ONLY, item=state)
     recovery = item.get("recovery")
     if "recover" not in (item.get("decisions") or ()) or not isinstance(recovery, dict):
         raise InboxClientError(
@@ -1162,8 +1176,14 @@ def _check_recovery(args: argparse.Namespace, item: dict[str, Any], state: dict[
             "Nothing can check what this call did: it is an external call whose tool has no "
             "reconciler here, or its session can't continue"
             + ("" if args.application is None else ", or the Agent's Cayu can't recover yet")
-            + ". Dismiss it with "
-            f"`cayu inbox dismiss {_plain(item.get('id'))} --reason TEXT{_where(args)}`, or "
+            + (
+                ". Dismiss it with "
+                if args.application is None
+                else ". Ask an Organization admin or developer to dismiss it using "
+                "their own login for the same Cloud and Organization "
+                "(replace --context if shown): "
+            )
+            + f"`cayu inbox dismiss {_plain(item.get('id'))} --reason TEXT{_where(args)}`, or "
             "register a reconciler for later calls.",
             item=state,
         )
@@ -1198,9 +1218,12 @@ def _where(args: argparse.Namespace) -> str:
         if args.application is not None
         else (("--target", args.target), ("--reviewer", args.reviewer))
     )
-    return "".join(
+    where = "".join(
         f" {flag} {shlex.quote(_plain(value))}" for flag, value in options if value is not None
     )
+    if args.application is None:
+        return where
+    return where + "".join(f" {shlex.quote(word)}" for word in organization_words())
 
 
 async def _decision_reference(
@@ -1250,7 +1273,12 @@ async def _decision_reference(
         raise InboxClientError(
             "review_withheld",
             "The review withholds this question, so it can't be answered here: "
-            f"{review.get('guidance')} You can dismiss it.",
+            f"{review.get('guidance')} "
+            + (
+                "You can dismiss it."
+                if args.application is None
+                else "Ask an Organization admin or developer to dismiss it if the session should end."
+            ),
         )
     return reference
 

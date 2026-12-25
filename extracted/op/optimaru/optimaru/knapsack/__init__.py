@@ -161,7 +161,7 @@ def solve(
     ``config`` becomes the base settings (None = engine defaults: 30 s budget, ALNS on).
     Explicit keyword arguments override config. A zero time budget
     (``time_limit_seconds=0``) returns the greedy construction, or a warm-start seed,
-    unchanged; ``SolverConfig.step_count_limit = N`` bounds the search to N steps (0 = no
+    unchanged; ``config.stop.step_limit = N`` bounds the search to N steps (0 = no
     step limit). ``stop_at_first_feasible`` stops as soon as hard 0 is reached.
     ``on_new_best(step, score)`` is called on every new best solution.
 
@@ -169,9 +169,8 @@ def solve(
     (a debugging aid; much slower).
 
     ``constraints`` picks the cost function directly (see `optimaru.knapsack.constraints`); only the
-    listed constraints are scored, a name picked several times once per pick, and the solve
-    is single-start (``parallel_solver_count`` is ignored there). None uses every default
-    constraint at its default weight::
+    listed constraints are scored, a name picked several times once per pick. None uses every
+    default constraint at its default weight::
 
         from optimaru.knapsack.constraints import get_constraints
         solved = knapsack.solve(problem, constraints=get_constraints())

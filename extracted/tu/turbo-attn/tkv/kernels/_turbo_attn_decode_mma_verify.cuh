@@ -344,12 +344,6 @@ __device__ __forceinline__ void tq_verify_mma_piece(
     // Rows of the whole CTA: which sub-tiles anyone needs (group-uniform).
     const int cta_lo = RangePolicy::row_lo_for(block_causal + row_off, sliding_window);
     const int cta_hi = block_causal + row_off + kRows;
-    // Bit t: token t0 + t of the sub-tile lies in [lo, hi).
-    auto range_bits = [](int t0, int lo, int hi) -> unsigned {
-        const int a = min(max(lo - t0, 0), kSub);
-        const int b = min(max(hi - t0, 0), kSub);
-        return b > a ? (((1u << b) - 1u) & ~((1u << a) - 1u)) : 0u;
-    };
 
     constexpr int kStageBytes = tq_decode_mma_stage_bytes<Loader>();
     static_assert((kSub * kStride * 2) % 16 == 0 && kStageBytes % 16 == 0
@@ -411,10 +405,7 @@ __device__ __forceinline__ void tq_verify_mma_piece(
     // the order the merge combines it in, depends on the token alone and not
     // on where the walk starts (a verify block's window starts below its
     // rows' decodes).
-    auto first_of = [&](int lo) -> int {
-        const int s0 = (lo / kSub) * kSub;
-        return s0 + ((w - (s0 / kSub) % kWarps + kWarps) % kWarps) * kSub;
-    };
+    auto first_of = [&](int lo) -> int { return first_subtile<kWarps>(lo, w); };
     if constexpr (kBypass) {
         build_q();
         constexpr int kCh = tq_mma_bypass_chunk();
@@ -646,14 +637,9 @@ __device__ __forceinline__ void tq_verify_mma_piece(
     for (int u0 = 0; u0 < kG; u0 += kORowsPerRound) {
         const int nu = min(kORowsPerRound, kG - u0);
         if (u >= u0 && u < u0 + nu) {
-            float ma = -1e30f, mbx = -1e30f;
-            #pragma unroll
-            for (int ww = 0; ww < kWarps; ++ww) {
-                ma = fmaxf(ma, s_m[ww][u][2 * qd]);
-                mbx = fmaxf(mbx, s_m[ww][u][2 * qd + 1]);
-            }
-            store_o<D>(o, __expf(s_m[w][u][2 * qd] - ma), __expf(s_m[w][u][2 * qd + 1] - mbx),
-                       s_o + ((u - u0) * kWarps + w) * kHeads * kOStride, kOStride);
+            store_o_merge<D, kWarps>(
+                o, w, [&](int ww, int lh) { return s_m[ww][u][lh]; },
+                s_o + ((u - u0) * kWarps + w) * kHeads * kOStride, kOStride);
         }
         __syncthreads();
         // partial_o's lane-strided row: position i * 32 + lane holds dim
@@ -675,14 +661,9 @@ __device__ __forceinline__ void tq_verify_mma_piece(
         const int uu = i / kHU, h = i % kHU;
         const TqVerifySlot ls = tq_verify_mma_slot(uu * kHeads + h);
         if (!ls.ok) continue;
-        float m = -1e30f;
-        #pragma unroll
-        for (int ww = 0; ww < kWarps; ++ww) m = fmaxf(m, s_m[ww][uu][h]);
-        float d = 0.0f;
-        #pragma unroll
-        for (int ww = 0; ww < kWarps; ++ww) d = __fmaf_rn(s_d[ww][uu][h], __expf(s_m[ww][uu][h] - m), d);
-        partial_lse[lse_at(ls.row, ls.head) + 0] = m;
-        partial_lse[lse_at(ls.row, ls.head) + 1] = d;
+        merge_lse<kWarps>([&](int ww) { return s_m[ww][uu][h]; },
+                          [&](int ww) { return s_d[ww][uu][h]; },
+                          partial_lse + lse_at(ls.row, ls.head));
     }
 }
 

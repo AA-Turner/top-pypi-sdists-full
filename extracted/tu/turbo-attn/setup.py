@@ -73,8 +73,13 @@ _RUNTIME_EXCLUDES = (
 )
 
 
+def _is_public_wheel_store(name: str) -> bool:
+    """Exclude internal EXL3 calibration stores from public wheel bundles."""
+    return "-exl3-" not in name
+
+
 class _BuildPyWithStores(build_py):
-    """Copy calibration JSON files into the wheel's package data."""
+    """Copy public calibration JSON files into the wheel's package data."""
 
     def run(self) -> None:
         super().run()
@@ -87,7 +92,8 @@ class _BuildPyWithStores(build_py):
         target = pathlib.Path(self.build_lib) / "tkv" / "data" / "calibrations"
         target.mkdir(parents=True, exist_ok=True)
         for store in sorted(source.glob("*.json")):
-            self.copy_file(str(store), str(target / store.name))
+            if _is_public_wheel_store(store.name):
+                self.copy_file(str(store), str(target / store.name))
         _write_change_manifest(
             pathlib.Path(self.build_lib) / "tkv", self.distribution.get_version()
         )

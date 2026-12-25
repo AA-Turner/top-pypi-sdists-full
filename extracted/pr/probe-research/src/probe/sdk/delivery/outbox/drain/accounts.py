@@ -152,6 +152,17 @@ def was_login(fingerprint: str | None, base_url: str | None, account=None) -> bo
     return account is None or recorded_account(fingerprint) == tuple(account)
 
 
+def has_other_login(account: tuple[str, str]) -> bool:
+    """Whether another account than ``account`` was ever recorded as this machine's stored login
+    (``login_of``), on any server. A sign-in only the setup wizard recorded carries no ``login_of``
+    until a client uses it, so it is not seen before that."""
+    return any(
+        recorded_account(fingerprint) not in (None, tuple(account))
+        for fingerprint, entry in _read_records(_accounts_path()).items()
+        if isinstance(entry, dict) and entry.get("login_of")
+    )
+
+
 def recorded_scopes(fingerprint: str | None) -> "frozenset[str] | None":
     """The scopes `record_account` remembered for ``fingerprint``, or None when none were (an
     older release's record, or the wizard's)."""

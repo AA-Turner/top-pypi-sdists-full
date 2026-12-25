@@ -7,17 +7,22 @@ import re
 import uuid
 from collections.abc import Sequence
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import requests
 
 from .const import DISTANCE_UNITS, USER_AGENT_OK_HTTP
+
+if TYPE_CHECKING:
+    from .Vehicle import Vehicle
+
 from .exceptions import (
     APIError,
     AuthenticationError,
     HyundaiKiaException,
     RateLimitingError,
     ServiceTemporaryUnavailable,
+    UnsupportedControlError,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +57,15 @@ def raise_for_http_status(
     if status == 401 and not issubclass(error, AuthenticationError):
         raise AuthenticationError(message)
     raise error(message)
+
+
+def raise_if_capabilities_say_no(vehicle: "Vehicle", item: str, label: str) -> None:
+    """Raise when the capability block reports the feature off.
+
+    Only an explicit False raises; unknown (None) and True proceed.
+    """
+    if getattr(vehicle.supports, item, None) is False:
+        raise UnsupportedControlError(f"Vehicle capability reports {label} unsupported")
 
 
 def to_int_enum[T: IntEnum](
@@ -284,6 +298,21 @@ def normalize_battery_soh(value: Any) -> Any:
     if soh is None or not 0 < soh <= 100:
         return None
     return value
+
+
+def rounded_climate_temperature(temp: float, unit: int | None) -> float:
+    """Round a departure-climate temperature to the 0.5 °C step over the
+    17-27 °C range the FATC departure endpoints accept; Fahrenheit
+    passes through unchanged.
+    """
+    if unit != 0:
+        return temp
+    temp = round(temp * 2.0) / 2.0
+    if temp > 27.0:
+        temp = 27.0
+    elif temp < 17.0:
+        temp = 17.0
+    return temp
 
 
 def get_hex_temp_into_index(value: str | None) -> int | None:

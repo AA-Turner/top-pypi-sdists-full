@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::diagnostic::DiagnosticCollector;
 use crate::error::MarsError;
+use crate::fs::PackageRoot;
 use crate::lock::ItemId;
 use crate::package_prepare::DiskTreeSource;
 use mars_schema::discover::{Excluded, excluded, walk_dirs};
@@ -65,6 +66,7 @@ pub(crate) fn hook_slug(hook_toml: &str, dir_name: &str) -> String {
 
 fn scan_hook_dir(
     package_root: &Path,
+    source_name: &str,
     relative_root: &Path,
     items: &mut Vec<DiscoveredItem>,
     visited: &mut HashSet<PathBuf>,
@@ -73,6 +75,7 @@ fn scan_hook_dir(
     if relative_root != Path::new(HOOKS_DIR_NAME) {
         return Ok(());
     }
+    let package = PackageRoot::open(package_root, source_name)?;
     for path in discover_hook_directories(package_root, diag)? {
         let rel = relative_to(package_root, &path)?;
         if !visited.insert(rel.clone()) {
@@ -85,7 +88,7 @@ fn scan_hook_dir(
         if dir_name.starts_with('.') {
             continue;
         }
-        let raw = std::fs::read_to_string(path.join("hook.toml"))?;
+        let raw = package.read_to_string(&path.join("hook.toml"))?;
         let name = hook_slug(&raw, dir_name);
         items.push(DiscoveredItem {
             id: ItemId {
@@ -253,14 +256,18 @@ fn declared_bootstrap_items(
 
 pub(crate) fn discover_bootstrap_surfaces(
     package_root: &Path,
+    source_name: &str,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
     if !package_root.is_dir() || generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    // Bootstrap discovery only finds `bootstrap/` containers and generated-tree markers, never skill
-    // payload files; `new_clean_export` avoids spawning `git ls-files` inside `skills/` folders.
-    let tree = DiskTreeSource::new_clean_export(package_root)?;
+    let tree = if clean_export {
+        DiskTreeSource::new_clean_export(package_root, source_name)?
+    } else {
+        DiskTreeSource::new(package_root, source_name)?
+    };
     let mut containers = Vec::new();
     let generated = walk_dirs(&tree, |dir| {
         if dir.rsplit('/').next() == Some(BOOTSTRAP_DIR_NAME) {
@@ -287,10 +294,117 @@ pub(crate) fn discover_bootstrap_surfaces(
     items.extend(declared_bootstrap_items(
         package_root,
         &tree,
-        "unknown-source",
+        source_name,
         diag,
     )?);
-    finalize_items("unknown-source", items)
+    finalize_items(source_name, items)
+}
+
+/// What a package gives a consumer that installs it. Both `mars check` and sync's `source.empty`
+/// warning read this so they agree on what counts as an empty package.
+#[derive(Debug, Default)]
+pub(crate) struct ConsumerContents {
+    pub(crate) agents: usize,
+    pub(crate) skills: usize,
+    pub(crate) exported_hooks: usize,
+    pub(crate) mcp_servers: usize,
+    pub(crate) bootstrap_docs: usize,
+    pub(crate) model_aliases: usize,
+    pub(crate) dependencies: usize,
+    /// Parsed hooks in `package_root`, retained so `mars check` can run portable-hook checks
+    /// without scanning `hooks/` twice.
+    pub(crate) hooks: Vec<crate::compiler::hooks::ParsedHookItem>,
+    /// Errors encountered while reading hooks, MCP servers, or bootstrap docs.
+    pub(crate) errors: Vec<String>,
+}
+
+impl ConsumerContents {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.agents == 0
+            && self.skills == 0
+            && self.exported_hooks == 0
+            && self.mcp_servers == 0
+            && self.bootstrap_docs == 0
+            && self.model_aliases == 0
+            && self.dependencies == 0
+    }
+}
+
+/// Count everything in `package_root` that a consumer receives when it installs the package.
+///
+/// `diag` receives warnings from discovering hooks, MCP servers, and bootstrap docs (callers that
+/// run their own compilation pass later, such as `resolve`, can pass a throwaway collector so
+/// warnings are not reported twice).
+pub(crate) fn consumer_contents(
+    package_root: &Path,
+    source_name: &str,
+    prepared: &mars_schema::prepare::Prepared,
+    model_aliases: usize,
+    dependencies: usize,
+    clean_export: bool,
+    diag: &mut DiagnosticCollector,
+) -> ConsumerContents {
+    use mars_schema::item::DefinitionKind;
+
+    let count_kind = |kind| {
+        prepared
+            .definitions
+            .iter()
+            .filter(|definition| definition.kind == kind)
+            .count()
+    };
+    let mut errors = Vec::new();
+
+    let (hooks, exported_hooks) = match crate::compiler::hooks::discover_hook_items(
+        package_root,
+        source_name,
+        crate::compiler::hooks::HookSource::Project,
+        0,
+        0,
+        diag,
+    ) {
+        Ok(items) => {
+            let exported = items
+                .iter()
+                .filter(|item| item.def.visibility == mars_schema::visibility::Visibility::Exported)
+                .count();
+            (items, exported)
+        }
+        Err(error) => {
+            errors.push(crate::compiler::hooks::error_message(error));
+            (Vec::new(), 0)
+        }
+    };
+
+    let mcp_servers =
+        match crate::compiler::mcp::discover_mcp_items(package_root, source_name, 0, 0, diag) {
+            Ok(items) => prepared.mcp_servers.len() + items.len(),
+            Err(error) => {
+                errors.push(crate::compiler::hooks::error_message(error));
+                prepared.mcp_servers.len()
+            }
+        };
+
+    let bootstrap_docs =
+        match discover_bootstrap_surfaces(package_root, source_name, clean_export, diag) {
+            Ok(items) => items.len(),
+            Err(error) => {
+                errors.push(error.to_string());
+                0
+            }
+        };
+
+    ConsumerContents {
+        agents: count_kind(DefinitionKind::Agent),
+        skills: count_kind(DefinitionKind::Skill),
+        exported_hooks,
+        mcp_servers,
+        bootstrap_docs,
+        model_aliases,
+        dependencies,
+        hooks,
+        errors,
+    }
 }
 
 /// Discover the item kinds `mars-schema` does not own: hooks and bootstrap documents. Agents and
@@ -300,18 +414,25 @@ pub(crate) fn discover_binary_owned_items(
     package_root: &Path,
     source_name: Option<&str>,
     parsed_hooks: Option<&[DiscoveredItem]>,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
     if generated_plugin_tree(package_root, diag) {
         return Ok(Vec::new());
     }
-    let mut items = discover_bootstrap_surfaces(package_root, diag)?;
+    let mut items = discover_bootstrap_surfaces(
+        package_root,
+        source_name.unwrap_or("unknown-source"),
+        clean_export,
+        diag,
+    )?;
     match parsed_hooks {
         Some(parsed) => items.extend_from_slice(parsed),
         None => {
             let mut visited_hooks = HashSet::new();
             scan_hook_dir(
                 package_root,
+                source_name.unwrap_or("unknown-source"),
                 Path::new(HOOKS_DIR_NAME),
                 &mut items,
                 &mut visited_hooks,
@@ -350,9 +471,11 @@ pub(crate) fn package_items(
     source_name: Option<&str>,
     prepared: &mars_schema::prepare::Prepared,
     parsed_hooks: Option<&[DiscoveredItem]>,
+    clean_export: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Vec<DiscoveredItem>, MarsError> {
-    let mut items = discover_binary_owned_items(package_root, source_name, parsed_hooks, diag)?;
+    let mut items =
+        discover_binary_owned_items(package_root, source_name, parsed_hooks, clean_export, diag)?;
     items.extend(
         prepared
             .definitions
@@ -410,13 +533,14 @@ fn declared_bootstrap_paths(
     package_root: &Path,
     source_name: &str,
 ) -> Result<Vec<PathBuf>, MarsError> {
+    let package = PackageRoot::open(package_root, source_name)?;
     let mut declared = Vec::new();
     for manifest in SOURCE_MANIFEST_PATHS {
         let path = package_root.join(manifest);
         if !path.is_file() {
             continue;
         }
-        let content = std::fs::read_to_string(&path)?;
+        let content = package.read_to_string(&path)?;
         let json: Value = serde_json::from_str(&content).map_err(|e| MarsError::Source {
             source_name: source_name.to_string(),
             message: format!("failed to parse plugin manifest `{}`: {e}", path.display()),
@@ -444,27 +568,7 @@ fn declared_bootstrap_paths(
                 package_root: package_root.to_path_buf(),
             });
         }
-        let canonical = dunce::canonicalize(&candidate).map_err(|_| {
-            MarsError::ManifestDeclaredPathMissing {
-                source_name: source_name.to_string(),
-                manifest_path: raw.display().to_string(),
-                package_root: package_root.to_path_buf(),
-            }
-        })?;
-        let canonical_root = dunce::canonicalize(package_root).map_err(|e| MarsError::Source {
-            source_name: source_name.to_string(),
-            message: format!(
-                "failed to canonicalize package root `{}`: {e}",
-                package_root.display()
-            ),
-        })?;
-        if !canonical.starts_with(&canonical_root) {
-            return Err(MarsError::ManifestDeclaredPathEscape {
-                source_name: source_name.to_string(),
-                manifest_path: raw.display().to_string(),
-                package_root: package_root.to_path_buf(),
-            });
-        }
+        package.resolve(&candidate)?;
         let rel = relative_to(package_root, &candidate)?;
         if !resolved.contains(&rel) {
             resolved.push(rel);

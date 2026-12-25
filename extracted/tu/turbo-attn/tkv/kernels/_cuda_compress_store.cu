@@ -386,11 +386,41 @@ __device__ __forceinline__ void warp_compress_regs_sc(
     // same value y was divided by), so the product recovers the true
     // rotated vector regardless of the NC storage convention below.
     if (rot_out != nullptr) {
-        #pragma unroll
-        for (int e = 0; e < EPT; e++) {
-            int d = lane * EPT + e;
-            if (d < HEAD_DIM)
-                rot_out[d] = __float2bfloat16_rn(y[e] * norm);
+        if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 4) {
+            if ((reinterpret_cast<uintptr_t>(rot_out) & 7u) == 0u) {
+                uint16_t b[4];
+                #pragma unroll
+                for (int e = 0; e < 4; e++) b[e] = __bfloat16_as_ushort(__float2bfloat16_rn(y[e] * norm));
+                uint2 v = make_uint2((uint32_t)b[0] | ((uint32_t)b[1] << 16),
+                                     (uint32_t)b[2] | ((uint32_t)b[3] << 16));
+                reinterpret_cast<uint2*>(rot_out)[lane] = v;
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++)
+                    rot_out[lane * EPT + e] = __float2bfloat16_rn(y[e] * norm);
+            }
+        } else if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 8) {
+            if ((reinterpret_cast<uintptr_t>(rot_out) & 15u) == 0u) {
+                uint16_t b[8];
+                #pragma unroll
+                for (int e = 0; e < 8; e++) b[e] = __bfloat16_as_ushort(__float2bfloat16_rn(y[e] * norm));
+                uint4 v = make_uint4((uint32_t)b[0] | ((uint32_t)b[1] << 16),
+                                     (uint32_t)b[2] | ((uint32_t)b[3] << 16),
+                                     (uint32_t)b[4] | ((uint32_t)b[5] << 16),
+                                     (uint32_t)b[6] | ((uint32_t)b[7] << 16));
+                reinterpret_cast<uint4*>(rot_out)[lane] = v;
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++)
+                    rot_out[lane * EPT + e] = __float2bfloat16_rn(y[e] * norm);
+            }
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++) {
+                int d = lane * EPT + e;
+                if (d < HEAD_DIM)
+                    rot_out[d] = __float2bfloat16_rn(y[e] * norm);
+            }
         }
     }
     if (ring_q_out != nullptr) {
@@ -406,11 +436,43 @@ __device__ __forceinline__ void warp_compress_regs_sc(
         for (int off = 16; off > 0; off >>= 1)
             amax = fmaxf(amax, __shfl_xor_sync(0xffffffff, amax, off));
         const float inv = amax > 0.f ? 127.f / amax : 0.f;
-        #pragma unroll
-        for (int e = 0; e < EPT; e++) {
-            int d = lane * EPT + e;
-            if (d < HEAD_DIM)
-                ring_q_out[d] = (int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+        if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 4) {
+            if ((reinterpret_cast<uintptr_t>(ring_q_out) & 3u) == 0u) {
+                uint32_t packed_q = 0u;
+                #pragma unroll
+                for (int e = 0; e < 4; e++) {
+                    uint8_t qv = (uint8_t)(int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+                    packed_q |= ((uint32_t)qv << (8 * e));
+                }
+                reinterpret_cast<uint32_t*>(ring_q_out)[lane] = packed_q;
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++)
+                    ring_q_out[lane * EPT + e] = (int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+            }
+        } else if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 8) {
+            if ((reinterpret_cast<uintptr_t>(ring_q_out) & 7u) == 0u) {
+                uint32_t lo = 0u, hi = 0u;
+                #pragma unroll
+                for (int e = 0; e < 4; e++) {
+                    uint8_t q0 = (uint8_t)(int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+                    uint8_t q1 = (uint8_t)(int8_t)max(-127, min(127, __float2int_rn(r[e + 4] * inv)));
+                    lo |= ((uint32_t)q0 << (8 * e));
+                    hi |= ((uint32_t)q1 << (8 * e));
+                }
+                reinterpret_cast<uint2*>(ring_q_out)[lane] = make_uint2(lo, hi);
+            } else {
+                #pragma unroll
+                for (int e = 0; e < EPT; e++)
+                    ring_q_out[lane * EPT + e] = (int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+            }
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++) {
+                int d = lane * EPT + e;
+                if (d < HEAD_DIM)
+                    ring_q_out[d] = (int8_t)max(-127, min(127, __float2int_rn(r[e] * inv)));
+            }
         }
         if (lane == 0) *ring_s_out = amax * (1.f / 127.f);
     }
@@ -498,6 +560,8 @@ __device__ __forceinline__ void warp_compress_regs_sc(
             const float LUT_T = VQ2_LUT_SIGMAS * rsqrtf((float)D_STORE);
             const float LUT_SC = (float)LUT_G / (2.0f * LUT_T);
 
+            uint32_t miss_pi_mask = 0u;
+
             #pragma unroll
             for (int pi = 0; pi < EPT / 2; pi++) {
                 float p0 = y[2 * pi], p1 = y[2 * pi + 1];
@@ -508,13 +572,16 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                 // One fallback, two ways in: a point off the grid has no cell,
                 // and a cell the builder could not bound to four carries the
                 // marker. Both mean "the 4-wide probe cannot be trusted here",
-                // and both take the exact scan.
+                // and both take the exact scan below.
                 uint32_t c4 = inb ? __ldg(&vq_lut[(int)fx * LUT_G + (int)fy])
                                   : VQ2_LUT_EXACT_SCAN;
-                float best_d = 3.0e38f;
-                int best_j = 0;
-                float best_cc = 0.0f;
-                if (c4 != VQ2_LUT_EXACT_SCAN) {
+                if (c4 == VQ2_LUT_EXACT_SCAN) {
+                    miss_pi_mask |= (1u << pi);
+                    pair_idx[pi] = 0u;
+                } else {
+                    float best_d = 3.0e38f;
+                    int best_j = 0;
+                    float best_cc = 0.0f;
                     #pragma unroll
                     for (int t = 0; t < 4; t++) {
                         int jj = (int)((c4 >> (8 * t)) & 0xFFu);
@@ -525,25 +592,125 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                         best_j = better ? jj : best_j;
                         best_cc = better ? c.z : best_cc;
                     }
-                } else {
-                    // Kept rolled: unrolled, the scan is VQ_NCENT copies of its
-                    // body for each of the lane's pairs, most of the kernel's
-                    // code, and every launch fetches its way past them on the
-                    // grid-table path. Same entries in the same order.
-                    #pragma unroll 1
-                    for (int jj = 0; jj < VQ_NCENT; jj++) {
-                        float4 c = vq_sm[jj];
-                        float d = c.z - 2.0f * (p0 * c.x + p1 * c.y);
-                        bool better = d < best_d;
-                        best_d = better ? d : best_d;
-                        best_j = better ? jj : best_j;
-                        best_cc = better ? c.z : best_cc;
+                    pair_idx[pi] = (uint32_t)best_j;
+                    if constexpr (NORM_CORRECT) {
+                        if (D_STORE == D_PAD || lane * EPT + 2 * pi < D_STORE)
+                            cent_ssq_local += best_cc;
                     }
                 }
-                pair_idx[pi] = (uint32_t)best_j;
-                if constexpr (NORM_CORRECT) {
-                    if (D_STORE == D_PAD || lane * EPT + 2 * pi < D_STORE)
-                        cent_ssq_local += best_cc;
+            }
+
+            // Hoisted exact-scan fallback outside the unrolled pi loop: keeps
+            // one shared copy instead of EPT/2 inlined copies per K/V call so
+            // the common 0-miss fast path stays compact (no I-cache bloat).
+            // Warp-cooperative when <=8 lanes miss; fused single-pass scan
+            // when >8 lanes miss so all-miss latency stays bounded too.
+            unsigned int active_pis = miss_pi_mask;
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                active_pis |= __shfl_xor_sync(0xffffffffu, active_pis, off);
+            }
+            if (active_pis != 0u) {
+                uint32_t bulk_pi_mask = 0u;
+                #pragma unroll 1
+                while (active_pis != 0u) {
+                    const int pi = __ffs((int)active_pis) - 1;
+                    active_pis &= active_pis - 1u;
+                    const bool need_exact = ((miss_pi_mask >> pi) & 1u) != 0u;
+                    unsigned int miss_mask = __ballot_sync(0xffffffffu, need_exact);
+                    if (__popc(miss_mask) > 8) {
+                        if (need_exact) bulk_pi_mask |= (1u << pi);
+                        continue;
+                    }
+                    // Compile-time unrolled mux keeps y[] in registers (0 spills).
+                    float p0 = 0.0f, p1 = 0.0f;
+                    #pragma unroll
+                    for (int k = 0; k < EPT / 2; k++) {
+                        if (k == pi) { p0 = y[2 * k]; p1 = y[2 * k + 1]; }
+                    }
+                    int best_j = 0;
+                    while (miss_mask != 0u) {
+                        const int src = __ffs((int)miss_mask) - 1;
+                        miss_mask &= miss_mask - 1u;
+                        const float sp0 = __shfl_sync(0xffffffffu, p0, src);
+                        const float sp1 = __shfl_sync(0xffffffffu, p1, src);
+                        float ld = 3.0e38f;
+                        int lj = 0;
+                        #pragma unroll 1
+                        for (int jj = lane; jj < VQ_NCENT; jj += 32) {
+                            float4 c = vq_sm[jj];
+                            float d = c.z - 2.0f * (sp0 * c.x + sp1 * c.y);
+                            bool better = d < ld;
+                            ld = better ? d : ld;
+                            lj = better ? jj : lj;
+                        }
+                        #pragma unroll
+                        for (int off = 16; off > 0; off >>= 1) {
+                            float od = __shfl_xor_sync(0xffffffffu, ld, off);
+                            int oj = __shfl_xor_sync(0xffffffffu, lj, off);
+                            bool better = (od < ld) || (od == ld && oj < lj);
+                            ld = better ? od : ld;
+                            lj = better ? oj : lj;
+                        }
+                        if (lane == src) {
+                            best_j = lj;
+                        }
+                    }
+                    if (need_exact) {
+                        #pragma unroll
+                        for (int k = 0; k < EPT / 2; k++) {
+                            if (k == pi) pair_idx[k] = (uint32_t)best_j;
+                        }
+                        if constexpr (NORM_CORRECT) {
+                            if (D_STORE == D_PAD || lane * EPT + 2 * pi < D_STORE)
+                                cent_ssq_local += vq_sm[best_j].z;
+                        }
+                    }
+                }
+                // Fused single-pass scan over vq_sm for all bulk-miss (>8 lanes) pairs:
+                // reads each centroid once instead of EPT/2 times and skips NaN pairs
+                // (where d < best_d is always false -> best_j = 0) in 0 iterations.
+                if (bulk_pi_mask != 0u) {
+                    float bd[EPT / 2];
+                    int bj[EPT / 2];
+                    uint32_t fin_mask = 0u;
+                    #pragma unroll
+                    for (int k = 0; k < EPT / 2; k++) {
+                        bd[k] = 3.0e38f;
+                        bj[k] = 0;
+                        if (((bulk_pi_mask >> k) & 1u) != 0u) {
+                            const float p0 = y[2 * k], p1 = y[2 * k + 1];
+                            if ((p0 == p0) && (p1 == p1)) {
+                                fin_mask |= (1u << k);
+                            }
+                        }
+                    }
+                    if (fin_mask != 0u) {
+                        #pragma unroll 1
+                        for (int jj = 0; jj < VQ_NCENT; jj++) {
+                            const float4 c = vq_sm[jj];
+                            #pragma unroll
+                            for (int k = 0; k < EPT / 2; k++) {
+                                if (((fin_mask >> k) & 1u) != 0u) {
+                                    const float d = c.z - 2.0f * (y[2 * k] * c.x + y[2 * k + 1] * c.y);
+                                    if (d < bd[k]) {
+                                        bd[k] = d;
+                                        bj[k] = jj;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    #pragma unroll
+                    for (int k = 0; k < EPT / 2; k++) {
+                        if (((bulk_pi_mask >> k) & 1u) != 0u) {
+                            pair_idx[k] = (uint32_t)bj[k];
+                            if constexpr (NORM_CORRECT) {
+                                if (D_STORE == D_PAD || lane * EPT + 2 * k < D_STORE)
+                                    cent_ssq_local += vq_sm[bj[k]].z;
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -1011,7 +1178,7 @@ __global__ void fused_compress_store_kernel(
     const TkvPreArgs pre,
     // 1: a warp owns one side of a (token, head), K warps then V warps per
     // token, so a step's few rows run as twice the warps, each with half
-    // the serial work. Not with `pre`.
+    // the serial work. Works with and without `pre`.
     int split_sides
 ) {
     int lane = threadIdx.x;  // 0-31
@@ -1067,24 +1234,36 @@ __global__ void fused_compress_store_kernel(
     }
     tkv_pdl_wait();
     if (pre_on) {
-        const int hs = NUM_KV_HEADS + pre.num_q_heads;
+        const int kv_slots = split_sides ? (2 * NUM_KV_HEADS) : NUM_KV_HEADS;
+        const int hs = kv_slots + pre.num_q_heads;
         n = global_warp_id / hs;
-        h = global_warp_id % hs;
+        const int slot_in_tok = global_warp_id % hs;
         if (n >= pre.rows) return;
-        if (h >= NUM_KV_HEADS) {
-            tkv_pre_q_head(pre, n, h - NUM_KV_HEADS, lane);
+        if (slot_in_tok >= kv_slots) {
+            tkv_pre_q_head(pre, n, slot_in_tok - kv_slots, lane);
             return;
         }
+        if (split_sides) {
+            side = slot_in_tok >= NUM_KV_HEADS ? 1 : 0;
+            h = slot_in_tok - side * NUM_KV_HEADS;
+        } else {
+            side = -1;
+            h = slot_in_tok;
+        }
         const long long o = ((long long) n * NUM_KV_HEADS + h) * HEAD_DIM;
-        tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
-                         + n * pre.k_tok_stride + h * HEAD_DIM,
-                     pre.raw_f16, lane, pk);
-        tkv_pre_transform(pre, pre.k_norm_w, n, lane, pk);
-        tkv_pre_store(pre.k_out + o, lane, pk);
-        tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.v_raw)
-                         + n * pre.v_tok_stride + h * HEAD_DIM,
-                     pre.raw_f16, lane, pv);
-        if (pre.v_out != nullptr) tkv_pre_store(pre.v_out + o, lane, pv);
+        if (side != 1) {
+            tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
+                             + n * pre.k_tok_stride + h * HEAD_DIM,
+                         pre.raw_f16, lane, pk);
+            tkv_pre_transform(pre, pre.k_norm_w, n, lane, pk);
+            tkv_pre_store(pre.k_out + o, lane, pk);
+        }
+        if (side != 0) {
+            tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.v_raw)
+                             + n * pre.v_tok_stride + h * HEAD_DIM,
+                         pre.raw_f16, lane, pv);
+            if (pre.v_out != nullptr) tkv_pre_store(pre.v_out + o, lane, pv);
+        }
     }
 
     if (n >= N) return;
@@ -1112,24 +1291,36 @@ __global__ void fused_compress_store_kernel(
     }
     tkv_pdl_wait();
     if (pre_on) {
-        const int hs = NUM_KV_HEADS + pre.num_q_heads;
+        const int kv_slots = split_sides ? (2 * NUM_KV_HEADS) : NUM_KV_HEADS;
+        const int hs = kv_slots + pre.num_q_heads;
         n = global_warp_id / hs;
-        h = global_warp_id % hs;
+        const int slot_in_tok = global_warp_id % hs;
         if (n >= pre.rows) return;
-        if (h >= NUM_KV_HEADS) {
-            tkv_pre_q_head(pre, n, h - NUM_KV_HEADS, lane);
+        if (slot_in_tok >= kv_slots) {
+            tkv_pre_q_head(pre, n, slot_in_tok - kv_slots, lane);
             return;
         }
+        if (split_sides) {
+            side = slot_in_tok >= NUM_KV_HEADS ? 1 : 0;
+            h = slot_in_tok - side * NUM_KV_HEADS;
+        } else {
+            side = -1;
+            h = slot_in_tok;
+        }
         const long long o = ((long long) n * NUM_KV_HEADS + h) * HEAD_DIM;
-        tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
-                         + n * pre.k_tok_stride + h * HEAD_DIM,
-                     pre.raw_f16, lane, pk);
-        tkv_pre_transform(pre, pre.k_norm_w, n, lane, pk);
-        tkv_pre_store(pre.k_out + o, lane, pk);
-        tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.v_raw)
-                         + n * pre.v_tok_stride + h * HEAD_DIM,
-                     pre.raw_f16, lane, pv);
-        if (pre.v_out != nullptr) tkv_pre_store(pre.v_out + o, lane, pv);
+        if (side != 1) {
+            tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
+                             + n * pre.k_tok_stride + h * HEAD_DIM,
+                         pre.raw_f16, lane, pk);
+            tkv_pre_transform(pre, pre.k_norm_w, n, lane, pk);
+            tkv_pre_store(pre.k_out + o, lane, pk);
+        }
+        if (side != 0) {
+            tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.v_raw)
+                             + n * pre.v_tok_stride + h * HEAD_DIM,
+                         pre.raw_f16, lane, pv);
+            if (pre.v_out != nullptr) tkv_pre_store(pre.v_out + o, lane, pv);
+        }
     }
 
     if (n >= N) return;
@@ -1167,15 +1358,19 @@ __global__ void fused_compress_store_kernel(
     // A one-side warp stages only its own codebook (vq builds run one warp
     // per block, so no other warp reads the table it skips).
     if (VQ_MODE_K && (side != 1 || WARPS_PER_BLOCK > 1)) {
+        const float2* vq_k2 = reinterpret_cast<const float2*>(vq_k_centroids);
+        #pragma unroll
         for (int i = lane; i < VQ_NCENT_K; i += 32) {
-            float cx = vq_k_centroids[2 * i], cy = vq_k_centroids[2 * i + 1];
-            s_vq_k[i] = make_float4(cx, cy, cx * cx + cy * cy, 0.0f);
+            float2 c = __ldg(vq_k2 + i);
+            s_vq_k[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
         }
     }
     if (VQ_MODE_V && (side != 0 || WARPS_PER_BLOCK > 1)) {
+        const float2* vq_v2 = reinterpret_cast<const float2*>(vq_v_centroids);
+        #pragma unroll
         for (int i = lane; i < VQ_NCENT_V; i += 32) {
-            float cx = vq_v_centroids[2 * i], cy = vq_v_centroids[2 * i + 1];
-            s_vq_v[i] = make_float4(cx, cy, cx * cx + cy * cy, 0.0f);
+            float2 c = __ldg(vq_v2 + i);
+            s_vq_v[i] = make_float4(c.x, c.y, c.x * c.x + c.y * c.y, 0.0f);
         }
     }
     __syncwarp();
@@ -1226,7 +1421,10 @@ __global__ void fused_compress_store_kernel(
             *reinterpret_cast<__nv_bfloat16*>(nrow + k_norm_offset) = k_norm;
         }
     }
-    if (side == 0) return;
+    if (side == 0) {
+        tkv_pdl_launch_dependents();
+        return;
+    }
 
     // Compress V at the layout's V_packed / V_norm offsets.
     int v_packed_offset = V_PACKED_OFF + h * V_PACKED_DIM;
@@ -1380,10 +1578,40 @@ __device__ __forceinline__ void tkv_rc_compress_row(
     const unsigned short* x =
         reinterpret_cast<const unsigned short*>(pr.y + pr.y_addr.at(o, h));
     float y[EPT], sc[EPT];
-    #pragma unroll
-    for (int e = 0; e < EPT; e++) {
-        int d = lane * EPT + e;
-        y[e] = (d < HEAD_DIM) ? __bfloat162float(__ushort_as_bfloat16(__ldcg(x + d))) : 0.0f;
+    if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 4) {
+        if ((reinterpret_cast<uintptr_t>(x) & 7u) == 0u) {
+            const uint2 v = __ldcg(reinterpret_cast<const uint2*>(x) + lane);
+            y[0] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.x & 0xffffu)));
+            y[1] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.x >> 16)));
+            y[2] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.y & 0xffffu)));
+            y[3] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.y >> 16)));
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++)
+                y[e] = __bfloat162float(__ushort_as_bfloat16(__ldcg(x + lane * EPT + e)));
+        }
+    } else if constexpr (HEAD_DIM % EPT == 0 && HEAD_DIM == 32 * EPT && EPT == 8) {
+        if ((reinterpret_cast<uintptr_t>(x) & 15u) == 0u) {
+            const uint4 v = __ldcg(reinterpret_cast<const uint4*>(x) + lane);
+            y[0] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.x & 0xffffu)));
+            y[1] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.x >> 16)));
+            y[2] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.y & 0xffffu)));
+            y[3] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.y >> 16)));
+            y[4] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.z & 0xffffu)));
+            y[5] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.z >> 16)));
+            y[6] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.w & 0xffffu)));
+            y[7] = __bfloat162float(__ushort_as_bfloat16((unsigned short)(v.w >> 16)));
+        } else {
+            #pragma unroll
+            for (int e = 0; e < EPT; e++)
+                y[e] = __bfloat162float(__ushort_as_bfloat16(__ldcg(x + lane * EPT + e)));
+        }
+    } else {
+        #pragma unroll
+        for (int e = 0; e < EPT; e++) {
+            int d = lane * EPT + e;
+            y[e] = (d < HEAD_DIM) ? __bfloat162float(__ushort_as_bfloat16(__ldcg(x + d))) : 0.0f;
+        }
     }
     tkv_load_scale(SIDE == 0 ? a.k_scale_inv : a.v_scale_inv, lane, sc);
     if (slot < 0) return;

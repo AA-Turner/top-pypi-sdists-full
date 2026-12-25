@@ -1,10 +1,19 @@
-"""Library for parsing and encoding ExtraProperty."""
+"""Library for parsing and encoding ExtraProperty and ExtraComponent."""
 
-from dataclasses import dataclass
-from typing import Any
+from __future__ import annotations
 
-from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
+import re
+from dataclasses import dataclass, field
+
+from ical.parsing.component import ParsedComponent
+from ical.parsing.property import (
+    ParsedProperty,
+    ParsedPropertyParameter,
+    RE_CONTROL_CHARS,
+)
 from ical.types.data_types import DATA_TYPE
+
+_VALID_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 
 
 @dataclass
@@ -24,6 +33,15 @@ class ExtraProperty:
     params: list[ExtraPropertyParameter] | None = None
 
 
+@dataclass
+class ExtraComponent:
+    """A sub-component that is not defined in the model."""
+
+    name: str
+    properties: list[ExtraProperty] = field(default_factory=list)
+    components: list[ExtraComponent] = field(default_factory=list)
+
+
 @DATA_TYPE.register(name="ExtraProperty", disable_value_param=True)
 class ExtraPropertyEncoder:
     """Encoder for ExtraProperty."""
@@ -33,19 +51,27 @@ class ExtraPropertyEncoder:
         return ExtraProperty
 
     @classmethod
-    def __encode_property__(cls, value: Any) -> ParsedProperty:
-        """Encoded the property from the object model to the ics string value."""
-        if not isinstance(value, dict):
-            raise ValueError(f"Invalid extra property: {value}")
+    def __encode_property__(cls, value: ExtraProperty) -> ParsedProperty:
+        """Encode an ExtraProperty into a ParsedProperty."""
+        if not _VALID_NAME_RE.fullmatch(value.name):
+            raise ValueError(f"Invalid RFC 5545 property name: {value.name!r}")
+        raw_value = value.value
+        if "\n" in raw_value:
+            raw_value = raw_value.replace("\r\n", "\\n").replace("\n", "\\n")
+        raw_value = RE_CONTROL_CHARS.sub("", raw_value)
+        params: list[ParsedPropertyParameter] | None = None
+        if value.params:
+            params = []
+            for param in value.params:
+                if not _VALID_NAME_RE.fullmatch(param.name):
+                    raise ValueError(f"Invalid RFC 5545 parameter name: {param.name!r}")
+                params.append(
+                    ParsedPropertyParameter(name=param.name, values=list(param.values))
+                )
         return ParsedProperty(
-            name=value["name"],
-            value=value["value"],
-            params=[
-                ParsedPropertyParameter(name=param["name"], values=param["values"])
-                for param in value["params"]
-            ]
-            if value.get("params")
-            else None,
+            name=value.name,
+            value=raw_value,
+            params=params,
         )
 
     @classmethod
@@ -57,11 +83,36 @@ class ExtraPropertyEncoder:
             params=[
                 ExtraPropertyParameter(
                     name=param.name,
-                    # Ignore timezone hack.
-                    values=[v for v in param.values if isinstance(v, str)],
+                    values=list(param.values),
                 )
                 for param in prop.params
             ]
             if prop.params
             else None,
         )
+
+
+def parse_extra_component(component: ParsedComponent) -> ExtraComponent:
+    """Convert a ParsedComponent into an ExtraComponent."""
+    return ExtraComponent(
+        name=component.name,
+        properties=[
+            ExtraPropertyEncoder.__parse_property_value__(prop)
+            for prop in component.properties
+        ],
+        components=[parse_extra_component(child) for child in component.components],
+    )
+
+
+def encode_extra_component(component: ExtraComponent) -> ParsedComponent:
+    """Encode an ExtraComponent into a ParsedComponent."""
+    if not _VALID_NAME_RE.fullmatch(component.name):
+        raise ValueError(f"Invalid RFC 5545 component name: {component.name!r}")
+    return ParsedComponent(
+        name=component.name,
+        properties=[
+            ExtraPropertyEncoder.__encode_property__(prop)
+            for prop in component.properties
+        ],
+        components=[encode_extra_component(child) for child in component.components],
+    )

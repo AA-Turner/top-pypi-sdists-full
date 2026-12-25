@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pysignalr
-Version: 1.3.4
+Version: 1.4.0
 Summary: Modern, reliable and async-ready client for SignalR protocol
 Project-URL: Repository, https://github.com/baking-bad/pysignalr
 Project-URL: Homepage, https://github.com/baking-bad/pysignalr
@@ -14,7 +14,6 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -23,10 +22,12 @@ Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Typing :: Typed
-Requires-Python: <4,>=3.10
+Requires-Python: <4,>=3.11
 Requires-Dist: aiohttp
 Requires-Dist: msgpack
+Requires-Dist: multidict
 Requires-Dist: websockets<18,>=15.0.1
+Requires-Dist: yarl
 Description-Content-Type: text/markdown
 
 # pysignalr
@@ -206,15 +207,21 @@ with suppress(KeyboardInterrupt, asyncio.CancelledError):
 | --------- | ---- | ------- | ----------- |
 | `url` | `str` | *required* | The SignalR server URL |
 | `protocol` | `Protocol \| None` | `JSONProtocol()` | Protocol for message encoding/decoding |
-| `headers` | `dict[str, str] \| None` | `None` | Additional headers for the WebSocket handshake |
+| `headers` | `dict[str, str] \| None` | `None` | HTTP headers for negotiation and WebSocket upgrade. Read before each connection attempt |
 | `ping_interval` | `int` | `10` | Keepalive ping interval in seconds |
 | `connection_timeout` | `int` | `10` | Connection timeout in seconds |
 | `max_size` | `int \| None` | `1048576` | Maximum WebSocket message size (1 MB) |
 | `retry_sleep` | `float` | `1` | Initial retry delay in seconds |
 | `retry_multiplier` | `float` | `1.1` | Exponential backoff multiplier |
-| `retry_count` | `int` | `10` | Maximum number of retries |
-| `access_token_factory` | `Callable[[], str] \| None` | `None` | Function that returns an access token |
+| `retry_count` | `int` | `10` | Consecutive failed attempts before raising `NegotiationFailure` |
+| `access_token_factory` | `Callable[[], str \| Awaitable[str]] \| None` | `None` | Called before each connection attempt. Can return a token directly or asynchronously. A non-empty token takes precedence over other authorization credentials |
 | `ssl` | `ssl.SSLContext \| None` | `None` | Custom SSL context |
+
+Each reconnect starts at the original hub URL. A successful hub handshake resets the retry count and delay. Network failures, timeouts, unreadable negotiation responses, HTTP 429 and 5xx responses use the same retry limit. Delays grow up to 60 seconds. HTTP 401 and 403 raise `AuthorizationError` immediately. Exceptions from `access_token_factory` propagate to the caller.
+
+If a keepalive ping detects a disconnect, the client finishes the active handler and processes buffered messages before reconnecting. A handler that waits indefinitely can delay reconnection. Cancelling the task running `run()` still interrupts processing.
+
+The client requests negotiation version 1 by default and accepts version 0 responses. It keeps HTTP credentials out of hub messages and WebSocket debug traces. Redirects drop caller headers when the origin changes, except for HTTP to HTTPS on the same host and default ports. Server cookies are scoped to their origin and path.
 
 #### Methods
 

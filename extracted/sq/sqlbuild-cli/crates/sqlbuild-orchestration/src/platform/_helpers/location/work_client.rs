@@ -5,10 +5,8 @@ use uuid::Uuid;
 use crate::node_states::models::ChangedBuildReport;
 use crate::platform::constants::PREVIEW_COPY_TIMEOUT;
 use crate::platform::models::{
-    LocationHealthObservation, LocationHealthReport, LocationWorkClaim, LocationWorkClient,
-    LocationWorkResult,
+    LocationHealthReport, LocationWorkClaim, LocationWorkClient, LocationWorkResult,
 };
-use crate::run_core::runs::models::RecallDeliveryInvocation;
 use crate::run_output::models::{RecallDeliveryCursor, RecallDeliveryPage};
 use crate::warehouse_metadata::models::{
     MetadataBatch, PreviewCopy, PreviewCopyRead, StatisticsDueRead, StatisticsRead,
@@ -21,6 +19,7 @@ use dagnet_api::api::main::client_response::client_response;
 use dagnet_api::api::models::MutationResponse;
 use dagnet_server::platform::models::LocationWorkPoll;
 use dagnet_server::platform::models::LocationWorkProgress;
+use dagnet_server::runs::models::{RecallDeliveryRunCursor, RecallDeliveryRunsPage};
 
 impl LocationWorkClient {
     /// Follows `target`'s change feed, calling `wake` each time the server says work was queued for this location or the feed may have missed it, until the feed ends or reaches its time limit. A change notice it cannot read wakes it too, since it may have been about work; keepalives never do.
@@ -52,7 +51,10 @@ impl LocationWorkClient {
     pub async fn recent_health(
         &self,
         target: &str,
-    ) -> Result<Vec<LocationHealthObservation>, ClientError> {
+    ) -> Result<
+        Vec<dagnet_server::location_health::models::Observation<LocationHealthReport>>,
+        ClientError,
+    > {
         let mut endpoint = self.connection.endpoint(&[
             "api",
             "locations",
@@ -148,17 +150,30 @@ impl LocationWorkClient {
             .await
     }
 
-    /// The worker invocations of the target's runs that ended at or after `since`, oldest run first.
-    pub async fn recall_deliveries(
+    /// One page of the worker invocations and scheduler decisions of the target's runs that ended at or after `since`, after `after` when continuing.
+    pub async fn recall_delivery_runs(
         &self,
         target: &str,
         since: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Vec<RecallDeliveryInvocation>, ClientError> {
-        let mut endpoint = self.target_endpoint(target, &["recall-deliveries"])?;
-        endpoint.query_pairs_mut().append_pair(
-            "since",
-            &since.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-        );
+        after: Option<RecallDeliveryRunCursor>,
+    ) -> Result<RecallDeliveryRunsPage, ClientError> {
+        let mut endpoint = self.target_endpoint(target, &["recall-deliveries", "runs"])?;
+        {
+            let mut pairs = endpoint.query_pairs_mut();
+            let time = |at: chrono::DateTime<chrono::Utc>| {
+                at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+            };
+            pairs.append_pair("since", &time(since));
+            for (name, value) in [
+                ("after_ended_at", after.map(|after| time(after.ended_at))),
+                ("after_run_id", after.map(|after| after.run_id.to_string())),
+                ("after_listed_at", after.map(|after| time(after.listed_at))),
+            ] {
+                if let Some(value) = value {
+                    pairs.append_pair(name, &value);
+                }
+            }
+        }
         client_response(self.connection.client.get(endpoint)).await
     }
 

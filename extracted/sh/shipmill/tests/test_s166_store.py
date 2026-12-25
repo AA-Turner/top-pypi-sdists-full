@@ -16,13 +16,13 @@ from shipmill.model import ItemRef, StoredVerdict, VerdictKey, VerdictStore
 from shipmill.store import Kept, answers, cache, codec, files
 from shipmill.store import verdict_row as store_verdict_row
 
-from .test_v2_imports import SRC, imports, under
+from .test_v2_imports import RE_ALLOWED, SRC, imports, under
 
 T0 = dt.datetime(2026, 12, 15, 9, 0, tzinfo=dt.UTC)
 LOCAL = "/dev/disk3s5 on / (apfs, local, journaled)\n"
-TRIAGE_READS = ("shipmill.state", "shipmill.item_facts", "shipmill.readings", "shipmill.item_cache")
-"""The triage read (`state.triage`), its extraction of an item's facts and texts, the readings
-it derives, and the old cache module that reads through them"""
+TRIAGE_READS = ("shipmill.state", "shipmill.item_facts", "shipmill.item_cache")
+"""The triage read (`state.triage`), its extraction of an item's facts and texts, and the old cache module
+that reads through them"""
 
 
 def modules(*packages: str) -> list[Path]:
@@ -104,13 +104,13 @@ def test_s166_23_verdict_row_is_in_store() -> None:
     assert store_verdict_row.TABLE in codec.TABLES
     old = ast.parse((SRC / "verdict_row.py").read_text(encoding="utf-8"))
     assert not [n for n in old.body if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Assign))]
-    for name in ("COLUMNS", "TABLE", "encode", "decode", "matching", "threads", "pull_key", "key_json"):
+    for name in ("TABLE", "encode", "decode", "matching", "threads", "pull_key", "key_json"):
         assert getattr(verdict_row, name) is getattr(store_verdict_row, name), name
 
 
 def test_s166_23_store_files_holds_the_file_and_mount_checks(tmp_path: Path) -> None:
     """S-166-23 (S-9): `store.files` holds the cache's file name, the synced-folder check and
-    `mount`'s lines, and is the one `store` module that imports `re`"""
+    `mount`'s lines, and it and every other `store` module that imports `re` is on `RE_ALLOWED`"""
     assert files.FILE.fullmatch(files.NAME) and files.NAME.removeprefix("items-v") == f"{codec.SCHEMA}.db"
     assert files.mount_type(Path("/"), LOCAL) == "apfs"
     assert files.mount_type(Path("/"), "server:/x / nfs4 rw 0 0\n") == "nfs4"
@@ -118,8 +118,9 @@ def test_s166_23_store_files_holds_the_file_and_mount_checks(tmp_path: Path) -> 
     assert files.synced(tmp_path, LOCAL) is None
     for name in ("NAME", "FILE", "SYNCED", "NETWORK", "mount_type", "mounts", "synced", "state_folder", "sweep"):
         assert getattr(item_cache, name) is getattr(files, name), name
-    users = {path.name for path in modules("store") for imp in imports(SRC, path) if under(imp.target, ("re",))}
-    assert users == {"files.py"}
+    users = {imp.module for path in modules("store") for imp in imports(SRC, path) if under(imp.target, ("re",))}
+    assert "shipmill.store.files" in users
+    assert users <= {module for module, _ in RE_ALLOWED}
 
 
 def test_s166_23_no_read_in_store_or_forge_takes_a_marker() -> None:
@@ -156,7 +157,7 @@ def test_s166_the_old_cache_reads_texts_as_the_triage_read_does(tmp_path: Path) 
         assert isinstance(old, cache.Cache)
         author = item_cache.author_of(["amy", "OWNER", False])
         ref = ItemRef("acme/widget", 7)
-        assert old.extract(ref, "plain prose", author, T0) == (False, (), ())
+        assert old.extract(ref, "plain prose", author, T0) == (False, (), (), ())
         with pytest.raises(ShipmillError, match="no text extraction"):
             bare.extract(ref, "plain prose", author, T0)
     finally:

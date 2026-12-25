@@ -219,15 +219,12 @@ def _declarer(server_args):
 
 def _pair_kv_dtype_and_backend(server_args, write) -> None:
     "Pair the plugin cache dtype with its attention backend."
-    try:
-        from sglang.srt.plugins import kv_cache as sg_kv
-    except ImportError:  # no plugin registry: nothing is paired
-        return
+    from tkv.integrations.sglang import _registry
 
     dtype = getattr(server_args, "kv_cache_dtype", None)
     backend = getattr(server_args, "attention_backend", None)
-    if backend is None and dtype is not None and sg_kv.is_registered(dtype):
-        paired = sg_kv.get_paired_attention_backend(dtype)
+    if backend is None and dtype is not None and _registry.is_kv_cache_registered(dtype):
+        paired = _registry.get_paired_attention_backend(dtype)
         if paired is not None:
             logger.info(
                 "Auto-selecting --attention-backend %r for plugin-registered "
@@ -237,7 +234,7 @@ def _pair_kv_dtype_and_backend(server_args, write) -> None:
             )
             write(attention_backend=paired)
     elif backend is not None and dtype == "auto":
-        paired_dtype = sg_kv.find_dtype_paired_with_backend(backend)
+        paired_dtype = _registry.find_dtype_paired_with_backend(backend)
         if paired_dtype is not None:
             logger.info(
                 "Auto-selecting --kv-cache-dtype %r for plugin-paired "

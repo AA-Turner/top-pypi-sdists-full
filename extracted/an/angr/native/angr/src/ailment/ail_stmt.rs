@@ -677,8 +677,26 @@ impl AilStatement {
                     },
                 )
             }
-            // Label has no expression subtrees to walk, and the variable of a switch-case head
-            // is not rewritten.
+            StmtInner::IncompleteSwitchCaseHeadStatement {
+                switch_variable,
+                cases,
+            } => {
+                let (c, r) = walk(switch_variable);
+                if !c {
+                    return (false, self.clone());
+                }
+                (
+                    true,
+                    AilStatement {
+                        header: self.header.clone(),
+                        inner: StmtInner::IncompleteSwitchCaseHeadStatement {
+                            switch_variable: r,
+                            cases: cases.clone(),
+                        },
+                    },
+                )
+            }
+            // Label and NoOp have no expression subtrees to walk.
             _ => (false, self.clone()),
         }
     }
@@ -910,42 +928,14 @@ impl AilStatement {
 }
 
 #[pyclass(name = "Statement", module = "angr.rustylib.ailment")]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Statement {
     pub stmt: AilStatement,
-    /// Cached ``Py<int>``. See ``Expression::pykind``.
-    pykind: Py<pyo3::types::PyAny>,
-}
-
-impl Clone for Statement {
-    fn clone(&self) -> Self {
-        Python::attach(|py| Self {
-            stmt: self.stmt.clone(),
-            pykind: self.pykind.clone_ref(py),
-        })
-    }
-}
-
-/// See ``ail_expr::EXPR_PYKINDS`` for rationale.
-static STMT_PYKINDS: pyo3::sync::PyOnceLock<[Py<pyo3::types::PyAny>; 12]> =
-    pyo3::sync::PyOnceLock::new();
-
-fn stmt_pykind_for(py: Python<'_>, kind: StatementKind) -> Py<pyo3::types::PyAny> {
-    use pyo3::IntoPyObjectExt;
-    let arr = STMT_PYKINDS.get_or_init(py, || {
-        std::array::from_fn(|i| {
-            (i as u8)
-                .into_py_any(py)
-                .expect("u8 -> Py<int> cannot fail")
-        })
-    });
-    arr[kind as usize].clone_ref(py)
 }
 
 impl Statement {
     pub fn wrap(stmt: AilStatement) -> Self {
-        let pykind = Python::attach(|py| stmt_pykind_for(py, stmt.kind()));
-        Self { stmt, pykind }
+        Self { stmt }
     }
 }
 
@@ -1424,13 +1414,6 @@ impl Statement {
         self.stmt.kind().as_str()
     }
 
-    /// Cached ``Py<int>`` form of the kind tag. Pre-materialized at
-    /// construction; access is a single ``clone_ref``.
-    #[getter]
-    fn pykind(&self, py: Python<'_>) -> Py<pyo3::types::PyAny> {
-        self.pykind.clone_ref(py)
-    }
-
     fn clear_hash(&mut self) {
         self.stmt.header.cached_hash.take();
     }
@@ -1782,7 +1765,9 @@ impl Statement {
                 CFGTarget::Expr(e) => e.header.depth + 1,
                 CFGTarget::Symbol(_) => 1,
             }),
-            StmtInner::IncompleteSwitchCaseHeadStatement { .. } => Ok(1),
+            StmtInner::IncompleteSwitchCaseHeadStatement {
+                switch_variable, ..
+            } => Ok(switch_variable.header.depth + 1),
             _ => Err(PyAttributeError::new_err("no 'depth' on this Statement")),
         }
     }

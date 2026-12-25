@@ -294,9 +294,12 @@ class HomeCopy:
         append's spill, an upload waiting for its scan, or a receipt's intent? (Devin on #7300.)"""
         from probe.sdk.run.closing.pod_spill import make_spill_plan
 
+        from probe.sdk.delivery.journal.row_log.row_log import count_unlanded_rows
+
         # Uncapped: the plan counts `waiting/` as staged bytes, which a cap of 0 would leave out.
-        return any(_get_folder(member.name) in WORK_FOLDERS
-                   for member in make_spill_plan(self.queue, max_bytes=_NO_CAP).members)
+        return count_unlanded_rows(self.queue) > 0 or any(
+            _get_folder(member.name) in WORK_FOLDERS
+            for member in make_spill_plan(self.queue, max_bytes=_NO_CAP).members)
 
     def remove(self) -> bool:
         """Delete the copy (the queue it kept is empty): first a rename out of the copies' folder, so a service taking
@@ -830,6 +833,7 @@ def _read_op_facts(name: str, data: bytes) -> tuple[str | None, str | None]:
     `_UNSTAGED` for bytes never staged, which no copy holds), and its producer id. A receipt's intent holds its op
     (`{"op": ...}`)."""
     from ...journal.contract import has_plain_names
+    from ...journal.row_log.row_ops import SPLIT_PRODUCER_KEY
     from ...ops.ops import DELIVERY_NAMESPACE
 
     try:
@@ -840,7 +844,8 @@ def _read_op_facts(name: str, data: bytes) -> tuple[str | None, str | None]:
         op = op["op"]
     if not isinstance(op, dict):
         return None, None
-    producer = op.get("producer_id") if isinstance(op.get("producer_id"), str) else None
+    producer = op.get("producer_id") or op.get(SPLIT_PRODUCER_KEY)
+    producer = producer if isinstance(producer, str) else None
     if op.get("kind") == _MULTIPART_KIND:
         # Its own queue, written outside `_append`: its producer is `queued_by`. No staged bytes go with it.
         return None, producer or (op.get("queued_by") if isinstance(op.get("queued_by"), str) else None)

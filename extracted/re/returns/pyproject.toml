@@ -4,7 +4,7 @@ requires = ["poetry-core>=2"]
 
 [tool.poetry]
 name = "returns"
-version = "0.30.0"
+version = "0.31.0"
 description = "Make your functions return something meaningful, typed, and safe!"
 license = "BSD-3-Clause"
 
@@ -53,7 +53,7 @@ python = "^3.11"
 typing-extensions = ">=4.0,<5.0"
 pytest = {version = ">=8,<10", optional = true}
 hypothesis = {version = "^6.151", optional = true}
-mypy = {version = ">=1.19,<2.5", optional = true}
+mypy = {version = ">=1.19,<2.6", optional = true}
 
 [tool.poetry.extras]
 compatible-mypy = ["mypy"]
@@ -61,10 +61,10 @@ check-laws = ["pytest", "hypothesis"]
 
 [tool.poetry.group.dev.dependencies]
 anyio = "^4.3"
-trio = "^0.34"
+trio = ">=0.34,<0.36"
 attrs = "^26.1"
-httpx = "^0.28"
-wemake-python-styleguide = "^1.7"
+httpx = ">=0.28,<0.30"
+wemake-python-styleguide = { version = "^1.9", extras = [ "mcp" ] }
 slotscheck = "^0.21"
 ruff = "^0.17"
 pytest-cov = "^7.1"

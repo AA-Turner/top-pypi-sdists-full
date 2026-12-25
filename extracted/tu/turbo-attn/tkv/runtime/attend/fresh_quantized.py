@@ -195,25 +195,85 @@ def qk_prologue_reference(q, k, qk_norm=None, rope=None):
 
 
 def bypass_attention(q, k, v, cu_q, cu_k, max_q, max_k, causal, scale, out):
-    """The bf16 bypass prefill (``turbo_prefill`` + ``BypassLoader``) on packed varlen
-    ``(tokens, heads, D)``: the route's fallback and the benchmarks' baseline."""
-    from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
-    from tkv.kernels.loaders import BypassLoader
+    """Unpaged bf16/fp16 attention via built-in PyTorch SDPA on packed varlen
+    ``(tokens, heads, D)``: the route's fallback and the benchmarks' baseline
+    (zero CuTeDSL dependency)."""
+    nq, nk = int(q.shape[0]), int(k.shape[0])
+    head_dim = int(q.shape[2])
+    if nq == 0 or nk == 0:
+        if out is None:
+            return q.new_zeros(q.shape)
+        out.zero_()
+        return out
+    enable_gqa = q.shape[1] != k.shape[1]
+    if (
+        cu_q.numel() == 2
+        and cu_k.numel() == 2
+        and int(max_q) == nq
+        and int(max_k) == nk
+        and (not causal or nq == nk)
+    ):
+        res = (
+            torch.nn.functional.scaled_dot_product_attention(
+                q.unsqueeze(0).transpose(1, 2),
+                k.unsqueeze(0).transpose(1, 2),
+                v.unsqueeze(0).transpose(1, 2),
+                is_causal=causal,
+                scale=scale,
+                enable_gqa=enable_gqa,
+            )
+            .transpose(1, 2)
+            .squeeze(0)
+        )
+    elif (
+        q.is_cuda
+        and q.dtype in (torch.float16, torch.bfloat16)
+        and head_dim <= 256
+        and head_dim % 8 == 0
+    ):
+        from torch.nn.attention.varlen import varlen_attn
 
-    res = turbo_prefill(
-        q.unsqueeze(0),
-        loader=BypassLoader.from_bf16(k.unsqueeze(0), v.unsqueeze(0)),
-        causal=causal,
-        softmax_scale=scale,
-        cu_seqlens_q=cu_q,
-        cu_seqlens_k=cu_k,
-        max_seqlen_q=max_q,
-        max_seqlen_k=max_k,
-        # The kernel writes any 16-byte aligned rows, so a strided out (a
-        # column slice of a wider buffer) takes them in place.
-        out=None if out is None else out.unsqueeze(0),
-    )
-    return res.reshape(q.shape) if out is None else out
+        qc = q if q.stride(-1) == 1 else q.contiguous()
+        kc = k if k.stride(-1) == 1 else k.contiguous()
+        vc = v if v.stride(-1) == 1 else v.contiguous()
+        win = (-1, 0) if causal else (-1, -1)
+        res = varlen_attn(
+            qc,
+            kc,
+            vc,
+            cu_q.to(torch.int32),
+            cu_k.to(torch.int32),
+            int(max_q),
+            int(max_k),
+            scale=scale,
+            window_size=win,
+            enable_gqa=enable_gqa,
+        )
+    else:
+        res = torch.zeros_like(q)
+        for a, b, ka, kb in _segments(cu_q, cu_k):
+            if b == a or kb == ka:
+                continue
+            lq, lk = b - a, kb - ka
+            use_is_causal = causal and lq == lk
+            seg_mask = None
+            if causal and lq != lk:
+                pos = torch.arange(lq, device=q.device)[:, None] + (lk - lq)
+                seg_mask = torch.arange(lk, device=q.device)[None, :] <= pos
+            seg_out = torch.nn.functional.scaled_dot_product_attention(
+                q[a:b].transpose(0, 1).unsqueeze(0),
+                k[ka:kb].transpose(0, 1).unsqueeze(0),
+                v[ka:kb].transpose(0, 1).unsqueeze(0),
+                attn_mask=seg_mask,
+                is_causal=use_is_causal,
+                scale=scale,
+                enable_gqa=enable_gqa,
+            ).squeeze(0)
+            res[a:b].copy_(seg_out.transpose(0, 1))
+    if out is None:
+        return res
+    out.copy_(res)
+    return out
 
 
 def attend_fresh_quantized(

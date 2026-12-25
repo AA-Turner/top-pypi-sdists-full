@@ -793,6 +793,7 @@ class PreviewSetPlansLicenseChangeUpsertLicenseTypedDict(TypedDict):
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[
         Nullable[PreviewSetPlansLicenseChangeUpsertLicenseCustomizeTypedDict]
@@ -807,6 +808,8 @@ class PreviewSetPlansLicenseChangeUpsertLicense(BaseModel):
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[PreviewSetPlansLicenseChangeUpsertLicenseCustomize] = (
@@ -818,7 +821,14 @@ class PreviewSetPlansLicenseChangeUpsertLicense(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)
@@ -1021,6 +1031,8 @@ class PreviewSetPlansLicenseChangeTypedDict(TypedDict):
     r"""Previous included / prepaid_only / version. Null when created or removed, or when no row scalar changed."""
     version_slug: NotRequired[str]
     r"""Version slug of the license-plan row this link points at."""
+    unlimited: NotRequired[bool]
+    r"""Whether this plan allows unlimited license assignments."""
     customize: NotRequired[PreviewSetPlansLicenseChangeCustomize1TypedDict]
     r"""The item and price diff applied to this parent-plan link."""
     metadata: NotRequired[Dict[str, Any]]
@@ -1052,6 +1064,9 @@ class PreviewSetPlansLicenseChange(BaseModel):
     version_slug: Optional[str] = None
     r"""Version slug of the license-plan row this link points at."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this plan allows unlimited license assignments."""
+
     customize: Optional[PreviewSetPlansLicenseChangeCustomize1] = None
     r"""The item and price diff applied to this parent-plan link."""
 
@@ -1066,7 +1081,14 @@ class PreviewSetPlansLicenseChange(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "customize", "metadata", "plan", "plan_change"]
+            [
+                "version_slug",
+                "unlimited",
+                "customize",
+                "metadata",
+                "plan",
+                "plan_change",
+            ]
         )
         nullable_fields = set(["previous_attributes", "plan_change"])
         serialized = handler(self)

@@ -326,13 +326,13 @@ class EntityReadsMixin:
         return dict(self.client.get_sub_note(value))
 
     def _load_paper_entity(self, value: str) -> dict:
-        """``paper:<uuid>``: the saved paper's row, then its digest.
+        """``paper:<uuid>``: the saved paper's row.
 
-        The row's 404 is the paper's not-found (a restricted or deleted paper
-        reads as absent). `Client.get_paper` says how a missing digest reads.
+        Its 404 is the paper's not-found (a restricted or deleted paper reads
+        as absent).
         """
-        # Both reads put the id in a URL path, and the route types it a UUID:
-        # refuse anything else here so a `/` or `..` cannot re-steer them.
+        # The read puts the id in a URL path, and the route types it a UUID:
+        # refuse anything else here so a `/` or `..` cannot re-steer it.
         try:
             uuid.UUID(value)
         except ValueError:
@@ -342,7 +342,7 @@ class EntityReadsMixin:
                 f"from find_papers is not one; name that paper by its link",
                 status=422,
             ) from None
-        return self.client.get_paper(value, should_include_digest=True)
+        return self.client.get_paper(value)
 
     def experiment(self, experiment_id: str, *, project_id: str | None = None) -> dict:
         """One experiment through the experiment API (light experiments R4):

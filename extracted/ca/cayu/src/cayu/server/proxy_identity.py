@@ -31,12 +31,13 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final, Self
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException
+from fastapi import HTTPException, routing
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import (
     HTTPConnection,  # noqa: TC002 - Auth annotations are inspected at runtime.
 )
+from starlette.routing import compile_path
 
 from cayu.connections._asker import remember as remember_asker
 from cayu.server._browser_client import is_browser_client_endpoint
@@ -60,9 +61,11 @@ from cayu.server.oidc import (
 )
 from cayu.server.service import ProductPrincipal
 from cayu.server.static import DashboardStaticFiles
+from cayu.server.web_app import _route_path
 
 if TYPE_CHECKING:
     import httpx
+    from fastapi import APIRouter
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +276,39 @@ def proxy_identity_configured(environ: Mapping[str, str] | None = None) -> bool:
     return True
 
 
+class _ControlPlaneRoute(routing.APIRoute):
+    """FastAPI preserves the route class and endpoint when copying a router."""
+
+
+def _bind_routes(router: APIRouter) -> APIRouter:
+    """Bind the API-relative template before returning the router to the host."""
+
+    router.route_class = routing.APIRoute
+    contexts = getattr(routing, "iter_route_contexts", None)
+    if contexts is None:
+        entries = [(route, getattr(route, "path", None)) for route in router.routes]
+    else:
+        entries = [
+            (getattr(context, "original_route", None), getattr(context, "path", None))
+            for context in contexts(router.routes)
+        ]
+    bindings = [
+        (route.endpoint, path.removeprefix(router.prefix))
+        for route, path in entries
+        if isinstance(route, _ControlPlaneRoute)
+        and isinstance(path, str)
+        and path.startswith(router.prefix + "/")
+    ]
+    if not bindings or len(bindings) != len(entries):
+        logger.warning(
+            "Cannot identify control-plane routes. Read-and-decide API access is disabled."
+        )
+        return router
+    for endpoint, relative in bindings:
+        setattr(endpoint, "_cayu_api_template", relative)  # noqa: B010
+    return router
+
+
 class ControlPlaneRoles:
     """Which control-plane routes each role may use.
 
@@ -347,18 +383,16 @@ class ControlPlaneRoles:
             return False
         method = scope.get("method")
         check = "GET" if method in {"GET", "HEAD"} else method
-        template = getattr(scope.get("route"), "path", None)
+        route = scope.get("route")
+        template = getattr(route, "path", None)
         endpoint = scope.get("endpoint")
         if isinstance(endpoint, DashboardStaticFiles):
             # Static mounts retain the outer prefix in path/root_path. Their
             # configured base is local to the server that registered this API.
-            template = endpoint._base_path
+            return check == "GET" and self._api_relative(endpoint._base_path) is None
         if not isinstance(template, str):
             return False
-        relative = self._api_relative(template)
-        if relative is None:
-            if isinstance(endpoint, DashboardStaticFiles):
-                return check == "GET"
+        if is_browser_client_endpoint(endpoint):
             browser_paths = {
                 f"{api_path.rpartition('/')[0]}/{name}"
                 for api_path in self._api_paths
@@ -368,9 +402,23 @@ class ControlPlaneRoles:
             return (
                 check == "GET"
                 and template in browser_paths
-                and is_browser_client_endpoint(endpoint)
+                and self._api_relative(template) is None
             )
-        return (check, relative) in _READ_AND_DECIDE_ROUTES
+        if not isinstance(route, _ControlPlaneRoute) or not isinstance(scope.get("path"), str):
+            return False
+        relative = getattr(route.endpoint, "_cayu_api_template", None)
+        if not isinstance(relative, str) or (check, relative) not in _READ_AND_DECIDE_ROUTES:
+            return False
+        if not template.endswith(relative):
+            return False
+        # Included routers can report all, some or none of the mount prefix.
+        # Match the complete registered template, including mount parameters.
+        path = _route_path(scope)
+        for api_path in self._api_paths:
+            mounted = api_path + relative
+            if mounted.endswith(template) and compile_path(mounted)[0].fullmatch(path):
+                return True
+        return False
 
     def _api_relative(self, path: str) -> str | None:
         for api_path in sorted(self._api_paths, key=len, reverse=True):

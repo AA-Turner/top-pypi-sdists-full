@@ -314,6 +314,14 @@ class RegisteredFunction(TypedDict):
     reason: str | None
 
 
+RUNS_ELSEWHERE_ATTRIBUTE = "_bitfab_runs_elsewhere"
+
+
+def runs_elsewhere_than_this_process(fn: Callable[..., Any]) -> str | None:
+    where = getattr(fn, RUNS_ELSEWHERE_ATTRIBUTE, None)
+    return where if isinstance(where, str) else None
+
+
 def register_functions(
     functions: Sequence[tuple[str, str, Callable[..., Any], Any]],
 ) -> list[RegisteredFunction]:
@@ -328,6 +336,21 @@ def register_functions(
     first_by_key: dict[str, str] = {}
     by_client: dict[int, tuple[Any, list[RegisteredFunction]]] = {}
     for name, key, fn, client in functions:
+        runs_elsewhere = runs_elsewhere_than_this_process(fn)
+        if runs_elsewhere is not None:
+            outcomes.append(
+                {
+                    "name": name,
+                    "traceFunctionKey": key,
+                    "signature": None,
+                    "status": "not sent",
+                    "reason": (
+                        f"it stands in for a function that runs in {runs_elsewhere}, "
+                        "so Bitfab keeps the parameters that function recorded"
+                    ),
+                }
+            )
+            continue
         reading = read_function_signature(fn)
         outcome: RegisteredFunction = {
             "name": name,

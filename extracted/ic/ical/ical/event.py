@@ -14,29 +14,33 @@ can have a start and a duration.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
-import enum
 import logging
 from collections.abc import Iterable
-from typing import Annotated, Any, Optional, Self, Union
+from typing import Any, Self
 
-from pydantic import BeforeValidator, Field, field_serializer, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from ical.compat import (
-    dtstart_dtend_compat,
-    duration_dtend_compat,
-    same_day_dtend_compat,
-)
-from ical.types.data_types import serialize_field
+from ical.parse_context import get_parse_context
+from ical.parsing.component import ParsedComponent
 
 from .alarm import Alarm
 from .component import (
     ComponentModel,
+    DateOrDateTime,
+    ExDateList,
+    RDateList,
+    add_rdate_period_value_param,
+    validate_component_list,
     validate_duration_unit,
+    validate_uid_non_empty,
+    validate_uid_present,
     validate_until_dtstart,
     validate_recurrence_dates,
 )
-from .iter import RulesetIterable, as_rrule
+from .location import Location
+from ._iter_rrule import as_rrule
 from .timespan import Timespan
 from .types import (
     Attachment,
@@ -53,20 +57,20 @@ from .types import (
     RequestStatus,
     Uri,
     RelatedTo,
-    Period,
 )
 from .util import (
+    add_elapsed_duration,
+    disambiguate_fall_back_end,
     dtstamp_factory,
+    elapsed_duration,
     normalize_datetime,
-    parse_date_and_datetime,
-    parse_date_and_datetime_list,
-    parse_rdate_list,
+    to_utc,
     uid_factory,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-__all__ = ["Event", "EventStatus"]
+__all__ = ["AlarmTrigger", "Event", "EventStatus"]
 
 
 class EventStatus(CaseInsensitiveEnum):
@@ -80,6 +84,17 @@ class EventStatus(CaseInsensitiveEnum):
 
     CANCELLED = "CANCELLED"
     """Indicates event was cancelled."""
+
+
+@dataclasses.dataclass
+class AlarmTrigger:
+    """A resolved alarm trigger with its absolute time and source alarm."""
+
+    time: datetime.datetime
+    """The absolute time the alarm fires."""
+
+    alarm: Alarm
+    """The alarm the time was resolved from."""
 
 
 class Event(ComponentModel):
@@ -109,37 +124,28 @@ class Event(ComponentModel):
     as other parsing methods.
     """
 
-    dtstamp: Annotated[
-        Union[datetime.date, datetime.datetime],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default_factory=lambda: dtstamp_factory())
+    dtstamp: DateOrDateTime = Field(default_factory=lambda: dtstamp_factory())
     """Specifies the date and time the event was created."""
 
     uid: str = Field(default_factory=lambda: uid_factory())
     """A globally unique identifier for the event."""
 
     # Has an alias of 'start'
-    dtstart: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default=None)
+    dtstart: DateOrDateTime | None = Field(default=None)
     """The start time or start day of the event."""
 
     # Has an alias of 'end'
-    dtend: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = None
+    dtend: DateOrDateTime | None = None
     """The end time or end day of the event.
 
     This may be specified as an explicit date. Alternatively, a duration
     can be used instead.
     """
 
-    duration: Optional[datetime.timedelta] = None
+    duration: datetime.timedelta | None = None
     """The duration of the event as an alternative to an explicit end date/time."""
 
-    summary: Optional[str] = None
+    summary: str | None = None
     """Defines a short summary or subject for the event."""
 
     attendees: list[CalAddress] = Field(alias="attendee", default_factory=list)
@@ -152,7 +158,7 @@ class Event(ComponentModel):
     type of event.
     """
 
-    classification: Optional[Classification] = Field(alias="class", default=None)
+    classification: Classification | None = Field(alias="class", default=None)
     """An access classification for a calendar event.
 
     This provides a method of capturing the scope of access of a calendar, in
@@ -165,20 +171,18 @@ class Event(ComponentModel):
     contacts: list[str] = Field(alias="contact", default_factory=list)
     """Contact information associated with the event."""
 
-    created: Optional[datetime.datetime] = None
+    created: datetime.datetime | None = None
     """The date and time the event information was created."""
 
-    description: Optional[str] = None
+    description: str | None = None
     """A more complete description of the event than provided by the summary."""
 
-    geo: Optional[Geo] = None
+    geo: Geo | None = None
     """Specifies a latitude and longitude global position for the event activity."""
 
-    last_modified: Optional[datetime.datetime] = Field(
-        alias="last-modified", default=None
-    )
+    last_modified: datetime.datetime | None = Field(alias="last-modified", default=None)
 
-    color: Optional[str] = None
+    color: str | None = None
     """Specifies a color associated with the event.
 
     The value MUST be a case-insensitive color name defined in CSS3-Color (e.g., "blue" or "turquoise")
@@ -191,16 +195,16 @@ class Event(ComponentModel):
     conference: list[Conference] = Field(default_factory=list)
     """Specifies one or more conferences associated with the event."""
 
-    location: Optional[str] = None
+    location: str | None = None
     """Defines the intended venue for the activity defined by this event."""
 
-    organizer: Optional[CalAddress] = None
+    organizer: CalAddress | None = None
     """The organizer of a group-scheduled calendar entity."""
 
-    priority: Optional[Priority] = None
+    priority: Priority | None = None
     """Defines the relative priority of the calendar event."""
 
-    recurrence_id: Optional[RecurrenceId] = Field(alias="recurrence-id", default=None)
+    recurrence_id: RecurrenceId | None = Field(alias="recurrence-id", default=None)
     """Defines a specific instance of a recurring event.
 
     The full range of calendar events specified by a recurrence set is referenced
@@ -217,7 +221,7 @@ class Event(ComponentModel):
     resources: list[str] = Field(default_factory=list)
     """Defines the equipment or resources anticipated for the calendar event."""
 
-    rrule: Optional[Recur] = None
+    rrule: Recur | None = None
     """A recurrence rule specification.
 
     Defines a rule for specifying a repeated event. The recurrence set is the complete
@@ -230,10 +234,7 @@ class Event(ComponentModel):
     sure all instances have the same start time regardless of time zone changing.
     """
 
-    rdate: Annotated[
-        list[Union[datetime.date, datetime.datetime, Period]],
-        BeforeValidator(parse_rdate_list),
-    ] = Field(default_factory=list)
+    rdate: RDateList = Field(default_factory=list)
     """Defines the list of date/time values for recurring events.
 
     Can appear along with the rrule property to define a set of repeating occurrences of the
@@ -242,10 +243,7 @@ class Event(ComponentModel):
     and rdate properties then excluding any times specified by exdate.
     """
 
-    exdate: Annotated[
-        list[Union[datetime.date, datetime.datetime]],
-        BeforeValidator(parse_date_and_datetime_list),
-    ] = Field(default_factory=list)
+    exdate: ExDateList = Field(default_factory=list)
     """Defines the list of exceptions for recurring events.
 
     The exception dates are used in computing the recurrence set. The recurrence set is
@@ -259,7 +257,7 @@ class Event(ComponentModel):
         default_factory=list,
     )
 
-    sequence: Optional[int] = None
+    sequence: int | None = None
     """The revision sequence number in the calendar component.
 
     When an event is created, its sequence number is 0. It is monotonically incremented
@@ -267,17 +265,17 @@ class Event(ComponentModel):
     the calendar event.
     """
 
-    status: Optional[EventStatus] = None
+    status: EventStatus | None = None
     """Defines the overall status or confirmation of the event.
 
     In a group-scheduled calendar, used by the organizer to provide a confirmation
     of the event to attendees.
     """
 
-    transparency: Optional[str] = Field(alias="transp", default=None)
+    transparency: str | None = Field(alias="transp", default=None)
     """Defines whether or not an event is transparent to busy time searches."""
 
-    url: Optional[Uri] = None
+    url: Uri | None = None
     """Defines a url associated with the event.
 
     May convey a location where a more dynamic rendition of the calendar event
@@ -293,6 +291,22 @@ class Event(ComponentModel):
     alarm: list[Alarm] = Field(alias="valarm", default_factory=list)
     """A grouping of reminder alarms for the event."""
 
+    @field_validator("alarm", mode="before")
+    @classmethod
+    def _isolate_alarms(cls, value: Any) -> Any:
+        """Skip invalid VALARM subcomponents when partial parsing is enabled."""
+        if (
+            not get_parse_context().skip_invalid_components
+            or not isinstance(value, list)
+            or not value
+            or not isinstance(value[0], dict)
+        ):
+            return value
+        return validate_component_list(Alarm, value, "VALARM")
+
+    locations: list[Location] = Field(alias="vlocation", default_factory=list)
+    """Structured locations associated with the event (RFC 9073 §7.2)."""
+
     def __init__(self, **data: Any) -> None:
         """Initialize a Calendar Event.
 
@@ -304,6 +318,12 @@ class Event(ComponentModel):
         if "end" in data:
             data["dtend"] = data.pop("end")
         super().__init__(**data)
+
+    def __encode_component__(self, name: str) -> ParsedComponent:
+        """Encode event component with VALUE=PERIOD on Period RDATE entries."""
+        return add_rdate_period_value_param(
+            super().__encode_component__(name), self.rdate
+        )
 
     @property
     def start(self) -> datetime.datetime | datetime.date:
@@ -319,7 +339,7 @@ class Event(ComponentModel):
     def end(self) -> datetime.datetime | datetime.date:
         """Return the end time for the event."""
         if self.duration is not None:
-            return self.start + self.duration
+            return add_elapsed_duration(self.start, self.duration)
         if self.dtend:
             return self.dtend
 
@@ -330,19 +350,40 @@ class Event(ComponentModel):
     @property
     def start_datetime(self) -> datetime.datetime:
         """Return the events start as a datetime in UTC"""
-        return normalize_datetime(self.start).astimezone(datetime.timezone.utc)
+        return normalize_datetime(self.start).astimezone(datetime.UTC)
 
     @property
     def end_datetime(self) -> datetime.datetime:
         """Return the events end as a datetime in UTC."""
-        return normalize_datetime(self.end).astimezone(datetime.timezone.utc)
+        return normalize_datetime(self.end).astimezone(datetime.UTC)
 
     @property
     def computed_duration(self) -> datetime.timedelta:
         """Return the event duration."""
         if self.duration is not None:
             return self.duration
-        return self.end - self.start
+        return elapsed_duration(self.start, self.end)
+
+    def alarm_trigger_times(self) -> list[AlarmTrigger]:
+        """Resolve every alarm on this event into absolute times.
+
+        Sorted by time. Alarms using `REPEAT` and `DURATION` contribute one
+        entry per repetition, each pointing back at the same alarm.
+
+        Resolved against this event's own `start` and `end`, so a recurring
+        event answers for that instance alone. Alarm times across a recurrence
+        come from iterating `Calendar.timeline` and calling this on each
+        occurrence, which carries its own adjusted start and end.
+
+        `Event.end` always resolves to a value, so a trigger relative to the
+        end cannot fail here the way `Alarm.trigger_times` allows for.
+        """
+        triggers: list[AlarmTrigger] = []
+        for alarm in self.alarm:
+            times = alarm.trigger_times(self.start, self.end)
+            triggers.extend(AlarmTrigger(time=time, alarm=alarm) for time in times)
+        triggers.sort(key=lambda trigger: to_utc(trigger.time))
+        return triggers
 
     @property
     def timespan(self) -> Timespan:
@@ -351,27 +392,25 @@ class Event(ComponentModel):
 
     def timespan_of(self, tzinfo: datetime.tzinfo) -> Timespan:
         """Return a timespan representing the event start and end."""
-        return Timespan.of(
-            normalize_datetime(self.start, tzinfo), normalize_datetime(self.end, tzinfo)
-        )
+        return Timespan.of(self.start, self.end, tzinfo)
 
-    def starts_within(self, other: "Event") -> bool:
+    def starts_within(self, other: Event) -> bool:
         """Return True if this event starts while the other event is active."""
         return self.timespan.starts_within(other.timespan)
 
-    def ends_within(self, other: "Event") -> bool:
+    def ends_within(self, other: Event) -> bool:
         """Return True if this event ends while the other event is active."""
         return self.timespan.ends_within(other.timespan)
 
-    def intersects(self, other: "Event") -> bool:
+    def intersects(self, other: Event) -> bool:
         """Return True if this event overlaps with the other event."""
         return self.timespan.intersects(other.timespan)
 
-    def includes(self, other: "Event") -> bool:
+    def includes(self, other: Event) -> bool:
         """Return True if the other event starts and ends within this event."""
         return self.timespan.includes(other.timespan)
 
-    def is_included_in(self, other: "Event") -> bool:
+    def is_included_in(self, other: Event) -> bool:
         """Return True if this event starts and ends within the other event."""
         return self.timespan.is_included_in(other.timespan)
 
@@ -404,9 +443,7 @@ class Event(ComponentModel):
         to expand and copy the event to multiple places on the timeline
         using `as_rrule`.
         """
-        if self.rrule or self.rdate:
-            return True
-        return False
+        return bool(self.rrule or self.rdate)
 
     def as_rrule(self) -> Iterable[datetime.datetime | datetime.date] | None:
         """Return an iterable containing the occurrences of a recurring event.
@@ -419,17 +456,10 @@ class Event(ComponentModel):
         """
         return as_rrule(self.rrule, self.rdate, self.exdate, self.dtstart)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _inspect_date_types(cls, values: dict[str, Any]) -> dict[str, Any]:
-        """Debug the date and date/time values of the event."""
-        dtstart = values.get("dtstart")
-        dtend = values.get("dtend")
-        if not dtstart or not dtend:
-            return values
-        _LOGGER.debug("Found initial values dtstart=%s, dtend=%s", dtstart, dtend)
-        return values
-
+    _validate_uid_present = model_validator(mode="before")(validate_uid_present)
+    _validate_uid_non_empty = field_validator("uid", mode="after")(
+        validate_uid_non_empty
+    )
     _validate_until_dtstart = model_validator(mode="after")(validate_until_dtstart)
     _validate_recurrence_dates = model_validator(mode="after")(
         validate_recurrence_dates
@@ -445,18 +475,24 @@ class Event(ComponentModel):
             return self
         if isinstance(dtstart, datetime.datetime):
             if not isinstance(dtend, datetime.datetime):
-                if dtstart_dtend_compat.is_dtstart_dtend_compat_enabled():
+                if get_parse_context().compat.dtstart_dtend:
                     if dtend == dtstart.date():
-                        self.dtend = datetime.datetime.combine(
-                            dtend + datetime.timedelta(days=1),
-                            datetime.time.min,
-                            tzinfo=dtstart.tzinfo,
+                        self._set_field_unvalidated(
+                            "dtend",
+                            datetime.datetime.combine(
+                                dtend + datetime.timedelta(days=1),
+                                datetime.time.min,
+                                tzinfo=dtstart.tzinfo,
+                            ),
                         )
                     else:
-                        self.dtend = datetime.datetime.combine(
-                            dtend,
-                            datetime.time.min,
-                            tzinfo=dtstart.tzinfo,
+                        self._set_field_unvalidated(
+                            "dtend",
+                            datetime.datetime.combine(
+                                dtend,
+                                datetime.time.min,
+                                tzinfo=dtstart.tzinfo,
+                            ),
                         )
                 else:
                     _LOGGER.debug("Unexpected data types for values: %s", self)
@@ -464,18 +500,21 @@ class Event(ComponentModel):
                         f"Unexpected dtstart value '{dtstart}' was datetime but "
                         f"dtend value '{dtend}' was not datetime"
                     )
-        elif isinstance(dtstart, datetime.date):
-            if isinstance(dtend, datetime.datetime):
-                if dtstart_dtend_compat.is_dtstart_dtend_compat_enabled():
-                    if dtend.time() == datetime.time.min:
-                        self.dtend = dtend.date()
-                    else:
-                        self.dtend = dtend.date() + datetime.timedelta(days=1)
+        elif isinstance(dtstart, datetime.date) and isinstance(
+            dtend, datetime.datetime
+        ):
+            if get_parse_context().compat.dtstart_dtend:
+                if dtend.time() == datetime.time.min:
+                    self._set_field_unvalidated("dtend", dtend.date())
                 else:
-                    raise ValueError(
-                        f"Unexpected dtstart value '{dtstart}' was date but "
-                        f"dtend value '{dtend}' was datetime"
+                    self._set_field_unvalidated(
+                        "dtend", dtend.date() + datetime.timedelta(days=1)
                     )
+            else:
+                raise ValueError(
+                    f"Unexpected dtstart value '{dtstart}' was date but "
+                    f"dtend value '{dtend}' was datetime"
+                )
         return self
 
     @model_validator(mode="after")
@@ -494,13 +533,39 @@ class Event(ComponentModel):
             )
         if dtstart.tzinfo is not None and dtend.tzinfo is None:
             raise ValueError(f"Expected end datetime with timezone but was {dtend}")
+        if (fixed_end := disambiguate_fall_back_end(dtstart, dtend)) is not dtend:
+            self._set_field_unvalidated("dtend", fixed_end)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_dtend_not_before_dtstart(self) -> Self:
+        """Validate that dtend is not earlier than dtstart."""
+        if not (dtstart := self.dtstart) or not (dtend := self.dtend):
+            return self
+        if elapsed_duration(dtstart, dtend) < datetime.timedelta(0):
+            if get_parse_context().compat.inverted_dtend:
+                # RFC 5545 3.8.2.2 requires DTEND > DTSTART, but a single broken
+                # VEVENT in a remote feed should not fail the whole calendar in
+                # compat mode. Drop dtend so the event falls back to RFC 5545
+                # 3.6.1's no-DTEND default (1 day for DATE, instant for DATE-TIME).
+                _LOGGER.warning(
+                    "Event has dtend (%s) earlier than dtstart (%s); "
+                    "dropping dtend per compat mode",
+                    dtend,
+                    dtstart,
+                )
+                self._set_field_unvalidated("dtend", None)
+            else:
+                raise ValueError(
+                    f"End time {dtend} must not be earlier than start time {dtstart}"
+                )
         return self
 
     @model_validator(mode="after")
     def _validate_one_end_or_duration(self) -> Self:
         """Validate that only one of duration or end date may be set."""
         if self.dtend is not None and self.duration is not None:
-            if duration_dtend_compat.is_duration_dtend_compat_enabled():
+            if get_parse_context().compat.duration_dtend:
                 # RFC 5545 3.6.1 forbids specifying both DTEND and DURATION,
                 # but some real-world generators emit both anyway (often
                 # redundantly). Prefer the more explicit DTEND value and
@@ -511,7 +576,7 @@ class Event(ComponentModel):
                     self.dtend,
                     self.duration,
                 )
-                self.duration = None
+                self._set_field_unvalidated("duration", None)
             else:
                 raise ValueError("Only one of dtend or duration may be set.")
         return self
@@ -519,14 +584,16 @@ class Event(ComponentModel):
     @model_validator(mode="after")
     def _validate_same_day_dtend(self) -> Self:
         """Fix same-day DTEND for all-day events when compat mode is enabled."""
-        if same_day_dtend_compat.is_same_day_dtend_compat_enabled():
-            if isinstance(self.dtstart, datetime.date) and not isinstance(
-                self.dtstart, datetime.datetime
-            ):
-                if self.dtend and self.dtend == self.dtstart:
-                    self.dtend = self.dtstart + datetime.timedelta(days=1)
+        if (
+            get_parse_context().compat.same_day_dtend
+            and isinstance(self.dtstart, datetime.date)
+            and not isinstance(self.dtstart, datetime.datetime)
+            and self.dtend
+            and self.dtend == self.dtstart
+        ):
+            self._set_field_unvalidated(
+                "dtend", self.dtstart + datetime.timedelta(days=1)
+            )
         return self
 
     _validate_duration_unit = model_validator(mode="after")(validate_duration_unit)
-
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]

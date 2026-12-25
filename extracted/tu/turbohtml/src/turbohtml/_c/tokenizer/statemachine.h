@@ -132,7 +132,7 @@ typedef struct {
    A negative cap records a dropped error, so a reader fails instead of handing
    back an incomplete list, and checking it once at the end keeps every push site
    as cheap as a push that cannot fail. The flag reuses cap because a separate
-   field would grow th_tree past pymalloc's 512-byte small-object limit. */
+   field would grow th_tree. */
 typedef struct {
     th_parse_error *items;
     Py_ssize_t len;
@@ -273,7 +273,7 @@ enum th_initial_state th_tok_content_model(const th_tokenizer *self, const th_bu
 /* Tell the tokenizer whether <![CDATA[ opens a real CDATA section (the
    adjusted current node is a foreign element) or a bogus comment. The tree
    builder and the streaming rewriter update this before pulling each token. */
-void th_tok_set_cdata(th_tokenizer *self, int allowed);
+void th_tok_set_cdata(th_tokenizer *self, int allowed, int flush_before_cdata);
 
 /* Append code points read from a unicode object's storage. An allocation
    failure is reported by the next th_tok_next call as TH_STEP_ERROR. */

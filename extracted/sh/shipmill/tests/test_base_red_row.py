@@ -2,26 +2,29 @@
 first in tier 2, and the gate's change check reading the default head's check rollup, so a check
 failing on an unchanged head makes the tick walk"""
 
-import argparse
 import datetime as dt
 import importlib.util
 import json
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
+from shipmill.commands import state_watch
+from shipmill.commands.script_base__red import BaseRed, RunOf
+from shipmill.domain.gate.red_base import BaseState, BlamedMerge
 from shipmill.errors import ReleaseError
 from shipmill.findings import Finding, parse_findings
 from shipmill.gate import Action, state_dir
 from shipmill.gitrepo import Git
 from shipmill.walk import BASE_READ, CURSOR, TIERS, Changes, Cursor, base_read, base_reading, change_query, check
 
+from . import watch_out
 from .test_gate import checkout
 from .test_gate_walk import LATER, NOW, REPO, Gh, Source, cfg, graphql_answer, runs, tick
 
@@ -29,7 +32,6 @@ __all__ = ["checkout"]  # the fixture, imported for the tests below
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCH = ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
-BASE_RED = ROOT / "skills" / "github-pr-triage" / "scripts" / "base_red.py"
 SHA = "c" * 40
 RUN = "https://github.com/o/r/actions/runs/5"
 POLICY = Path(".github/shipmill.toml")
@@ -46,12 +48,7 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_base_red", WATCH)
-
-
-@pytest.fixture(scope="module")
-def br() -> ModuleType:
-    return load("base_red_row", BASE_RED)
+    return watch_out
 
 
 def reading(
@@ -63,7 +60,7 @@ def reading(
 ) -> Any:
     rerun = (RUN,) if state == "RERUN_DUE" else ()
     pending = (RUN,) if state == "PENDING" else ()
-    return ws.BaseReading(state, "main", SHA, pending, rerun, tuple(candidates), tuple(repair), tuple(asked))
+    return ws.BaseReading(BaseState(state), "main", SHA, pending, rerun, tuple(candidates), tuple(repair), tuple(asked))
 
 
 def shown(row: Any) -> tuple[str, str, str, bool, str]:
@@ -149,44 +146,37 @@ def test_s079_6_the_row_reads_as_the_gates_finding(ws: ModuleType) -> None:
         ws.Row("BOT_FAILED", "release.yml", "d", "fix", needs_agent=True)
 
 
-def test_s079_6_the_watch_reads_base_red_pys_json_as_it_prints_it(ws: ModuleType, br: ModuleType) -> None:
-    """base_red.py's own --json object, as its Reading writes it, read by the watch: the two
-    scripts agree on the shape"""
-    found = br.Reading("CANDIDATES", "main", SHA)
-    found.candidates = [br.Candidate("d" * 40, 3, pull=12, reason=None), br.Candidate("e" * 40, 2, reason="x")]
-    found.repair, found.asked = [40], []
-    calls: list[tuple[list[str], Path | None]] = []
+def found(state: BaseState, branch: str = "main", **given: Any) -> BaseRed:
+    """What `script base-red` read of the branch"""
+    lists: dict[str, Any] = dict.fromkeys(("failed", "pending", "rerun", "candidates", "repair", "asked"), ())
+    return BaseRed("script base-red", state, branch, SHA, **(lists | given))
 
-    def execute(cmd: list[str], cwd: Path | None, env: object) -> subprocess.CompletedProcess[str]:
-        calls.append((cmd, cwd))
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(found.record()), "")
 
-    rows = ws.base_red_rows("o/r", Path("/work/r"), "main", "app[bot]", "act", execute)
+def test_s079_6_the_watch_takes_base_reds_own_reading() -> None:
+    merges = (
+        BlamedMerge("d" * 40, 12, "app[bot]", True, None),
+        BlamedMerge("e" * 40, None, None, False, "no pull request"),
+    )
+    asked_for: list[tuple[object, ...]] = []
+
+    def read(*words: object) -> BaseRed:
+        asked_for.append(words)
+        return found(BaseState.CANDIDATES, candidates=merges, repair=(40,))
+
+    rows = state_watch.base_red_rows("o/r", "main", "app[bot]", "act", read)
     assert [(r.detail, r.json()["agent"]) for r in rows] == [("candidates #12 eeeeeee; repair open: #40", False)]
-    (cmd, cwd), *_ = calls
-    assert cmd[: len(ws.BASE_RED_COMMAND)] == list(ws.BASE_RED_COMMAND)
-    assert cmd[len(ws.BASE_RED_COMMAND) :] == ["o/r", "--branch", "main", "--limit", "30", "--bot-login"] + [
-        "app[bot]",
-        "--json",
-    ]
-    assert cwd == Path("/work/r") and "shipmill.scripts.base_red" in ws.BASE_RED_COMMAND[3]
+    assert asked_for == [("o/r", "main", "app[bot]", 30)]
+    pending = found(BaseState.PENDING, pending=(RunOf("test", RUN),))
+    [row] = state_watch.base_red_rows("o/r", "main", None, "act", lambda *_: pending)
+    assert (row.detail, row.json()["fix"]) == ("rerun running", f"wait for the rerun: {RUN}")
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stdout"),
-    [
-        (2, ""),  # a read that fails: base_red.py prints nothing
-        (0, "not json"),
-        (0, json.dumps({"state": "GREEN"})),
-        (0, json.dumps({"state": "RED", "branch": "main", "sha": SHA, "failed": [], "pending": [], "rerun": []})),
-    ],
-)
-def test_s079_6_a_failed_or_malformed_reading_stops_the_watch(ws: ModuleType, returncode: int, stdout: str) -> None:
-    def execute(cmd: list[str], cwd: Path | None, env: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, returncode, stdout, "base_red: gh api failed")
+def test_s079_6_a_failed_reading_stops_the_watch(ws: ModuleType) -> None:
+    def read(*_: object) -> BaseRed:
+        raise ReleaseError("gh api failed")
 
-    with pytest.raises(ws.Refused):
-        ws.base_red_rows("o/r", Path("."), "main", None, "observe", execute)
+    with pytest.raises(ws.Refused, match="script base-red failed: gh api failed"):
+        state_watch.base_red_rows("o/r", "main", None, "observe", read)
 
 
 @pytest.mark.parametrize(
@@ -199,33 +189,34 @@ def test_s079_6_the_level_is_the_configs_autonomy_revert(ws: ModuleType, autonom
     assert (ws.autonomy_string_310(text, POLICY, "revert") or "observe") == level
 
 
-def test_s079_6_any_other_revert_level_stops_the_watch(ws: ModuleType) -> None:
-    with pytest.raises(ws.Refused, match=r"\[autonomy\] revert must be one of \['observe', 'propose', 'act'\]"):
-        ws.config('mode = "off"\n[autonomy]\nrevert = "yes"\n', POLICY)
+def test_s079_6_any_other_revert_level_stops_the_watch(ws: ModuleType, tmp_path: Path) -> None:
+    with pytest.raises(ws.Refused, match=r"\[autonomy\]: revert must be one of \['observe', 'propose', 'act'\]"):
+        ws.configured(ws.whole('mode = "off"\n[autonomy]\nrevert = "yes"\n'), tmp_path)
 
 
-def args_of(ws: ModuleType) -> argparse.Namespace:
-    found: argparse.Namespace = ws.arguments().parse_args(["o/r", "--bot-login", "app[bot]"])
-    return found
+def test_s079_7_tier_2_reads_base_red_only_when_known_asks(ws: ModuleType, tmp_path: Path) -> None:
+    ran: list[str | None] = []
 
+    def read(repo: str, branch: str | None, bot: str | None, limit: int) -> BaseRed:
+        ran.append(branch)
+        return found(BaseState.RERUN_DUE, "trunk", rerun=(RUN,))
 
-def test_s079_7_tier_2_reads_base_red_py_only_when_known_asks(ws: ModuleType, tmp_path: Path) -> None:
-    ran: list[list[str]] = []
+    acts = ws.whole('[autonomy]\nrevert = "act"\n')
 
-    def execute(cmd: list[str], cwd: Path | None, env: object) -> subprocess.CompletedProcess[str]:
-        ran.append(cmd)
-        record = {"state": "RERUN_DUE", "branch": "trunk", "sha": SHA, "failed": [], "pending": [], "rerun": [RUN]}
-        return subprocess.CompletedProcess(
-            cmd, 0, json.dumps(record | {"candidates": [], "repair": [], "asked": []}), ""
-        )
+    def tier(known: Any) -> Any:
+        w = replace(ws.configured(acts, tmp_path, bot_login="app[bot]"), known=known)
+        return state_watch.lane_rows(w, read)
 
-    config = 'mode = "off"\n[autonomy]\nrevert = "act"\n'
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for words in (["init", "-qb", "trunk"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run([*git, *words], check=True)
+    subprocess.run([*git, "remote", "add", "origin", str(tmp_path)], check=True)
     skipped = ws.Known("trunk", False, [], [], [], False)
-    assert ws.tier_base_rows(args_of(ws), tmp_path, config, skipped, execute) == [] and ran == []
+    assert tier(skipped) == [] and ran == []
     asked = ws.Known("trunk", False, [], [], [])  # a known.json without base_read reads it
-    (row,) = ws.tier_base_rows(args_of(ws), tmp_path, config, asked, execute)
+    (row,) = tier(asked)
     assert (row.subject, row.detail, row.json()["agent"]) == ("trunk@ccccccc", "rerun due", True)
-    assert ran[0][len(ws.BASE_RED_COMMAND) + 2] == "trunk"  # GitHub's default branch, as the change check read it
+    assert ran == ["trunk"]  # GitHub's default branch, as the change check read it
 
 
 @pytest.mark.parametrize(("given", "read"), [({}, True), ({BASE_READ: True}, True), ({BASE_READ: False}, False)])

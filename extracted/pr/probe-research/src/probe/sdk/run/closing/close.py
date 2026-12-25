@@ -185,6 +185,7 @@ class CloseMixin:
                 status, summary, verdict_sent=verdict_sent, should_warn=should_warn,
                 stuck=stuck, wait=wait, wait_limit=wait_limit, deadline=deadline, warn_by=drain_deadline,
             )
+        stall_seconds = _stored.STALL_SECONDS if wait_limit is None else None  # as the worker's path (plan D1 = A)
         with deadline_scope(drain_deadline):
             pending, dead, set_aside, delivered, auth_blocked = self._drain_until(
                 drain_deadline, strict=strict
@@ -196,9 +197,15 @@ class CloseMixin:
             self._raise_if_writes_outstanding(dead, undelivered, auth_blocked, timeout, set_aside=set_aside)
         accounting = self._count_close_accounting(dead, set_aside=len(set_aside), deadline=deadline)
         if verdict_sent:
-            return self._close_after_verdict(
+            settled = self._close_after_verdict(
                 accounting, undelivered, delivered, auth_blocked, timeout, dead=dead, set_aside=set_aside
             )
+            if undelivered:
+                return settled
+            row = self._check_late_answers(
+                settled, should_wait=wait, wait_limit=wait_limit, stall_seconds=stall_seconds
+            )
+            return settled if "finish_queued" in settled else row  # a report of what was lost stays the answer
         with deadline_scope(deadline):
             lost_with = self._preempted_outbox_goes_with_machine() if undelivered else None
             if lost_with is not None:
@@ -239,11 +246,14 @@ class CloseMixin:
                     dropped=int(getattr(self._client, "dropped_writes", 0) or 0) > dropped_before,
                 )
                 self._warn_unrecoverable(accounting, recorded=self._close_recorded(settled))
-                return settled
+        if result is None:
+            if settled["delivered"]:  # its resend landed: a refusal is still to be told
+                self._check_late_answers(settled, should_wait=wait, wait_limit=wait_limit, stall_seconds=stall_seconds)
+            return settled
         self._warn_unrecoverable(accounting, recorded=True)
         # ONLY on success, never in a `finally`: a failed close keeps the box claimed (DESIGN.md).
         self._release_run_lock()
-        return result
+        return self._check_late_answers(result, should_wait=wait, wait_limit=wait_limit, stall_seconds=stall_seconds)
 
     def _settle_uploads_still_running(self, drain_deadline: float) -> None:
         """Plan (g): multipart uploads still running at the close are handed to the worker,
@@ -751,6 +761,7 @@ class CloseMixin:
         return self._data
 from probe.sdk.run.closing.drain import _close_reserve  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
+import probe.sdk.run.closing.stored as _stored  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6)
 from probe.sdk.run.summary import _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first
 
 

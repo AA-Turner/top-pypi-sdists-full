@@ -1,0 +1,362 @@
+import aerosandbox.numpy as np
+from aerosandbox.aerodynamics.aero_3D.airfoil_stack import _AirfoilStack
+from aerosandbox.geometry import ControlSurface
+
+
+def _tall(array):
+    return np.reshape(array, (-1, 1))
+
+
+def _wide(array):
+    return np.reshape(array, (1, -1))
+
+
+def _get_positions_along_wings(
+    strips: dict[tuple[int, str], tuple[int, int]],
+    strip_centers: dict[tuple[int, str], np.ndarray],
+    chord_vectors: np.ndarray,
+    vortex_centers: np.ndarray,
+    vortex_bound_leg: np.ndarray,
+) -> np.ndarray:
+    """
+    Find where each strip lies along the lifting line of its wing.
+
+    This is the length of the lifting line from the plane of symmetry to the center of the strip [m],
+    without its parts along the chord. It is negative on the left side. If a wing folds back over
+    itself, such as a box wing, its halves are far from each other in this sense, although they are
+    close in space.
+
+    Parameters
+    ----------
+    strips : dict[tuple[int, str], tuple[int, int]]
+        For each half of each wing, its first and last strip (plus 1); see `_SpanwiseLoads`.
+    strip_centers : dict[tuple[int, str], np.ndarray]
+        For the same halves, where the center of each strip lies between its edges; see there, too.
+    chord_vectors, vortex_centers, vortex_bound_leg : np.ndarray
+        As in `_compute_forward_directions()`.
+
+    Returns
+    -------
+    np.ndarray
+        The positions of the N strips [m].
+    """
+    chord_directions = chord_vectors / _tall(np.linalg.norm(chord_vectors, axis=1))
+    leg_x = np.sum(vortex_bound_leg * chord_directions, axis=1)
+    widths = (np.sum(vortex_bound_leg**2, axis=1) - leg_x**2) ** 0.5
+
+    positions = []
+    for (wing, side), (start, stop) in strips.items():
+        width = widths[start:stop]
+        length = np.cumsum(width) - width * (1 - strip_centers[wing, side])
+        y = np.abs(vortex_centers[start:stop, 1])
+        position = np.where(
+            y[0] <= y[-1],
+            y[0] + length - length[0],
+            y[-1] + length[-1] - length,  # The wing is drawn from its tip to its root
+        )
+        positions.append(position if side == "right" else -position)
+    return np.concatenate(positions)
+
+
+def _compute_forward_directions(
+    normal_directions: np.ndarray,
+    chord_vectors: np.ndarray,
+    vortex_bound_leg: np.ndarray,
+    positions: np.ndarray,
+    wing_indices: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Compute the direction perpendicular to the lifting line, as each strip of a wing feels it.
+
+    By simple sweep theory, only the flow perpendicular to the lifting line gives lift. But this
+    holds for a long swept wing. The flow at a strip can't follow a bend of the lifting line that is
+    much shorter than the chord, such as at a step in chord or at the root of a swept wing. So the
+    slope of the lifting line is averaged along the span here, with Gaussian weights. Their total
+    width is half of the chord.
+
+    This width moves the smoothed lifting line at the root of a swept wing back by sweep / (2 pi)
+    chords, for small sweep angles in radians. That is how far the aerodynamic center there moves:
+    D. Küchemann, "A Simple Method for Calculating the Span and Chordwise Loading on Straight and
+    Swept Wings of any Given Aspect Ratio at Subsonic Speeds", ARC R&M 2935, 1952.
+
+    Parameters
+    ----------
+    normal_directions : np.ndarray
+        The unit normal vectors of the N strips, in geometry axes. Nx3, as are the next two.
+    chord_vectors : np.ndarray
+        The vectors from the leading edge to the trailing edge [m].
+    vortex_bound_leg : np.ndarray
+        The vectors along the bound vortices [m].
+    positions : np.ndarray
+        The results of `_get_positions_along_wings()`.
+    wing_indices : np.ndarray
+        For each strip, which wing it belongs to. A wing does not feel the sweep of another one.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        The unit vectors in the plane of each strip that point forward and perpendicular to the
+        lifting line (Nx3), and the cosines of the sweep angles that the strips feel.
+    """
+    chords = np.linalg.norm(chord_vectors, axis=1)
+    chord_directions = chord_vectors / _tall(chords)
+    span_directions = np.cross(normal_directions, chord_directions)
+
+    # Split each bound leg into its parts along the chord and along the span.
+    leg_x = np.sum(vortex_bound_leg * chord_directions, axis=1)
+    leg_y = np.sum(vortex_bound_leg * span_directions, axis=1)
+
+    ### Average the slope of the lifting line (rows: where it is felt, columns: where it is swept)
+    # A strip that is wide compared to the chord counts as a Gaussian with the same variance.
+    squared_widths = np.add(_tall(chords**2 / 4), _wide(np.pi / 6 * leg_y**2))
+    weights = (
+        (_tall(wing_indices) == _wide(wing_indices))
+        * np.exp(
+            -np.pi * np.add(_tall(positions), -_wide(positions)) ** 2 / squared_widths
+        )
+        / squared_widths**0.5
+    )
+    tan_sweeps = (weights @ leg_x) / (weights @ leg_y)
+    cos_sweeps = 1 / (1 + tan_sweeps**2) ** 0.5
+
+    forward_directions = (
+        span_directions * _tall(tan_sweeps) - chord_directions
+    ) * _tall(cos_sweeps)
+    return forward_directions, cos_sweeps
+
+
+def _find_nearby_parts_of_lifting_lines(
+    left_vortex_vertices: np.ndarray,
+    right_vortex_vertices: np.ndarray,
+    chord_vectors: np.ndarray,
+    positions: np.ndarray,
+    wing_indices: np.ndarray,
+    joints: list[tuple],
+    wake_direction: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Compute how much of the lifting line each strip of a wing sees as straight, because it is so close.
+
+    These are Gaussian weights, from 1 next to a strip to 0 far from it, along the lifting line. Where wings are
+    joined, such as a wing and its winglet, the lifting line goes on in the other wing. Each of the two has a strong
+    vortex there. These only cancel if a strip next to the joint sees both lines as straight.
+
+    The width of the straight part follows from thin-airfoil theory, for small sweep angles. In a
+    real wing, the vorticity is spread over the chord as on a flat plate, and a section weighs its
+    downwash as in reverse flow (M. Munk, "The Reversal Theorem of Linearized Supersonic Airfoil
+    Theory", Journal of Applied Physics, 1950). The mean logarithm of the distance between the two
+    then replaces the infinite velocity of a line by that of a line which is cut off at exp(1.5) / 8 =
+    0.56 chords. The Gaussian weights here cut it off at the same distance if their total width is
+    exp(1.5 + Euler's constant / 2) * sqrt(pi) / 8 = 1.325 chords. (For larger sweep, theory gives less:
+    1.2 chords at 30 degrees, and 0.8 at 60. But then, the lift along the span and the aerodynamic
+    center agree less well with those of the vortex-lattice method, so this is not used.)
+
+    If the chords of two strips differ, the width follows from the mean of their squares. So the first
+    strip sees the second one as the second sees the first. This is needed for the right induced drag:
+    only then, the drag from the velocities at the lifting line is that of the wake far downstream.
+
+    Parameters
+    ----------
+    left_vortex_vertices, right_vortex_vertices : np.ndarray
+        The ends of the N bound vortices, in geometry axes [m]. Nx3.
+    chord_vectors, positions, wing_indices : np.ndarray
+        As in `_compute_forward_directions()`.
+    joints : list[tuple]
+        The ends of the wings that may be joined to another wing. Each is a tuple of the index of the wing, the
+        (y, z) coordinates of its end [m], the direction (y, z) from there into the wing, its chord there [m], and how
+        well it is joined to each of the wings, from 0 to 1.
+    wake_direction : np.ndarray
+        The direction of the trailing vortices: a unit vector in geometry axes.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        Two NxN matrices, with the strips that see the lifting line as rows. The first has the weights. The second has
+        how far the other part of the lifting line stays downstream of this strip when it is made straight [m]. This
+        is not zero where two wings run next to each other from their joint, and their lifting lines pass it at
+        different places, such as those of a wing and a strut behind its front spar.
+    """
+    squared_chords = np.sum(chord_vectors**2, axis=1)
+    squared_widths = 1.325**2 * np.add(_tall(squared_chords), _wide(squared_chords)) / 2
+
+    weights = (_tall(wing_indices) == _wide(wing_indices)) * np.exp(
+        -np.pi * np.add(_tall(positions), -_wide(positions)) ** 2 / squared_widths
+    )
+    offsets = 0 * weights
+
+    spans = right_vortex_vertices - left_vortex_vertices
+    for wing, (y, z), direction, chord, joined in joints:
+        is_on_wing = 1.0 * (wing_indices == wing)
+        others = [i for i in range(np.length(joined)) if i != wing]
+        is_joined = sum(joined[i] * (wing_indices == i) for i in others)
+        if not np.is_casadi_type(is_joined) and np.all(is_joined == 0):
+            continue
+
+        # Find the point of each strip that is closest to the joint, as seen from the front
+        dy, dz = y - left_vortex_vertices[:, 1], z - left_vortex_vertices[:, 2]
+        t = np.clip(
+            (dy * spans[:, 1] + dz * spans[:, 2])
+            / (spans[:, 1] ** 2 + spans[:, 2] ** 2),
+            0,
+            1,
+        )
+        closest_points = left_vortex_vertices + _tall(t) * spans
+        squared_distances = (closest_points[:, 1] - y) ** 2 + (
+            closest_points[:, 2] - z
+        ) ** 2
+        closeness = np.exp(-squared_distances / (0.05 * chord + 1e-6) ** 2)
+        x = closest_points @ wake_direction
+
+        # Find where the lifting line of each wing passes the joint, along the wake
+        x_at_joint = 0
+        for i in [wing, *others]:
+            weights_of_x = (closeness + 1e-30) * (wing_indices == i)
+            x_at_joint = x_at_joint + (wing_indices == i) * (
+                np.sum(weights_of_x * x) / np.sum(weights_of_x)
+            )
+
+        # Find the angle between this wing and each direction in which the other one goes on from the joint. At a
+        # small angle, the offset between the two lines matters over a long way, as for a strut. At a right angle or
+        # more, as for a winglet, a fin or an H-tail, the strong vortices at the joint only cancel without it.
+        cosines = 0
+        for vertices in (left_vortex_vertices, right_vortex_vertices):
+            dy, dz = [vertices[:, k] - closest_points[:, k] for k in (1, 2)]
+            cosines = np.maximum(
+                cosines,
+                closeness
+                * (dy * direction[0] + dz * direction[1])
+                / (dy**2 + dz**2 + 1e-12) ** 0.5,
+            )
+        has_offset = sum(
+            (wing_indices == i)
+            * np.clip(2 * np.max(cosines * (wing_indices == i)), 0, 1)
+            for i in others
+        )
+
+        def pair(quantity):
+            """Turn a quantity of the other wings into one of the pairs of this wing with each of these."""
+            return np.multiply(_tall(is_on_wing), _wide(quantity)) + np.multiply(
+                _tall(quantity), _wide(is_on_wing)
+            )
+
+        distances = (squared_distances + 1e-100) ** 0.5
+        weights_here = pair(is_joined) * np.exp(
+            -np.pi * np.add(_tall(distances), _wide(distances)) ** 2 / squared_widths
+        )
+        offsets_here = np.add(_wide(x_at_joint), -_tall(x_at_joint)) * pair(has_offset)
+        is_closer = weights_here > weights
+        weights = np.where(is_closer, weights_here, weights)
+        offsets = np.where(is_closer, offsets_here, offsets)
+
+    return weights, offsets
+
+
+def _straighten_lifting_line(
+    left_vortex_vertices: np.ndarray,
+    right_vortex_vertices: np.ndarray,
+    vortex_centers: np.ndarray,
+    weights: np.ndarray,
+    offsets: np.ndarray,
+    wake_direction: np.ndarray,
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """
+    Compute the shape of the lifting line, as each strip of a wing sees it.
+
+    The velocity that a vortex line induces on itself is infinite where it bends, and where its
+    circulation changes and it is not at right angles to its trailing vortices. On a mesh, it grows
+    with the logarithm of the number of strips. So near each strip, the lifting line is made straight
+    here, at right angles to the trailing vortices. For this, its vertices are shifted along these. An
+    unswept lifting line does not change.
+
+    J. Reid and D. Hunsaker, "General Approach to Lifting-Line Theory, Applied to Wings with Sweep",
+    Journal of Aircraft, 2021, solve this problem in a similar way: they remove the curvature of the
+    lifting line at each control point, and make the trailing vortices leave it at right angles.
+
+    Parameters
+    ----------
+    left_vortex_vertices, right_vortex_vertices : np.ndarray
+        The ends of the N bound vortices, in geometry axes [m]. Nx3.
+    vortex_centers : np.ndarray
+        The centers of the bound vortices [m]. Nx3.
+    weights, offsets : np.ndarray
+        The output of `_find_nearby_parts_of_lifting_lines()`.
+    wake_direction : np.ndarray
+        The direction of the trailing vortices: a unit vector in geometry axes.
+
+    Returns
+    -------
+    tuple[list[np.ndarray], list[np.ndarray]]
+        The x, y and z coordinates of the left and of the right vertices [m]. These are NxN: each row has
+        the vertices as the strip of this row sees them.
+    """
+
+    def shift_along_wake(vertices):
+        distances = np.add(
+            _wide(vertices @ wake_direction), -_tall(vortex_centers @ wake_direction)
+        )
+        shifts = weights * (offsets - distances)
+        return [
+            np.add(_wide(vertices[:, i]), shifts * wake_direction[i]) for i in range(3)
+        ]
+
+    return shift_along_wake(left_vortex_vertices), shift_along_wake(
+        right_vortex_vertices
+    )
+
+
+def _get_swept_section_aerodynamics(
+    airfoil_stack: _AirfoilStack,
+    alphas: np.ndarray,
+    cos_sweeps: np.ndarray,
+    control_surfaces: list[ControlSurface],
+    **kwargs,
+) -> dict[str, np.ndarray]:
+    """
+    Compute the aerodynamics of the sections of a swept wing, by simple sweep theory.
+
+    The airfoils are looked up as the flow along the chord sees them. In the plane perpendicular to
+    the lifting line, the chord is shorter, so the angle of attack and the slopes of the camber line
+    are larger by 1 / cos(sweep). So are the lift and moment coefficients, if they are based on the
+    dynamic pressure of the perpendicular flow. The deflection of a flap is given in that plane, and
+    is smaller along the chord. The drag is mostly friction, and stays the same.
+
+    The maximum lift of a wing is thus proportional to cos(sweep), as in D. Raymer, "Aircraft
+    Design: A Conceptual Approach", 5th ed., 2012, Eq. 12.15.
+
+    Parameters
+    ----------
+    airfoil_stack : _AirfoilStack
+        The airfoils of the N sections, along the chord.
+    alphas : np.ndarray
+        The angles of attack along the chord [degrees]. In terms of the flow in the plane
+        perpendicular to the lifting line, this is arctan2d(V_normal * cos_sweeps, V_aft).
+    cos_sweeps : np.ndarray
+        The cosines of the sweep angles.
+    control_surfaces : list[ControlSurface]
+        The control surfaces, from `_stack_control_surfaces()`.
+    **kwargs
+        Other arguments of `Airfoil.get_aero_from_neuralfoil()`.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        CL and CM are based on the dynamic pressure of the flow perpendicular to the lifting line,
+        and CD on that of the whole flow.
+    """
+    aero = airfoil_stack.get_aero_from_neuralfoil(
+        alpha=alphas,
+        control_surfaces=[
+            ControlSurface(
+                deflection=surf.deflection * cos_sweeps,
+                hinge_point=surf.hinge_point,
+                trailing_edge=surf.trailing_edge,
+            )
+            for surf in control_surfaces
+        ],
+        **kwargs,
+    )
+    return {
+        "CL": aero["CL"] / cos_sweeps,
+        "CD": aero["CD"],
+        "CM": aero["CM"] / cos_sweeps,
+    }

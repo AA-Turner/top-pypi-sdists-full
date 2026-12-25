@@ -26,10 +26,12 @@ class MachineProbe:
     """Samples CPU and memory for the local machine."""
 
     def __init__(self) -> None:
+        from agntspace.agent_runs.form import machine_form  # noqa: PLC0415
         from agntspace.agent_runs.gpu import GpuProbe  # noqa: PLC0415
 
         self._last_cpu: tuple[float, float] | None = None  # (idle, total)
         self._gpu = GpuProbe()
+        self._form = machine_form()
 
     def _cpu_times(self) -> tuple[float, float] | None:
         if sys.platform.startswith("linux"):
@@ -134,6 +136,7 @@ class MachineProbe:
         return {
             "host": socket.gethostname(),
             "platform": f"{platform.system()} {platform.release()}".strip(),
+            "form": self._form,
             "cpu_percent": self.cpu_percent(),
             "memory_used_mb": used,
             "memory_total_mb": total,

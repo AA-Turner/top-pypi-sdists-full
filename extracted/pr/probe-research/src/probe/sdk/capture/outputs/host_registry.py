@@ -9,10 +9,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ....foundation.identity import get_mount_namespace, get_pid_namespace
 from ....foundation.os_backend import os_backend as oscompat
 from ...keep_secrets import get_keep_reason
 from ...recording_rules import recording_rules as _ignore
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ..logs import early as _early
 OWNER_ENV = "PROBE_CAPTURE_OWNER"
 ROOT_ENV = "PROBE_CAPTURE_ROOT"
 LOG_OWNER_ENV = "PROBE_CAPTURE_LOG_OWNER"
@@ -104,6 +106,57 @@ def _helper_alive(record: dict) -> bool:
     return _alive(record.get("helper_pid"), record.get("helper_start"))
 
 
+def _has_pids_elsewhere(record: dict) -> bool:
+    """Was the window opened in another container, one that shares this folder and this host's name? Its pids mean nothing
+    here."""
+    return "pidns" in record and record["pidns"] != get_pid_namespace()
+
+
+def _has_pids_here(record: dict) -> bool:
+    """Do its pids mean here what they meant there? Not known of a window that an older package opened."""
+    return "pidns" in record and not _has_pids_elsewhere(record)
+
+
+def _has_files_here(record: dict) -> bool:
+    """Does this process see the files that the window's job saw, so that one it does not see is gone? Not the question
+    of the pids: containers may share those and no mounts. False when nobody can tell: then the files decide."""
+    return record.get("mntns") is not None and record["mntns"] == get_mount_namespace()
+
+
+def _is_log_unseen(record: dict) -> bool:
+    """Has the window a log that may still wait where this container cannot see it? One that is missing from the job's
+    own logs folder was sent. That folder is known by the helper's lock, which stays as long as the window."""
+    log_path = record.get("log_path")
+    if not log_path or record.get("is_swept") or _has_files_here(record) or os.path.exists(log_path):
+        return False
+    return not os.path.exists(record.get("helper_lock") or os.path.dirname(log_path))
+
+
+def _is_helper_locked(record: dict) -> bool | None:
+    """Whether the window's log helper lives, by the lock it holds as long as it does (`logs/tee.py`); None: there is no
+    lock to ask."""
+    try:
+        fd = os.open(str(record.get("helper_lock") or ""), os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        oscompat.flock(fd, oscompat.LOCK_SH | oscompat.LOCK_NB)
+        return False  # and closing it lets go
+    except BlockingIOError:
+        return True
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_helper_at_work(record: dict) -> bool | None:
+    """As `_helper_alive`, for a window of any container; None when this one cannot tell."""
+    if not record.get("helper_pid"):
+        return False
+    return _is_helper_locked(record) if _has_pids_elsewhere(record) else _helper_alive(record)
+
+
 def _is_done_with_folder(record: dict) -> bool:
     """Is this window past reading its folder? Then a file written there is another run's."""
     return bool(record.get("is_swept") or record.get("is_planned"))
@@ -120,12 +173,23 @@ def _registry() -> Path:
     return _private_dir("capture", "active", host)
 
 
-def _entries() -> list[tuple[Path, dict]]:
+def _entries(unreadable: list[str] | None = None) -> list[tuple[Path, dict]]:
+    """``unreadable`` gets what may hide a window: a record that cannot be read, or the folder."""
     found = []
-    for path in _registry().glob("*.json"):
+    registry = _registry()
+    if unreadable is not None:
+        try:
+            os.listdir(registry)
+        except OSError:
+            unreadable.append(str(registry))
+    for path in registry.glob("*.json"):
         try:
             record = json.loads(path.read_text())
+        except FileNotFoundError:
+            continue  # over meanwhile
         except (OSError, ValueError):
+            if unreadable is not None:
+                unreadable.append(str(path))
             continue
         if isinstance(record, dict):
             found.append((path, record))
@@ -259,6 +323,8 @@ class CaptureRegistryMixin:
             "pid": self.pid,
             "proc_start": _process_started(self.pid),
             "host": self.host,
+            "pidns": get_pid_namespace(),  # where ``pid`` means something (`_has_pids_elsewhere`)
+            "mntns": get_mount_namespace(),  # where its files are seen (`_has_files_here`)
             "root": self.root,
             "started_at": self.started_at,
             "launcher": self.launcher,
@@ -268,6 +334,7 @@ class CaptureRegistryMixin:
             "log_name": self.log_name,
             "helper_pid": self._helper_pid,
             "helper_start": _process_started(self._helper_pid) if self._helper_pid else None,
+            "helper_lock": self._helper_lock,
             "journal_dir": str(getattr(self.journal, "dir", "") or ""),
             "context": {
                 "name": context.get("name"),
@@ -316,9 +383,9 @@ class CaptureRegistryMixin:
                 pass
         return _ignore.combine(self.ignore, *extra)
 
-    def note_helper(self, pid: int) -> None:
-        self._helper_pid = pid
-        self._rewrite_record(helper_pid=pid, helper_start=_process_started(pid))
+    def note_helper(self, pid: int, lock: str | None = None) -> None:
+        self._helper_pid, self._helper_lock = pid, lock
+        self._rewrite_record(helper_pid=pid, helper_start=_process_started(pid), helper_lock=lock)
 
     def _is_open_here(self, path: Path, other: dict) -> bool:
         """Another window, its process alive, that still reads a folder overlapping this one."""
@@ -358,7 +425,10 @@ class CaptureRegistryMixin:
             else []
         )
         plan = get_plan_path(self._baseline_file) if self._baseline_file is not None else None
-        for path in (self._entry, self._baseline_file, plan, *markers):
+        tee = _early.get_current()
+        is_lock_used = self._helper_lock is None or (tee is not None and tee.helper_lock == self._helper_lock)
+        lock = None if is_lock_used else Path(self._helper_lock)  # a tee that goes on drops it at its end
+        for path in (self._entry, self._baseline_file, plan, lock, *markers):
             if path is not None:
                 try:
                     path.unlink(missing_ok=True)

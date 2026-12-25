@@ -8,13 +8,13 @@ import dataclasses
 import enum
 import importlib
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 from shipmill.ops.done import Done
-from shipmill.ops.result import Failure, Result
+from shipmill.ops.effect import Recorded
+from shipmill.ops.result import Failure, Result, Unfinished
 
 type Lines[T] = Callable[[T, tuple[str, ...]], list[str]]
 """A text exception: the result and the tree headings the reader asked for, to its text's lines,
@@ -123,7 +123,7 @@ class View[T]:
     @staticmethod
     def of(answer: object) -> View[Any]:
         """The view of answer's own type: a base type's from here, any other's from the module of
-        the command that declares the type; a TypeError naming the type when it has none"""
+        the command or operation that declares the type; a TypeError naming the type when it has none"""
         kind = type(answer)
         found = {view.model: view for view in (*BASE, *_declared(kind))}.get(kind)
         if found is None:
@@ -143,19 +143,21 @@ def outcomes(held: object) -> tuple[object, ...] | None:
     return None
 
 
-COMMANDS = "shipmill.commands."
-ELSEWHERE: Mapping[str, str] = MappingProxyType({"shipmill.domain.graph": "items_show"})
-"""The view module of a result type declared outside `commands/`: the graph's, until `items show`
-moves (spec 169, slice 6)"""
+def refused_lines(refused: Iterable[Mapping[str, str]]) -> list[str]:
+    """A line per key a config's read dropped, as `RefusedKey.record` gives it; a removed key has no why"""
+    return [f"refused: {key['key']} {key.get('why', 'was removed')}; {key['fix']}" for key in refused]
+
+
+HOMES = ("shipmill.commands.", "shipmill.ops.")
 
 
 def _declared(kind: type) -> tuple[View[Any], ...]:
-    """The views of the command module kind is declared in, loaded now; none for another type"""
-    home = kind.__module__
-    name = home.removeprefix(COMMANDS) if home.startswith(COMMANDS) else ELSEWHERE.get(home)
-    if name is None:
+    """The views of the command or the operation whose module kind is declared in, loaded now; none
+    for another type"""
+    home = next((home for home in HOMES if kind.__module__.startswith(home)), None)
+    if home is None:
         return ()
-    module = f"shipmill.views.{name}"
+    module = f"shipmill.views.{kind.__module__.removeprefix(home)}"
     try:
         views: tuple[View[Any], ...] = importlib.import_module(module).VIEWS
     except ModuleNotFoundError as exc:
@@ -174,4 +176,17 @@ FAILURE = View(Failure, text=("command", "refusals"))
 DONE = View(Done, text=("touched", "wrote"))
 """An operation's result (O-3): what it wrote on and its writes"""
 
-BASE: tuple[View[Any], ...] = (RESULT, FAILURE, DONE)
+UNFINISHED = View(Unfinished, text=("command", "refusals", "written"))
+"""A command that failed after a write: each refusal, and the URLs of what it wrote"""
+
+
+def _recorded(answer: Recorded, asked: tuple[str, ...]) -> list[str]:
+    if answer.dry_run:
+        return [line for text in answer.lines for line in text.split("\n")]
+    return [f"already posted: {answer.comment}" if answer.already else str(answer.comment)]
+
+
+RECORDED = View(Recorded, text=("item", "comment", "dry_run", "label_removed", "already", "lines"), exception=_recorded)
+"""An operation whose text is one comment: the comment's URL, or on a dry run what it would write"""
+
+BASE: tuple[View[Any], ...] = (RESULT, FAILURE, UNFINISHED, DONE, RECORDED)

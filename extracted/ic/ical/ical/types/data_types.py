@@ -3,25 +3,23 @@
 from __future__ import annotations
 
 import copy
+import enum
 import logging
-from functools import cache
-from collections.abc import Callable
-from types import NoneType
-from contextvars import ContextVar
+from functools import cache, reduce
+import operator
+from collections.abc import Callable, Collection, Mapping
+from types import NoneType, UnionType
 import dataclasses
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
-    Protocol,
     TypeVar,
     Union,
     get_args,
     get_origin,
-    runtime_checkable,
 )
 
-from pydantic import BaseModel, SerializationInfo, ConfigDict
+from pydantic import BaseModel, SerializationInfo
 from pydantic.fields import FieldInfo
 
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
@@ -51,36 +49,11 @@ class FieldTypeInfo:
 # comma delimiter, listed here.
 EXPAND_REPEATED_VALUES = {
     "categories",
-    "classification",
     "exdate",
     "rdate",
     "resources",
     "freebusy",
 }
-
-
-class DataType(Protocol):
-    """Defines the protocol implemented by data types in this library.
-
-    The methods defined in this protocol are all optional.
-    """
-
-    @classmethod
-    def __property_type__(cls) -> type:
-        """Defines the python type to match, if different from the type itself."""
-
-    @classmethod
-    def __parse_property_value__(cls, prop: ParsedProperty) -> type:
-        """Parse the specified property value as a python type."""
-
-    @classmethod
-    def __encode_property__(cls, value: Any) -> ParsedProperty | None:
-        """Encode the property from the object model to a ParsedProperty."""
-        return ParsedProperty(name="", value=value)
-
-    @classmethod
-    def __encode_property_json__(cls, value: Any) -> str | dict[str, str]:
-        """Encode the property during pydantic serialization to object model."""
 
 
 class Registry:
@@ -90,7 +63,6 @@ class Registry:
         self,
     ) -> None:
         """Initialize Registry."""
-        self._items: dict[str, type] = {}
         self._parse_property_value: dict[type, Callable[[ParsedProperty], Any]] = {}
         self._parse_parameter_by_name: dict[str, Callable[[ParsedProperty], Any]] = {}
         self._encode_property: dict[type, Callable[[Any], ParsedProperty | None]] = {}
@@ -100,10 +72,10 @@ class Registry:
         self._disable_value_param: set[type] = set()
         self._parse_order: dict[type, int] = {}
 
-    def get_ordered_field_types(self, field_type: type) -> list[type]:
+    def get_ordered_field_types(self, field_type: type[Any] | UnionType) -> list[type]:
         """Return type to attempt for encoding/decoding based on the field type."""
         type_info = get_field_type_info(field_type)
-        if get_origin(type_info.annotation) is Union:
+        if get_origin(type_info.annotation) in (Union, UnionType):
             if not (args := get_args(type_info.annotation)):
                 raise ValueError(f"Unable to determine args of type: {field_type}")
 
@@ -112,7 +84,7 @@ class Registry:
             sortable_args = [
                 (self._parse_order.get(arg, 0), arg)
                 for arg in args
-                if arg is not type(None)  # noqa: E721
+                if arg is not type(None)
             ]
             sortable_args.sort(reverse=True)
             return [arg for (order, arg) in sortable_args]
@@ -173,29 +145,35 @@ class Registry:
         _LOGGER.debug("Using '%s' bare property value '%s'", prop.name, prop.value)
         return prop.value
 
-    def encode_property(self, key: str, field_type: type, value: Any) -> ParsedProperty:
+    def encode_property(
+        self, key: str, field_type: type[Any] | UnionType, value: Any
+    ) -> ParsedProperty:
         """Encode an individual property for the specified field."""
         # A property field may have multiple possible types, like for
-        # a Union. Pick the first type that is able to encode the value.
-        errors = []
-        prop = None
+        # a Union. Try registered encoders first and only fall back to raw
+        # conversion when no encoder handles the value.
+        errors: list[str] = []
+        prop: ParsedProperty | None = None
+        has_fallback_type = False
         for sub_type in self.get_ordered_field_types(field_type):
             if encoder := self._encode_property.get(sub_type):
                 try:
                     if prop := encoder(value):
                         break
-                    # Encoder returned None, meaning it couldn't encode this value.
-                    # We continue to the fallback below or the next sub_type.
                 except ValueError as err:
                     _LOGGER.debug(
                         "Encoding failed for property type %s: %s", sub_type, err
                     )
                     errors.append(str(err))
                     continue
+            elif value is not None and isinstance(value, sub_type):
+                has_fallback_type = True
 
-            if value is not None and not encoder:
-                prop = ParsedProperty(name=key, value=value)
-                break
+        if prop is None and has_fallback_type and value is not None:
+            prop = ParsedProperty(
+                name=key,
+                value=str(value.value) if isinstance(value, enum.Enum) else str(value),
+            )
 
         if prop is None:
             raise ValueError(f"Unable to encode property: {value}, errors: {errors}")
@@ -218,8 +196,7 @@ class Registry:
         if len(items) > 1 and not type_info.is_repeated:
             raise ValueError(f"Expected one value for field: {name}")
 
-        if name in EXPAND_REPEATED_VALUES:
-            items = _expand_repeated_property(items)
+        items = expand_property_items(name, items)
 
         validated = [self.parse_property(type_info.annotation, prop) for prop in items]
         return (
@@ -241,8 +218,6 @@ class Registry:
 
         def decorator(func: T_TYPE) -> T_TYPE:
             """Register decorated function."""
-            if name:
-                self._items[name] = func
             data_type = func
             if data_type_func := getattr(func, "__property_type__", None):
                 data_type = data_type_func()
@@ -255,7 +230,7 @@ class Registry:
             if encode_property_json := getattr(func, "__encode_property_json__", None):
                 self._encode_property_json[data_type] = encode_property_json
             if disable_value_param:
-                self._disable_value_param |= set({data_type})
+                self._disable_value_param.add(data_type)
             if parse_order:
                 self._parse_order[data_type] = parse_order
             return func
@@ -272,43 +247,52 @@ DATA_TYPE: Registry = Registry()
 
 
 def encode_model_property_params(
-    fields: dict[str, FieldInfo], model_data: dict[str, Any]
+    model: BaseModel,
+    *,
+    exclude: Collection[str] = ("value",),
+    overrides: Mapping[str, str] | None = None,
 ) -> list[ParsedPropertyParameter] | None:
-    """Encode a pydantic model's parameters as property params."""
-    params = []
-    for name, field in fields.items():
+    """Encode a pydantic model's parameter fields as property params."""
+    params: list[ParsedPropertyParameter] = []
+    for name, field in type(model).model_fields.items():
         key = field.alias or name
-        if key == "value" or (values := model_data.get(key)) is None:
+        if key in exclude:
+            continue
+        if overrides and key in overrides:
+            value: Any = overrides[key]
+        else:
+            value = getattr(model, name)
+        if value is None:
             continue
         type_info = get_field_type_info(field.annotation)
-        if not type_info.is_repeated:
-            values = [values]
+        raw_values = value if type_info.is_repeated else [value]
         if type_info.annotation is bool:
-            values = [
-                DATA_TYPE.encode_property("", bool, value).value for value in values
+            encoded_values = [
+                DATA_TYPE.encode_property("", bool, item).value for item in raw_values
             ]
-        params.append(ParsedPropertyParameter(name=key, values=values))
+        else:
+            encoded_values = [
+                str(item.value) if isinstance(item, enum.Enum) else str(item)
+                for item in raw_values
+            ]
+        params.append(ParsedPropertyParameter(name=key, values=encoded_values))
     return params or None
+
+
+def _serialize_value(value: Any) -> Any:
+    """Serialize a single value using the first matching MRO JSON encoder."""
+    for base in value.__class__.__mro__[:-1]:
+        if (func := DATA_TYPE.encode_property_json.get(base)) is not None:
+            return func(value)
+    return value
 
 
 def serialize_field(self: BaseModel, value: Any, info: SerializationInfo) -> Any:
     if not info.context or not info.context.get("ics"):
         return value
     if isinstance(value, list):
-        res = []
-        for val in value:
-            for base in val.__class__.__mro__[:-1]:
-                if (func := DATA_TYPE.encode_property_json.get(base)) is not None:
-                    res.append(func(val))
-                    break
-            else:
-                res.append(val)
-        return res
-
-    for base in value.__class__.__mro__[:-1]:
-        if (func := DATA_TYPE.encode_property_json.get(base)) is not None:
-            return func(value)
-    return value
+        return [_serialize_value(val) for val in value]
+    return _serialize_value(value)
 
 
 def _split_unescaped(value: str, delimiter: str) -> list[str]:
@@ -332,6 +316,15 @@ def _split_unescaped(value: str, delimiter: str) -> list[str]:
     return parts
 
 
+def expand_property_items(
+    name: str, items: list[ParsedProperty]
+) -> list[ParsedProperty]:
+    """Expand comma-delimited repeated property values when applicable."""
+    if name in EXPAND_REPEATED_VALUES:
+        return _expand_repeated_property(items)
+    return items
+
+
 def _expand_repeated_property(value: list[ParsedProperty]) -> list[ParsedProperty]:
     """Expand properties with repeated values into separate properties."""
     result: list[ParsedProperty] = []
@@ -350,50 +343,37 @@ def _expand_repeated_property(value: list[ParsedProperty]) -> list[ParsedPropert
     return result
 
 
-def get_field_type_info(annotation: Any) -> FieldTypeInfo:
-    """Get information about the field type."""
-    return _get_field_type_info(annotation)
+def _unwrap_optional(annotation: Any) -> tuple[Any, bool]:
+    """Strip `Annotated` and `None` from a type annotation."""
+    is_optional = False
+    while True:
+        while get_origin(annotation) is Annotated:
+            annotation = get_args(annotation)[0]
+        if get_origin(annotation) in (Union, UnionType):
+            union_args = get_args(annotation)
+            valid_args = [arg for arg in union_args if arg is not NoneType]
+            if len(valid_args) < len(union_args):
+                is_optional = True
+            if len(valid_args) == 1:
+                annotation = valid_args[0]
+                continue
+            if is_optional and valid_args:
+                annotation = reduce(operator.or_, valid_args)
+        break
+    return annotation, is_optional
 
 
 @cache
-def _get_field_type_info(annotation: Any) -> FieldTypeInfo:
+def get_field_type_info(annotation: Any) -> FieldTypeInfo:
     """Get information about the field type."""
-    is_optional = False
-    while get_origin(annotation) is Annotated:
-        annotation = get_args(annotation)[0]
-
-    if get_origin(annotation) is Union:
-        union_args = get_args(annotation)
-        # Filter None out of the Union
-        valid_args = [arg for arg in union_args if arg is not NoneType]
-        if len(valid_args) < len(union_args):
-            is_optional = True
-        if len(valid_args) == 1:
-            annotation = valid_args[0]
-        elif is_optional:
-            annotation = Union[tuple(valid_args)]
+    annotation, is_optional = _unwrap_optional(annotation)
 
     is_repeated = get_origin(annotation) is list
     if is_repeated:
         if not (list_args := get_args(annotation)):
             raise ValueError(f"Unable to determine args of type: {annotation}")
-        annotation = list_args[0]
-
-    # Handle the case where the list item type is also Optional or Annotated
-    while get_origin(annotation) is Annotated:
-        annotation = get_args(annotation)[0]
-
-    if get_origin(annotation) is Union:
-        union_args = get_args(annotation)
-        valid_args = [arg for arg in union_args if arg is not NoneType]
-        if len(valid_args) < len(union_args):
-            is_optional = True
-        if not valid_args:
-            raise ValueError(f"Unable to determine args of type: {annotation}")
-        if len(valid_args) == 1:
-            annotation = valid_args[0]
-        elif is_optional:
-            annotation = Union[tuple(valid_args)]
+        annotation, item_optional = _unwrap_optional(list_args[0])
+        is_optional = is_optional or item_optional
 
     return FieldTypeInfo(
         annotation=annotation,

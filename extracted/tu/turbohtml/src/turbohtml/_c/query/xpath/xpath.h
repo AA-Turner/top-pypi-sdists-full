@@ -22,6 +22,7 @@
 #include "dom/tree.h"
 
 typedef struct xp_program xp_program;
+typedef struct xp_caches xp_caches;
 
 /* Compile an XPath expression given as code points. Returns the program, or NULL
    with a NUL-terminated message in errbuf (errlen is its capacity). A depth limit
@@ -31,7 +32,7 @@ xp_program *xp_compile(const Py_UCS4 *src, Py_ssize_t len, char *errbuf, size_t 
 /* Whether a name compiles back to a name test for exactly that name: Element.xpath_path asks before writing a tag. */
 int xp_is_plain_name(const Py_UCS4 *text, Py_ssize_t len);
 
-int xp_calls_python(const xp_program *prog);
+int xp_calls_python(const xp_program *prog, int extensions);
 void xp_retain(xp_program *prog);
 void xp_free(xp_program *prog);
 
@@ -52,13 +53,39 @@ typedef struct {
     Py_ssize_t len;
     Py_ssize_t cap;
     int snapshots;
+    size_t tested; /* the nodes the axis walks that filled the set tested, which the evaluator charges */
 } xp_nodeset;
 
-static inline int xp_is_attribute(Py_ssize_t attr) {
-    return attr != -1 && attr != -2;
+/* A namespace node is an even attr below -1: -2 - 2 * ordinal for an element's namespace node at ordinal, 0 being the
+   implicit xml one. An attribute is an even attr from 0 up, or an odd snapshot address; -1 is the node itself. */
+static inline int xp_is_namespace(Py_ssize_t attr) {
+    return attr < -1 && !((uintptr_t)attr & 1); /* GCOVR_EXCL_BR_LINE: a snapshot address is negative only on 32 bits */
 }
 
+static inline int xp_is_attribute(Py_ssize_t attr) {
+    return attr != -1 && !xp_is_namespace(attr);
+}
+
+static inline Py_ssize_t xp_namespace_attr(Py_ssize_t ordinal) {
+    return -2 - 2 * ordinal;
+}
+
+static inline Py_ssize_t xp_namespace_ordinal(Py_ssize_t attr) {
+    return (-2 - attr) / 2;
+}
+
+/* xp_item_rank of an element's first attribute, above the ranks of its namespace nodes. */
+#define XP_ATTRIBUTE_RANK (PY_SSIZE_T_MAX / 2)
+
 const th_node_attr *xp_item_attribute(struct th_tree *tree, xp_item item);
+
+/* The namespace nodes of an element: the implicit xml one, then on an XML tree with declarations each namespace in
+   scope, nearest declaration first. xp_namespace_count is -1 out of memory. xp_namespace_parts gives the prefix
+   (empty for the default namespace) and URI of one, as UTF-8: 1 found, 0 when an edit since it was selected took it out
+   of scope, -1 out of memory. */
+Py_ssize_t xp_namespace_count(struct th_tree *tree, struct th_node *element);
+int xp_namespace_parts(struct th_tree *tree, xp_item item, const char **prefix, Py_ssize_t *prefix_len,
+                       const char **uri, Py_ssize_t *uri_len);
 const char *xp_item_attr_name(struct th_tree *tree, xp_item item, Py_ssize_t *len);
 int xp_item_equal(xp_item left, xp_item right);
 Py_ssize_t xp_item_rank(Py_ssize_t attr);
@@ -117,12 +144,20 @@ typedef struct {
     const Py_UCS4 *name;
     Py_ssize_t name_len;
     xp_result value;
+    struct th_node *rtf;        /* XSLT result tree fragment, a node of rtf_tree */
+    struct th_tree *rtf_tree;   /* the tree holding rtf */
+    struct th_tree *owned_tree; /* rtf_tree when this binding frees it, NULL when a passed parameter retains it */
+    Py_ssize_t previous;        /* one-based index of the next binding to try, zero at the end */
 } xp_binding;
 
 typedef struct {
     const xp_binding *items;
     Py_ssize_t len;
+    const Py_ssize_t *heads;
+    size_t mask;
 } xp_bindings;
+
+const xp_binding *xp_binding_find(const xp_bindings *vars, const Py_UCS4 *name, Py_ssize_t length);
 
 /* A prefix-to-URI binding for a name test. The strings are borrowed for the duration
    of one eval (the caller owns the code-point buffers and frees them afterwards). */
@@ -143,10 +178,9 @@ typedef struct {
 typedef int (*xp_prefix_resolve_fn)(void *context, const Py_UCS4 *prefix, Py_ssize_t prefix_len, const Py_UCS4 **uri,
                                     Py_ssize_t *uri_len);
 
-/* Give the program the bindings for the prefixes its prefixed name tests use, resolved once through resolve and
-   copied into the program, so it carries its stylesheet's namespace scope. A program with no prefixed name test, or
-   whose prefixes are all unbound, keeps none. Replaces any earlier binding. Returns 0, or -1 with a Python error
-   set. */
+/* Give the program bindings for its prefixed name tests. The program copies prefixes and borrows URI buffers from
+   resolve's owner, which must outlive the program. A program with no prefixed name test, or whose prefixes are all
+   unbound, keeps none. Replaces any earlier binding. Returns 0, or -1 with a Python error set. */
 int xp_bind_namespaces(xp_program *prog, xp_prefix_resolve_fn resolve, void *context);
 
 /* A user extension-function call: resolve `name` against the registered
@@ -175,6 +209,11 @@ int xp_eval_snapshot(const xp_program *prog, struct th_tree *tree, struct th_nod
                      const xp_namespaces *namespaces, xp_extension_fn extension, void *extension_ctx,
                      xp_before_python_fn before_python, xp_result *out, const char **feature);
 
+/* Have every evaluation on this thread add the eighths of an operation it was charged (XP_OPERATION_EIGHTHS) to *sink
+   as it ends, or stop with NULL; returns the sink it replaces. A transform charges its evaluations to its own budget
+   through it, since each evaluation's limit alone lets a transform run any number of them. */
+size_t *xp_operation_sink(size_t *sink);
+
 /* What id() keeps from one lookup to the next: the root its last unindexed lookup walked, and the index of the
    elements under a root by id that a second lookup there builds. The index records the tree's id version
    (th_tree_id_version) it was built at and is rebuilt once it moves, so it outlives Python code that leaves the tree
@@ -189,6 +228,8 @@ void xp_id_cache_clear(xp_id_cache *cache);
 /* The language each node a deep lang() climb passed inherits (eval.c). */
 typedef struct xp_lang_memo xp_lang_memo;
 void xp_lang_memo_free(xp_lang_memo *memo);
+typedef struct xp_name_memo xp_name_memo;
+void xp_name_memo_free(xp_name_memo *memo);
 
 /* Like xp_eval_object, but seeds the context item, position and size instead of the node with 1/1. context is a node,
    or an attribute or namespace node of one (context->attr, see xp_item). The XSLT engine reuses this so
@@ -200,10 +241,12 @@ void xp_lang_memo_free(xp_lang_memo *memo);
    ancestor about once per run rather than once per evaluation. ids is NULL, or a zeroed cache the caller owns
    and ends with xp_id_cache_clear, so the id() index outlives the call: the engine indexes its source once
    per run rather than walk it once per node. */
+/* shared_caches is NULL for an isolated evaluation, or a caller-owned slot retained across XSLT evaluations and
+   released with xp_shared_caches_free. The evaluator clears expression-local state after each call. */
 int xp_eval_at(const xp_program *prog, struct th_tree *tree, const xp_item *context, struct th_node *known_root,
                Py_ssize_t pos, Py_ssize_t size, const xp_bindings *vars, const xp_namespaces *namespaces,
-               xp_extension_fn extension, void *extension_ctx, xp_lang_memo **langs, xp_id_cache *ids, xp_result *out,
-               const char **feature);
+               xp_extension_fn extension, void *extension_ctx, xp_lang_memo **langs, xp_id_cache *ids,
+               xp_caches **shared_caches, xp_result *out, const char **feature, xp_name_memo **names);
 
 /* xp_eval_at for an expression the caller only converts to a boolean, as the test of xsl:if and xsl:when is: a
    location path stops at the first node it selects rather than collecting them all, so a node-set in *out is empty
@@ -211,7 +254,10 @@ int xp_eval_at(const xp_program *prog, struct th_tree *tree, const xp_item *cont
 int xp_eval_condition_at(const xp_program *prog, struct th_tree *tree, const xp_item *context,
                          struct th_node *known_root, Py_ssize_t pos, Py_ssize_t size, const xp_bindings *vars,
                          const xp_namespaces *namespaces, xp_extension_fn extension, void *extension_ctx,
-                         xp_lang_memo **langs, xp_id_cache *ids, xp_result *out, const char **feature);
+                         xp_lang_memo **langs, xp_id_cache *ids, xp_caches **shared_caches, xp_result *out,
+                         const char **feature, xp_name_memo **names);
+
+void xp_shared_caches_free(xp_caches *caches);
 
 typedef int (*xp_name_test_fn)(void *context, struct th_node *node, Py_ssize_t attr, const Py_UCS4 *name,
                                Py_ssize_t name_len);

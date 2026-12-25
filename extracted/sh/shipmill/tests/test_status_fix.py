@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 from shipmill import UVX, status
+from shipmill.commands.factory import config_of
+from shipmill.domain.gate.watch_row import WatchRow
+from shipmill.domain.items.item import MergeState
 from shipmill.errors import ReleaseError
+from shipmill.forge.landing_branch import landing_branch
 from shipmill.gh_call import pause_seconds
 from shipmill.gitrepo import Git
 from shipmill.launchd import label
@@ -28,7 +32,6 @@ from shipmill.status import (
     Verdict,
     cli_update,
     parse_issues,
-    parse_rows,
     read_branch,
     read_main,
     read_pulls,
@@ -74,11 +77,11 @@ EVERY_REASON = [
     facts(gate=gate(app=None, app_error="the App isn't installed")),
     facts(gate=gate(agents=dataclasses.replace(AGENTS, app_id=None), app=None)),
     facts(issues=[Issue(6, "NEEDS_DECISION")]),
-    facts(Row("NEEDS_DECISION", REPO, "#9", False), pulls=[Pull(9, False, "CLEAN", "main")]),
+    facts(Row("NEEDS_DECISION", REPO, "#9", False), pulls=[Pull(9, False, MergeState.CLEAN, "main")]),
     facts(cli="0.25.0"),
     facts(Row("PRS_OPEN", REPO, "#8", False), autonomy=OBSERVE),
     facts(Row("PRS_OPEN", REPO, "#8", False), gate=gate(agents=None)),
-    facts(Row("PRS_OPEN", REPO, "#8", False), pulls=[Pull(8, False, "CLEAN", "main", ready=True)]),
+    facts(Row("PRS_OPEN", REPO, "#8", False), pulls=[Pull(8, False, MergeState.CLEAN, "main", ready=True)]),
 ]
 
 
@@ -103,7 +106,7 @@ def test_s011_12_a_group_sharing_a_fix_shows_it_once_after_its_last_item() -> No
     found = facts(
         Row("NEEDS_DECISION", REPO, "#9", False),
         issues=[Issue(6, "NEEDS_DECISION")],
-        pulls=[Pull(9, False, "CLEAN", "main")],
+        pulls=[Pull(9, False, MergeState.CLEAN, "main")],
     )
     text = lines(found)
     at = text.index(f"  needs decision #6 {URL}/issues/6")
@@ -113,8 +116,8 @@ def test_s011_12_a_group_sharing_a_fix_shows_it_once_after_its_last_item() -> No
 
 def test_s011_12_each_item_with_its_own_fix_shows_it_after_that_item() -> None:
     holds = (
-        Row("HOLD", "#3", "freeze", False, f"gh issue close 3 -R {REPO}"),
-        Row("HOLD", "#4", "freeze", False, f"gh issue close 4 -R {REPO}"),
+        Row("HOLD", "#3", "freeze", False, fix=f"gh issue close 3 -R {REPO}"),
+        Row("HOLD", "#4", "freeze", False, fix=f"gh issue close 4 -R {REPO}"),
     )
     assert lines(facts(*holds))[3:7] == [
         f"  hold           #3 {URL}/issues/3",
@@ -128,10 +131,9 @@ def test_s011_12_a_row_under_other_shows_its_fix_and_rows_read_the_fix_field() -
     printed = [
         {"state": "WORKTREE_STALE", "subject": "/w", "detail": "kept 9 days", "agent": False, "fix": "git -C /w log"},
         {"state": "BOT_OK", "subject": "rc", "detail": "", "agent": False, "fix": None},
-        {"state": "BOT_OK", "subject": "dev", "detail": "", "agent": False},
     ]
-    rows = parse_rows("".join(json.dumps(r) + "\n" for r in printed))
-    assert [r.fix for r in rows] == ["git -C /w log", None, None]
+    rows = [WatchRow.of(r) for r in printed]
+    assert [r.fix for r in rows] == ["git -C /w log", None]
     text = lines(facts(*rows))
     at = text.index("  other          WORKTREE_STALE /w kept 9 days")
     assert text[at + 1] == f"{FIX}git -C /w log"
@@ -139,7 +141,7 @@ def test_s011_12_a_row_under_other_shows_its_fix_and_rows_read_the_fix_field() -
 
 def test_s011_12_a_stuck_row_takes_the_watchs_fix_or_names_the_watch_without_one() -> None:
     url = f"{URL}/actions/runs/12"
-    failed = Row("BOT_FAILED", "stable", f"failure: {url}", True, f"gh run rerun 12 --failed -R {REPO}")
+    failed = Row("BOT_FAILED", "stable", f"failure: {url}", True, fix=f"gh run rerun 12 --failed -R {REPO}")
     text = lines(facts(failed))
     assert text[1:3] == [
         f"  repo           in sync at v0.26.0, BOT_FAILED {url}",
@@ -192,9 +194,10 @@ USER_FIX = "claude plugin marketplace update shipmill && claude plugin update sh
 
 def test_s031_15_a_lagging_install_is_a_row_with_its_fix_and_no_gate_pause() -> None:
     # spec 031: the install a session loads lags, which the gate reports and starts sessions on
-    outdated = Row("SHIPMILL_OUTDATED", "plugin user", f"0.25.0, latest v0.26.0; {USER_FIX}", False, USER_FIX)
+    outdated = Row("SHIPMILL_OUTDATED", "plugin user", f"0.25.0, latest v0.26.0; {USER_FIX}", False, fix=USER_FIX)
     found = facts(outdated)
-    assert [(r.text, r.fix) for r in report(found).reasons] == [(outdated.text(), USER_FIX)]
+    said = f"{outdated.state} {outdated.subject}: {outdated.detail}"
+    assert [(r.text, r.fix) for r in report(found).reasons] == [(said, USER_FIX)]
     text = lines(found)
     assert shipmill_line(found) == f"  shipmill       0.26.0, update available: {USER_FIX}"
     assert not any("no session" in line or "paused" in line for line in text)
@@ -209,7 +212,7 @@ def test_s031_16_status_names_the_unloaded_install_with_the_entry_to_delete() ->
         " in ~/.claude/plugins/installed_plugins.json"
     )
     detail = f"0.25.0, keyed on the gate's linked worktree /w/r/tmp/shipmill-gate, which no session loads; {fix}"
-    found = facts(Row("SHIPMILL_OUTDATED", "plugin local", detail, False, fix))
+    found = facts(Row("SHIPMILL_OUTDATED", "plugin local", detail, False, fix=fix))
     assert fix in [r.fix for r in report(found).reasons]
     assert shipmill_line(found) == f"  shipmill       0.26.0, update available: {fix}"
 
@@ -355,7 +358,7 @@ def test_s009_17_694_the_repo_line_reads_the_policys_branch_not_an_older_github_
     _git("push", "-q", "origin", "master", cwd=work)
     _git("switch", "-q", "-c", "v1", cwd=work)
     (work / ".github").mkdir()
-    (work / ".github" / "shipmill.toml").write_text('branch = "v1"\n', encoding="utf-8")
+    (work / ".github" / "shipmill.toml").write_text('name = "demo"\nmode = "off"\nbranch = "v1"\n', encoding="utf-8")
     _git("add", ".github", cwd=work)
     _git("commit", "-q", "-m", "config", cwd=work)
     _git("push", "-q", "-u", "origin", "v1", cwd=work)
@@ -365,13 +368,15 @@ def test_s009_17_694_the_repo_line_reads_the_policys_branch_not_an_older_github_
     _git("reset", "-q", "--hard", "HEAD~1", cwd=work)  # local master behind origin's
     _git("switch", "-q", "v1", cwd=work)
     never = GhAnswers()
-    branch = status.landing_branch(REPO, work, never, never.pause)
+    branch = landing_branch(REPO, config_of(work).settings, never)
     assert (branch, never.ran) == ("v1", [])
     line = lines(facts(main=read_main(Git(work), branch), checkout=work))[1]
     assert line.startswith("  repo           in sync ") and "master" not in line
     gh = GhAnswers((0, "master\n", ""))
-    (work / ".github" / "shipmill.toml").write_text('name = "demo"\n', encoding="utf-8")  # no branch: GitHub's
-    assert status.landing_branch(REPO, work, gh, gh.pause) == "master"
+    (work / ".github" / "shipmill.toml").write_text(
+        'name = "demo"\nmode = "off"\n', encoding="utf-8"
+    )  # no branch: GitHub's
+    assert landing_branch(REPO, config_of(work).settings, gh) == "master"
     assert "fetch origin master:master" in lines(facts(main=read_main(Git(work), "master"), checkout=work))[1]
 
 
@@ -386,7 +391,7 @@ def test_s009_17_694_the_repo_line_reads_the_policys_branch_not_an_older_github_
     ],
 )
 def test_s011_17_a_pull_request_to_land_says_what_keeps_it(merge: str, shown: str) -> None:
-    found = facts(Row("PRS_OPEN", REPO, "#8", False), pulls=[Pull(8, False, merge, "main")])
+    found = facts(Row("PRS_OPEN", REPO, "#8", False), pulls=[Pull(8, False, MergeState(merge), "main")])
     assert f"  to land        #8 {URL}/pull/8{shown}" in lines(found)
 
 
@@ -447,7 +452,7 @@ def test_s011_17_the_pull_request_read_asks_for_the_merge_state() -> None:
         out = [{"number": 8, "isDraft": False, "mergeStateStatus": "BEHIND", "baseRefName": "main", "labels": []}]
         return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
 
-    assert read_pulls(REPO, run) == [Pull(8, False, "BEHIND", "main")]
+    assert read_pulls(REPO, run) == [Pull(8, False, MergeState.BEHIND, "main")]
     assert "number,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository" in seen[0]  # spec 130
 
 
@@ -501,13 +506,13 @@ def test_s011_18_no_title_reaches_the_summary() -> None:
         {"number": 5, "state": "NEEDS_DECISION", "title": marker, "note": ""},
     ]
     issues = parse_issues("".join(json.dumps(r) + "\n" for r in printed))
-    found = facts(Row("PRS_OPEN", REPO, "#9", False), issues=issues, pulls=[Pull(9, True, "BEHIND", "main")])
+    found = facts(Row("PRS_OPEN", REPO, "#9", False), issues=issues, pulls=[Pull(9, True, MergeState.BEHIND, "main")])
     assert marker not in report(found).text(REPO)
     assert all(marker not in r.fix for r in report(found).reasons)
 
 
 def test_s011_19_each_draft_names_the_command_that_readies_it() -> None:
-    found = facts(pulls=[Pull(12, True, "DRAFT", "main"), Pull(11, True, "DRAFT", "main")])
+    found = facts(pulls=[Pull(12, True, MergeState.DRAFT, "main"), Pull(11, True, MergeState.DRAFT, "main")])
     text = lines(found)
     at = text.index(f"  drafts         #12 {URL}/pull/12: gh pr ready 12 -R {REPO} once it is ready")
     assert text[at + 1] == f"                 #11 {URL}/pull/11: gh pr ready 11 -R {REPO} once it is ready"

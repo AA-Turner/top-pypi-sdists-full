@@ -1462,6 +1462,7 @@ class CreateSchedulePhaseUpsertLicense2TypedDict(TypedDict):
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[
         Nullable[CreateSchedulePhaseUpsertLicenseCustomize2TypedDict]
@@ -1476,6 +1477,8 @@ class CreateSchedulePhaseUpsertLicense2(BaseModel):
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[CreateSchedulePhaseUpsertLicenseCustomize2] = UNSET
@@ -1485,7 +1488,14 @@ class CreateSchedulePhaseUpsertLicense2(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)

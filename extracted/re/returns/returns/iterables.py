@@ -2,6 +2,7 @@ from abc import abstractmethod
 from collections.abc import Callable, Iterable
 from typing import TypeVar, final
 
+from returns.functions import identity
 from returns.interfaces.applicative import ApplicativeN
 from returns.interfaces.failable import FailableN
 from returns.primitives.hkt import KindN, kinded
@@ -350,8 +351,12 @@ class Fold(AbstractFold):
 
         Can be replaced in subclasses for better performance, etc.
         """
-        wrapped = acc.from_value(function)
+        # Created lazily: `Future` based containers make a coroutine here,
+        # which is never awaited when the iterable is empty.
+        wrapped = None
         for current in iterable:
+            if wrapped is None:
+                wrapped = acc.from_value(function)
             acc = concat(current, acc, wrapped)
         return acc
 
@@ -424,5 +429,9 @@ def _concat_failable_safely(
     Concats two ``FailableN`` using a curried-like function and a fallback.
 
     We need both ``.apply`` and ``.lash`` methods here.
+    A failed item is replaced with ``identity``, so ``acc`` is only used once.
+    Otherwise, lazy containers would run all previous items again.
     """
-    return _concat_applicative(current, acc, function).lash(lambda _: acc)
+    return acc.apply(
+        current.apply(function).lash(lambda _: acc.from_value(identity)),
+    )

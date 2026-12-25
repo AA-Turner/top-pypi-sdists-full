@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,16 +32,20 @@ from muxtower.hooks.harnesses import harness
 from muxtower.hooks.linked import LinkedEvent, apply_linked
 from muxtower.hooks.ports import HOOK_TOKEN_ENV, MCP_SERVER, MCP_TOKEN_ENV, HookLaunch, LaunchEnvironment, session_token
 from muxtower.hooks.relay import sweep_private, write_private
+from muxtower.infra import mac_folders
 from muxtower.infra.requirements import tmux_missing
+from muxtower.infra.secret_env import folder_refused
+from muxtower.infra.tmux import NoTerminalServer
 from muxtower.runtimes.concierge_config import MUXTOWER_TOOLS
 from muxtower.runtimes.mcp_env import mcp_env
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState, Queue
 from muxtower.runtimes.spec import PlanPick, Runtime, RuntimeConfig, StopConfig
+from muxtower.runtimes.version import Run, run_version, version_of
 from muxtower.security.models import FailureKind, NotAGuess
 from muxtower.sessions import pane_threads
 from muxtower.sessions.failures import FailedTurn, TurnMark, after_event, after_linked, after_mark, after_screen
 from muxtower.sessions.interrupted import stored_options
-from muxtower.sessions.launch import launch_args, normalize_effort, normalize_model
+from muxtower.sessions.launch import check_mode, launch_args, normalize_effort, normalize_model
 from muxtower.sessions.launch_files import LAUNCH_FILE_MAX_AGE, LaunchFiles
 from muxtower.sessions.launch_prefs import LaunchPrefsStore, remember_pick
 from muxtower.sessions.left_running import (
@@ -57,10 +62,11 @@ from muxtower.sessions.live import Effective, HookState, LiveSession, merge, new
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.ports import EndingAgent, SessionRecord, SessionRepository, SessionSource
+from muxtower.sessions.start_folder import StartFolder
 from muxtower.sessions.stopping import StopEscalation
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS, agent_id_of
 from muxtower.sessions.views import session_view
-from muxtower.terminal.ports import PaneInfo, TmuxPort
+from muxtower.terminal.ports import TERMINAL_SERVER, PaneInfo, TmuxPort
 
 if TYPE_CHECKING:
     from muxtower.sessions.fresh_start import FreshStarts
@@ -69,6 +75,10 @@ logger = logging.getLogger("muxtower.sessions")
 AccountInfos = list[AccountInfo]
 
 DEFAULT_COLS, DEFAULT_ROWS = 120, 40
+NO_TERMINAL_SERVER = (
+    f"muxtower does not see the tmux server your terminal started ({TERMINAL_SERVER}): it has ended, or TMUX_TMPDIR in "
+    "the terminal is not the one muxtower runs with"
+)
 READ_ATTEMPTS = 2  # reads of a pane's open rollouts for one report while conflict evidence keeps moving
 
 
@@ -171,6 +181,7 @@ class SessionService:
         # beside another complete root (False), else None; and the evidence revision taken before that read.
         self.only_open: Callable[[SessionRecord, str], tuple[bool | None, int]] = lambda _record, _thread: (None, 0)
         self.names: SessionNames | None = None  # every name a session went by (`names.py`), set by the app
+        self.ask_version: Run = run_version  # an agent's CLI asked for its version (`check_mode`)
         self._launch_lock = threading.Lock()
         self._launching = 0
         self._launch_generation = 0
@@ -277,9 +288,12 @@ class SessionService:
                 accounts.login_label(runtime.name) if accounts else None,
                 machine,
             )
-        cwd = os.path.abspath(os.path.expanduser(request.cwd or self.default_folder()))
-        if not os.path.isdir(cwd):
-            raise Invalid(f"not a directory: {cwd}")
+        if request.terminal_server and request.cwd:
+            # `muxtower run` is in it. This daemon's own look decides nothing: macOS may refuse it that one.
+            path, make_folder = os.path.abspath(request.cwd), None
+        else:
+            folder = StartFolder(request.cwd, self.default_folder(), create=bool(request.create_cwd))
+            path, make_folder = folder.path, folder.create
         default_mode, default_args = self.launch_defaults(runtime.name)
         mode = request.permission_mode or default_mode
         model = normalize_model(runtime.config, request.model)
@@ -291,14 +305,18 @@ class SessionService:
             args = [*args, *runtime.config.resume, request.resume]
         created = self.launch(
             runtime,
-            cwd,
+            path,
             args,
             request.name,
             hooks=True,
             prompt=request.prompt,
             account_id=request.account_id,
             resume=request.resume,
+            make_folder=make_folder,
+            terminal_server=bool(request.terminal_server),
         )
+        if continuation_source:
+            created = self._note_blocked(created)
         if remember_prefs and self.launch_prefs is not None:
             remember_pick(self.launch_prefs.save, runtime.name, model, effort)
         return created
@@ -371,14 +389,14 @@ class SessionService:
 
     def _launchable(
         self, runtime: Runtime, hooks: bool, again: SessionRecord | None, account_id: str | None,
-        resume: str | None,
+        resume: str | None, socket: str,
     ) -> tuple[AccountBinding | None, AgentHome | None]:  # fmt: skip
         """What `launch` checks before it starts anything: tmux and the binary here, the account and its login,
         the transcript a resume needs in the login folder it would use. Conflict: why it would not start."""
         self.one_agent(runtime.name, again.id if again else None, {again.agent_id if again else None, resume})
         if not self.tmux.installed():
             raise Conflict(f"{tmux_missing(False)} (it must be on the PATH muxtower runs with)")
-        if not self.tmux.finds(self.config.socket, runtime.config.binary):
+        if not self.tmux.finds(socket, runtime.config.binary):
             raise Conflict(f"{runtime.config.binary} is not installed here (not on the PATH tmux runs agents with)")
         binding = None
         home = None
@@ -386,7 +404,7 @@ class SessionService:
             saved = again.account if again else self._resume_binding(runtime, resume, account_id) if resume else None
             binding = self.accounts.resolve(runtime.config, account_id, saved)
             expected = self.accounts.default_check_env(runtime.config) if binding is None else None
-            check_default = expected is not None and self.tmux.launch_env_matches(self.config.socket, expected)
+            check_default = expected is not None and self.tmux.launch_env_matches(socket, expected)
             self.accounts.check(runtime.config, binding, check_default=check_default)
             home = self.accounts.home_for(runtime.config, binding)
             known_agent = again.agent_id if again else resume
@@ -399,6 +417,11 @@ class SessionService:
             raise Conflict("account selection is unavailable")
         return binding, home
 
+    def _version(self, runtime: Runtime, socket: str) -> str | None:
+        """Blocking. The version of its CLI that a new session on that tmux server would run."""
+        found = self.tmux.finds(socket, runtime.config.binary)
+        return version_of(found, runtime.config.version_args, self.ask_version) if found else None
+
     def preflight_resume(self, runtime_name: str, cwd: str, agent_id: str) -> str | None:
         """Blocking. Why `resume` of conversation `agent_id` in `cwd` would not start here (as `create` would
         launch it, on the Default login), else None; nothing is started (Continue in terminal checks this
@@ -410,7 +433,10 @@ class SessionService:
                 return f"its folder {folder} is not there"
             if not runtime.config.resume:
                 return f"{runtime.name} sessions cannot be resumed from here"
-            self._launchable(runtime, True, None, None, agent_id)
+            self._launchable(runtime, True, None, None, agent_id, self.config.socket)
+            mode, args = self.launch_defaults(runtime.name)
+            version = partial(self._version, runtime, self.config.socket)
+            check_mode(runtime.config, launch_args(runtime.config, mode, args, []), version)
         except (Conflict, Invalid, NotFound, Unavailable) as exc:
             return str(exc)
         return None
@@ -419,17 +445,53 @@ class SessionService:
         self, runtime: Runtime, cwd: str, args: Sequence[str], name: str | None, hooks: bool,
         again: SessionRecord | None = None, prompt: str | None = None, account_id: str | None = None,
         resume: str | None = None, concierge_id: str | None = None, login: bool = False,
+        make_folder: Callable[[], None] | None = None, terminal_server: bool = False,
     ) -> Session:  # fmt: skip
         """Starts the runtime's binary with `args` in a tmux session of its own; with its hooks, if it has
         them, reporting to this daemon. `again`: an interrupted session started again under its own id
         (its name, marks and team stay with it). The first prompt comes last, with the
         runtime's `prompt_args` or after `--` so an option taking several values cannot consume it.
         `login`: no agent, only its CLI's sign-in (`SessionRecord.login_terminal`).
+        `make_folder`: creates `cwd` if it is missing, once every check has passed (`start_folder.py`).
+        `terminal_server`: in the tmux server the owner's terminal started (`TERMINAL_SERVER`), refused without one. A
+        session that ran there goes back into it, or onto the main server when it is gone. Any session started again on
+        the main one says so in a folder macOS may block (`may_be_blocked`).
         Conflict, with what the agent said, when it exits at once."""
+        start = partial(
+            self._launch, runtime, cwd, args, name, hooks, again=again, prompt=prompt, account_id=account_id,
+            resume=resume, concierge_id=concierge_id, login=login, make_folder=make_folder,
+        )  # fmt: skip
+        ran_there = again is not None and again.pane.socket == TERMINAL_SERVER
+        if not (terminal_server or ran_there):
+            started = start(self.config.socket)
+            return self._note_blocked(started) if again is not None else started
+        try:
+            if self.tmux.server_id(TERMINAL_SERVER) is None:
+                raise NoTerminalServer("no server running")
+            return start(TERMINAL_SERVER)
+        except NoTerminalServer as exc:
+            if not ran_there:
+                raise Conflict(NO_TERMINAL_SERVER, code=ConflictCode.TERMINAL_SERVER_MISSING) from exc
+        return self._note_blocked(start(self.config.socket))
+
+    def _note_blocked(self, session: Session) -> Session:
+        """Started by this daemon where the owner's terminal would have done better: said, in such a folder."""
+        if not mac_folders.blocked_here(session.cwd):
+            return session
+        self.live_of(session.id).may_be_blocked = True
+        return self.get(session.id)
+
+    def _launch(
+        self, runtime: Runtime, cwd: str, args: Sequence[str], name: str | None, hooks: bool, socket: str, *,
+        again: SessionRecord | None, prompt: str | None, account_id: str | None, resume: str | None,
+        concierge_id: str | None, login: bool, make_folder: Callable[[], None] | None,
+    ) -> Session:  # fmt: skip
+        """`launch` on the tmux server `socket`: every question about what runs there is asked of that one."""
         session_id = again.id if again else concierge_id or self.new_id()
         concierge = concierge_id is not None or self.is_concierge(session_id)
         runtime = self.concierge_runtime(runtime, concierge)
-        binding, home = self._launchable(runtime, hooks, again, account_id, resume)
+        binding, home = self._launchable(runtime, hooks, again, account_id, resume, socket)
+        check_mode(runtime.config, args, partial(self._version, runtime, socket), again=again is not None)
         hook_token = secrets.token_urlsafe(24)
         argv = [runtime.config.binary]
         # What marks the pane as muxtower's goes on tmux's command line; its secrets only into the launch file.
@@ -452,7 +514,7 @@ class SessionService:
                     mcp = None  # The harness already chose which credentials to supply.
             if mcp and (harnessed or runtime.config.mcp_env):
                 # An `mcp_env` value may carry the owner's own config (merged in): a secret too.
-                secret.update(mcp_env(runtime.config, mcp, lambda key: self.tmux.inherited(self.config.socket, key)))
+                secret.update(mcp_env(runtime.config, mcp, lambda key: self.tmux.inherited(socket, key)))
                 secret[MCP_TOKEN_ENV] = session_token(session_id, hook_token)
         server = runtime.config.server if hooks else None  # an agent session's, not a login's
         password = None
@@ -474,6 +536,8 @@ class SessionService:
             argv = AccountLaunch.apply(runtime.config, binding, env, argv)
         tmux_session = f"mxt-{session_id[:8]}"
         self.sweep_leftovers()
+        if make_folder is not None:
+            make_folder()
         launch_file = self.launch_files.write(session_id, secret)
         with self._launch_lock:
             self._launching += 1
@@ -481,7 +545,7 @@ class SessionService:
         try:
             try:
                 pane = self.tmux.new_session(
-                    self.config.socket, tmux_session, cwd, argv, env, DEFAULT_COLS, DEFAULT_ROWS, launch_file
+                    socket, tmux_session, cwd, argv, env, DEFAULT_COLS, DEFAULT_ROWS, launch_file
                 )
             except BaseException:
                 self.launch_files.remove(launch_file)
@@ -508,7 +572,7 @@ class SessionService:
                 agent_id=again.agent_id if again else resume,
                 account=binding,
                 launch_home=str(home.root) if home else None,
-                server_id=self.tmux.server_id(self.config.socket),
+                server_id=self.tmux.server_id(socket),
             )
             self.repo.upsert(record)
             self.repo.note_agent_process(session_id, None)  # an earlier run's, started again
@@ -518,6 +582,8 @@ class SessionService:
                     self.repo.upsert(again)
                 else:
                     self.repo.delete(session_id)
+                if why := folder_refused(said, cwd):  # nothing was started
+                    raise Conflict(why)
                 if binding is not None:
                     raise Conflict(f"{runtime.config.binary} exited while starting account {binding.label}")
                 raise Conflict(f"{runtime.config.binary} exited as it started:\n{said}")

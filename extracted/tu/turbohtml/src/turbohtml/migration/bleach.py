@@ -37,13 +37,13 @@ _AttributeRules: TypeAlias = (
 )
 
 
-def clean(  # ruff:ignore[too-many-arguments, too-many-positional-arguments]  # this is bleach.clean's signature, kept verbatim for compatibility
+def clean(  # ruff:ignore[too-many-parameters, too-many-positional-parameters]  # this is bleach.clean's signature, kept verbatim for compatibility
     text: str,
     tags: Iterable[str] | None = None,
     attributes: _AttributeRules | None = None,
     protocols: Iterable[str] | None = None,
-    strip: bool = False,  # ruff:ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]  # bleach keeps strip a positional flag
-    strip_comments: bool = True,  # ruff:ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]  # bleach keeps strip_comments a positional flag
+    strip: bool = False,  # ruff:ignore[boolean-annotated-positional-parameter, boolean-positional-parameter-default]  # bleach keeps strip a positional flag
+    strip_comments: bool = True,  # ruff:ignore[boolean-annotated-positional-parameter, boolean-positional-parameter-default]  # bleach keeps strip_comments a positional flag
     css_sanitizer: object = None,  # simplint: ignore[imprecise-annotation]  # bleach accepts any object
 ) -> str:
     """
@@ -58,10 +58,16 @@ def clean(  # ruff:ignore[too-many-arguments, too-many-positional-arguments]  # 
     :param strip_comments: drop HTML comments from the output.
     :param css_sanitizer: accepted for signature compatibility; passing one raises ``NotImplementedError``.
     :returns: the sanitized, safe HTML.
+    :raises TypeError: if ``tags`` or ``protocols`` is a str or bytes rather than a collection of names.
     """
     if css_sanitizer is not None:  # CSS sanitizing is a separate sub-problem, not yet ported
         msg = "css_sanitizer is not implemented yet; drop the style attribute and <style> instead"
         raise NotImplementedError(msg)
+    for field, allowed in (("tags", tags), ("protocols", protocols)):
+        # a str is iterable, so tags="pre" would otherwise allow the tags p, r and e
+        if isinstance(allowed, (str, bytes, bytearray)):
+            msg = f"{field} must be a collection of str, not {type(allowed).__name__}"
+            raise TypeError(msg)
     names, attribute_predicate = attribute_policy(ALLOWED_ATTRIBUTES if attributes is None else attributes)
     if protocols is None:
         policy = Policy(

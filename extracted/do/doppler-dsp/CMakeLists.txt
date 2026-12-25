@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(doppler VERSION 0.92.0 LANGUAGES C)
+project(doppler VERSION 0.93.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -690,6 +690,9 @@ target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:despreader_core>)
 add_subdirectory(native/src/dft_matrix)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:dft_matrix_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:dft_matrix_core>)
+add_subdirectory(native/src/lock_combine)
+target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:lock_combine_core>)
+target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:lock_combine_core>)
 add_subdirectory(native/src/syncword)
 target_sources(doppler_lib PRIVATE $<TARGET_OBJECTS:syncword_core>)
 target_sources(doppler_lib_static PRIVATE $<TARGET_OBJECTS:syncword_core>)
@@ -1352,10 +1355,11 @@ add_executable(test_dp_interrupt native/tests/test_dp_interrupt.c
 target_include_directories(test_dp_interrupt PRIVATE ${CMAKE_SOURCE_DIR}/native/inc)
 add_test(NAME test_dp_interrupt COMMAND test_dp_interrupt)
 
-# dp_once and every table built under it (doppler#2328): the first AWGN, LO
-# and CCSDS frame made from eight threads at once, in a fresh process. Its
-# proof is `make test-tsan`, which runs it: a plain flag back in a table's
-# guard is a data race TSan names even when the outputs happen to agree.
+# dp_once and every table built under it (doppler#2328): the first AWGN, LO,
+# default resampler and CCSDS frame made from eight threads at once, in a
+# fresh process. Its proof is `make test-tsan`, which runs it: a plain flag
+# back in a table's guard is a data race TSan names even when the outputs
+# happen to agree.
 add_executable(test_dp_once native/tests/test_dp_once.c)
 target_include_directories(test_dp_once
                            PRIVATE ${CMAKE_SOURCE_DIR}/native/inc

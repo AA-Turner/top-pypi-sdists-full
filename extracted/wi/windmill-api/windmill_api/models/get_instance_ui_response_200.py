@@ -16,8 +16,8 @@ class GetInstanceUiResponse200:
         accent_color (Union[Unset, Any]):
         api_base_url (Union[Unset, Any]):
         api_base_url_applies_to (Union[Unset, Any]):
-        public_app_domain (Union[Unset, None, str]): on Windmill Cloud, the domain anonymous apps are served from
-            (PUBLIC_APP_DOMAIN), null elsewhere
+        public_app_domain (Union[Unset, None, str]): on Windmill Cloud, the domain anonymous apps and HTTP routes
+            without authentication are served from (PUBLIC_APP_DOMAIN), null elsewhere
     """
 
     instance_banner: Union[Unset, Any] = UNSET

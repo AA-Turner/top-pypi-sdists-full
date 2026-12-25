@@ -13,23 +13,19 @@ from typing import Any
 
 import pytest
 
-from shipmill import item_cache, item_facts, item_list, model, operations, readings
+from shipmill import item_cache, item_facts, item_list, model, operations
 from shipmill.agent_marker import marked
-from shipmill.cli import _link_wrote
+from shipmill.domain.items import answers, readings
 from shipmill.errors import ReleaseError
 from shipmill.github import GhCli, WriteThrough
 from shipmill.item_cache import Cache
-from shipmill.link import LinkRequest
 from shipmill.model import ItemFacts, ItemRef, Kind, Known, Unread
 
-from . import items, threads
-from . import test_s158_settle as settle
+from . import items, questions, threads
 from . import test_s158_triage_facts as nodes
 from . import test_s160_pr_depends as pr_depends
 from . import writes as wt
 from .test_app import REPO as APP_REPO
-from .test_app_gh import Host, checkout
-from .test_progress_wait import COMMENTS, Chains, Item, shipmill, wait_item
 from .test_progress_wait import as_app as as_app  # noqa: F401  (the fixture)
 from .test_progress_wait import host as host  # noqa: F401  (the fixture)
 from .test_triage_state import forward, open_issue
@@ -142,6 +138,13 @@ def commented(node: dict[str, Any]) -> model.Change:
     return model.Commented(SEVEN, 7002, APP, body, at(90), f"https://github.com/{REPO}/issues/7#issuecomment-7002")
 
 
+def asked(node: dict[str, Any]) -> model.Change:
+    """A needs-decision question, whose asks the facts keep (S-160-18)"""
+    body = questions.question(asked_for=("scope: src/a.py",))
+    node["comments"]["nodes"].append({**nodes.said(body, BOT, "NONE", 90), "databaseId": 7002})
+    return model.Commented(SEVEN, 7002, APP, body, at(90), f"https://github.com/{REPO}/issues/7#issuecomment-7002")
+
+
 def edited(node: dict[str, Any]) -> model.Change:
     body = marked("Status: green")
     status = next(c for c in node["comments"]["nodes"] if c.get("databaseId") == STATUS)
@@ -176,6 +179,7 @@ def child(node: dict[str, Any]) -> model.Change:
 
 WRITES: dict[str, Callable[[dict[str, Any]], model.Change]] = {
     "commented": commented,
+    "asked": asked,
     "comment edited": edited,
     "labelled": labelled,
     "unlabelled": unlabelled,
@@ -202,6 +206,9 @@ def test_s158_32_a_written_row_equals_the_full_read_after_the_write(tmp_path: Pa
     got, full = through_row(tmp_path, facts, expected)
     assert got is not None
     assert dataclasses.replace(got, updated_at=full.updated_at) == full
+    assert [c.asks for c in got.comments if c.asks] == (
+        [answers.ask_hashes("Asked for: scope: src/a.py")] if kind == "asked" else []
+    )
     assert got.updated_at == facts.updated_at  # left as the row had it, as read_at is
 
 
@@ -356,21 +363,6 @@ def test_s158_34_a_filed_issue_whose_answer_lacks_a_fact_gets_no_row(tmp_path: P
 
 
 # proves: S-158-34
-@pytest.mark.parametrize("state", ["text only", "already linked"])
-def test_s158_34_chains_text_only_names_no_change_so_settle_drops_both_rows(tmp_path: Path, state: str) -> None:
-    request = LinkRequest(False, SEVEN, ItemRef(REPO, 8), False)
-    assert _link_wrote(request, state) == ()
-    assert _link_wrote(request, "linked") == (model.Linked(SEVEN, ItemRef(REPO, 8)),)
-    warm(tmp_path)
-    done = operations.Done("u", False, False, touched=(SEVEN, ItemRef(REPO, 8)), wrote=_link_wrote(request, state))
-    cache = opened(tmp_path, NoReads())
-    try:
-        operations.settle(done, cache)
-    finally:
-        cache.close()
-    assert row(tmp_path, SEVEN) is None
-
-
 # proves: S-158-34
 def test_s158_34_a_write_the_table_doesnt_name_drops_the_rows_it_touched(tmp_path: Path) -> None:
     """an item a Done touched with no change naming it (an unnamed write) is forgotten, while the
@@ -578,40 +570,6 @@ def warm_cli(root: Path, *numbers: int) -> Path:
 
 
 # proves: S-158-33
-def test_s158_33_a_progress_comment_shows_on_the_next_read_with_no_request(
-    host: Host, as_app: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
-) -> None:
-    root, key = as_app
-    warm_cli(root, 5)
-    item = Item(items={(APP_REPO, 5): (True, False)})
-    assert shipmill(root, host, item, ["progress", "5", "--text", "Rebased", "--json"], key) == 0
-    capsys.readouterr()
-    assert item.writes[-1][:2] == ["api", COMMENTS]  # nothing read after the write
-    [remark] = shown(root, ItemRef(APP_REPO, 5)).comments
-    assert remark.agent and remark.author.login == BOT_LOGIN
-    assert shipmill(root, host, item, ["progress", "5", "--text", "Green", "--json"], key) == 0
-    capsys.readouterr()
-    [remark] = shown(root, ItemRef(APP_REPO, 5)).comments
-    assert remark.edited is not None
-
-
-# proves: S-158-33
-def test_s158_33_a_wait_shows_its_hold_and_link_on_the_next_read(
-    host: Host, as_app: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
-) -> None:
-    root, key = as_app
-    warm_cli(root, 5, 7)
-    item, chains = wait_item(n5=(True, False), n7=(True, False)), Chains({"ok": True, "link": "linked"})
-    args = ["wait", "5", "--on", f"{APP_REPO}#7", "--why", "the parser lands first", "--json"]
-    assert shipmill(root, host, item, args, key, chains) == 0
-    capsys.readouterr()
-    facts = shown(root, ItemRef(APP_REPO, 5))
-    assert facts.blocked_by == (ItemRef(APP_REPO, 7),) and facts.waits_on == (ItemRef(APP_REPO, 7),)
-    [remark] = facts.comments
-    assert any(m.kind == "waits-on" for m in remark.marks)
-    assert shown(root, ItemRef(APP_REPO, 7)).comments == ()  # the waited-on row is left as it was
-
-
 # proves: S-158-33
 def test_s158_33_an_operate_hold_issue_shows_on_the_next_read(tmp_path: Path) -> None:
     """operate's GhCli files the shipmill-hold issue through gh api, and its write-through gives the
@@ -660,69 +618,6 @@ def test_s158_33_an_operate_hold_issue_shows_on_the_next_read(tmp_path: Path) ->
         cache.close()
     assert isinstance(found, Known) and "shipmill-hold" in found.facts.labels
     assert reads.asked == [] and reads.listed == [] and set(listing.items) == {7, 51}
-
-
-# proves: S-158-33
-@pytest.mark.parametrize(
-    ("operation", "shows"),
-    [
-        ("decision answer", "relay"),
-        ("project hold", "held"),
-        ("opportunity accept", "planned"),
-        ("link", "blocked"),
-    ],
-)
-def test_s158_33_an_operations_write_shows_on_the_next_read_with_no_read_of_github(
-    tmp_path: Path, host: Host, capsys: pytest.CaptureFixture[str], operation: str, shows: str
-) -> None:
-    case = settle.CASES[operation]
-    root = checkout(tmp_path, settle.HOST_CONFIG)  # no App: the settle opens the cache with no login
-    case.setup(root)
-    folder = item_cache.state_folder(root)
-    assert folder is not None
-    reads = NoReads()
-    reads.listings[APP_REPO] = item_list.Listing({n: entry(n) for n in (7, 8)})
-    warmed = Cache(folder, reads, lambda: READ_AT)
-    try:
-        warmed.refresh(APP_REPO)
-    finally:
-        warmed.close()
-    settle.seed(root, [ItemRef(APP_REPO, 7), ItemRef(APP_REPO, 8)], login=None)
-    gh = case.gh()
-    assert settle.run(root, host, gh, [*case.args, "--json"], Chains(*case.chains)) == 0, capsys.readouterr()
-    capsys.readouterr()
-    writes = gh.writes()
-    if operation != "link":  # chains.py writes the link; gh writes the others, and reads nothing after them
-        assert writes and writes == list(range(writes[0], len(gh.calls)))
-    cache = Cache(folder, NoReads(), lambda: LATER)
-    try:
-        found = cache.read([ItemRef(APP_REPO, 7)], max_age=DAY, list_age=dt.timedelta(days=365))[ItemRef(APP_REPO, 7)]
-    finally:
-        cache.close()
-    assert isinstance(found, Known)
-    facts = found.facts
-    if shows == "relay":
-        assert any(m.kind == "relay" for c in facts.comments for m in c.marks)
-        assert "needs-decision" not in facts.labels
-    elif shows == "blocked":
-        assert facts.blocked_by == (ItemRef(APP_REPO, 8),)
-    else:
-        assert shows in facts.labels and facts.comments[-1].agent
-
-
-# proves: S-158-34
-@pytest.mark.parametrize("garbled", ["not json\n", '{"id": 1}\n'], ids=["no JSON", "no comment facts"])
-def test_s158_34_a_progress_write_whose_answer_cant_be_read_drops_the_row(
-    host: Host, as_app: tuple[Path, Path], capsys: pytest.CaptureFixture[str], garbled: str
-) -> None:
-    """the write went through, so its item's row is dropped though no change can be named, as the
-    status route dropped it before section 11 (review F-1)"""
-    root, key = as_app
-    folder = warm_cli(root, 5)
-    item = Item(items={(APP_REPO, 5): (True, False)}, garbled=garbled)
-    assert shipmill(root, host, item, ["progress", "5", "--text", "Rebased", "--json"], key) == 2
-    capsys.readouterr()
-    assert item.writes and settle.cached(folder, [ItemRef(APP_REPO, 5)]) == set()
 
 
 def comment(id: int, minute: int) -> model.Commented:

@@ -21,14 +21,11 @@ QUESTION = "NEEDS_DECISION: waits on the maintainer's answer"
 # S-149-1's open item record is the walk's record: these are other reads' records, each named with
 # its read, which the domain project folds in concept by concept (#2646)
 OTHER_RECORDS = {
-    ("answer", "Item"),  # an item as the answer reader reads its comments
-    ("intake", "Item"),  # an issue or a discussion as intake counts it
+    ("moves", "Item"),  # an issue as `project check` reads it: its number, kind and whether it is open
+    ("intake_rows", "Item"),  # an issue or a discussion as intake counts it
     ("pool", "Item"),  # an item as the pool review's full read gives it
-    ("product", "Item"),  # a goal, non-goal or quality bar line of docs/product.md
     ("chains", "Item"),  # an item of a chain as chains.py show reads it
-    ("fleet", "Item"),  # one row of fleet.py queue, moved as it is (S-148-9)
-    ("review_history", "Item"),  # an entry of a pull request's review history
-    ("base_red", "Reading"),  # a default branch's CI runs as the base-red check reads them
+    ("waiting", "Item"),  # one row of `script fleet queue`
     ("merge_checks", "Reading"),  # a CI job's commands as read from its workflow
 }
 WALK_VALUES = {"hand", "due", "running", "handed", "backoff", "idle", "claimed", "held", "observe", "waiting"}
@@ -69,10 +66,13 @@ def test_s149_1_reading_holds_the_item_and_declares_none_of_its_fields() -> None
 
 
 def test_s149_1_no_module_but_model_declares_an_item_record_or_a_walk_status_enum() -> None:
-    # spec 166: Item is lifted into domain.item, Reading and Walk into domain.walk; model imports each back
-    domain = source_tree.SRC / "domain"
+    # spec 166: Item is lifted into domain.items.item, Reading and Walk into domain.items.walk; model imports each back
+    domain = source_tree.SRC / "domain" / "items"
     declared = {source_tree.SRC / "model.py", domain / "item.py", domain / "walk.py"}
-    assert (model.Item.__module__, model.Reading.__module__) == ("shipmill.domain.item", "shipmill.domain.walk")
+    assert (model.Item.__module__, model.Reading.__module__) == (
+        "shipmill.domain.items.item",
+        "shipmill.domain.items.walk",
+    )
     for path in source_tree.files():
         if path in declared:
             continue
@@ -208,9 +208,9 @@ def test_s149_3_a_clause_item_also_waited_on_is_one_link() -> None:
 
 
 def test_s149_3_chain_places_with_placed_and_carrier_alone() -> None:
-    # spec 166: chain is lifted into domain.walk, and model imports it back
-    assert model.chain.__module__ == "shipmill.domain.walk"
-    tree = ast.parse((SRC / "domain" / "walk.py").read_text(encoding="utf-8"))
+    # spec 166: chain is lifted into domain.items.walk, and model imports it back
+    assert model.chain.__module__ == "shipmill.domain.items.walk"
+    tree = ast.parse((SRC / "domain" / "items" / "walk.py").read_text(encoding="utf-8"))
     (function,) = (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "chain")
     called = {n.func.id for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert {"placed", "carrier"} <= called

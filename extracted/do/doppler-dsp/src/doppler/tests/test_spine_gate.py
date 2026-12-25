@@ -715,6 +715,749 @@ def test_a_claude_md_without_markers_fails(
     assert "CLAUDE.md" not in complete.err
 
 
+# ── A change answers for what describes it (#3974) ──────────────────────
+
+HEADER = "native/inc/doppler/widget/widget_core.h"
+GUIDE = "docs/guide/widgets.md"
+DESIGN = "docs/design/widget.md"
+C_BENCH = "native/benchmarks/widget/bench_widget_core.c"
+SOURCE = "native/src/widget/widget_core.c"
+SWEEP = "native/validation/widget_sweep.c"
+HOME = REPORT.rpartition("/")[0]
+#: One contract in five spellings; only the last two say something else.
+CONTRACT = (
+    "/** Holds the seed until it locks. */\nint dp_widget_hold (void);\n"
+)
+REFLOWED = (
+    "#include <stddef.h>\n\n/**\n * Holds the seed\n * until it locks.\n */\n"
+    "int dp_widget_hold(void);\n"
+)
+REWORDED = CONTRACT.replace("Holds", "Drops")
+RECODED = CONTRACT.replace("(void)", "(int)")
+#: Its source, before and after a faster kernel.
+KERNEL = "int dp_widget_hold (void) { return 1; }\n"
+FASTER = "int dp_widget_hold (void) { return 2; }\n"
+SAMES = (
+    "Spine-same: Why widget: the design is as it was\n"
+    "Spine-same: 8 widget: no new claim, make validate-c at 1a2b3c4\n"
+    "Spine-same: User story widget: no caller sees it\n"
+)
+
+
+def _base(root: Path) -> None:
+    _w(root, HEADER, CONTRACT)
+    _w(root, SOURCE, KERNEL)
+
+
+def _header(*pages: str, text: str = RECODED) -> Callable[[Path], None]:
+    """The widget's header becomes ``text``; each page gains a line."""
+
+    def change(root: Path) -> None:
+        _w(root, HEADER, text)
+        for rel in pages:
+            _w(root, rel, TREE[rel] + "\nOne more line.\n")
+
+    return change
+
+
+def _unchanged(r: Run) -> set[str]:
+    return {p for p, s in r.states.items() if s == "unchanged"}
+
+
+def _source_kept(change: Callable[[Path], None]) -> Callable[[Path], None]:
+    """``change`` with the widget's source as ``main`` has it."""
+
+    def both(root: Path) -> None:
+        _w(root, SOURCE, KERNEL)
+        change(root)
+
+    return both
+
+
+def _source(text: str, *pages: str, add: str = "") -> Callable[[Path], None]:
+    """The widget's source becomes ``text``, its header left as it was."""
+
+    def change(root: Path) -> None:
+        _header(*pages, text=CONTRACT)(root)
+        _w(root, SOURCE, text)
+        if add:
+            _w(root, add, "1,2\n")
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("text", "evidence"),
+    [(RECODED, {"Explore", "Certify"}), (REWORDED, {"Certify"})],
+    ids=["code", "words"],
+)
+def test_a_changed_contract_that_leaves_its_pages_is_refused(
+    branch: Branch, text: str, evidence: set[str]
+) -> None:
+    """Words ask for the pages and may claim something new, so for Certify;
+    code asks for the characterization as well."""
+    r = _gate(branch(_source_kept(_header(text=text)), before=_base))
+    assert r.rc == 1, r.out
+    assert _unchanged(r) == {"Why", "User story"} | evidence
+    assert "widget why: its public header changed and no design" in r.err
+    assert "widget user-story: its public header changed and no gu" in r.err
+    # Control: with every file edited in the same branch it is complete.
+    pages = _header(DESIGN, REPORT, GUIDE, C_BENCH, SWEEP, text=text)
+    ok = _gate(branch(_source_kept(pages), before=_base))
+    assert ok.rc == 0, ok.err
+    assert ok.states == ALL_PRESENT
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        f"// {CONTRACT.splitlines()[1]}\n",
+        f"/* {CONTRACT.splitlines()[1]} */\n",
+        "",
+    ],
+    ids=["line", "block", "deleted"],
+)
+def test_a_declaration_commented_out_is_a_change(
+    branch: Branch, gone: str
+) -> None:
+    lead = CONTRACT.splitlines()[0] + "\n"
+    r = _gate(branch(_source_kept(_header(text=lead + gone)), before=_base))
+    assert r.rc == 1, r.out
+    assert _unchanged(r) == {"Why", "User story", "Explore", "Certify"}
+    # Control: the header as it was, and nothing is asked.
+    same = _source_kept(_header(text=CONTRACT))
+    assert _gate(branch(same, before=_base)).rc == 0
+
+
+def test_reworded_with_only_the_design_page_fails_its_guide(
+    branch: Branch,
+) -> None:
+    """The first version of #3791: the header changed in comments only,
+    its design page was edited, and the guide said nothing of it."""
+    only = _source_kept(_header(DESIGN, REPORT, text=REWORDED))
+    r = _gate(branch(only, before=_base))
+    assert r.rc == 1, r.out
+    assert "widget user-story: its public header changed and no gu" in r.err
+    assert r.states["Why"] == "present"
+    assert "widget why:" not in r.err
+    # Control: the guide edited too, and the run passes.
+    both = _source_kept(_header(DESIGN, GUIDE, REPORT, text=REWORDED))
+    ok = _gate(branch(both, before=_base))
+    assert ok.rc == 0, ok.err
+
+
+def test_a_benchmark_is_shown_and_not_refused(branch: Branch) -> None:
+    pages = _source_kept(_header(DESIGN, GUIDE, REPORT, text=REWORDED))
+    r = _gate(branch(pages, before=_base))
+    assert r.rc == 0, r.err
+    assert _unchanged(r) == {"User story"}
+    assert "no benchmark did" in r.cells["User story"]
+    # Control: edited too, and it is not shown.
+    pages = _header(DESIGN, GUIDE, REPORT, C_BENCH, text=REWORDED)
+    every = _source_kept(pages)
+    assert not _unchanged(_gate(branch(every, before=_base)))
+
+
+def test_a_changed_kernel_asks_for_evidence_and_no_page(
+    branch: Branch,
+) -> None:
+    """The header is as it was: performance can move and no page is asked,
+    which is the accepted gap, pinned."""
+    r = _gate(branch(_source(FASTER), before=_base))
+    assert r.rc == 1, r.out
+    assert _unchanged(r) == {"Explore", "Certify"}
+    assert "widget explore: its code changed and no validator" in r.err
+    assert "re-run the characterization" in r.err
+    assert "widget certify: its code changed and no report" in r.err
+    assert "a C test seen to fail and a limit" in r.err
+    assert "the committed command you ran" in r.err
+    # Control: a comment and an include in the same source ask for nothing.
+    prose = "#include <math.h>\n/* A faster kernel. */\n" + KERNEL
+    assert _gate(branch(_source(prose), before=_base)).rc == 0
+
+
+SATISFIES = [
+    ("report", REPORT, {"Explore"}),
+    ("data", f"{HOME}/data/limits.csv", {"Explore"}),
+    ("figure", f"{HOME}/limits.png", {"Explore", "Certify"}),
+    ("script", f"{HOME}/validate.py", {"Explore", "Certify"}),
+    ("validator", SWEEP, {"Certify"}),
+    ("record", "native/validation/widget_sweep.csv", {"Certify"}),
+    ("neighbor", "native/validation/gadget.c", {"Explore", "Certify"}),
+    (
+        "characterization",
+        "src/doppler/sig/tests/characterization/widget/characterize.py",
+        {"Certify"},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("rel", "left"), [c[1:] for c in SATISFIES], ids=[c[0] for c in SATISFIES]
+)
+def test_what_answers_for_changed_code(
+    branch: Branch, rel: str, left: set[str]
+) -> None:
+    """Each file alone, and the rows it leaves asked. The report and the
+    validator are each other's control, as the figure is the data's."""
+    r = _gate(branch(_source(FASTER, add=rel), before=_base))
+    assert _unchanged(r) == left, r.err
+    assert r.rc == 1
+
+
+@pytest.mark.parametrize(
+    ("rel", "left"),
+    [
+        ("native/src/sig/sig_ext_widget.c", set()),
+        ("native/inc/doppler/widget/widget_impl.h", {"Explore", "Certify"}),
+        (HEADER, {"Why", "User story", "Explore", "Certify"}),
+    ],
+    ids=["binding", "private-header", "public-header"],
+)
+def test_which_c_file_asks_for_what(
+    branch: Branch, rel: str, left: set[str]
+) -> None:
+    """One line of code, in each kind of file; each is the others' control."""
+    r = _gate(branch(_write(rel, "int moved (void);\n")))
+    assert _unchanged(r) == left, r.err
+
+
+def test_one_certify_line_answers_explore_too(branch: Branch) -> None:
+    line = "Spine-same: Certify widget: make validate-c at 1a2b3c4\n"
+    ok = _gate(branch(_source(FASTER), before=_base, msg=CLOSES + line))
+    assert ok.rc == 0, ok.err
+    assert "still true: make validate-c" in ok.cells["Explore"]
+    # Control: a line for Explore answers Explore alone.
+    line = line.replace("Certify", "Explore")
+    r = _gate(branch(_source(FASTER), before=_base, msg=CLOSES + line))
+    assert r.rc == 1
+    assert _unchanged(r) == {"Certify"}
+
+
+def test_a_held_missing_report_is_not_asked_for_twice(branch: Branch) -> None:
+    def held(root: Path) -> None:
+        _base(root)
+        (root / REPORT).unlink()
+        _w(root, RATCHET, "widget certify/report: none yet (#2)\n")
+
+    r = _gate(branch(_source(FASTER, SWEEP), before=held))
+    assert r.rc == 0, r.err
+    assert "held by" in r.cells["Certify"]
+    assert "its code changed" not in r.cells["Certify"]
+    # Control: with the report there, the same change is asked for it.
+    c = _gate(branch(_source(FASTER, SWEEP), before=_base))
+    assert "its code changed" in c.cells["Certify"]
+
+
+NO_CLAIM = "Spine-same: Certify widget: no new claim, a clearer word\n"
+EXEMPT = "docs/.user-docs-exempt"
+
+
+def _lacks(path: str, ledger: str, line: str) -> Callable[[Path], None]:
+    """``main`` without ``path``, and the list that holds the lack."""
+
+    def before(root: Path) -> None:
+        _base(root)
+        if path == GUIDE:
+            _w(root, GUIDE, "# Widgets\n\nNothing named.\n")
+        else:
+            (root / path).unlink()
+        _w(root, ledger, line)
+
+    return before
+
+
+CLAIMED = [
+    (
+        "report",
+        _lacks(REPORT, RATCHET, "widget certify/report: none yet (#2)\n"),
+        (DESIGN, GUIDE),
+        "certify/report",
+        "Certify",
+    ),
+    (
+        "design",
+        _lacks(DESIGN, RATCHET, "widget why/design-page: none yet (#2)\n"),
+        (REPORT, GUIDE),
+        "why/design-page",
+        "Why",
+    ),
+    (
+        "guide",
+        _lacks(GUIDE, EXEMPT, "doppler.sig.Widget guide: none yet (#2)\n"),
+        (REPORT, DESIGN),
+        "user-story/guide",
+        "User story",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("before", "edits", "gap", "phase"),
+    [c[1:] for c in CLAIMED],
+    ids=[c[0] for c in CLAIMED],
+)
+def test_a_held_gap_does_not_excuse_a_new_claim(
+    branch: Branch,
+    before: Callable[[Path], None],
+    edits: tuple[str, ...],
+    gap: str,
+    phase: str,
+) -> None:
+    """The gap is old and the claim is new (#3979)."""
+    change = _source_kept(_header(*edits, text=REWORDED))
+    r = _gate(branch(change, before=before))
+    assert r.rc == 1, r.out
+    assert f"widget {gap}: its public header changed, and a held" in r.err
+    assert "cannot tell a new claim from a reworded one" in r.err
+    assert "leave the sentence out of the header" in r.err
+    # Controls: the header as it was, and the same gap holds; a line that
+    # says nothing is new passes.
+    same = _source_kept(_header(*edits, text=REFLOWED))
+    assert _gate(branch(same, before=before)).rc == 0
+    line = f"Spine-same: {phase} widget: no new claim, a clearer word\n"
+    ok = _gate(branch(change, before=before, msg=CLOSES + line))
+    assert ok.rc == 0, ok.err
+    assert "no new claim, a clearer word" in ok.cells[phase]
+    # Certify's line answers each of these rows: it is one question.
+    ok = _gate(branch(change, before=before, msg=CLOSES + NO_CLAIM))
+    assert ok.rc == 0, ok.err
+    # An issue does not answer a claim: the evidence comes with it.
+    line = f"Spine-skip: {phase} widget: it is being written (#7)\n"
+    owed = _gate(branch(change, before=before, msg=CLOSES + line))
+    assert owed.rc == 1, owed.out
+    assert f"widget {gap}: its public header changed, and a held" in owed.err
+
+
+def test_certifys_line_does_not_answer_for_a_page_left_alone(
+    branch: Branch,
+) -> None:
+    """Nothing is new, and the page may still be stale."""
+    change = _source_kept(_header(REPORT, GUIDE, text=REWORDED))
+    r = _gate(branch(change, before=_base, msg=CLOSES + NO_CLAIM))
+    assert r.rc == 1, r.out
+    assert "widget why: its public header changed and no design" in r.err
+    # Control: the page's own line does.
+    line = "Spine-same: Why widget: the design is as it was\n"
+    ok = _gate(branch(change, before=_base, msg=CLOSES + NO_CLAIM + line))
+    assert ok.rc == 0, ok.err
+
+
+def test_a_held_example_still_excuses_a_new_claim(branch: Branch) -> None:
+    """A missing C example is no evidence for a claim, so it stays held."""
+    path = "native/examples/widget_demo.c"
+    line = "widget user-story/c-example: none yet (#2)\n"
+    before = _lacks(path, RATCHET, line)
+    every = _source_kept(_header(DESIGN, GUIDE, REPORT, text=REWORDED))
+    r = _gate(branch(every, before=before))
+    assert r.rc == 0, r.err
+    assert r.states["User story"] == "missing"
+    # Control: the same claim over a held missing report is refused.
+    held = _lacks(REPORT, RATCHET, "widget certify/report: none yet (#2)\n")
+    pages = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+    assert _gate(branch(pages, before=held)).rc == 1
+
+
+def test_a_claim_in_words_asks_a_certified_object(branch: Branch) -> None:
+    """The code is as it was; what the header promises is not."""
+    change = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+    r = _gate(branch(change, before=_base))
+    assert r.rc == 1, r.out
+    assert _unchanged(r) == {"Certify", "User story"}  # a bench is shown
+    assert "widget certify: its public header changed and no rep" in r.err
+    assert "cannot tell a new claim from a reworded one" in r.err
+    assert "`Spine-same: Certify widget: no new claim, <why>`" in r.err
+    # Controls: the declaration passes, and an example added to the same
+    # comment claims nothing.
+    ok = _gate(branch(change, before=_base, msg=CLOSES + NO_CLAIM))
+    assert ok.rc == 0, ok.err
+    shown = CONTRACT.replace("locks.", "locks. @code f (); @endcode")
+    example = _source_kept(_header(DESIGN, GUIDE, text=shown))
+    assert _gate(branch(example, before=_base)).rc == 0
+
+
+RAN = "Spine-same: Certify widget: make validate-c at 1a2b3c4, all pass\n"
+STILL = "Spine-same: Certify widget: the report's numbers do not move\n"
+LATER = "Spine-same: Certify widget: make validate-c, no new claim, a run\n"
+BARE = "Spine-same: Certify widget: no new claim\n"
+DOTTED = "Spine-same: Certify widget: no new claim, ...\n"
+LONGER = "Spine-same: Certify widget: no new claimant, a run\n"
+
+
+@pytest.mark.parametrize(
+    ("line", "faster"),
+    [
+        (STILL, False),
+        (RAN, True),
+        (LATER, True),
+        (BARE, False),
+        (DOTTED, False),
+        (LONGER, False),
+    ],
+    ids=["words", "words-and-code", "later", "no-why", "dots", "longer"],
+)
+def test_only_no_new_claim_answers_a_claim(
+    branch: Branch, line: str, faster: bool
+) -> None:
+    """A line written for the code says nothing about the header (#4004)."""
+    words = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+
+    def change(root: Path) -> None:
+        words(root)
+        if faster:
+            _w(root, SOURCE, FASTER)
+
+    r = _gate(branch(change, before=_base, msg=CLOSES + line))
+    assert r.rc == 1, r.out
+    assert r.states["Certify"] == "unchanged"
+    assert "not start with 'no new claim' and then say why" in r.err
+    # Controls: the words answer it, alone or beside that line in either
+    # order; and the line still answers for code with no claim beside it.
+    for said in (NO_CLAIM, line + NO_CLAIM, NO_CLAIM + line):
+        ok = _gate(branch(change, before=_base, msg=CLOSES + said))
+        assert ok.rc == 0, ok.err
+        assert "no new claim, a clearer word" in ok.cells["Certify"]
+    ok = _gate(branch(_source(FASTER), before=_base, msg=CLOSES + line))
+    assert ok.rc == 0, ok.err
+
+
+def test_a_held_gap_is_not_answered_by_a_line_for_code(
+    branch: Branch,
+) -> None:
+    """The same, where the object never had a report."""
+    held = _lacks(REPORT, RATCHET, "widget certify/report: none yet (#2)\n")
+    change = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+    r = _gate(branch(change, before=held, msg=CLOSES + STILL))
+    assert r.rc == 1, r.out
+    assert "widget certify/report: its public header changed" in r.err
+    # Control: with the words beside it, the gap is held.
+    ok = _gate(branch(change, before=held, msg=CLOSES + STILL + NO_CLAIM))
+    assert ok.rc == 0, ok.err
+
+
+def test_a_skip_answers_changed_code_and_no_claim(branch: Branch) -> None:
+    """An issue owns the evidence for a faster kernel, not for a promise."""
+    line = (
+        "Spine-skip: Certify widget: the sweep takes a week (#7)\n"
+        "Spine-skip: Explore widget: the sweep takes a week (#7)\n"
+    )
+    words = _source_kept(_header(DESIGN, GUIDE, text=REWORDED))
+
+    def both(root: Path) -> None:
+        words(root)
+        _w(root, SOURCE, FASTER)
+
+    for change in (words, both):
+        r = _gate(branch(change, before=_base, msg=CLOSES + line))
+        assert r.rc == 1, r.out
+        assert r.states["Certify"] == "unchanged"
+        assert "A Spine-skip does not answer it" in r.err
+    # Asked for both reasons, the skip still answers the other row.
+    assert r.states["Explore"] == "skipped"
+    # Control: the same lines answer the same kernel with no claim beside it.
+    ok = _gate(branch(_source(FASTER), before=_base, msg=CLOSES + line))
+    assert ok.rc == 0, ok.err
+    assert ok.states["Certify"] == "skipped"
+
+
+def test_a_skip_covers_a_page_left_alone(branch: Branch) -> None:
+    """Work owed later: the row reads skipped and names the issue."""
+    line = "Spine-skip: Why widget: the page is being redrawn (#7)\n"
+    change = _source_kept(_header(GUIDE, REPORT, text=REWORDED))
+    ok = _gate(branch(change, before=_base, msg=CLOSES + line))
+    assert ok.rc == 0, ok.err
+    assert ok.states["Why"] == "skipped"
+    assert "(#7)" in ok.cells["Why"]
+    # Control: the same branch without the line is refused.
+    r = _gate(branch(change, before=_base))
+    assert r.rc == 1
+    assert _unchanged(r) >= {"Why"}
+
+
+def test_a_contract_that_says_the_same_asks_for_nothing(
+    branch: Branch,
+) -> None:
+    """Reflowed, reformatted, and one more include: the same contract."""
+    same = _source_kept(_header(text=REFLOWED))
+    r = _gate(branch(same, before=_base))
+    assert r.rc == 0, r.err
+    assert r.states == ALL_PRESENT
+    # Control: the same reflowed header with one word changed is refused.
+    word = REFLOWED.replace("Holds", "Drops")
+    other = _source_kept(_header(text=word))
+    assert _gate(branch(other, before=_base)).rc == 1
+
+
+def test_a_page_declared_still_true_passes(branch: Branch) -> None:
+    r = _gate(branch(_header(), msg=f"{CLOSES}\n{SAMES}"))
+    assert r.rc == 0, r.err
+    assert r.states == ALL_PRESENT
+    assert "still true: no caller sees it" in r.cells["User story"]
+    # Control: one declaration short, that row alone is refused.
+    short = SAMES.replace("Spine-same: Why", "Refs: Why")
+    c = _gate(branch(_header(), msg=f"{CLOSES}\n{short}"))
+    assert {p for p, s in c.states.items() if s == "unchanged"} == {"Why"}
+    assert c.rc == 1
+
+
+BAD_SAME = [
+    ("no-reason", "Spine-same: Why widget:", "malformed"),
+    ("lower-case", "spine-same: Why widget: as it was", "malformed"),
+    ("unknown-object", "Spine-same: Why gadget: as it was", "no object"),
+    ("unknown-phase", "Spine-same: Ship widget: as it was", "no phase"),
+    ("phase-not-asked", "Spine-same: Pin widget: as it was", "answer for a"),
+]
+
+
+@pytest.mark.parametrize(
+    ("line", "word"), [c[1:] for c in BAD_SAME], ids=[c[0] for c in BAD_SAME]
+)
+def test_a_bad_same_is_an_error(branch: Branch, line: str, word: str) -> None:
+    pages = _header(DESIGN, GUIDE, SWEEP, REPORT)
+    r = _gate(branch(pages, msg=f"{CLOSES}\n{line}\n"))
+    assert r.rc == 1, r.out
+    assert word in r.err
+    # Control: the same branch without the line passes.
+    assert _gate(branch(pages)).rc == 0
+
+
+def test_a_same_for_a_header_the_branch_leaves_alone_is_an_error(
+    branch: Branch,
+) -> None:
+    msg = f"{CLOSES}\nSpine-same: Why widget: as it was\n"
+    r = _gate(branch(msg=msg))  # The fixture edits the source only.
+    assert r.rc == 1
+    assert "does not change its public header" in r.err
+    # Control: with the header changed, the same line is accepted.
+    ok = _gate(branch(_header(GUIDE, SWEEP, REPORT), msg=msg))
+    assert ok.rc == 0, ok.err
+
+
+# ── A new object lands with its evidence (#3990) ────────────────────────
+
+SHARED = "src/doppler/sig/tests/validation/shared/results.md"
+WIDGETS_OWN = [
+    rel for rel in TREE if "widget" in rel or rel in ("modules/sig.toml", LOG)
+]
+
+
+def _absent(root: Path) -> None:
+    """``main`` before the widget: none of its files."""
+    for rel in WIDGETS_OWN:
+        (root / rel).unlink()
+
+
+def _arrives(
+    *without: str, also: dict[str, str] | None = None
+) -> Callable[[Path], None]:
+    """The branch adds the widget, all but ``without``."""
+
+    def change(root: Path) -> None:
+        for rel in WIDGETS_OWN:
+            if rel not in without:
+                _w(root, rel, TREE[rel])
+        for rel, text in (also or {}).items():
+            _w(root, rel, text)
+
+    return change
+
+
+#: (the file it lacks, its gap, the phase, the list that would hold it, how).
+OWED = [
+    (DESIGN, "why/design-page", "Why", RATCHET, "widget why/design-page"),
+    (REPORT, "certify/report", "Certify", RATCHET, "widget certify/report"),
+    (
+        GUIDE,
+        "user-story/guide",
+        "User story",
+        EXEMPT,
+        "doppler.sig.Widget guide",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("lacks", "gap", "phase", "ledger", "entry"),
+    OWED,
+    ids=["design", "report", "guide"],
+)
+def test_a_new_object_lands_with_all_three(
+    branch: Branch, lacks: str, gap: str, phase: str, ledger: str, entry: str
+) -> None:
+    """Declared, recorded and refused: the evidence comes with it."""
+    line = {ledger: f"{entry}: later (#7)\n"}
+    msg = f"{CLOSES}\nSpine-skip: {phase} widget: later (#7)\n"
+    for also, said in (({}, CLOSES), (line, msg)):
+        change = _arrives(lacks, also=also)
+        r = _gate(branch(change, before=_absent, msg=said))
+        assert r.rc == 1, r.out
+        assert f"widget {gap}:" in r.err
+        assert "widget is new on this branch" in r.err
+        assert "is stale" not in r.err
+        assert r.err.count("widget is new") == 1
+    # Controls: with all three it lands; and the same gap, declared the same
+    # way, passes for an object main already has.
+    ok = _gate(branch(_arrives(), before=_absent))
+    assert ok.rc == 0, ok.err
+    assert ok.states == ALL_PRESENT
+    if ledger == RATCHET:
+        held = _arrives(lacks, also=line)
+        old = _gate(branch(held, msg=msg, before=_rm(lacks)))
+        assert old.rc == 0, old.err
+
+
+def test_a_new_object_may_still_declare_its_sweep(branch: Branch) -> None:
+    change = _arrives(SWEEP, also={RATCHET: LINE})
+    ok = _gate(branch(change, before=_absent, msg=f"{CLOSES}\n{SKIP}\n"))
+    assert ok.rc == 0, ok.err
+    assert ok.states["Explore"] == "skipped"
+    # Control: undeclared, it is refused as for any object.
+    assert _gate(branch(_arrives(SWEEP), before=_absent)).rc == 1
+
+
+def test_a_new_object_with_no_class_owes_no_guide(branch: Branch) -> None:
+    """There is no name for a guide page to give."""
+
+    def private(root: Path) -> None:
+        _arrives(GUIDE)(root)
+        _private(imported=True)(root)
+        _w(root, DESIGN, "# Widget\n\nWhy `widget_core` is as it is.\n")
+
+    r = _gate(branch(private, before=_absent))
+    assert r.rc == 0, r.err
+    # Control: the same tree with a public class owes one.
+    public = _gate(branch(_arrives(GUIDE), before=_absent))
+    assert "widget user-story/guide:" in public.err
+
+
+@pytest.mark.parametrize(
+    ("says", "on_main", "counts"),
+    [
+        ("`Widget` meets its bound.", False, True),
+        ("`widget_core.h` meets its bound.", False, True),
+        ("`dp_widget_hold()` meets its bound.", False, True),
+        ("`Widgets` and `dp_widgetry_run()` do.", False, False),
+        ("A Widget in prose does.", False, False),
+        ("`Widget` meets its bound.", True, False),
+    ],
+    ids=["class", "header", "symbol", "part-of-a-word", "prose", "untouched"],
+)
+def test_a_report_of_a_shared_name_lifts_the_refusal(
+    branch: Branch, says: str, on_main: bool, counts: bool
+) -> None:
+    """It stands in for a declaration (#3989), and is itself declared."""
+    text = f"# shared — validation report\n\n{says}\n"
+    line = "widget certify/report: in the shared one (#3989)\n"
+    msg = f"{CLOSES}\nSpine-skip: Certify widget: in the shared one (#3989)\n"
+
+    def before(root: Path) -> None:
+        _absent(root)
+        if on_main:
+            _w(root, SHARED, text)
+
+    change = _arrives(REPORT, also={SHARED: text, RATCHET: line})
+    r = _gate(branch(change, before=before, msg=msg))
+    assert ("widget is new on this branch" not in r.err) is counts, r.err
+    assert (r.rc == 0) is counts, r.err
+    # Control: undeclared, the gap is refused whatever the report says.
+    bare = _arrives(REPORT, also={SHARED: text})
+    assert _gate(branch(bare, before=before)).rc == 1
+
+
+GADGET = '[%s]\nclass_name = "%s"\nserializable = "true"\n' + "".join(
+    f'\n[[%s.methods]]\nname = "m{i}"\nsingle = true\n' for i in range(6)
+)
+CONTENT = "".join(f"int gadget_{i} (void);\n" for i in range(20))
+
+
+def _toml(name: str) -> str:
+    return GADGET.replace("%s", name)
+
+
+def _renamed_manifest(root: Path) -> None:
+    (root / "objects/gadget.toml").unlink()
+    _w(root, "objects/gizmo.toml", _toml("gizmo"))
+
+
+def _renamed_header(root: Path) -> None:
+    (root / "objects/gadget.toml").unlink()
+    _w(root, "objects/gizmo.toml", "[gizmo]\nname = 'all other text'\n")
+    old = root / "native/inc/doppler/gadget/gadget_core.h"
+    _w(root, "native/inc/doppler/gizmo/gizmo_core.h", old.read_text("utf-8"))
+    old.unlink()
+
+
+def _replaced(root: Path) -> None:
+    (root / "objects/gadget.toml").unlink()
+    _w(root, "objects/gizmo.toml", "[gizmo]\nname = 'all other text'\n")
+
+
+def _moved(root: Path) -> None:
+    (root / "objects/gadget.toml").unlink()
+    _w(root, "objects/more/gadgets.toml", _toml("gadget"))
+
+
+def _copied_and_moved(root: Path) -> None:
+    """Git pairs gadget's file with the copy, and gadget is still there."""
+    (root / "objects/spare.toml").unlink()
+    (root / "objects/gadget.toml").unlink()
+    _w(root, "just-makeit.toml", "[project]\n\n" + _toml("gadget"))
+    _w(root, "objects/gizmo.toml", _toml("gizmo"))
+
+
+@pytest.mark.parametrize(
+    ("change", "names", "new"),
+    [
+        (_write("objects/gizmo.toml", _toml("gizmo")), {"gizmo"}, {"gizmo"}),
+        (_renamed_manifest, {"gizmo"}, set()),
+        (_renamed_header, {"gizmo"}, set()),
+        (_replaced, {"gizmo"}, {"gizmo"}),
+        (_moved, {"gadget"}, set()),
+        (_copied_and_moved, {"gadget", "gizmo"}, {"gizmo"}),
+    ],
+    ids=[
+        "copied",
+        "renamed",
+        "renamed-header",
+        "replaced",
+        "moved",
+        "copied-and-moved",
+    ],
+)
+def test_what_counts_as_a_new_object(
+    spine: ModuleType,
+    tmp_path: Path,
+    change: Callable[[Path], None],
+    names: set[str],
+    new: set[str],
+) -> None:
+    """A copy, with nothing removed, is new; a rename or a move is not."""
+    _w(tmp_path, "just-makeit.toml", "[project]\n")
+    _w(tmp_path, "objects/spare.toml", "[spare]\nkind = 'nothing alike'\n")
+    _w(tmp_path, "objects/gadget.toml", _toml("gadget"))
+    _w(tmp_path, "native/inc/doppler/gadget/gadget_core.h", CONTENT)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "chore: gadget")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    change(tmp_path)
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "feat: the change")
+    assert spine.arrivals(tmp_path, base, names) == new
+    # Control: an object that was there and stayed is never new.
+    assert spine.arrivals(tmp_path, base, {"gadget"}) == set()
+
+
+def test_c_that_belongs_to_no_object_is_listed(
+    branch: Branch, complete: Run
+) -> None:
+    stray = "native/src/loose/loose_core.c"
+    r = _gate(branch(_write(stray, "int loose;\n")))
+    assert r.rc == 0, r.err
+    assert f"- `{stray}`" in r.out
+    assert "belongs to no object" not in complete.out
+
+
 # ── The pieces, on their own ────────────────────────────────────────────
 
 
@@ -754,15 +1497,195 @@ TOUCHES_NOTHING = [
 ]
 
 
+FIELD = "typedef struct\n{\n  /** %s */\n  int n;\n} dp_widget_state_t;\n"
+WHOLE = "/** Treat all\n * fields as internal (use the getters). */\n" + FIELD
+STATIC = "/** %s */\nstatic inline int\nf (void)\n{\n  return 1;\n}\n"
+PUBLIC = "/** %s */\nint f (void);\n"
+#: (a header, what it said, what it says, whether that may be a claim).
+CLAIM_CASES = [
+    ("field", FIELD, "Internal: a cache.", "Internal: two.", False),
+    ("field-public", FIELD, "The count.", "The count, at most 8.", True),
+    ("all-internal", WHOLE, "The count.", "The count, at most 8.", False),
+    ("static", STATIC, "Internal: a.", "Internal: b.", False),
+    ("static-plain", STATIC, "Returns 1.", "Returns 2.", True),
+    ("function", PUBLIC, "Internal: once.", "Internal: twice.", True),
+    ("brief", PUBLIC, "@brief Internal: 1.", "@brief Internal: 2.", True),
+    ("example", PUBLIC, "It.", "It. @code f (); @endcode", False),
+    ("see", PUBLIC, "It.", "It.\n *\n * @see dp_other()\n", False),
+    (
+        "after-see",
+        PUBLIC,
+        "@see a()\n *\n * It.",
+        "@see a()\n *\n * No.",
+        True,
+    ),
+    ("issue", PUBLIC, "It.", "It (doppler#12).", False),
+    ("bound", PUBLIC, "For n < 8.", "For n <= 8.", True),
+    ("sign", PUBLIC, "At 3 dB.", "At -3 dB.", True),
+    ("interval", PUBLIC, "In [0, 1).", "In [0, 1].", True),
+    ("rewrap", PUBLIC, "It holds it.", "It\n * holds\n * it.", False),
+]
+
+
+@pytest.mark.parametrize(
+    ("header", "was", "now", "claim"),
+    [c[1:] for c in CLAIM_CASES],
+    ids=[c[0] for c in CLAIM_CASES],
+)
+def test_what_structure_can_tell_is_no_claim(
+    spine: ModuleType, header: str, was: str, now: str, claim: bool
+) -> None:
+    """Each case sits beside its control: the same edit where it counts."""
+    changed = spine.claims(header % was) != spine.claims(header % now)
+    assert changed is claim
+
+
+def _macro(text: str) -> str:
+    """``text`` as the body of a macro: a backslash ends every line."""
+    lines = ["#define DECLARE(name)", *text.splitlines()]
+    return "".join(f"{ln:<70}\\\n" for ln in lines[:-1]) + lines[-1] + "\n"
+
+
+@pytest.mark.parametrize(
+    ("header", "was", "now", "claim"),
+    [c[1:] for c in CLAIM_CASES],
+    ids=[c[0] for c in CLAIM_CASES],
+)
+def test_a_macros_comments_read_as_any_other(
+    spine: ModuleType, header: str, was: str, now: str, claim: bool
+) -> None:
+    """The backslash that ends each line is no text and hides none."""
+    old, new = _macro(header % was), _macro(header % now)
+    assert (spine.claims(old) != spine.claims(new)) is claim
+
+
+def test_an_internal_fields_declaration_counts(spine: ModuleType) -> None:
+    """Only its comment is skipped: the struct a caller holds has grown."""
+    before = "struct s\n{\n  int a;\n};\n"
+    grown = before.replace("};", "  /** Internal: a cache. */\n  int b;\n};")
+    assert spine.claims(before) != spine.claims(grown)
+    # Control: the comment alone, over a field that was there.
+    bare = before.replace("};", "  int b;\n};")
+    assert spine.claims(bare) == spine.claims(grown)
+
+
 def test_a_path_is_attributed_to_its_object(spine: ModuleType) -> None:
     objects = ["fir", "mpsk_receiver"]
     names = {"fir", "mpsk", "mpsk_receiver"}
     for path, obj in TOUCHES:
-        assert spine.touched([path], objects, names) == {obj}, path
+        assert spine.touched([path], objects, names, {}) == {obj}, path
     # Control: the same function answers nothing for a path that is not
     # an object's, so the positives above are not an always-true.
     for path in TOUCHES_NOTHING:
-        assert spine.touched([path], objects, names) == set(), path
+        assert spine.touched([path], objects, names, {}) == set(), path
+
+
+def test_a_core_belongs_to_the_object_that_wraps_it(spine: ModuleType) -> None:
+    """The real headers: a wrapper's state type is a typedef of the core's."""
+    from just_makeit import components, load_manifest
+
+    objects = sorted(components(load_manifest(REPO)))
+    wraps = spine.wrappers(REPO, objects)
+    names = {*objects, "resamp", "hbdecim", "detection"}
+    for path, obj in [
+        (
+            "src/doppler/resample/tests/validation/resamp/results.md",
+            "Resampler",
+        ),
+        ("native/validation/hbdecim_r2c_x.c", "HalfbandDecimatorR2C"),
+        ("native/src/resamp/resamp_core.c", "Resampler"),
+        ("native/src/hbdecim/hbdecim_core.c", "HalfbandDecimator"),
+        ("native/src/hbdecim/hbdecim_r2c_core.c", "HalfbandDecimatorR2C"),
+    ]:
+        assert spine.touched([path], objects, names, wraps) == {obj}, path
+        # Control: without the map the path is dropped, as it was (#3974).
+        assert spine.touched([path], objects, names, {}) == set(), path
+    # Not wrappers: each has a struct of its own and holds the core in it,
+    # though its `depends_on` is that core and nothing else.
+    assert not {"doppler_channel", "syncword"} & set(wraps.values())
+    assert {"doppler_channel", "syncword"} <= set(objects)
+    path = "native/src/detection/detection_core.c"
+    assert spine.touched([path], objects, names, wraps) == set()
+
+
+def _wrapped(*evidence: str) -> Callable[[Path], None]:
+    """``widget`` as an adapter over a core, ``wcore``, that is no object.
+
+    The widget's own report and validator go; each path in ``evidence`` is
+    written under the core's name, and the log links the core's report.
+    """
+
+    def change(root: Path) -> None:
+        _w(root, HEADER, "typedef wcore_state_t dp_widget_state_t;\n")
+        _w(root, "native/inc/doppler/wcore/wcore_core.h", CONTRACT)
+        _w(root, CORE, KERNEL)
+        (root / REPORT).unlink()
+        (root / SWEEP).unlink()
+        _w(root, LOG, TREE[LOG].replace(REPORT, CORE_REPORT))
+        for rel in evidence:
+            _w(root, rel, "measured\n")
+
+    return change
+
+
+CORE = "native/src/wcore/wcore_core.c"
+CORE_SWEEP = "native/validation/wcore_sweep.c"
+CORE_REPORT = REPORT.replace("/widget/", "/wcore/")
+HELD = (
+    "widget explore/sweep: predates (#2)\n"
+    "widget certify/report: predates (#2)\n"
+)
+
+
+def _core(text: str, *also: str) -> Callable[[Path], None]:
+    """The core's source becomes ``text``; each file gains a line."""
+
+    def change(root: Path) -> None:
+        _w(root, SOURCE, TREE[SOURCE])
+        _w(root, CORE, text)
+        for rel in also:
+            _w(root, rel, "measured again\n")
+
+    return change
+
+
+def test_a_wrapped_cores_evidence_is_its_objects(branch: Branch) -> None:
+    """A report filed under the core's name answers for the object, and a
+    changed core asks for it (#3979)."""
+    before = _wrapped(CORE_REPORT, CORE_SWEEP)
+    r = _gate(branch(_core(FASTER), before=before))
+    assert r.rc == 1, r.out
+    assert _unchanged(r) == {"Explore", "Certify"}
+    assert CORE_REPORT in r.cells["Certify"]
+    assert CORE_SWEEP in r.cells["Explore"]
+    # Control: each file edited answers its own row.
+    for rel, left in [(CORE_REPORT, {"Explore"}), (CORE_SWEEP, {"Certify"})]:
+        one = _gate(branch(_core(FASTER, rel), before=before))
+        assert _unchanged(one) == left, one.err
+    both = _core(FASTER, CORE_REPORT, CORE_SWEEP)
+    ok = _gate(branch(both, before=before))
+    assert ok.rc == 0, ok.err
+    assert ok.states == ALL_PRESENT
+
+
+def test_a_held_gap_whose_evidence_exists_is_stale(branch: Branch) -> None:
+    """`Resampler certify/report` was held while `resamp` was certified."""
+
+    def held(*evidence: str) -> Callable[[Path], None]:
+        def change(root: Path) -> None:
+            _wrapped(*evidence)(root)
+            _w(root, RATCHET, HELD)
+
+        return change
+
+    r = _gate(branch(before=held(CORE_REPORT, CORE_SWEEP)))
+    assert r.rc == 1
+    assert "'widget certify/report' is stale" in r.err
+    assert "'widget explore/sweep' is stale" in r.err
+    # Control: with nothing under either name the same two lines hold.
+    ok = _gate(branch(before=held()))
+    assert ok.rc == 0, ok.err
+    assert "stale" not in ok.err
 
 
 def test_the_real_card_and_the_checkers_agree(spine: ModuleType) -> None:

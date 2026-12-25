@@ -22,7 +22,9 @@ from typing import Any, Final, Literal, TypeVar
 from mpp._time import now_ms as _now_ms
 from mpp._typing import is_dict
 from mpp.errors import InternalPaymentError, VerificationError
-from mpp.methods.tempo.fee_payer_policy import DEFAULT_POLICY
+from mpp.methods.tempo.fee_payer_policy import (
+    _max_policy_total_fee,  # pyright: ignore[reportPrivateUsage]
+)
 from mpp.store import AtomicStore, Change, MemoryStore, UpdateConflictError
 
 _INITIAL_POLL_INTERVAL_MS: Final = 10
@@ -73,8 +75,9 @@ class SponsorBudget:
 
     max_in_flight_reservations: int = 100
     """Maximum number of sponsored transactions awaiting a terminal receipt."""
-    max_in_flight_total_fee: int = DEFAULT_POLICY.max_total_fee * 10
-    """Maximum aggregate declared fee, in attodollars, of those transactions."""
+    max_in_flight_total_fee: int = _max_policy_total_fee() * 10
+    """Maximum aggregate declared fee, in attodollars, of those transactions (default: 10
+    times the largest per-transaction fee budget the sponsor policy allows)."""
     store: AtomicStore | None = None
     """Store shared by every process using the sponsor (default: the charge store)."""
 
@@ -185,6 +188,24 @@ async def transition(
 async def release(store: AtomicStore, reservation: Reservation) -> bool:
     """Release a reservation only while the caller still owns it."""
     return await _mutate_owned(store, reservation, lambda _: None)
+
+
+async def _resume(  # pyright: ignore[reportUnusedFunction]
+    store: AtomicStore, *, chain_id: int, sponsor: str, transaction_hash: str
+) -> Reservation | None:
+    """Take over the pending reservation an earlier broadcast of ``transaction_hash`` left,
+    whose outcome is unknown, for a new owner; ``None`` when there is none (mppx
+    ``SponsorBudget.reserve`` with ``resume``)."""
+    reservation = Reservation(_key(chain_id, sponsor), transaction_hash.lower(), str(uuid.uuid4()))
+
+    def change(current: dict[str, Any] | None) -> tuple[bool, dict[str, Any] | None]:
+        entry = (current or {}).get(reservation.id)
+        if not is_dict(entry) or entry.get("phase") != "pending":
+            return False, None
+        assert current is not None
+        return True, {**current, reservation.id: {**entry, "owner": reservation.owner}}
+
+    return reservation if await _update(store, reservation.key, change) else None
 
 
 def _is_stale(entry: dict[str, Any], now: int) -> bool:

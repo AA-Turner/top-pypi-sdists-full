@@ -97,6 +97,14 @@ class TestFramesetRecovery(unittest.TestCase):
                 assert projected == JustHTML(source, transforms=[Sanitize()]).to_html(pretty=False)
                 assert "<body>" not in projected
 
+    def test_buffered_rawtext_keeps_frameset_eligibility(self) -> None:
+        projected = "<noembed>notes</noembed>" * 100
+        for separator in (" ", "x"):
+            source = f"<div>{projected}{separator}{projected}<frameset>"
+            safe = JustHTML(source)
+            assert safe.to_html(pretty=False) == JustHTML(source, transforms=[Sanitize()]).to_html(pretty=False)
+            assert bool(safe.query("body")) == (separator == "x")
+
     def test_frameset_blockers_survive_text_projection(self) -> None:
         prefixes = (
             "<div>x<noembed>y</noembed>",
@@ -126,6 +134,11 @@ class TestFramesetRecovery(unittest.TestCase):
 
 
 class TestDocumentShellScaling(unittest.TestCase):
+    def test_adjacent_text_projection_scales_linearly(self) -> None:
+        for chunk in ("<!--note-->text", "<noembed>text</noembed>"):
+            with self.subTest(chunk=chunk):
+                assert_scales_linearly(lambda size, chunk=chunk: "<div>" + chunk * size, JustHTML)
+
     def test_comment_placement_scales_linearly(self) -> None:
         prefixes = ("<!doctype html>", "<html>", "<head></head>")
         for prefix in prefixes:
@@ -2134,6 +2147,32 @@ class TestParserAttributeProjection(_ParserEngineTestCase):
 
 
 class TestParserEngineInternals(_ParserEngineTestCase):
+    def test_parser_buffers_and_materializes_adjacent_text_chunks(self) -> None:
+        prefix = "notes " * 100
+        engine = ParseEngine("", fragment=True)
+        node = Text(prefix)
+        engine._extend_text(node, "one ")
+        engine._extend_text(node, "two")
+        engine._extend_text(node, " \t")
+        assert node.data == prefix
+        assert engine._text_length(node) == len(prefix) + 9
+        assert engine._text_has_nonspace_after(node, len(prefix))
+        assert not engine._text_has_nonspace_after(node, len(prefix) + 7)
+        assert not engine._text_has_nonspace_after(node, len(prefix) + 9)
+        assert engine._text_data(node) == prefix + "one two \t"
+        assert not engine._text_chunks
+
+        whitespace = Text(" " * len(prefix))
+        engine._extend_text(whitespace, "\t")
+        assert not engine._text_has_nonspace_after(whitespace, 0)
+        assert engine._text_length(whitespace) == len(prefix) + 1
+
+        source = f"<p>{prefix}<!--first-->one <!--second-->two</p>"
+        paragraph = JustHTML(source, fragment=True, track_node_locations=True).query_one("p")
+        (text,) = paragraph.children
+        assert text.data == prefix + "one two"
+        assert text.origin_offset == len("<p>")
+
     def test_trailing_comment_placement_does_not_copy_preceding_comments(self) -> None:
         class NoTrailingSlice(str):
             __slots__ = ()

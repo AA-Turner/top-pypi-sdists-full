@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dvc-data
-Version: 3.18.4
+Version: 3.18.5
 Summary: DVC's data management subsystem
 Author-email: Iterative <support@dvc.org>
 License-Expression: Apache-2.0
@@ -20,7 +20,7 @@ Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: attrs>=21.3.0
 Requires-Dist: dictdiffer>=0.8.1
-Requires-Dist: diskcache>=5.2.1
+Requires-Dist: diskcache>=5.6.4
 Requires-Dist: dvc-objects<6,>=5.2
 Requires-Dist: fsspec>=2024.2.0
 Requires-Dist: funcy>=1.14; python_version < "3.12"

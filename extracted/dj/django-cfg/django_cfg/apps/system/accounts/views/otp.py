@@ -115,6 +115,7 @@ class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
             result: OTPRequestResult = OTPService.request_otp(  # type: ignore[assignment]
                 identifier, source_url, accept_language=accept_language, consent=consent,
                 site_key=site.key, ip_address=get_client_ip(request),
+                existing_only=serializer.validated_data["existing_only"],  # type: ignore[index]
             )
         except Exception as e:
             if is_cache_outage(e):
@@ -262,7 +263,7 @@ class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
         if user:
             body = sign_in(user, request, type(self))
             person = UserSerializer(user, context={"request": request}).data if body["access"] else None
-            return Response({**body, "user": person}, status=status.HTTP_200_OK)
+            return Response({**body, "user": person, "is_new_user": user.just_registered}, status=status.HTTP_200_OK)
         else:
             # Log the failure reason internally — response is always uniform (anti-enumeration)
             try:

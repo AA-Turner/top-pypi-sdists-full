@@ -92,6 +92,9 @@ def sync_detailed(
     records that are delivering someone's live email. That refusal is not retried — it is a decision
     about the customer's own domain.
 
+    One of OUR domains (`zinndigital.com`, `zinnmx.com`, `pbn.ltd`,... and every name under them) is
+    refused for a customer organization with refusal `refusal.site.ownDomain`.
+
     Requires `mail.manage`. Fails `409` when the domain already has an email service, and `422` when the
     plan does not include mailboxes.
 
@@ -133,6 +136,9 @@ def sync(
     records that are delivering someone's live email. That refusal is not retried — it is a decision
     about the customer's own domain.
 
+    One of OUR domains (`zinndigital.com`, `zinnmx.com`, `pbn.ltd`,... and every name under them) is
+    refused for a customer organization with refusal `refusal.site.ownDomain`.
+
     Requires `mail.manage`. Fails `409` when the domain already has an email service, and `422` when the
     plan does not include mailboxes.
 
@@ -168,6 +174,9 @@ async def asyncio_detailed(
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing
     records that are delivering someone's live email. That refusal is not retried — it is a decision
     about the customer's own domain.
+
+    One of OUR domains (`zinndigital.com`, `zinnmx.com`, `pbn.ltd`,... and every name under them) is
+    refused for a customer organization with refusal `refusal.site.ownDomain`.
 
     Requires `mail.manage`. Fails `409` when the domain already has an email service, and `422` when the
     plan does not include mailboxes.
@@ -207,6 +216,9 @@ async def asyncio(
     foreign `MX`, or its zone cannot be read at all, the service ends `failed` rather than replacing
     records that are delivering someone's live email. That refusal is not retried — it is a decision
     about the customer's own domain.
+
+    One of OUR domains (`zinndigital.com`, `zinnmx.com`, `pbn.ltd`,... and every name under them) is
+    refused for a customer organization with refusal `refusal.site.ownDomain`.
 
     Requires `mail.manage`. Fails `409` when the domain already has an email service, and `422` when the
     plan does not include mailboxes.

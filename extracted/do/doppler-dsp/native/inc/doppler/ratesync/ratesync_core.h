@@ -140,7 +140,11 @@ extern "C"
   enum
   {
     RATESYNC_TED_GARDNER = 0, /**< blind Gardner TED (mid * conj diff).   */
-    RATESYNC_TED_DTTL    = 1  /**< decision-directed sign-sign DTTL.      */
+    RATESYNC_TED_DTTL    = 1, /**< decision-directed sign-sign DTTL.      */
+    RATESYNC_TED_DTTL_INPHASE
+    = 2 /**< the DTTL on the real rail alone: BPSK at zero carrier phase.
+             The imaginary rail is noise there and would add its own
+             (dttl_inphase_ted()). */
   };
 
   /**
@@ -176,6 +180,17 @@ extern "C"
  *  number: the Dll's declare budget at its default pfa, the async receiver's
  *  code-lock drop, and symsync's SYMSYNC_LOCK_BUDGET. */
 #define RATESYNC_LOCK_BUDGET 1e-6
+/** @brief RATESYNC_TED_DTTL_INPHASE's lock looks at the in-phase rail, and
+ *  only at symbols whose sign differs from the last one's: the others carry
+ *  no timing, and a stretch without transitions would read as a shut eye.
+ *  This many looks a decision, about 133 symbols of random data. */
+#define RATESYNC_LOCK_TRANS_AVGS 66u
+/** @brief Its threshold. A sign change picked out of noise alone reads above
+ *  0, so the level is higher than 0.311: noise passes it
+ *  under RATESYNC_LOCK_PFA of the time, counted with this choice of looks by
+ *  `validate_mpsk_receiver_dttl --noise` for both pulses (its `--check` holds
+ *  it). The root-raised cosine sets the level. */
+#define RATESYNC_LOCK_TRANS_THRESH 0.88
 
   /**
    * @brief Telemetry attachment: a borrowed context + this object's probe
@@ -252,7 +267,7 @@ extern "C"
     const resamp_state_t *term;
     double bn;         /**< loop noise bandwidth (retained).              */
     double zeta;       /**< damping factor (retained).                    */
-    int    ted;        /**< RATESYNC_TED_GARDNER / _DTTL.                 */
+    int    ted;        /**< RATESYNC_TED_GARDNER / _DTTL / _DTTL_INPHASE. */
     /** Reciprocal of the detector's own slope against this pulse
      *  (dp_symsync_ted_slope()), computed once by
      *  dp_ratesync_loop_bind_cascade(). The hot path MULTIPLIES by it: a
@@ -356,7 +371,7 @@ extern "C"
    * @param m     Terminal outputs per symbol; even, 2..RATESYNC_MAX_M.
    * @param bn    Loop noise bandwidth, normalised to the symbol rate.
    * @param zeta  Damping factor.
-   * @param ted   RATESYNC_TED_GARDNER or RATESYNC_TED_DTTL.
+   * @param ted   A RATESYNC_TED_* detector.
    */
   void dp_ratesync_loop_init (ratesync_loop_t *l, double sps, size_t m, double bn,
                            double zeta, int ted);
@@ -576,7 +591,7 @@ extern "C"
 /** @brief State-blob magic for the timing loop (FourCC "RSLP"). */
 #define RATESYNC_LOOP_STATE_MAGIC DP_FOURCC ('R', 'S', 'L', 'P')
 /** @brief Timing-loop blob layout version. */
-#define RATESYNC_LOOP_STATE_VERSION 4u /* v4: the detector (ted), packed
+#define RATESYNC_LOOP_STATE_VERSION 5u /* v5: the lock's whole LockDet and its block length, so configure_lock_raw() survives (#2083, #4046); v4: the detector (ted), packed
                                         * as a reject key; v3: the
                                         * lifecycle (state,
                                         * presence, had_lock, miss_run,
@@ -696,8 +711,11 @@ extern "C"
  *                    quarter-amplitude stream runs a Gardner loop at 1/16
  *                    of `bn`.
    * @param zeta        Damping factor (1.0 = critical; 0.707 usual).
-   * @param ted         RATESYNC_TED_GARDNER (blind) or RATESYNC_TED_DTTL
-   *                    (decision-directed; BPSK/QPSK only).
+   * @param ted         RATESYNC_TED_GARDNER (blind), RATESYNC_TED_DTTL
+   *                    (decision-directed; BPSK/QPSK only) or
+   *                    RATESYNC_TED_DTTL_INPHASE (BPSK whose carrier phase
+   *                    is already removed: half the DTTL's noise there, and
+   *                    blind to a signal on the imaginary rail).
    * @return Heap-allocated state, or NULL if a parameter is out of range or
    *         allocation fails.
    * @note Caller must call dp_ratesync_destroy() when done.
@@ -786,6 +804,36 @@ extern "C"
     return (double)b;
   }
 
+#ifndef __cplusplus
+  /**
+   * @brief dttl_ted() on the in-phase rail alone, for BPSK whose carrier has
+   * been removed.
+   *
+   * Such a signal is all on the real rail. The imaginary rail holds noise,
+   * whose sign changes on half the symbols whatever the data does, so
+   * dttl_ted() adds an error there that carries no timing: as much noise
+   * again as the real rail's, and nearly all there is in a stretch with no
+   * transitions. This leaves it out. The slope at lock is dttl_ted()'s,
+   * @ref dp_symsync_ted_slope of the DTTL, since i.i.d. data on the real
+   * rail alone makes the same mean.
+   *
+   * It is blind to a signal on the imaginary rail: a carrier a quarter turn
+   * off gives it noise alone until the carrier loop turns it back.
+   *
+   * @param mid   Mid-symbol (transition-gate) interpolant.
+   * @param y     `on_time[k]`.
+   * @param prev  `on_time[k-1]`.
+   * @return Raw, un-normalized timing error, dttl_ted()'s `A^1`.
+   */
+  JM_FORCEINLINE double
+  dttl_inphase_ted (float _Complex mid, float _Complex y, float _Complex prev)
+  {
+    double si = (crealf (y) >= 0.0f ? 1.0 : -1.0)
+                - (crealf (prev) >= 0.0f ? 1.0 : -1.0);
+    return (double)crealf (mid) * si;
+  }
+#endif
+
   /** @brief Fold one terminal-stage output into the timing loop.
    *
    *  The whole of the loop's per-output work, and the reason the loop is a
@@ -796,7 +844,7 @@ extern "C"
    *  @param s      Loop state. Must be non-NULL.
    *  @param y      One terminal-stage output.
    *  @param y_out  Receives the symbol when the return is 1.
-   *  @param ted    RATESYNC_TED_GARDNER or RATESYNC_TED_DTTL — pass a literal
+   *  @param ted    A RATESYNC_TED_* detector — pass a literal
    *                for a specialised (branch-free) instantiation.
    *  @return 1 if this output was an on-time strobe that produced a symbol. */
 #ifndef __cplusplus
@@ -857,6 +905,8 @@ extern "C"
     double num;
     if (ted == RATESYNC_TED_DTTL)
       num = dttl_ted (mid, on, s->prev_on);
+    else if (ted == RATESYNC_TED_DTTL_INPHASE)
+      num = dttl_inphase_ted (mid, on, s->prev_on);
     else
       num = gardner_ted (mid, on - s->prev_on);
 
@@ -924,8 +974,20 @@ extern "C"
        Block-averaged over `avgs` looks before the decision (a tumbling
        window, so verify counts stay independent), mirroring symsync/dll. */
     double lock_signal = 2.0 * (on_pwr - mid_pwr) / (ref + RATESYNC_LOCK_EPS);
-    s->lock_sum += lock_signal;
-    if (++s->lock_count >= s->avgs)
+    int    looks       = 1;
+    if (ted == RATESYNC_TED_DTTL_INPHASE)
+      {
+        const double a = (double)crealf (on), b = (double)crealf (mid);
+        looks       = (a < 0.0) != (crealf (s->prev_on) < 0.0f);
+        lock_signal = 2.0 * (a * a - b * b)
+                      / (a * a + b * b + RATESYNC_LOCK_EPS);
+      }
+    if (looks)
+      {
+        s->lock_sum += lock_signal;
+        s->lock_count++;
+      }
+    if (s->lock_count >= s->avgs)
       {
         s->lock_stat  = s->lock_sum / (double)s->avgs;
         const int was = s->lock.locked;
@@ -966,7 +1028,7 @@ extern "C"
    * @param s      State. Must be non-NULL.
    * @param x      One input sample.
    * @param y_out  Receives the symbol when the return is 1.
-   * @param ted    RATESYNC_TED_GARDNER or RATESYNC_TED_DTTL — pass a literal
+   * @param ted    A RATESYNC_TED_* detector — pass a literal
    *               for a specialised (branch-free) instantiation.
    * @return 1 if a symbol was emitted (into @p y_out), 0 otherwise.
    */
@@ -1201,9 +1263,13 @@ extern "C"
 
   /** @brief Current lock decision (1 = locked), verify-counted.
    *
-   *  One decision per block of 133 looks: the block's mean lock statistic
-   *  against 0.311, the threshold symsync sizes at a per-decision pfa of
-   *  1e-3 and pd of 0.9 (rolloff 0.35, Es/N0 10 dB). The lock declares after
+   *  One decision per block of 133 looks, one a symbol: the block's mean
+   *  lock statistic against 0.311, the threshold symsync sizes at a
+   *  per-decision pfa of 1e-3 and pd of 0.9 (rolloff 0.35, Es/N0 10 dB).
+   *  With the "dttl_inphase" detector only a symbol whose sign differs from
+   *  the last one's is a look, 66 a decision (about 133 symbols of random
+   *  data) against 0.88, and a stretch without sign changes holds the last
+   *  answer. The lock declares after
    *  2 consecutive decisions above it and drops after 6 below it: the counts
    *  dp_det_verify_count() gives for those rates at a per-decision
    *  false-transition budget of 1e-6. Those rates are the sizing point's;
@@ -1351,7 +1417,9 @@ extern "C"
    * uses only looks gathered under the new config.
    *
    * @param state        Must be non-NULL.
-   * @param avgs         Looks per decision; clamped >= 1.
+   * @param avgs         Looks per decision; clamped >= 1. A look is a
+   *                     symbol, or with "dttl_inphase" a symbol whose sign
+   *                     differs from the last one's.
    * @param up_thresh    Declare threshold on lock_stat.
    * @param down_thresh  Drop threshold; <= up_thresh for level hysteresis.
    * @param n_up         Consecutive above-threshold decisions to declare.
@@ -1426,7 +1494,7 @@ extern "C"
 /** @brief State-blob magic for RateSync (FourCC "RATS"). */
 #define RATESYNC_STATE_MAGIC DP_FOURCC ('R', 'A', 'T', 'S')
 /** @brief RateSync blob layout version. */
-#define RATESYNC_STATE_VERSION 4u /* v4: the loop's child packs its detector as a reject key; v3: the acquisition (its two settings, the stream counts, the estimator's child blob); v2: running state moved into the loop */
+#define RATESYNC_STATE_VERSION 5u /* v5: the loop's child packs its lock's configuration (#2083, #4046); v4: the loop's child packs its detector as a reject key; v3: the acquisition (its two settings, the stream counts, the estimator's child blob); v2: running state moved into the loop */
 
   /** @brief Bytes dp_ratesync_get_state() writes (envelope + payload + child).
    *  @param state  Must be non-NULL.

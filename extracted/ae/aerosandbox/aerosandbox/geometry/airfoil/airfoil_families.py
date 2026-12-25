@@ -1,10 +1,15 @@
 import aerosandbox.numpy as np
-from scipy.special import comb
+import scipy
 import re
 import os
 from typing import Literal
 
 _default_n_points_per_side = 200
+
+
+def _simplify_name(name: str) -> str:
+    """Make "NACA 2412", "naca-2412" and "naca2412" the same name."""
+    return re.sub(r"[\s_-]", "", name.lower())
 
 
 def get_NACA_coordinates(
@@ -54,7 +59,7 @@ def get_NACA_coordinates(
                 "Cannot specify both `name` and (`max_camber`, `camber_loc`, `thickness`) parameters - must be one or the other."
             )
 
-        name = name.lower().strip()
+        name = _simplify_name(name)
 
         if "naca" not in name:
             raise ValueError("Not a NACA airfoil - name must start with 'naca'!")
@@ -228,7 +233,14 @@ def get_kulfan_coordinates(
     To make a Kulfan (CST) airfoil, use the following syntax:
 
     >>> import aerosandbox as asb
-    >>> asb.Airfoil("My Airfoil Name", coordinates=asb.get_kulfan_coordinates(*args))
+    >>> from aerosandbox.geometry.airfoil.airfoil_families import get_kulfan_coordinates
+    >>> coordinates = get_kulfan_coordinates(
+    ...     lower_weights=np.array([-0.17, -0.12, -0.10, -0.08]),
+    ...     upper_weights=np.array([0.20, 0.25, 0.20, 0.25]),
+    ...     leading_edge_weight=0.1,
+    ...     TE_thickness=0.002,
+    ... )
+    >>> airfoil = asb.Airfoil("My Airfoil Name", coordinates=coordinates)
     """
     if len(deprecated_kwargs) > 0:
         import warnings
@@ -237,6 +249,7 @@ def get_kulfan_coordinates(
             "The following arguments are deprecated and will be removed in a future version:\n"
             f"{deprecated_kwargs}",
             DeprecationWarning,
+            stacklevel=2,
         )
 
         if deprecated_kwargs.get("enforce_continuous_LE_radius", False):
@@ -254,7 +267,7 @@ def get_kulfan_coordinates(
         # Shape function (Bernstein polynomials)
         N = np.length(w) - 1  # Order of Bernstein polynomials
 
-        K = comb(N, np.arange(N + 1))  # Bernstein polynomial coefficients
+        K = scipy.special.comb(N, np.arange(N + 1))  # Bernstein polynomial coefficients
 
         dims = (np.length(w), np.length(x))
 
@@ -440,7 +453,9 @@ def get_kulfan_parameters(
             # Shape function (Bernstein polynomials)
             N = np.length(w) - 1  # Order of Bernstein polynomials
 
-            K = comb(N, np.arange(N + 1))  # Bernstein polynomial coefficients
+            K = scipy.special.comb(
+                N, np.arange(N + 1)
+            )  # Bernstein polynomial coefficients
 
             dims = (np.length(w), np.length(x))
 
@@ -533,7 +548,14 @@ def get_kulfan_parameters(
         x = coordinates[:, 0]
         y = coordinates[:, 1]
 
+        if np.min(x) < -0.01 or np.max(x) > 1.01:
+            raise ValueError(
+                f"The airfoil goes from x = {np.min(x):.3g} to x = {np.max(x):.3g}, but should go from 0 to 1. Use "
+                "`normalize_coordinates=True`."
+            )
+
         LE_index = np.argmin(x)
+        x = np.maximum(x, 0)  # Repaneling can move the leading edge to about -1e-5
         is_upper = np.arange(len(x)) <= LE_index
 
         # Class function
@@ -542,7 +564,7 @@ def get_kulfan_parameters(
         # Shape function (Bernstein polynomials)
         N = n_weights_per_side - 1  # Order of Bernstein polynomials
 
-        K = comb(N, np.arange(N + 1))  # Bernstein polynomial coefficients
+        K = scipy.special.comb(N, np.arange(N + 1))  # Bernstein polynomial coefficients
 
         dims = (n_weights_per_side, n_coordinates)
 
@@ -575,7 +597,10 @@ def get_kulfan_parameters(
         b = y
 
         # Solve least-squares problem
-        x, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+        # Leave out combinations of weights that hardly change the shape: those with a singular value below 1e-4 of the
+        # largest. The points of an airfoil with fewer than about 23 of them do not determine these, so the weights would
+        # become huge. (No airfoil in the database has a singular value below 4e-4 of the largest.)
+        x, _, _, _ = np.linalg.lstsq(A, b, rcond=1e-4)
 
         lower_weights = x[:n_weights_per_side]
         upper_weights = x[n_weights_per_side : 2 * n_weights_per_side]
@@ -584,7 +609,7 @@ def get_kulfan_parameters(
 
         # If you got a negative trailing-edge thickness, then resolve the problem with a TE_thickness = 0 constraint.
         if trailing_edge_thickness < 0:
-            x, _, _, _ = np.linalg.lstsq(A[:, :-1], b, rcond=None)
+            x, _, _, _ = np.linalg.lstsq(A[:, :-1], b, rcond=1e-4)
 
             lower_weights = x[:n_weights_per_side]
             upper_weights = x[n_weights_per_side : 2 * n_weights_per_side]
@@ -606,6 +631,10 @@ def get_coordinates_from_raw_dat(raw_text: list[str]) -> np.ndarray:
     """
     Return an Nx2 ndarray of airfoil coordinates from the raw text of an airfoil *.dat file.
 
+    Reads both common formats: Selig's, with one list of points from the upper trailing edge
+    around the leading edge to the lower trailing edge; and Lednicer's, with the number of
+    points on each surface, and then each surface from its leading edge to its trailing edge.
+
     Parameters
     ----------
     raw_text : list[str]
@@ -616,7 +645,7 @@ def get_coordinates_from_raw_dat(raw_text: list[str]) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        An Nx2 ndarray of airfoil coordinates [x, y].
+        An Nx2 ndarray of airfoil coordinates [x, y], in the order of the Selig format.
     """
     raw_coordinates: list[list[float]] = []
 
@@ -639,7 +668,22 @@ def get_coordinates_from_raw_dat(raw_text: list[str]) -> np.ndarray:
     if len(raw_coordinates) == 0:
         raise ValueError("Could not read any coordinates from the `raw_text` input!")
 
-    return np.array(raw_coordinates)
+    coordinates = np.array(raw_coordinates)
+
+    def is_lednicer(rows) -> bool:
+        """Return whether the first line has the number of points on each surface."""
+        return rows[0].sum() == len(rows) - 1
+
+    # A title of two numbers, such as "64 215", is not a point: these are much larger than all coordinates.
+    if len(coordinates) > 3 and not is_lednicer(coordinates):
+        if np.abs(coordinates[0]).max() > 10 * np.abs(coordinates[2:]).max():
+            coordinates = coordinates[1:]
+
+    if is_lednicer(coordinates):
+        upper, lower = np.split(coordinates[1:], [int(coordinates[0, 0])])
+        return np.concatenate([upper[::-1], lower[1:]])  # Both have the leading edge
+
+    return coordinates
 
 
 def get_file_coordinates(filepath: str | os.PathLike) -> np.ndarray:
@@ -694,7 +738,8 @@ def get_UIUC_coordinates(name: str = "dae11") -> np.ndarray:
     Parameters
     ----------
     name : str
-        Name of the airfoil to retrieve from the UIUC database.
+        Name of the airfoil to retrieve from the UIUC database. If there is no exact match,
+        this ignores case, spaces, hyphens and underscores: "Clark Y" gives "clarky".
 
     Returns
     -------
@@ -705,19 +750,24 @@ def get_UIUC_coordinates(name: str = "dae11") -> np.ndarray:
 
     airfoil_database_root = _asb_root / "geometry" / "airfoil" / "airfoil_database"
 
-    try:
-        with open(airfoil_database_root / name) as f:
-            raw_text = f.readlines()
-    except FileNotFoundError:
-        try:
-            with open(airfoil_database_root / f"{name}.dat") as f:
-                raw_text = f.readlines()
-        except FileNotFoundError as e:
-            raise FileNotFoundError(
-                f"Neither '{name}' nor '{name}.dat' were found in the UIUC airfoil database."
-            ) from e
+    paths = [airfoil_database_root / name, airfoil_database_root / f"{name}.dat"]
+    path = next((path for path in paths if path.is_file()), None)
 
-    return get_coordinates_from_raw_dat(raw_text)
+    if path is None:
+        similar = [
+            path
+            for path in sorted(airfoil_database_root.glob("*.dat"))
+            if _simplify_name(path.stem) == _simplify_name(name)
+        ]
+        if not similar:
+            raise FileNotFoundError(
+                f"No airfoil named '{name}' was found in the UIUC airfoil database."
+            )
+        # If several match, prefer the one that differs only in case.
+        path = min(similar, key=lambda path: path.stem.lower() != name.lower())
+
+    with open(path) as f:
+        return get_coordinates_from_raw_dat(f.readlines())
 
 
 if __name__ == "__main__":

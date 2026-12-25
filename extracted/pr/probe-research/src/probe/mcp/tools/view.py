@@ -171,7 +171,7 @@ _VIEWS: dict[tuple[str, str], str] = {
     # One titled SUB-NOTE (0146). Like the team note its card IS the document (`notes` shows 700-char
     # excerpts; the rest lives here). Card only: see the RECORD note below.
     (EntityType.SUB_NOTE, View.CARD): "_view_sub_note_card",
-    # One SAVED paper (0152) by its Probe id: the row plus its digest, each text capped. Card only,
+    # One SAVED paper (0152) by its Probe id: the row, each text capped. Card only,
     # like a sub-note: the contract declares no other view, and the card is the whole bounded record.
     (EntityType.PAPER, View.CARD): "_build_paper_card_view",
     # The TEAM NOTE (research-os 0125). Its `card` IS the document: excerpting would send an agent

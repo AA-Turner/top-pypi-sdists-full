@@ -19,8 +19,11 @@ from typing import Any
 import pytest
 
 from shipmill import agent_marker, item_rules
+from shipmill.domain.items import triage_rows, triage_text, upstream_reports
+from shipmill.domain.items.upstream_reports import Child
+from shipmill.state import triage as triage_state
 
-from . import questions, threads, verdicts
+from . import questions, threads, triage_rules, verdicts, watch_out
 from .test_pr_gate import (
     DIRECTION,
     HEAD_SHA,
@@ -41,7 +44,7 @@ SKILLS = ROOT / "skills"
 SCRIPTS = SKILLS / "github-issue-triage" / "scripts"
 READERS = {
     "triage_state.py": SCRIPTS / "triage_state.py",
-    "upstream_state.py": SCRIPTS / "upstream_state.py",
+    "upstream_reports.py": ROOT / "src" / "shipmill" / "domain" / "items" / "upstream_reports.py",
     "watch_state.py": SKILLS / "github-ship-watch" / "scripts" / "watch_state.py",
     "pr_gate.py": ROOT / "src" / "shipmill" / "scripts" / "pr_gate.py",  # its logic (S-148-9)
 }
@@ -100,21 +103,12 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    return load("status_comment_triage_state", READERS["triage_state.py"])
+    return triage_state
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("status_comment_watch_state", READERS["watch_state.py"])
-
-
-@pytest.fixture(scope="module")
-def us() -> ModuleType:
-    sys.path.insert(0, str(SCRIPTS))  # it imports chains and triage_state, as when run from its folder
-    try:
-        return load("status_comment_upstream_state", READERS["upstream_state.py"])
-    finally:
-        sys.path.remove(str(SCRIPTS))
+    return watch_out
 
 
 def author(login: str | None) -> dict[str, str] | None:
@@ -177,9 +171,9 @@ STABLE = (dt.datetime(2026, 10, 15, tzinfo=dt.UTC), "v1.0.0")
 HOLDS = {("o", "r", 12): "OPEN", ("o", "r", 13): "OPEN", ("o", "r", 14): "OPEN"}
 
 
-def state(ts: ModuleType, item: dict[str, Any], bot_login: str | None, **kw: Any) -> tuple[str, str]:
+def state(item: dict[str, Any], bot_login: str | None, **kw: Any) -> tuple[str, str]:
     """As triage_state.py's main reads an open issue"""
-    found: tuple[str, str] = ts.gated(item, bot_login, False) or ts.classify_open(
+    found: tuple[str, str] = triage_text.gated(item, bot_login, False) or triage_rules.classify_open(
         item, "Triage:", "postponed", kw.get("states", {}), kw.get("stable"), REPO, bot_login, kw.get("closes")
     )
     return found
@@ -252,26 +246,26 @@ ITEMS: dict[str, tuple[dict[str, Any], dict[str, Any], tuple[str, str]]] = {
 @pytest.mark.parametrize("bot_login", [BOT, None])
 @pytest.mark.parametrize("name", list(ITEMS))
 def test_s090_6_triage_state_reads_the_same_state_and_note_with_a_status_comment(
-    ts: ModuleType, name: str, bot_login: str | None
+    name: str, bot_login: str | None
 ) -> None:
     item, kw, expected = ITEMS[name]
     if bot_login is None:
-        expected = state(ts, item, None, **kw)  # without --bot-login the App's comment reads as it does today
-    assert state(ts, item, bot_login, **kw) == expected
+        expected = state(item, None, **kw)  # without --bot-login the App's comment reads as it does today
+    assert state(item, bot_login, **kw) == expected
     for placed_item in with_status(item):
-        assert state(ts, placed_item, bot_login, **kw) == expected, placed_item["comments"]["nodes"]
+        assert state(placed_item, bot_login, **kw) == expected, placed_item["comments"]["nodes"]
 
 
-def test_s090_6_a_status_comment_holds_nothing_wherever_it_sits(ts: ModuleType) -> None:
+def test_s090_6_a_status_comment_holds_nothing_wherever_it_sits() -> None:
     """A status comment holds nothing: its "waits on #12" is a session's progress (spec 090); only
     `shipmill wait`'s pair holds (S-160-23)"""
     plain = by_bot(verdicts.verdict("implement"), day(2))
     for item in with_status(issue(plain)):
-        assert ts.hold_refs(item, REPO) == {}
+        assert item_rules.hold_refs(item, REPO, None) == {}
     held = issue(plain, by_bot(threads.waits_on("o/r#12", "the fix", repo="o/r", signed=False), day(3)))
-    assert set(ts.hold_refs(held, REPO)) == {("o", "r", 12)}
+    assert set(item_rules.hold_refs(held, REPO, None)) == {("o", "r", 12)}
     for item in with_status(held):
-        assert set(ts.hold_refs(item, REPO)) == {("o", "r", 12)}
+        assert set(item_rules.hold_refs(item, REPO, None)) == {("o", "r", 12)}
 
 
 @pytest.mark.parametrize("bot_login", [BOT, None])
@@ -290,7 +284,7 @@ def test_s090_6_a_status_comment_holds_nothing_wherever_it_sits(ts: ModuleType) 
     ],
 )
 def test_s090_6_a_parents_check_reads_the_same_with_a_status_comment(
-    ts: ModuleType, comments: list[dict[str, Any]], expected: tuple[str, str], bot_login: str | None
+    comments: list[dict[str, Any]], expected: tuple[str, str], bot_login: str | None
 ) -> None:
     ends = [day(20)]
     if bot_login is None and comments:  # without --bot-login the App's marker is no trusted author's
@@ -305,7 +299,7 @@ def test_s090_6_a_parents_check_reads_the_same_with_a_status_comment(
     ) == (expected)
 
 
-# -- upstream_state.py
+# -- state upstream
 
 
 def report(*comments: dict[str, Any], labels: tuple[str, ...] = ("upstream",), body: str = "") -> dict[str, Any]:
@@ -336,38 +330,42 @@ CHILD = ("acme", "api", 9)
             {},
             ("ANSWERED", "answered by @amy"),
         ),
-        (report(), {CHILD: ("OPEN", None)}, ("ROUTED", "children 0/1 closed acme/api#9:open")),
-        (report(), {CHILD: ("CLOSED", day(20))}, ("CLOSE_DUE", "completed, children 1/1 closed acme/api#9:closed")),
+        (report(), {CHILD: Child("OPEN", None)}, ("ROUTED", "children 0/1 closed acme/api#9:open")),
+        (
+            report(),
+            {CHILD: Child("CLOSED", day(20))},
+            ("CLOSE_DUE", "completed, children 1/1 closed acme/api#9:closed"),
+        ),
         (
             threads.read_body(report(body="Fix it\n\n## Check\n\n`curl` shows it\n"), BOT, check="yes"),
-            {CHILD: ("CLOSED", day(20))},
+            {CHILD: Child("CLOSED", day(20))},
             ("VERIFY_DUE", "children 1/1 closed acme/api#9:closed: run its ## Check"),
         ),
         (
             threads.read_body(
                 report(by_bot(threads.check_failed("blank"), day(21)), body="## Check\n\n`curl`\n"), BOT, check="yes"
             ),
-            {CHILD: ("CLOSED", day(20))},
+            {CHILD: Child("CLOSED", day(20))},
             ("CHECK_FAILED", f"check failed {day(21)} children 1/1 closed acme/api#9:closed"),
         ),
     ],
 )
 def test_s090_6_upstream_state_reads_the_same_with_a_status_comment(
-    us: ModuleType, item: dict[str, Any], kids: dict[Any, Any], expected: tuple[str, str]
+    item: dict[str, Any], kids: dict[Any, Any], expected: tuple[str, str]
 ) -> None:
-    assert us.classify(item, kids, BOT) == expected
+    assert upstream_reports.classify(item, kids, BOT) == expected
     for nodes in placed(item["comments"]["nodes"], by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(1))):
-        assert us.classify({**item, "comments": {"nodes": nodes}}, kids, BOT) == expected
-    assert us.decision(item, BOT) == (expected if expected[0] in ("ASKED", "ANSWERED") else None)
+        assert upstream_reports.classify({**item, "comments": {"nodes": nodes}}, kids, BOT) == expected
+    assert upstream_reports.decision(item, BOT) == (expected if expected[0] in ("ASKED", "ANSWERED") else None)
 
 
 # -- watch_state.py
 
 
-def tuples(comments: list[dict[str, Any]], ts: ModuleType) -> list[Any]:
-    """The comments as the watch reads a pull request's (triage.Comment), each person's typed
+def tuples(comments: list[dict[str, Any]]) -> list[Any]:
+    """The comments as the watch reads a pull request's (item_rules.Comment), each person's typed
     comment read by the App as a session reads it (threads.read_typed, spec 160)"""
-    return list(ts.comment_tuples(threads.read_typed({"comments": {"nodes": comments}}, BOT), BOT))
+    return list(item_rules.comment_tuples(threads.read_typed({"comments": {"nodes": comments}}, BOT), BOT))
 
 
 @pytest.mark.parametrize(
@@ -379,14 +377,14 @@ def tuples(comments: list[dict[str, Any]], ts: ModuleType) -> list[Any]:
     ],
 )
 def test_s090_6_open_hold_on_an_agents_draft_reads_the_same_with_a_status_comment(
-    ts: ModuleType, ws: ModuleType, comments: list[dict[str, Any]], expected: str | None
+    ws: ModuleType, comments: list[dict[str, Any]], expected: str | None
 ) -> None:
     def holds(wanted: set[tuple[str, str, int]]) -> dict[tuple[str, str, int], str]:
         return {r: HOLDS.get(r, "CLOSED") for r in wanted}
 
-    assert ws.open_hold(tuples(comments, ts), "o/r", 4, holds, bot_login=BOT) == expected
+    assert ws.open_hold(tuples(comments), "o/r", 4, holds, bot_login=BOT) == expected
     for nodes in placed(comments, by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(1))):
-        assert ws.open_hold(tuples(nodes, ts), "o/r", 4, holds, bot_login=BOT) == expected
+        assert ws.open_hold(tuples(nodes), "o/r", 4, holds, bot_login=BOT) == expected
 
 
 def no_prs(number: int) -> list[tuple[str, str, str]]:
@@ -394,14 +392,12 @@ def no_prs(number: int) -> list[tuple[str, str, str]]:
 
 
 @pytest.mark.parametrize("name", ["new", "needs a pull request", "held on an open issue", "waiting on a reply"])
-def test_s090_6_watch_states_intake_rows_read_the_same_with_a_status_comment(
-    ts: ModuleType, ws: ModuleType, name: str
-) -> None:
+def test_s090_6_watch_states_intake_rows_read_the_same_with_a_status_comment(ws: ModuleType, name: str) -> None:
     item, kw, _ = ITEMS[name]
 
     def rows(found: dict[str, Any]) -> dict[str, str]:
-        line = json.dumps({"number": 7, "state": state(ts, found, BOT, **kw)[0], "title": "t", "note": ""})
-        code = 1 if state(ts, found, BOT, **kw)[0] in ts.ACTION else 0
+        line = json.dumps({"number": 7, "state": state(found, BOT, **kw)[0], "title": "t", "note": ""})
+        code = 1 if state(found, BOT, **kw)[0] in triage_rows.ACTION else 0
         return {r.state: r.detail for r in ws.intake("o/r", code, line, [], no_prs, BOT)}
 
     expected = rows(item)
@@ -411,14 +407,14 @@ def test_s090_6_watch_states_intake_rows_read_the_same_with_a_status_comment(
 
 @pytest.mark.parametrize("answered", [False, True])
 def test_s090_6_watch_state_reads_a_pull_requests_question_the_same_with_a_status_comment(
-    ts: ModuleType, ws: ModuleType, answered: bool
+    ws: ModuleType, answered: bool
 ) -> None:
     pr = {"number": 4, "isDraft": False, "isCrossRepository": False, "labels": [{"name": "needs-decision"}]}
     pr |= {"headRefOid": f"{4:040x}", "depends": []}
     comments = [by_bot(QUESTION, day(3)), *([said("1", day(4))] if answered else [])]
 
     def rows(nodes: list[dict[str, Any]]) -> dict[str, str]:
-        return {r.state: r.detail for r in ws.intake("o/r", 0, "", [pr], lambda n: tuples(nodes, ts), BOT)}
+        return {r.state: r.detail for r in ws.intake("o/r", 0, "", [pr], lambda n: tuples(nodes), BOT)}
 
     expected = rows(comments)
     assert ("PRS_OPEN" if answered else "NEEDS_DECISION") in expected
@@ -486,7 +482,7 @@ def edited(comment: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("name", list(ITEMS))
-def test_s090_7_a_later_edit_of_any_comment_leaves_triage_states_reading_as_it_was(ts: ModuleType, name: str) -> None:
+def test_s090_7_a_later_edit_of_any_comment_leaves_triage_states_reading_as_it_was(name: str) -> None:
     item, kw, expected = ITEMS[name]
     for placed_item in with_status(item):
         nodes = placed_item["comments"]["nodes"]
@@ -494,58 +490,54 @@ def test_s090_7_a_later_edit_of_any_comment_leaves_triage_states_reading_as_it_w
             if typed_and_read(nodes[i]):
                 continue  # spec 160: an edit since its reading unbinds it, owing a new one (S-160-22)
             changed = [edited(c) if j == i else c for j, c in enumerate(nodes)]
-            assert state(ts, {**placed_item, "comments": {"nodes": changed}}, BOT, **kw) == expected
+            assert state({**placed_item, "comments": {"nodes": changed}}, BOT, **kw) == expected
 
 
-def test_s090_7_a_relay_after_the_verdict_still_reads_decided_when_the_verdict_is_edited_later(
-    ts: ModuleType,
-) -> None:
+def test_s090_7_a_relay_after_the_verdict_still_reads_decided_when_the_verdict_is_edited_later() -> None:
     question = by_bot(QUESTION, day(2))
     verdict = by_bot(verdicts.verdict("implement"), day(3))
     relayed = by_bot(RELAY, day(4))
     status = by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(1))
     for nodes in ([question, verdict, relayed], [question, status, verdict, relayed]):
         item = issue(*[edited(c) if c is not relayed else c for c in nodes])
-        assert state(ts, item, BOT) == ("DECIDED", "answered by @amy, relayed")
+        assert state(item, BOT) == ("DECIDED", "answered by @amy, relayed")
     # and a verdict that took the relay up reads as taken up, whenever the status was edited
     taken = issue(question, status, relayed, by_bot(verdicts.verdict("implement"), day(5)))
-    assert state(ts, taken, BOT) == ("NEEDS_PR", "")
-    assert state(ts, issue(*[edited(c) for c in taken["comments"]["nodes"]]), BOT) == ("NEEDS_PR", "")
+    assert state(taken, BOT) == ("NEEDS_PR", "")
+    assert state(issue(*[edited(c) for c in taken["comments"]["nodes"]]), BOT) == ("NEEDS_PR", "")
 
 
-def test_s090_7_a_postponed_verdict_edited_after_the_stable_tag_still_reads_revisit(ts: ModuleType) -> None:
+def test_s090_7_a_postponed_verdict_edited_after_the_stable_tag_still_reads_revisit() -> None:
     verdict = by_bot(verdicts.verdict("postponed", " to the next minor"), day(2))
     status = by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(1))
     for nodes in ([edited(verdict)], [edited(status), edited(verdict)], [verdict, edited(status)]):
         item = issue(*nodes, labels=("postponed",))
-        assert state(ts, item, BOT, stable=STABLE) == ("REVISIT", "postponed before v1.0.0")
+        assert state(item, BOT, stable=STABLE) == ("REVISIT", "postponed before v1.0.0")
 
 
-def test_s090_7_a_hold_closed_before_the_verdict_stays_taken_up_when_the_verdict_is_edited_later(
-    ts: ModuleType,
-) -> None:
+def test_s090_7_a_hold_closed_before_the_verdict_stays_taken_up_when_the_verdict_is_edited_later() -> None:
     """#1493: a hold that closed before the verdict was written holds nothing, whenever the
     verdict was last edited"""
     hold = by_bot("On hold: waits on #12.", day(2))
     verdict = by_bot(verdicts.verdict("implement"), day(5))
     kw = {"states": {("o", "r", 12): "CLOSED"}, "closes": {("o", "r", 12): day(4)}}
     for nodes in ([hold, verdict], [hold, edited(verdict)], [hold, by_bot(STATUS, day(3)), edited(verdict)]):
-        assert state(ts, issue(*nodes), BOT, **kw) == ("NEEDS_PR", "")
+        assert state(issue(*nodes), BOT, **kw) == ("NEEDS_PR", "")
 
 
-def test_s090_7_upstream_and_watch_readers_ignore_a_later_edit(ts: ModuleType, us: ModuleType, ws: ModuleType) -> None:
+def test_s090_7_upstream_and_watch_readers_ignore_a_later_edit(ws: ModuleType) -> None:
     status = by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(5))
     asked_ = by_bot(QUESTION, day(3))
     answer = said("1", day(4))
     item = report(edited(asked_), answer, edited(status), labels=("upstream", "needs-decision"))
-    assert us.classify(item, {}, BOT) == ("ANSWERED", "answered by @amy")
+    assert upstream_reports.classify(item, {}, BOT) == ("ANSWERED", "answered by @amy")
     checked = report(edited(by_bot(threads.check_failed("blank"), day(19))), body="## Check\n\n`x`\n")
     checked = threads.read_body(checked, BOT, check="yes")  # its body read (spec 160)
     # a check-failed comment written before the child closed stays before it, whenever it was edited
-    assert us.classify(checked, {CHILD: ("CLOSED", day(20))}, BOT)[0] == "VERIFY_DUE"
+    assert upstream_reports.classify(checked, {CHILD: Child("CLOSED", day(20))}, BOT)[0] == "VERIFY_DUE"
     pr = {"number": 4, "isDraft": False, "isCrossRepository": False, "labels": [{"name": "needs-decision"}]}
     pr |= {"headRefOid": f"{4:040x}", "depends": []}
-    nodes = tuples([edited(asked_), answer, edited(status)], ts)
+    nodes = tuples([edited(asked_), answer, edited(status)])
     rows = {r.state: r.detail for r in ws.intake("o/r", 0, "", [pr], lambda n: nodes, BOT)}
     assert "PRS_OPEN" in rows and "NEEDS_DECISION" not in rows
 
@@ -568,14 +560,17 @@ def test_s090_7_no_reader_asks_github_for_a_comments_edit_time(name: str) -> Non
     text = source.read_text(encoding="utf-8")
     if name == "triage_state.py":  # #3113: the triage read's item codec (issue_fields, edited_at) moved there
         text += (ROOT / "src" / "shipmill" / "forge" / "item_facts.py").read_text(encoding="utf-8")
-        text += (ROOT / "src" / "shipmill" / "domain" / "item_text.py").read_text(encoding="utf-8")
-        text += (ROOT / "src" / "shipmill" / "domain" / "triage_text.py").read_text(encoding="utf-8")  # spec 169
+        text += (ROOT / "src" / "shipmill" / "domain" / "items" / "item_text.py").read_text(encoding="utf-8")
+        text += (ROOT / "src" / "shipmill" / "domain" / "items" / "triage_text.py").read_text(
+            encoding="utf-8"
+        )  # spec 169
     if name == "pr_gate.py":
-        # save S-085-13 (D-106): edited_since reads lastEditedAt once, and only an allowance's
-        # comments call it; the spec an issue builds is its pair or bound reading since #3039
+        text += (ROOT / "src" / "shipmill" / "ops" / "gate_files.py").read_text(encoding="utf-8")
+        # save S-085-13 (D-106): allowance reads lastEditedAt once, of an issue's counting
+        # comments alone (ops/gate_files.py since spec 171); the spec an issue builds is its pair
+        # or bound reading since #3039
         assert text.count('.get("lastEditedAt")') == 1
-        assert text.count("edited_since(") == 2
-        assert "any(edited_since(c, issue, opened) for c in counting)" in text
+        assert 'edits = (c.get("lastEditedAt") for c in counting)' in text
     elif name == "triage_state.py":
         # save #2266: kept_open_until reads the open issue's own lastEditedAt, its body's edit
         # time, once. S-090-7 is about a comment's edit (the status comment is edited in place),

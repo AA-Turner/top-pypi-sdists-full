@@ -1,7 +1,7 @@
 """Empty strings are arguments; omitted values and empty iterables are not."""
 
 import unittest
-from typing import Iterable
+from collections.abc import Iterable
 from unittest import mock
 
 from pythonosc import tcp_client, udp_client
@@ -84,4 +84,13 @@ class TestEmptyStringUdpClient(unittest.TestCase):
             client.send_message("/v", "")
         socket_factory.return_value.sendto.assert_called_once_with(
             EMPTY_STRING_DGRAM, ("127.0.0.1", 31337)
+        )
+
+    @mock.patch("socket.socket")
+    def test_omitted_value(self, socket_factory: mock.Mock) -> None:
+        client = udp_client.SimpleUDPClient("127.0.0.1", 31337)
+        with client:
+            client.send_message("/v")
+        socket_factory.return_value.sendto.assert_called_once_with(
+            NO_ARGUMENTS_DGRAM, ("127.0.0.1", 31337)
         )

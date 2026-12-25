@@ -44,6 +44,15 @@ class TransferCandidate:
         grants_year (bool | None): Whether the registry adds a year to the term when the transfer completes. ⛔ `null`
             means **unknown, not "no"** — true for every gTLD under ICANN's transfer policy, but country registries differ
             and we hold no source for most of them. Show the "+1 year" line only on `true`.
+        list_amount_minor (int | None | Unset): The catalogue transfer price this row would cost WITHOUT the automatic
+            free-transfer offer, present only when the offer lowered it (`amount_minor` is 0 or the part left to pay over
+            the cost ceiling). The screen strikes it through beside "Free" or the amount. `null` when no offer applied, so
+            `amount_minor` already is the catalogue price.
+        unlock_amount_minor (int | None | Unset): For a row the registry blocks for now (`LOCKED`, `TOO_NEW`,
+            `RECENTLY_TRANSFERRED`): what the automatic free-transfer offer would charge for it once the block lifts,
+            present only when that is below `amount_minor` (the catalogue price). The screen says "Locked: unlock to
+            transfer free" rather than a bare catalogue price under the "Free transfer" list. Priced as the next line
+            without taking an allowance from the eligible rows below it. `null` otherwise.
         eligible_from (datetime.date | None | Unset): For `TOO_NEW` and `RECENTLY_TRANSFERRED`: the first day the
             registry allows the transfer (60 days after the registration or the last transfer). `null` otherwise.
         registry_checked (bool | None | Unset): Whether the registry's own record (RDAP) was read for this name. `false`
@@ -64,6 +73,8 @@ class TransferCandidate:
     amount_minor: int | None
     currency: None | str
     grants_year: bool | None
+    list_amount_minor: int | None | Unset = UNSET
+    unlock_amount_minor: int | None | Unset = UNSET
     eligible_from: datetime.date | None | Unset = UNSET
     registry_checked: bool | None | Unset = UNSET
     premium_checked: bool | None | Unset = UNSET
@@ -87,6 +98,18 @@ class TransferCandidate:
 
         grants_year: bool | None
         grants_year = self.grants_year
+
+        list_amount_minor: int | None | Unset
+        if isinstance(self.list_amount_minor, Unset):
+            list_amount_minor = UNSET
+        else:
+            list_amount_minor = self.list_amount_minor
+
+        unlock_amount_minor: int | None | Unset
+        if isinstance(self.unlock_amount_minor, Unset):
+            unlock_amount_minor = UNSET
+        else:
+            unlock_amount_minor = self.unlock_amount_minor
 
         eligible_from: None | str | Unset
         if isinstance(self.eligible_from, Unset):
@@ -121,6 +144,10 @@ class TransferCandidate:
                 "grants_year": grants_year,
             }
         )
+        if list_amount_minor is not UNSET:
+            field_dict["list_amount_minor"] = list_amount_minor
+        if unlock_amount_minor is not UNSET:
+            field_dict["unlock_amount_minor"] = unlock_amount_minor
         if eligible_from is not UNSET:
             field_dict["eligible_from"] = eligible_from
         if registry_checked is not UNSET:
@@ -167,6 +194,24 @@ class TransferCandidate:
 
         grants_year = _parse_grants_year(d.pop("grants_year"))
 
+        def _parse_list_amount_minor(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        list_amount_minor = _parse_list_amount_minor(d.pop("list_amount_minor", UNSET))
+
+        def _parse_unlock_amount_minor(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        unlock_amount_minor = _parse_unlock_amount_minor(d.pop("unlock_amount_minor", UNSET))
+
         def _parse_eligible_from(data: object) -> datetime.date | None | Unset:
             if data is None:
                 return data
@@ -210,6 +255,8 @@ class TransferCandidate:
             amount_minor=amount_minor,
             currency=currency,
             grants_year=grants_year,
+            list_amount_minor=list_amount_minor,
+            unlock_amount_minor=unlock_amount_minor,
             eligible_from=eligible_from,
             registry_checked=registry_checked,
             premium_checked=premium_checked,

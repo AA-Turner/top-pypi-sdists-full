@@ -1,22 +1,25 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.5
 Name: binapy
-Version: 0.8.0
+Version: 0.9.0
 Summary: Binary Data manipulation, for humans.
-Home-page: https://github.com/guillp/binapy
+Project-URL: Homepage, https://github.com/guillp/binapy
+Project-URL: Documentation, https://guillp.github.io/binapy/
+Project-URL: Repository, https://github.com/guillp/binapy
+Author-email: Guillaume Pujol <guill.p.linux@gmail.com>
 License: MIT
-Author: Guillaume Pujol
-Author-email: guill.p.linux@gmail.com
-Requires-Python: >=3.8
+License-File: AUTHORS.md
+License-File: LICENSE
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Requires-Dist: typing-extensions (>=4.3.0)
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.11
+Requires-Dist: typing-extensions>=4.3.0
 Description-Content-Type: text/markdown
 
 # BinaPy
@@ -57,4 +60,3 @@ isinstance(bp, bytes)
 
 - add more parsing formats like YAML, CBOR, etc.
 - optionally use faster third-party modules when available
-

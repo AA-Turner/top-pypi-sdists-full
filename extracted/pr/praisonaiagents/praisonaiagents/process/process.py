@@ -1,4 +1,4 @@
-import logging
+from praisonaiagents._logging import get_logger
 import asyncio
 import threading
 import time
@@ -7,6 +7,7 @@ from typing import Dict, Optional, List, Any, AsyncGenerator
 from pydantic import BaseModel, ConfigDict
 from ..agent.agent import Agent
 from ..errors import BudgetExceededError
+from ..output.models import TaskOutput
 from ..task.task import Task
 from ..main import display_error
 from ..run_outcome import AgentRunOutcome, RunStatus, validate_decision_string
@@ -14,7 +15,7 @@ from .manager_schema import ManagerInstructions
 import csv
 import os
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 class LoopItems(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -60,6 +61,9 @@ class Process:
         # managers in self.tasks. Excluding all of them (not just the current one)
         # from total_tasks / delegable ids keeps completion reachable across runs.
         self._synthetic_manager_task_ids: set = set()
+        # Set when hierarchical()/ahierarchical() builds the Manager agent so
+        # decision LLM calls can be attributed to that agent in token reports.
+        self._manager_agent = None
         
         # Resolve verbose from output= param (takes precedence) or legacy verbose= param
         if output is not None:
@@ -113,12 +117,60 @@ class Process:
         """Return the task whose name matches, or None. First-match, mirrors prior inline lookup."""
         return next((t for t in self.tasks.values() if t.name == name), None)
 
+    def _hierarchical_excluded_task_ids(self):
+        # A new Process may receive the same team's tasks after a prior run.
+        # Persist the marker on the placeholder rather than infer it by name.
+        return self._synthetic_manager_task_ids | {
+            task_id for task_id, task in self.tasks.items()
+            if getattr(task, "_synthetic_manager_task", False) is True
+        }
+
+    @staticmethod
+    def _close_manager_task(manager_task, status, summary):
+        """Give a synthetic manager_task its final status and a result.
+
+        The placeholder is never executed, so no model text exists for it. It
+        still appears in the team's ``task_results``; a plain summary there keeps
+        ``result.raw`` readable for every completed entry.
+        """
+        manager_task.status = status
+        manager_task.result = TaskOutput(
+            description=manager_task.description,
+            raw=summary,
+            agent=getattr(manager_task.agent, "name", None) or "Manager",
+        )
+
+    def _close_previous_manager_tasks(self, current_task_id):
+        """Settle placeholders left by earlier runs of the same team.
+
+        A new run resets every task, but nothing will ever run an old
+        placeholder, so it must not be reported as pending or as a failure.
+        """
+        for task_id in self._hierarchical_excluded_task_ids() - {current_task_id}:
+            if task_id in self.tasks:
+                self._close_manager_task(
+                    self.tasks[task_id], "completed", "Manager of an earlier run of this team."
+                )
+
+    def _manager_summary(self):
+        excluded = self._hierarchical_excluded_task_ids()
+        statuses = [task.status for task_id, task in self.tasks.items() if task_id not in excluded]
+        return f"Manager finished: {statuses.count('completed')} of {len(statuses)} tasks completed."
+
     def _create_llm_instance(self):
         """Create and return a configured LLM instance for manager tasks."""
         from ..llm import LLM
         if isinstance(self.manager_llm, dict):
-            return LLM(**{"temperature": 0.7, **self.manager_llm})
-        return LLM(model=self.manager_llm, temperature=0.7)
+            llm = LLM(**{"temperature": 0.7, **self.manager_llm})
+        else:
+            llm = LLM(model=self.manager_llm, temperature=0.7)
+        manager = getattr(self, "_manager_agent", None)
+        if manager is not None:
+            llm.set_current_agent(
+                getattr(manager, "display_name", None) or getattr(manager, "name", None),
+                agent_id=getattr(manager, "_approval_scope_id", None),
+            )
+        return llm
 
     def _process_validation_outcome(
         self, 
@@ -1133,6 +1185,7 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
             output={"verbose": self.verbose, "markdown": True},
             reflection=False
         )
+        self._manager_agent = manager_agent
 
         manager_task = Task(
             name="manager_task",
@@ -1140,9 +1193,11 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
             expected_output="All tasks completed successfully",
             agent=manager_agent
         )
+        manager_task._synthetic_manager_task = True
         manager_task_id = yield manager_task
         logger.info(f"Created manager task with ID {manager_task_id}")
         self._synthetic_manager_task_ids.add(manager_task_id)
+        self._close_previous_manager_tasks(manager_task_id)
 
         # Exclude every synthetic manager this Process has injected — not just the
         # current one. Re-running the same team leaves prior managers in self.tasks
@@ -1151,7 +1206,7 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
         # total_tasks forever and the loop could only exit via manager "stop" /
         # max iterations. Keyed by id (not name) so a user task named "manager_task"
         # stays delegable.
-        excluded_task_ids = self._synthetic_manager_task_ids
+        excluded_task_ids = self._hierarchical_excluded_task_ids()
 
         total_tasks = len([tid for tid in self.tasks if tid not in excluded_task_ids])
         # Seed completion accounting with tasks already completed before this run
@@ -1340,11 +1395,11 @@ Provide a JSON with the structure:
         # report success when every delegable task is accounted for; otherwise
         # mark the manager terminal without falsely logging full completion.
         if completed_count >= total_tasks:
-            self.tasks[manager_task.id].status = "completed"
+            self._close_manager_task(self.tasks[manager_task.id], "completed", self._manager_summary())
             if self.verbose >= 1:
                 logger.info("All tasks completed under manager supervision.")
         else:
-            self.tasks[manager_task.id].status = "failed"
+            self._close_manager_task(self.tasks[manager_task.id], "failed", self._manager_summary())
             logger.warning(
                 f"Hierarchical process ended with {completed_count}/{total_tasks} tasks completed; "
                 f"some tasks were not executed."
@@ -1822,6 +1877,7 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
             output={"verbose": self.verbose, "markdown": True},
             reflection=False
         )
+        self._manager_agent = manager_agent
 
         manager_task = Task(
             name="manager_task",
@@ -1829,9 +1885,11 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
             expected_output="All tasks completed successfully",
             agent=manager_agent
         )
+        manager_task._synthetic_manager_task = True
         manager_task_id = yield manager_task
         logger.info(f"Created manager task with ID {manager_task_id}")
         self._synthetic_manager_task_ids.add(manager_task_id)
+        self._close_previous_manager_tasks(manager_task_id)
 
         # Exclude every synthetic manager this Process has injected — not just the
         # current one. Re-running the same team leaves prior managers in self.tasks
@@ -1840,7 +1898,7 @@ Workflow Finished: {self.workflow_finished} # ADDED: Workflow Finished Status
         # total_tasks forever and the loop could only exit via manager "stop" /
         # max iterations. Keyed by id (not name) so a user task named "manager_task"
         # stays delegable.
-        excluded_task_ids = self._synthetic_manager_task_ids
+        excluded_task_ids = self._hierarchical_excluded_task_ids()
 
         total_tasks = len([tid for tid in self.tasks if tid not in excluded_task_ids])
         # Seed completion accounting with tasks already completed before this run
@@ -2002,11 +2060,11 @@ Provide a JSON with the structure:
         # report success when every delegable task is accounted for; otherwise
         # mark the manager terminal without falsely logging full completion.
         if completed_count >= total_tasks:
-            self.tasks[manager_task.id].status = "completed"
+            self._close_manager_task(self.tasks[manager_task.id], "completed", self._manager_summary())
             if self.verbose >= 1:
                 logger.info("All tasks completed under manager supervision.")
         else:
-            self.tasks[manager_task.id].status = "failed"
+            self._close_manager_task(self.tasks[manager_task.id], "failed", self._manager_summary())
             logger.warning(
                 f"Hierarchical process ended with {completed_count}/{total_tasks} tasks completed; "
                 f"some tasks were not executed."

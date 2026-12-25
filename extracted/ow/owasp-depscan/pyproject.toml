@@ -1,27 +1,26 @@
 [project]
 name = "owasp-depscan"
-version = "6.3.2"
+version = "7.0.0"
 description = "Fully open-source security audit for project dependencies based on known vulnerabilities and advisories."
 authors = [
     {name = "Team AppThreat", email = "cloud@appthreat.com"},
 ]
 dependencies = [
-    "appthreat-vulnerability-db[oras]~=6.7.7",
+    "appthreat-vulnerability-db>=7.0.11,<8",
     "custom-json-diff~=2.1.6",
     "defusedxml~=0.7.1",
-    "httpx~=0.28.1",
+    "httpx~=0.29.0",
     "PyYAML~=6.0.2",
     "rich~=15.0.0",
     "Jinja2~=3.1.6",
     "packageurl-python~=0.17.6",
     "cvss~=3.6",
-    "tomli~=2.5.0; python_full_version <= '3.11'",
-    "ds-xbom-lib~=6.3.2",
-    "ds-analysis-lib~=6.3.2",
-    "ds-reporting-lib~=6.3.2"
+    "tomlkit~=0.15.3",
+    "ds-xbom-lib~=7.0.0",
+    "ds-analysis-lib~=7.0.0",
 ]
 
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 readme = "README.md"
 license = "MIT"
 classifiers = [
@@ -29,7 +28,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -45,18 +43,33 @@ Funding = "https://owasp.org/donate/?reponame=www-project-dep-scan&title=OWASP+d
 
 [project.scripts]
 depscan = "depscan.cli:main"
-depscan-vdb = "depscan.vdb_cli:main"
-depscan-validate = "depscan.validate_cli:main"
 
 [project.optional-dependencies]
 dev = [
     "pytest~=9.2.0",
-    "pytest-asyncio~=1.4.1",
-    "pytest-cov~=7.1.0"
+    "pytest-asyncio~=1.5.0",
+    "pytest-cov~=7.1.0",
+    "mcp[cli]>=2.0.0,<3.0.0",
 ]
-server = ["ds-server-lib~=6.3.2"]
-ext = ["atom-tools~=0.9.1", "blint~=3.2.3"]
-all = ["atom-tools~=0.9.1", "blint~=3.2.3", "ds-server-lib~=6.3.2", "PyGithub~=2.10.0"]
+server = ["ds-server-lib~=7.0.0"]
+ext = [
+    "atom-tools~=1.1.0",
+    "blint~=4.2.2",
+    # blint's disassembler, which its extended extra would bring. It ships as
+    # wheels for these machines only, and blint installs without it elsewhere.
+    "appthreat-nyxstone~=0.3.5; platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'arm64' or platform_machine == 'aarch64'",
+]
+mcp = ["mcp[cli]>=2.0.0,<3.0.0"]
+all = [
+    "atom-tools~=1.1.0",
+    "blint~=4.2.2",
+    # blint's disassembler, which its extended extra would bring. It ships as
+    # wheels for these machines only, and blint installs without it elsewhere.
+    "appthreat-nyxstone~=0.3.5; platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'arm64' or platform_machine == 'aarch64'",
+    "ds-server-lib~=7.0.0",
+    "PyGithub~=2.11.0",
+    "mcp[cli]>=2.0.0,<3.0.0",
+]
 
 [build-system]
 requires = ["setuptools>=61", "wheel"]
@@ -64,7 +77,10 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 include-package-data = true
-packages = ["depscan", "depscan.lib", "depscan.lib.package_query", "vendor", "vendor.spdx.json"]
+packages = ["depscan", "depscan.commands", "depscan.lib", "depscan.mcp_server", "vendor", "vendor.spdx.json"]
+
+[tool.setuptools.package-data]
+"depscan.lib" = ["html_report_templates/*.j2"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
@@ -77,8 +93,8 @@ testpaths = [
 
 [tool.pyrefly]
 # Check against the oldest supported Python so accidental use of newer
-# stdlib/typing APIs is caught (requires-python = ">=3.10").
-python-version = "3.10"
+# stdlib/typing APIs is caught (requires-python = ">=3.11").
+python-version = "3.11"
 # Resolve third-party dependencies from the project venv.
 python-interpreter-path = ".venv/bin/python"
 # The repo is a uv workspace with multiple source roots: the flat depscan
@@ -87,7 +103,6 @@ search-path = [
     ".",
     "packages/analysis-lib/src",
     "packages/xbom-lib/src",
-    "packages/reporting-lib/src",
     "packages/server-lib/src",
 ]
 project-includes = [
@@ -101,23 +116,22 @@ project-excludes = [
     "**/.venv",
     "build/**",
 ]
-# tomllib is stdlib only on Python >= 3.11, and tomli is only installed on
-# Python <= 3.11 (tomllib fallback in depscan/lib/tomlparse.py); the
-# try/except guard handles both at runtime.
-ignore-missing-imports = ["tomllib", "tomli"]
 
 [tool.uv]
-# blint 3.x was built and tested against wasm-tools 1.x and multi-demangle 1.x;
-# the 2.x lines arrive with blint 4.
+# atom-tools reaches rapidfuzz through cleo, whose latest release caps it below
+# 4. The calls cleo makes work unchanged with 4.
+override-dependencies = ["rapidfuzz>=4.0.1"]
+# blint 4.2 requires wasm-tools 2.2 and multi-demangle 2.1 or later; the
+# constraints keep a resolver from moving either to a later major line that
+# blint 4 was not tested against.
 constraint-dependencies = [
-    "wasm-tools~=1.0",
-    "multi-demangle~=1.0",
+    "wasm-tools~=2.2",
+    "multi-demangle~=2.1",
 ]
 
 [tool.uv.sources]
 ds-xbom-lib = { workspace = true }
 ds-analysis-lib = { workspace = true }
-ds-reporting-lib = { workspace = true }
 ds-server-lib = { workspace = true }
 
 [tool.uv.workspace]
@@ -125,7 +139,7 @@ members = ["packages/*"]
 
 [dependency-groups]
 dev = [
-    "pyrefly~=1.4.1",
+    "pyrefly~=1.5.0",
     "ruff~=0.17.4",
 ]
 
@@ -133,14 +147,19 @@ dev = [
 exclude = [
     ".git",
     "__pycache__",
-    "build",
     "dist",
-    "test",
+    # Scan inputs: the analyzers and the corpus labels read these files by
+    # line, so their text stays exactly as written.
+    "contrib/corpus/fixtures",
+    "test/data",
+    "vendor",
 ]
 line-length = 99
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
+# The tests and the build hooks are formatted but not linted yet.
+exclude = ["build/**", "test/**"]
 select = ["E", "F"]
 ignore = ["E501", "F405", "F841"]
 fixable = ["ALL"]

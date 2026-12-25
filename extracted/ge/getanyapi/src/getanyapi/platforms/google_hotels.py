@@ -258,7 +258,7 @@ class GoogleHotelsDetailsInput(TypedDict, total=False):
     propertyToken: Required[str]
     """Google Hotels property ID of the hotel, the propertyToken google_hotels.search returns for it."""
     requireFields: NotRequired[list[Literal["stars", "totalPrice"] | str]]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `stars` or `images`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a hotel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `stars` or `totalPrice`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a hotel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -700,7 +700,7 @@ class GoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-23", checkOut="2027-01-25", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-24", checkOut="2027-01-26", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -720,7 +720,7 @@ class GoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-23", checkOut="2027-01-25", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-24", checkOut="2027-01-26", country="us", query="hotels near times square new york")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options
@@ -747,7 +747,7 @@ class AsyncGoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-23", checkOut="2027-01-25", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-24", checkOut="2027-01-26", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -767,7 +767,7 @@ class AsyncGoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-23", checkOut="2027-01-25", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-24", checkOut="2027-01-26", country="us", query="hotels near times square new york")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options

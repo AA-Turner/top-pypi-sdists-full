@@ -6,7 +6,7 @@ Compare endpoints by service here; send to the configured address (`normalize_en
 from __future__ import annotations
 
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from .settings import normalize_endpoint
 
@@ -35,6 +35,21 @@ def _get_https_host(url: object, path: str = "") -> str:
     if parts.path != path or parts.query or parts.fragment:
         return ""
     return parts.hostname or ""
+
+
+def remove_url_login(url: str) -> str | None:
+    """`url` as a job elsewhere may be told it: scheme, host, port and path, never a user or password in it, nor a
+    query. None for one that is not an http(s) address."""
+    try:
+        parts = urlsplit(url.strip())
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    host = f"[{host}]" if ":" in host else host
+    netloc = host if port is None else f"{host}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path.rstrip("/"), "", ""))
 
 
 #: The dots IDNA reads as "." (UTS #46): httpx sends `platform。prbe。ai` to `platform.prbe.ai`.

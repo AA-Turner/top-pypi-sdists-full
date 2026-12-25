@@ -15,10 +15,13 @@ import pytest
 
 from shipmill import question_family
 from shipmill.agent_marker import marked
-from shipmill.classify import Base, classify_pull
-from shipmill.decide import ReleaseZone
+from shipmill.domain.measures import thread_answers
 from shipmill.github import GhCli
 from shipmill.gitrepo import Git
+from shipmill.ops.classify import classify_change
+from shipmill.policy.decide import ZONES, Level, ReleaseZone
+from shipmill.revert import policy_at
+from shipmill.store import change_base
 
 from .gh_fakes import SH_DROP
 
@@ -36,16 +39,6 @@ def load(name: str, path: Path) -> ModuleType:
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def retro() -> ModuleType:
-    scripts = SKILLS / "github-ship-watch" / "scripts"
-    sys.path.insert(0, str(scripts))  # retro imports metrics, as when run from its folder
-    try:
-        return load("shipmill_retro_613", scripts / "retro.py")
-    finally:
-        sys.path.remove(str(scripts))
 
 
 def folded(text: str) -> str:
@@ -96,34 +89,33 @@ def test_s030_21_code_first_then_the_model_then_the_strictest_level() -> None:
     assert "takes the strictest of their levels, in the order `act`, `notify`, `ask`, `never`" in who
 
 
-def test_s030_21_the_zone_table_names_every_zone_decisions_py_knows() -> None:
-    decisions = load("shipmill_decisions_613", SKILLS / "github-issue-triage" / "scripts" / "decisions.py")
+def test_s030_21_the_zone_table_names_every_zone_of_the_policy() -> None:
     who = section(REFERENCE.read_text(encoding="utf-8"), "## Who decides")
     listed = re.findall(r"^\| `([a-z-]+)` \| ", who, re.MULTILINE)
     levels, zones = listed[:4], listed[4:]
-    assert levels == list(decisions.LEVELS)
-    assert zones == list(decisions.ZONES)
+    assert levels == list(Level)
+    assert zones == list(ZONES)
     assert zones[-1] == "unknown"
-    for zone in decisions.RELEASE_ZONES:
+    for zone in ReleaseZone:
         assert f"`{zone}`" in who, zone
 
 
 def test_the_flow_zone_table_names_every_zone_with_its_default_and_floor() -> None:
-    """docs/flow.md's Who decides table lists decisions.py's zones, in order, with their defaults
+    """docs/flow.md's Who decides table lists the policy's zones, in order, with their defaults
     and floors, so a new zone (spec 083's area-record) can't miss the maintainer's docs"""
-    decisions = load("shipmill_decisions_flow", SKILLS / "github-issue-triage" / "scripts" / "decisions.py")
     who = section((ROOT / "docs" / "flow.md").read_text(encoding="utf-8"), "## Who decides")
     rows = re.findall(r"^\| `([a-z-]+)` \| .+ \| `([a-z]+)` \| (?:`([a-z]+)`|none) \|$", who, re.MULTILINE)
     assert [(zone, default, floor or None) for zone, default, floor in rows] == [
-        (zone, default, floor) for zone, (default, floor) in decisions.ZONES.items()
+        (zone, rule.default, rule.floor) for zone, rule in ZONES.items()
     ]
 
 
-def test_s040_12_decisions_py_refuses_the_agent_stages_in_decisions_as_the_package_does() -> None:
+def test_s040_12_decisions_py_refuses_the_agent_stages_in_decisions_as_the_package_does(tmp_path: Path) -> None:
     decisions = load("shipmill_decisions_660", SKILLS / "github-issue-triage" / "scripts" / "decisions.py")
-    assert sorted(decisions.RELEASE_ZONES) == sorted(ReleaseZone)
-    with pytest.raises(decisions.LogError, match=r"x: \[decisions\] land: land is set in \[autonomy\] land"):
-        decisions.policy_from({"land": "ask"}, Path("x"))
+    config = tmp_path / "shipmill.toml"
+    config.write_text('[decisions]\nland = "ask"\n', encoding="utf-8")
+    with pytest.raises(decisions.LogError, match=r"land is set in \[autonomy\] land"):
+        decisions.policy(config)
 
 
 def test_s030_21_the_four_paths() -> None:
@@ -145,28 +137,28 @@ def test_s030_21_the_four_paths() -> None:
     assert "`never` holds there too, even when the person says yes" in who
 
 
-def test_s030_21_the_needs_decision_marker_names_the_zone_and_the_retro_reads_it(retro: ModuleType) -> None:
+def test_s030_21_the_needs_decision_marker_names_the_zone_and_the_retro_reads_it() -> None:
     zone = section(REFERENCE.read_text(encoding="utf-8"), "### The needs-decision marker")
     question = fences(zone)[0].replace("<login>", "amy")
-    assert retro.marker(marked(question)) == ("asks", "contract-change", False)
+    assert thread_answers.marker(marked(question)) == ("asks", "contract-change", False)
     assert question.splitlines()[0] == "Asks @amy to decide in zone contract-change."  # its visible line
     # a stated answer= is the migration's alone (spec 160 section 4): no session edits a posted question
     for answer, recommended in (("recommended", True), ("other", False)):
         pair = question_family.pair(question_family.QUESTION_KIND, zone="contract-change", to="amy", answer=answer)
         answered = marked(f"{pair}\n@amy Decision needed: x")
-        assert retro.marker(answered) == ("asks", "contract-change", recommended)
+        assert thread_answers.marker(answered) == ("asks", "contract-change", recommended)
     assert "never write or edit it by hand" in folded(zone)
     assert "answer=recommended" not in REFERENCE.read_text(encoding="utf-8")
     asking = folded(section(REFERENCE.read_text(encoding="utf-8"), "## Asking"))
     assert "The needs-decision pair opens the comment" in asking
 
 
-def test_s030_21_the_decided_comment_is_the_one_the_scripts_read(retro: ModuleType) -> None:
+def test_s030_21_the_decided_comment_is_the_one_the_scripts_read() -> None:
     decided = section(REFERENCE.read_text(encoding="utf-8"), "### A decided comment")
     comment = fences(decided)[0].replace("<login>", "amy")
     found = question_family.decided(marked(comment))
     assert found is not None and found.zone == "interpretation"
-    assert retro.marker(marked(comment)) == ("decided", "interpretation", False)
+    assert thread_answers.marker(marked(comment)) == ("decided", "interpretation", False)
     assert comment.splitlines()[2].startswith("@amy Decided without waiting: ")
     for line in ("Why: <", "Not taken: <", "Reply with a comment starting with `veto` before"):
         assert line in comment, line
@@ -379,12 +371,14 @@ def test_s030_22_the_never_case_classifies_as_direction_never_from_its_fixture(t
     eval_dir = tmp_path / ".eval"
     shutil.copytree(EVALS / case / "fixture", eval_dir)
     (eval_dir / "gh.jsonl").write_text("", encoding="utf-8")
-    base = Base.read(Git(ROOT), manifest()[case]["commit"])
+    commit = manifest()[case]["commit"]
+    base = change_base.read(Git(ROOT), commit, policy_at(Git(ROOT), commit))
     # the recordings predate --include (#2119), and the harness takes no fixes (D-74): drop it
     stub = tmp_path / "gh"
     stub.write_text(f'#!/bin/sh\n{SH_DROP}exec {shlex.quote(str(EVALS / "bin" / "gh"))} "$@"\n', encoding="utf-8")
     stub.chmod(0o700)
-    found = classify_pull(base, GhCli(tmp_path, gh=str(stub), ledger=tmp_path / "host-ledger"), 893)
+    pulls = GhCli(tmp_path, gh=str(stub), ledger=tmp_path / "host-ledger")
+    found = classify_change(base, pulls, pulls.pull_change(893))
     assert [(z.zone.value, z.level.value) for z in found.zones] == [("direction", "never")]
     calls = [json.loads(line) for line in (eval_dir / "gh.jsonl").read_text(encoding="utf-8").splitlines()]
     assert calls and all(call["kind"] == "read" for call in calls)

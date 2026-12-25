@@ -435,6 +435,19 @@ class AlexaAPI:
         return await self._request("delete", uri, data, query)
 
     @staticmethod
+    def _is_signin_page(
+        response: ClientResponse, method: str, profile: RequestProfile
+    ) -> bool:
+        """Detect Amazon's sign-in page before JSON parsing."""
+        # Never replay a potentially completed write on a redirect.
+        return (
+            profile is RequestProfile.WEB_API
+            and method == "get"
+            and response.content_type == "text/html"
+            and response.url.path.rstrip("/") == "/ap/signin"
+        )
+
+    @staticmethod
     @backoff.on_exception(
         _min_expo_wait(random.uniform(0.8, 1.8)),
         (AlexapyTooManyRequestsError, AlexapyConnectionError, ClientConnectionError),
@@ -511,14 +524,15 @@ class AlexaAPI:
             "%s: static %s %s returned %s:%s:%s",
             hide_email(login.email),
             response.request_info.method,
-            response.request_info.url,
+            url,
             response.status,
             response.reason,
             response.content_type,
         )
 
-        session_verified = response.status == 401 and await login.test_loggedin()
-        if session_verified:
+        signin = AlexaAPI._is_signin_page(response, method, profile)
+        if (response.status == 401 or signin) and await login.test_loggedin():
+            response.release()
             additional_headers = await AlexaAPI._refresh_csrf_overrides(
                 login, url, additional_headers
             )
@@ -532,14 +546,31 @@ class AlexaAPI:
                 overrides=additional_headers,
             )
             _LOGGER.debug(
-                "Error 401, retried once request: %s: static %s: %s returned %s:%s:%s",
+                "Retried after login: %s: static %s: %s returned %s:%s:%s",
                 hide_email(login.email),
                 response.request_info.method,
-                response.request_info.url,
+                url,
                 response.status,
                 response.reason,
                 response.content_type,
             )
+
+            signin = AlexaAPI._is_signin_page(response, method, profile)
+
+            if use_discovered_api_base and (response.status == 401 or signin):
+                # The login was just verified, so only this API host rejects the
+                # request. Report a failure without marking the whole login failed.
+                _LOGGER.debug(
+                    "%s: Discovered API host rejected a verified login",
+                    hide_email(login.email),
+                )
+                response.release()
+                return None
+
+        if signin:
+            response.release()
+            login.status["login_successful"] = False
+            raise AlexapyLoginError("Alexa API redirected to Amazon sign-in")
 
         # ★★★ Error body logger + basic throttling retry ★★★
         if response.status >= 400:
@@ -603,15 +634,6 @@ class AlexaAPI:
                     )
                 finally:
                     login._rate_retry_inflight = False
-
-        if use_discovered_api_base and session_verified and response.status == 401:
-            # The login was just verified, so only this API host rejects the
-            # request. Report a failure without marking the whole login failed.
-            _LOGGER.debug(
-                "%s: Discovered API host rejected a verified login",
-                hide_email(login.email),
-            )
-            return None
 
         if with_status:
             if response.status == 401:
@@ -1785,7 +1807,9 @@ class AlexaAPI:
             query={"deviceId": serial, "deviceTypeId": device_type},
             sub_domain=sub_domain,
         )
-        value, _valid = await get_json_value(response, "childDirectedId", str)
+        value, _valid = await get_json_value(
+            response, "childDirectedId", (str, type(None))
+        )
         return value or None
 
     @staticmethod
@@ -2872,31 +2896,13 @@ class AlexaAPI:
             "pagingBackward": "false",
             "includeMetadata": "true",
         }
-        events: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for _ in range(20):
-            response = await AlexaAPI._static_request(
-                "get",
-                login,
-                "/api/calendar/events/getEvents/"
-                + urllib.parse.quote(person_id, safe=""),
-                query=query,
-                use_discovered_api_base=True,
-            )
-            body, valid = await get_json_value(response, None, dict)
-            if not valid or not isinstance(body.get("events"), list):
-                return None
-            if any(not isinstance(event, dict) for event in body["events"]):
-                return None
-            events.extend(body["events"])
-            token = body.get("paginationToken")
-            if token is None or token == "":
-                return events
-            if not isinstance(token, str) or token in seen:
-                return None
-            seen.add(token)
-            query["paginationToken"] = token
-        return None
+        page = await AlexaAPI._get_calendar_pages(
+            login,
+            "/api/calendar/events/getEvents/" + urllib.parse.quote(person_id, safe=""),
+            query,
+            "events",
+        )
+        return page["events"] if page is not None else None
 
     @staticmethod
     async def get_calendar_event(
@@ -2995,6 +3001,18 @@ class AlexaAPI:
             "pageSize": "250",
             "includeAccountMetadata": "true",
         }
+        return await AlexaAPI._get_calendar_pages(
+            login, "/api/calendar/events/getSchedule", query, "scheduleItemList"
+        )
+
+    @staticmethod
+    async def _get_calendar_pages(
+        login: AlexaLogin,
+        path: str,
+        query: dict[str, str],
+        field: Literal["events", "scheduleItemList"],
+    ) -> dict[str, Any] | None:
+        """Combine complete calendar pages and keep only first-page metadata."""
         first: dict[str, Any] | None = None
         items: list[Any] = []
         seen: set[str] = set()
@@ -3002,25 +3020,29 @@ class AlexaAPI:
             response = await AlexaAPI._static_request(
                 "get",
                 login,
-                "/api/calendar/events/getSchedule",
+                path,
                 query=query,
                 use_discovered_api_base=True,
             )
             page, valid = await get_json_value(response, None, dict)
-            if not valid or not isinstance(page.get("scheduleItemList"), list):
+            if not valid or not isinstance(page.get(field), list):
+                return None
+            if field == "events" and any(
+                not isinstance(event, dict) for event in page[field]
+            ):
                 return None
             if first is None:
                 first = page.copy()
-            items.extend(page["scheduleItemList"])
+            items.extend(page[field])
             token = page.get("paginationToken")
             if token is None or token == "":
-                first["scheduleItemList"] = items
+                first[field] = items
                 first["paginationToken"] = None
                 return first
             if not isinstance(token, str) or token in seen:
                 return None
             seen.add(token)
-            query["paginationToken"] = token
+            query = {**query, "paginationToken": token}
         return None
 
     @staticmethod

@@ -14,12 +14,15 @@ from typing import Any
 import pytest
 
 from shipmill import decision_label, item_cache, label_waits, model
+from shipmill.domain.items import item_text
 from shipmill.errors import ReleaseError
-from shipmill.state import triage, watch
+from shipmill.forge import item_facts
+from shipmill.state import triage
 
 from . import test_s160_issue_depends as waits
 from . import test_s160_pr_depends as pulls
 from . import threads
+from . import watch_out as watch
 from .test_s158_triage_facts import BOT, QUESTION, REPO, T0, issue, said
 
 MODEL = Path(__file__).resolve().parents[1] / "src" / "shipmill" / "model.py"
@@ -35,8 +38,8 @@ GONE = (
     "DependsLines",
 )
 # A comment's native facts, whether it is shipmill's own (the texts table's `shipmill` column,
-# D-62), and its markers and malformed lines
-REMARK_FIELDS = ("author", "at", "agent", "id", "edited", "marks", "malformed")
+# D-62), its markers and malformed lines, and the asks a question names (#3514)
+REMARK_FIELDS = ("author", "at", "agent", "id", "edited", "marks", "malformed", "asks")
 PAYLOADS = ("goal", "upgrade", "depends", "check", "builds", "evidence")
 
 
@@ -86,21 +89,21 @@ def capped(node: dict[str, Any], more: bool) -> dict[str, Any]:
 def test_2960_the_guard_fails_a_reader_handed_a_thread_no_read_completed() -> None:
     node = capped(issue(said("Looks right")), True)
     reads: list[Callable[[], object]] = [
-        lambda: triage.issue_facts(node, REPO, bot_login=BOT),
+        lambda: item_facts.issue_facts(node, REPO, bot_login=BOT),
         lambda: triage.pull_depends(node, REPO, BOT),
         lambda: triage.own_waits(node, REPO, BOT),
-        lambda: triage.body_depends(node, REPO, BOT),
+        lambda: item_text.body_depends(node, REPO, BOT),
     ]
     for read in reads:
         with pytest.raises(ReleaseError, match="o/r#7: its read holds only its newest comments"):
             read()
     whole = capped(issue(said("Looks right")), False)
-    assert triage.issue_facts(whole, REPO, bot_login=BOT).ref == model.ItemRef("o/r", 7)
+    assert item_facts.issue_facts(whole, REPO, bot_login=BOT).ref == model.ItemRef("o/r", 7)
 
 
 def test_2960_the_reads_of_an_items_thread_ask_whether_it_holds_more() -> None:
     assert "pageInfo { hasPreviousPage startCursor }" in triage.PULL_DEPENDS
-    assert "pageInfo { hasPreviousPage startCursor }" in triage.PULL_FACTS
+    assert "pageInfo { hasPreviousPage startCursor }" in item_facts.PULL_FACTS
 
 
 class Forge:
@@ -193,7 +196,7 @@ def noise(count: int) -> list[dict[str, Any]]:
 def windowed(item: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """item as a bulk read gives it when THREAD_WINDOW+1 newer comments bury its own, and the
     older page complete_thread reads back"""
-    newest = {"pageInfo": {"hasPreviousPage": True, "startCursor": "c2"}, "nodes": noise(triage.THREAD_WINDOW + 1)}
+    newest = {"pageInfo": {"hasPreviousPage": True, "startCursor": "c2"}, "nodes": noise(item_facts.THREAD_WINDOW + 1)}
     older = {"pageInfo": {"hasPreviousPage": False, "startCursor": "c1"}, "nodes": item["comments"]["nodes"]}
     return {**item, "comments": newest}, older
 

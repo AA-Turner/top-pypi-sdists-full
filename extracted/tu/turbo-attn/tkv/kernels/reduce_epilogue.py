@@ -1,17 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
-"""The value rotation and output gate folded into a decode's split reduce.
+"""Fold value rotation and output gating into the decode reduction when supported.
 
-A cache that stores V rotated needs ``y = (o @ rot) * sigmoid(gate)`` on every attended output. Run after the
-decode, that is a launch of its own: a dependent kernel boundary and a cold read of ``rot``. A
-:class:`ReduceEpilogue` handed to a decode call lets the split reduce's finish do it
-(``tq_splitk_reduce_rot_kernel``): the matrix and gate are requested before the split walk, so their latency hides
-behind the partials' reads, and ``o`` is written once, already rotated and gated.
-
-Only a relative-bias build's single-token decode can fold it, and only on the launches that run a reduce kernel
-(a one-split launch is finished by the attend CTAs, a two-level reduce by its second level's plain kernel). The call
-sets :attr:`ReduceEpilogue.fused` to say whether it did; when it did not, ``o`` is exactly what it was without an
-epilogue and the caller still owes the rotation and gate.
+The output is (o @ rot) * sigmoid(gate). Fusion requires single-token relative-bias
+decode with a supported reduction. One-split and two-level reductions cannot fuse.
+If ReduceEpilogue.fused is false, the epilogue leaves the output unchanged.
+The caller must then apply the rotation and gate.
 """
 
 from __future__ import annotations

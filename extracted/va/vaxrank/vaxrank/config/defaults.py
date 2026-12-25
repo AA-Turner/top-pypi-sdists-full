@@ -1,3 +1,5 @@
+from topiary import DEFAULT_CLASS1_EPITOPE_LENGTHS
+
 DEFAULT_LOGISTIC_EPITOPE_SCORE_MIDPOINT = 350.0
 DEFAULT_LOGISTIC_EPITOPE_SCORE_WIDTH = 150.0
 DEFAULT_MIN_EPITOPE_SCORE = 0.00001
@@ -15,7 +17,7 @@ DEFAULT_VACCINE_PEPTIDE_SCORE_FRACTION_OF_BEST = 0.99
 # Default Class I MHC epitope lengths scored when --mhc-peptide-lengths is not
 # explicitly specified (covers canonical 8-11mers plus MS-validated 12-mers
 # such as COLO829 CDKN2A AELLLLHGGAQL and EPHB4 LLESGGREDLTY; #1099).
-DEFAULT_CLASS1_PEPTIDE_LENGTHS = (8, 9, 10, 11, 12)
+DEFAULT_CLASS1_PEPTIDE_LENGTHS = DEFAULT_CLASS1_EPITOPE_LENGTHS
 # Minimum upstream/downstream flank (aa) around a somatic mutation before
 # source-outcome reports flag a possible short-read RNA assembly truncation.
 DEFAULT_MIN_FLANK_WARNING_AA = 12
@@ -96,7 +98,15 @@ PRIMARY_OUTPUT_FLAGS = (
     ("--output-passing-variants-csv",   "output_passing_variants_csv",
         "filter-passing variants as CSV"),
     ("--output-isovar-csv",             "output_isovar_csv",
-        "Isovar transcript-assembly intermediate CSV"),
+        "Isovar transcript-assembly intermediate CSV/TSV"),
+    ("--output-rna-candidates",         "output_rna_candidates",
+        "replayable Isovar RNACandidateSet (.json or .json.gz)"),
+    ("--output-effects-json",           "output_effects_json",
+        "complete pre-selection Varcode DNA effects archive (.json)"),
+    ("--output-phase-refined-effects-json", "output_phase_refined_effects_json",
+        "RNA phase-refined Varcode DNA effects archive (.json)"),
+    ("--output-topiary-tsv",            "output_topiary_tsv",
+        "pre-ranking native Topiary prediction table (.tsv/.csv, optional .gz)"),
     ("--output-epitopes",               "output_epitopes",
         "native prediction dataset and replay evidence"),
     ("--output-antigens",               "output_antigens",

@@ -182,17 +182,19 @@ class SpotifyAlbumData(BaseModel):
     name: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
-    popularity: int
+    popularity: int = Field(
+        description="Spotify's popularity score for the album, from 0 to 100."
+    )
     release_date: str = Field(
         alias="releaseDate",
-        description="Populated whenever the provider has data for the entity.",
+        description="Release date in ISO 8601, such as 2015-09-25T00:00:00Z. Populated whenever the provider has data for the entity.",
     )
     tracks: list[SpotifyAlbumTrack] = Field(
-        description="Populated whenever the provider has data for the entity."
+        description="The album's tracks in order. On an album with more than 50 tracks, only the first 50 may be returned. Populated whenever the provider has data for the entity."
     )
     type_: str = Field(
         alias="type",
-        description="Populated whenever the provider has data for the entity.",
+        description="Kind of release in upper case, such as ALBUM, SINGLE or COMPILATION. Populated whenever the provider has data for the entity.",
     )
     uri: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -211,7 +213,9 @@ class SpotifyAlbumTrack(BaseModel):
     )
     duration_ms: int = Field(alias="durationMs")
     name: str
-    playcount: int
+    playcount: int = Field(
+        description="Total plays of the track, as Spotify shows them."
+    )
     track_number: int | None = Field(
         default=None,
         alias="trackNumber",

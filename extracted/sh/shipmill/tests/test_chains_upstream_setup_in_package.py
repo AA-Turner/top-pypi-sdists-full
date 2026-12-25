@@ -1,4 +1,4 @@
-"""Spec 148, slice 7 (S-148-9), its part for github-issue-triage's chains.py, upstream_state.py and
+"""Spec 148, slice 7 (S-148-9), its part for github-issue-triage's chains.py and
 suite_lock.py and shipmill-setup's setup_state.py: each one's logic is a package module, the script
 holds the guard and the shim alone, a script or test that loads it by its path gets the package
 module's names as the same objects, and no package module loads one by its path"""
@@ -10,12 +10,10 @@ import inspect
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import pytest
 
-from shipmill import link, script_commands
-from shipmill.model import ItemRef
+from shipmill import script_commands
 
 from . import source_tree
 
@@ -25,9 +23,7 @@ SRC = ROOT / "src" / "shipmill"
 
 # each moved script: its path under skills/, its package module, and its command's words
 MOVED = [
-    ("github-issue-triage/scripts/chains.py", "shipmill.scripts.chains", ("script", "chains")),
     ("github-issue-triage/scripts/suite_lock.py", "shipmill.scripts.suite_lock", ("script", "suite-lock")),
-    ("github-issue-triage/scripts/upstream_state.py", "shipmill.state.upstream", ("state", "upstream")),
     ("shipmill-setup/scripts/setup_state.py", "shipmill.state.setup", ("state", "setup")),
 ]
 IDS = [Path(script).stem for script, _, _ in MOVED]
@@ -94,7 +90,7 @@ def path_parts(tree: ast.Module) -> set[str]:
 def test_s148_9_no_package_module_loads_a_moved_script_by_its_path() -> None:
     """None builds the path of suite_lock.py, setup_state.py or chains.py: the item walk that built
     chains.py's went with `status --item` (#3048). link.py and shipmill.state.watch take
-    chains.py's and upstream_state.py's from the command table, as their reads run the package
+    chains.py's from the command table, as their reads run the package
     modules in process (#2879)"""
     naming: dict[str, list[str]] = {}
     for path in source_tree.files():
@@ -105,38 +101,20 @@ def test_s148_9_no_package_module_loads_a_moved_script_by_its_path() -> None:
     assert naming == {}
 
 
-def test_s148_9_a_link_runs_chains_in_process() -> None:
-    """The command names no interpreter or file that exists: run as a process it could not start"""
-    request = link.LinkRequest(False, ItemRef("o/r", 5), ItemRef("o/r", 5), False)
-    cmd = request.command("/nonexistent/python", Path("/nonexistent/chains.py"))
-    proc = link.run_chains(cmd, ROOT)
-    assert proc.args == cmd
-    assert proc.returncode == 2
-    assert proc.stdout == ""
-    assert "o/r#5 can't be linked to itself" in proc.stderr
-
-
-def test_s148_9_a_link_that_crashes_exits_1_with_its_traceback_as_the_process_did(tmp_path: Path) -> None:
-    """No gh on PATH: the child chains.py died with a traceback on stderr and exit 1, which
-    run_link passed on and run_json and the pool read as a failed link; in process it is the
-    same CompletedProcess, never the OSError out of run_chains. The gh graphql read raises as
-    spawning a missing gh does (D-208: passed in, not PATH patched)"""
-
-    def no_gh(query: str, variables: dict[str, str | int]) -> dict[str, Any]:
-        raise FileNotFoundError(2, "No such file or directory", "gh")
-
-    request = link.LinkRequest(False, ItemRef("o/r", 5), ItemRef("o/r", 6), False)
-    proc = link.run_chains(request.command(sys.executable, link.chains_script()), tmp_path, graphql=no_gh)
-    assert proc.returncode == 1
-    assert "Traceback" in proc.stderr and "FileNotFoundError" in proc.stderr
+def test_s171_21_the_chains_script_holds_the_guard_and_the_command_alone() -> None:
+    tree = ast.parse(
+        (SKILLS / "github-issue-triage/scripts/chains.py").read_text(encoding="utf-8"), feature_version=(3, 10)
+    )
+    *_, check, runs = tree.body
+    words = ("script", "chains")
+    assert f"_shipmill_guard.check(__file__, {words!r}, __name__ == '__main__')" == ast.unparse(check)
+    assert ast.unparse(runs) == f"_shipmill_guard.command(globals(), {words!r})"
 
 
 @pytest.mark.parametrize(
     ("words", "usage"),
     [
         (["script", "suite-lock"], "usage: suite_lock.py"),
-        (["script", "chains"], "usage: chains.py"),
-        (["state", "upstream"], "usage: upstream_state.py"),
         (["state", "setup"], "usage: setup_state.py"),
     ],
 )

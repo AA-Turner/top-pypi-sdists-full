@@ -11,9 +11,10 @@ import typing
 
 import pytest
 
-from shipmill import autonomy, domain, item_list, label_registry, model, readings, start, triage_states
-from shipmill.domain import author, clause, hub, label, repo_reads, source, stage, verdict
-from shipmill.domain import triage_states as domain_triage_states
+from shipmill import autonomy, domain, item_list, label_registry, model, start, triage_states
+from shipmill.domain import author
+from shipmill.domain.items import clause, hub, label, readings, repo_reads, source, stage, verdict
+from shipmill.domain.items import triage_states as domain_triage_states
 
 from .test_v2_imports import SRC, imports, under, v2_files
 
@@ -46,7 +47,9 @@ def test_s166_10_clause_hub_item_source_repo_reads_and_verdict_store_are_declare
         found = getattr(domain, name)
         assert found is getattr(module, name), name
         assert found.__module__ == module.__name__, name
-        tree = ast.parse((SRC / "domain" / f"{module.__name__.rpartition('.')[2]}.py").read_text(encoding="utf-8"))
+        tree = ast.parse(
+            (SRC / "domain" / "items" / f"{module.__name__.rpartition('.')[2]}.py").read_text(encoding="utf-8")
+        )
         assert name in {n.name for n in tree.body if isinstance(n, ast.ClassDef)}, name
     for name in ("Hub", "ItemSource", "RepoReads", "VerdictStore"):
         assert getattr(getattr(domain, name), "_is_protocol", False), name
@@ -59,7 +62,7 @@ def test_s166_10_start_imports_clause_from_domain() -> None:
     tree = ast.parse((SRC / "start.py").read_text(encoding="utf-8"))
     assert "Clause" not in {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
     found = {imp.target for imp in imports(SRC, SRC / "start.py") if "Clause" in imp.names}
-    assert found == {"shipmill.domain.clause"}
+    assert found == {"shipmill.domain.items.clause"}
     assert start.Clause is domain.Clause
     assert [c.value for c in domain.Clause] == [
         "blocker",
@@ -119,7 +122,7 @@ def test_s166_10_repo_reads_has_no_other_read() -> None:
 def test_s166_10_each_part_one_concept_is_lifted_and_imported_back(module: str, name: str) -> None:
     """S-166-10, spec 166 section 2: each concept of part one is declared in its `domain` module,
     and `model` imports it back as the same object, so no importer changes"""
-    lifted = importlib.import_module(f"shipmill.domain.{module}")
+    lifted = importlib.import_module(f"shipmill.domain.items.{module}")
     assert getattr(model, name) is getattr(lifted, name)
     tree = ast.parse((SRC / "model.py").read_text(encoding="utf-8"))
     declared = {n.name for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
@@ -166,17 +169,13 @@ def test_s166_10_domain_reads_no_old_module() -> None:
     [("shipmill[bot]", "shipmill[bot]"), ("Shipmill[BOT]", "Shipmill[BOT]"), ("alice", None), (None, None)],
 )
 def test_s166_11_app_of_is_a_login_rule_of_domain(login: str | None, app: str | None) -> None:
-    """S-166-11 (S-3): `readings.app_of`, the login rule that tells the App's login from a
-    person's, is `domain.author`'s; `readings` imports it back, and it reads as before"""
-    assert readings.app_of is author.app_of
+    """S-166-11 (S-3): the login rule that tells the App's login from a person's is `domain.author`'s"""
     assert author.app_of(login) == app
     assert readings.person_of(login) == (None if app is not None else login)
-    tree = ast.parse((SRC / "readings.py").read_text(encoding="utf-8"))
-    assert "app_of" not in {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
 def test_s166_11_the_text_wait_labels_name_is_domains() -> None:
-    """S-166-11 (S-3): the `text-wait` label's name is `domain.label`'s; `label_registry` imports
+    """S-166-11 (S-3): the `text-wait` label's name is `domain.items.label`'s; `label_registry` imports
     it back, and its record and every reader name it as before"""
     assert label.TEXT_WAIT == "text-wait"
     assert label_registry.TEXT_WAIT is label.TEXT_WAIT

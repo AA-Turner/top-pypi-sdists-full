@@ -1,0 +1,50 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""Handle the 'J' PDF operator."""
+
+import typing
+
+from borb.pdf.page import Page
+from borb.pdf.primitives import PDFType
+from borb.pdf.toolkit.source.operator.operator import Operator
+from borb.pdf.toolkit.source.operator.source import (
+    Source,
+)
+
+
+class OperatorJ(Operator):
+    """Handler for the 'J' PDF operator.
+
+    Set the line cap style.
+    """
+
+    #
+    # CONSTRUCTOR
+    #
+
+    #
+    # PRIVATE
+    #
+
+    #
+    # PUBLIC
+    #
+
+    def apply(
+        self,
+        operands: typing.List[PDFType],
+        page: Page,
+        source: Source,
+    ) -> None:
+        """Set the line cap style."""
+        assert isinstance(operands[0], int)
+        source.line_cap_style = operands[0]
+        pass
+
+    def get_name(self) -> str:
+        """Return the operator token 'J'."""
+        return "J"
+
+    def get_number_of_operands(self) -> int:
+        """Return 1; this operator takes one operand."""
+        return 1

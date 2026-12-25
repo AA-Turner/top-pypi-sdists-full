@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-admin-inline-paginator-plus
-Version: 0.1.5
+Version: 0.1.6
 Summary: The 'Django Admin Inline Paginator Plus' is simple way to paginate your inlines in Django admin
 Author-email: Shinneider Libanio da Silva <shinneider-libanio@hotmail.com>, Dmytro Litvinov <me@dmytrolitvinov.com>
 Maintainer-email: Dmytro Litvinov <me@dmytrolitvinov.com>
@@ -59,7 +59,7 @@ To keep Django ecosystem fresh and updated, please share your love and support, 
 
 Here's a screenshot of the paginated inlines in action:
 
-![Django Admin Inline Paginator Plus screenshot](https://github.com/DmytroLitvinov/django-admin-inline-paginator-plus/blob/bd4d0eb435ae86b37473044a6d192405c3f0c86f/example/django-admin-inline-paginator-plus.png "Screenshot of Django Admin Inline Paginator Plus")
+![Django Admin Inline Paginator Plus screenshot](screenshots/django-admin.png "Screenshot of Django Admin Inline Paginator Plus")
 
 
 # Install:

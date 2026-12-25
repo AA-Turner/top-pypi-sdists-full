@@ -19,6 +19,7 @@ from probe.foundation.identity.process import (
     Liveness,
     ProcessIdentity,
     get_host_name,
+    get_mount_namespace,
     get_pid_namespace,
 )
 
@@ -35,6 +36,7 @@ __all__ = [
     "get_host_name",
     "get_identity",
     "get_machine",
+    "get_mount_namespace",
     "get_pid_namespace",
     "is_usable_machine_id",
     "read_environment",

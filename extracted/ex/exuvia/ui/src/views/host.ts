@@ -157,6 +157,12 @@ export interface PageExternalLinkRequest {
   params: Params;
 }
 
+/** Arguments handed to the page's `action` handler once the bridge has checked manifest and click. */
+export interface PageActionRequest {
+  name: string;
+  args: Record<string, unknown>;
+}
+
 /** The page's side of a view's actions, once the bridge has let one through. */
 export interface PageActions {
   /** Copy the view's address; resolves with it. */
@@ -166,6 +172,12 @@ export interface PageActions {
   run: (req: PageRunRequest) => Promise<RunResult>;
   /** Verify and confirm an external HTTPS citation in trusted UI before opening in a new tab (#738). */
   openExternal?: (req: PageExternalLinkRequest) => Promise<ResultOf["openExternal"]>;
+  /** Return safe metadata for hub OAuth integrations installed on this hub. */
+  integrations?: () => Promise<ResultOf["integrations"]>;
+  /** Ask the person to confirm and complete an OAuth integration connect/reconnect flow in trusted host UI. */
+  connect?: (id: string) => Promise<ResultOf["connect"]>;
+  /** Ask the person to confirm and run a declared project action (`actions/<name>.py`) in trusted host UI. */
+  action?: (req: PageActionRequest) => Promise<ResultOf["action"]>;
 }
 
 /**
@@ -184,6 +196,14 @@ export function userActivated(frame: HTMLIFrameElement): boolean {
 /** Why the view may not ask for `kind`, or null when its view.json lists it in `actions`. */
 export function actionRefusal(view: Pick<ProjectView, "name" | "actions">, kind: ActionKind): string | null {
   return (view.actions ?? []).includes(kind) ? null : `View ${view.name} does not declare the action ${kind}: add it to "actions" in view.json.`;
+}
+
+/** Why the view may not invoke declared project action `actionName`, or null when its view.json lists `"action:<name>"`. */
+function projectActionRefusal(view: Pick<ProjectView, "name" | "actions">, actionName: string): string | null {
+  const entry = `action:${actionName}` as const;
+  return (view.actions ?? []).includes(entry)
+    ? null
+    : `View ${view.name} does not declare "${entry}": add it to "actions" in view.json.`;
 }
 
 /**
@@ -452,10 +472,30 @@ export class ViewBridge {
         await this.opts.open(a.kind, a.target);
         return null;
       }
+      case "integrations": {
+        const refused = actionRefusal(this.view, "connect");
+        if (refused) throw new Error(refused);
+        if (!this.opts.act.integrations) return [];
+        return this.opts.act.integrations();
+      }
+      case "action": {
+        const req = args as RequestArgs["action"];
+        const actionName = String(req?.name ?? "").trim();
+        if (!actionName) throw new Error("action(name, args) requires a non-empty action name.");
+        const refused = projectActionRefusal(this.view, actionName);
+        if (refused) throw new Error(refused);
+        if (!(this.opts.activated ? this.opts.activated() : userActivated(this.frame)))
+          throw new Error(`action("${actionName}") needs a click in the view: call it from an event handler, such as a button's onClick.`);
+        if (source) throw new Error(source.fixed);
+        if (!this.opts.act.action) throw new Error("Project actions are not enabled on this page.");
+        const actionArgs = req?.args && typeof req.args === "object" && !Array.isArray(req.args) ? req.args : {};
+        return this.opts.act.action({ name: actionName, args: actionArgs });
+      }
       case "copyLink":
       case "share":
       case "run":
-      case "openExternal": {
+      case "openExternal":
+      case "connect": {
         const kind = method as ActionKind;
         const refused = actionRefusal(this.view, kind);
         if (refused) throw new Error(refused);
@@ -475,6 +515,12 @@ export class ViewBridge {
             if (why) throw new Error(why);
           }
           return this.opts.act.openExternal({ url: ext.url, node: ext.node, column: ext.column, params: this.params.params });
+        }
+        if (kind === "connect") {
+          if (source) throw new Error(source.fixed);
+          if (!this.opts.act.connect) throw new Error("Integrations are not enabled on this page.");
+          const id = (args as RequestArgs["connect"]).id.trim();
+          return this.opts.act.connect(id);
         }
         if (source) throw new Error(source.fixed);
         const runArgs = args as RequestArgs["run"];

@@ -72,6 +72,10 @@ TABLE = {
     # handed him a file to import by hand)
     'own_skills':        Rule(NEVER, "his skills are kept in Taskuary's own data, which an agent never reads or writes directly",
                               "Read one with the skills tool; add one with add_skill - a change to one he has is its card for his press."),
+    # ...a delete whose target the line does not say (the owner, 2026-12-24, over 7 such cards in a night, none of which he could judge: "yes do it"):
+    # the agent is asked which, and the delete that names it is judged as any other - its task's own runs, his is his card
+    'delete_unread':     Rule(NEVER, 'it deletes files without saying which ones',
+                              "Put the delete on the command line with its exact path (rm <full path>): this task's own files go at once, anything else is a card for the owner."),
     'secret':            Rule(NEVER, "where sign-ins and keys are kept is never read or changed by an agent - not even with the owner's yes",
                               "Go on with the task from what it holds; what only the owner has is one question to him in the task."),
     'signature':         Rule(NEVER, "his saved signature is placed only by Taskuary's own sign-form door",
@@ -266,7 +270,8 @@ def _yes(store, tid: int) -> set:
     for r in store._rows("SELECT Detail FROM audit WHERE EntityType='task' AND EntityId IN (?,?) AND Action=? ORDER BY Id", (int(tid), str(tid), DECIDED)):
         try: d = json.loads(r.get('Detail') or '{}')
         except (TypeError, ValueError): continue
-        if d.get('answer') == 'approved' and hmac.compare_digest(str(d.get('sig') or ''), _seal(tid, d.get('keys') or [], 'approved', d.get('turn'))): out |= set(d.get('keys') or [])
+        if d.get('answer') == 'ended': out = {k for k in out if not k.startswith('like|')}
+        elif d.get('answer') == 'approved' and hmac.compare_digest(str(d.get('sig') or ''), _seal(tid, d.get('keys') or [], 'approved', d.get('turn'))): out |= set(d.get('keys') or [])
     return out
 
 

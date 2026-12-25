@@ -17,6 +17,7 @@ from .sink import HeldClient, Sink
 from .sender import Sender, resolve_policy
 from .notices import DropCause
 from .sinks.fanout import FanOutSink
+from .sinks.rows import RowSink
 from .sinks.queued import QueuedSink, _usable_journal  # noqa: F401 -- Client picks its journal here
 
 #: Kinds of unstorable metric point this process has warned about.
@@ -115,6 +116,7 @@ class Delivery:
         self.sender = Sender(client)
         self.queued = QueuedSink(client)
         self.fanout = FanOutSink(client)
+        self.rows = RowSink(client)
         #: Seen now, as the client starts (vespper U-D5): a run whose first write comes after an
         #: uninstall still knows Probe was there.
         self._watched = _get_watched_folders()
@@ -169,6 +171,8 @@ class Delivery:
 
         # Structural errors cannot be journaled; policy errors can (keep a permanent
         # refusal before scrubbing removes the offending identity).
+        if client._redact is not None:
+            body = unstorable.to_plain_points(body)
         body = unstorable.normalize_json(body)
         # Points the server cannot store (step past int64, key past its index row size)
         # are 500s the outbox would retry for a day, blocking the run's later writes:

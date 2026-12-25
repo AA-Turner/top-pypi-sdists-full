@@ -22,6 +22,16 @@ from bitfab.sandbox import (
     parse_timestamp,
     sandbox_now,
 )
+from bitfab.when_no_recording import (
+    FAIL,
+    checked_when_no_recording,
+    fails_unrecorded,
+    keep_mark,
+    mark_start,
+    no_recording_message,
+    refuse_empty_start,
+    started_empty,
+)
 
 SLACK_SANDBOX_NAME = "Slack"
 READ_METHODS_FILE = "data/slack_read_methods.json"
@@ -45,6 +55,18 @@ NOT_FOUND_ERRORS = {
     "files.info": "file_not_found",
     "reactions.get": "message_not_found",
     "chat.getPermalink": "message_not_found",
+}
+EMPTY_LISTS: dict[str, dict[str, Any]] = {
+    "conversations.list": {"channels": []},
+    "users.conversations": {"channels": []},
+    "users.list": {"members": []},
+    "files.list": {"files": []},
+    "search.messages": {"messages": {"total": 0, "matches": []}},
+    "search.files": {"files": {"total": 0, "matches": []}},
+    "search.all": {
+        "messages": {"total": 0, "matches": []},
+        "files": {"total": 0, "matches": []},
+    },
 }
 MODELED_READS = ("conversations.history", "conversations.replies")
 UNMATCHED_PARAMS = frozenset({"latest", "inclusive", "token"})
@@ -479,7 +501,7 @@ def recorded_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
     replay that reads a channel or thread in a new way is still answered.
     Every other read is answered with the recorded reply to the same call.
     """
-    return _trace_start_state(ctx, RECORDED)
+    return _trace_start_state(ctx, RECORDED, _recorded_calls(ctx))
 
 
 def whole_object_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
@@ -488,11 +510,23 @@ def whole_object_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
     The workspace ``recorded_start_state`` builds, plus each thread and
     channel window the original run read whole.
     """
-    return _trace_start_state(ctx, READ_WHOLE_OBJECT)
+    return _trace_start_state(ctx, READ_WHOLE_OBJECT, _recorded_calls(ctx))
 
 
-def _trace_start_state(ctx: SandboxStartCtx, mode: str) -> dict[str, Any]:
-    every = _recorded_calls(ctx)
+def original_trace_start_state(
+    mode: str, when: str
+) -> Callable[[SandboxStartCtx], Any]:
+    def start(ctx: SandboxStartCtx) -> dict[str, Any]:
+        calls = _recorded_calls(ctx)
+        state = _trace_start_state(ctx, mode, calls)
+        return state if calls else mark_start(state, ctx, when)
+
+    return start
+
+
+def _trace_start_state(
+    ctx: SandboxStartCtx, mode: str, every: list[tuple[str, dict[str, Any], Any]]
+) -> dict[str, Any]:
     wholes = _whole_reads(every)
     calls = [call for call in every if not call[0].startswith(WHOLE_METHOD_PREFIX)]
     written = {
@@ -847,7 +881,22 @@ class SlackCall:
         self.state["readsFromTrace"].append({**read, "found": body is not None})
         if body is not None:
             return copy.deepcopy(body)
-        if self.state.get("mode") == READ_WHOLE_OBJECT:
+        if fails_unrecorded(self.state):
+            raise service_calls.refuse(
+                SlackNotRecordedError(
+                    no_recording_message(
+                        SLACK_SANDBOX_NAME,
+                        SLACK_INTEGRATION,
+                        str(self.state["mode"]),
+                        method,
+                        "read the real workspace, with "
+                        f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}}; ',
+                    )
+                )
+            )
+        if started_empty(self.state) and method in EMPTY_LISTS:
+            return {"ok": True, **copy.deepcopy(EMPTY_LISTS[method])}
+        if self.state.get("mode") == READ_WHOLE_OBJECT or started_empty(self.state):
             return {"ok": False, "error": not_found_error(method)}
         raise service_calls.refuse(
             SlackNotRecordedError(
@@ -1401,17 +1450,22 @@ def build_slack_sandbox(
     transport: Transport,
     mode: str = READ_REAL_WRITE_FAKE,
     start: Callable[[SandboxStartCtx], Any] | None = None,
+    when_no_recording: str = FAIL,
 ) -> Sandbox:
     if mode not in SLACK_MODES:
         raise SlackModeError(
             f"The Slack sandbox has no mode {mode!r}. Its modes are "
             f"{', '.join(repr(m) for m in SLACK_MODES)}."
         )
+    when = checked_when_no_recording(SLACK_SANDBOX_NAME, when_no_recording)
+    if mode == READ_REAL_WRITE_FAKE:
+        refuse_empty_start(SLACK_SANDBOX_NAME, mode, when)
     load = load_slack_state(mode)
-    chosen = start or {
-        RECORDED: recorded_start_state,
-        READ_WHOLE_OBJECT: whole_object_start_state,
-    }.get(mode, start_state)
+    chosen = start or (
+        original_trace_start_state(mode, when)
+        if mode in FROM_TRACE_MODES
+        else start_state
+    )
     return Sandbox(
         name=SLACK_SANDBOX_NAME,
         match=is_slack_call,
@@ -1420,7 +1474,7 @@ def build_slack_sandbox(
         ),
         start=chosen if start is None else lambda ctx: load(ctx, chosen(ctx)),
         mode=mode,
-        load=load,
+        load=lambda ctx, value: keep_mark(load(ctx, value), value, when),
         is_write=is_slack_write,
         accessed_object=slack_accessed_object,
     )

@@ -3,6 +3,7 @@ repos (upstream_state.py), and its rows in the watch, over a scripted forge, wit
 the network"""
 
 import datetime as dt
+import functools
 import importlib.util
 import json
 import subprocess
@@ -13,21 +14,31 @@ from typing import Any
 
 import pytest
 
+from shipmill.commands import Words, state_upstream
+from shipmill.config import Refused, product_repos
+from shipmill.domain import ShipmillError
+from shipmill.domain.items.upstream_reports import ACTION, ReportRow, ReportState
+from shipmill.forge import upstream_reads
+from shipmill.forge.upstream_reads import product_readers
 from shipmill.gate import Action, decide, parse_findings
 from shipmill.model import ItemRef
 
-from . import questions, threads
+from . import questions, threads, watch_out
+from .conftest import at_origin_head, inited_checkout
+from .moved_commands import Ran, Run, help_of, moved, refusal
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills" / "github-issue-triage" / "scripts"
 WATCH = ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
+WORDS = ("state", "upstream")
 HOME = "acme/product"
 API = "acme/api"
 SDK = "other-org/sdk"
 BOT = "shipmill-app[bot]"
 OPENED = "2026-10-01T10:00:00Z"  # when each report was opened
 QUESTION = questions.question("which repo owns the index?", ("This repo owns it", "Another repo owns it"), to="amy")
-CONFIG = f'[agents]\napp_id = 7\n\n[product]\nrepos = ["{API}", "{SDK}"]\n'
+NAMED = 'name = "product"\nmode = "off"\n'  # what every config needs
+AGENTS = '[agents]\nprompt = "watch {repo}"\napp_id = 7\n'
+CONFIG = f'{NAMED}{AGENTS}\n[product]\nrepos = ["{API}", "{SDK}"]\n'
 NOW = dt.datetime(2026, 10, 24, 12, 0, tzinfo=dt.UTC)
 
 
@@ -41,17 +52,8 @@ def load(name: str, path: Path) -> ModuleType:
 
 
 @pytest.fixture(scope="module")
-def us() -> ModuleType:
-    sys.path.insert(0, str(SCRIPTS))  # it imports chains and triage_state, as when run from its folder
-    try:
-        return load("upstream_state", SCRIPTS / "upstream_state.py")
-    finally:
-        sys.path.remove(str(SCRIPTS))
-
-
-@pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_upstream_rows", WATCH)
+    return watch_out
 
 
 def said(
@@ -84,8 +86,7 @@ class Forge:
     """A scripted GitHub behind each repo's runner: its issues, and every call, recorded as
     (the repo whose runner made it, the query's kind, its variables)"""
 
-    def __init__(self, us: ModuleType) -> None:
-        self.us = us
+    def __init__(self) -> None:
         self.issues: dict[tuple[str, str, int], dict[str, Any]] = {}
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.broken: str | None = None  # a repo whose runner answers every query with an error
@@ -154,8 +155,12 @@ class Forge:
         return run
 
     def answer(self, reader: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        us = self.us
-        kind = {us.REPORTS: "reports", us.REPORT: "report", us.COMMENTS: "comments"}.get(query, "children")
+        kinds = {
+            upstream_reads.REPORTS: "reports",
+            upstream_reads.REPORT: "report",
+            upstream_reads.COMMENTS: "comments",
+        }
+        kind = kinds.get(query, "children")
         self.calls.append((reader, kind, dict(variables)))
         if self.broken is not None and reader.lower() == self.broken.lower():
             return {"errors": [{"type": "FORBIDDEN", "message": "Resource not accessible by integration"}]}
@@ -236,17 +241,34 @@ class Forge:
 
 
 def checkout(tmp_path: Path, config: str = CONFIG) -> Path:
-    (tmp_path / ".git").mkdir(parents=True)
+    inited_checkout(tmp_path)
     (tmp_path / ".github").mkdir()
     (tmp_path / ".github" / "shipmill.toml").write_text(config, encoding="utf-8")
+    at_origin_head(tmp_path)
     return tmp_path
 
 
-def run_state(
-    us: ModuleType, forge: Forge, folder: Path, capsys: pytest.CaptureFixture[str], *args: str
-) -> tuple[int, list[dict[str, str]]]:
-    code = us.main([HOME, "--json", *args], forge.readers, folder)
-    return code, [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+def ran_state(forge: Forge, folder: Path, *args: str) -> Ran:
+    """`shipmill state upstream` run as the CLI runs it, in the checkout, over the scripted forge"""
+    command: dict[Words, Run] = {WORDS: functools.partial(state_upstream.run, readers=forge.readers)}
+    return moved(command, ["--repo", str(folder), *WORDS, HOME, *args])
+
+
+def run_state(forge: Forge, folder: Path, *args: str) -> tuple[int, list[dict[str, str]]]:
+    """Its exit code and its rows"""
+    done = ran_state(forge, folder, *args)
+    answer = json.loads(done.out)
+    assert (answer["ok"], answer["home"], answer["action"]) == (True, HOME, done.code == 1)
+    return done.code, answer["rows"]
+
+
+def refused(forge: Forge, folder: Path, *args: str) -> str:
+    """The message of the refusal it exits 2 with, which is all it prints: never a partial report"""
+    done = ran_state(forge, folder, *args)
+    answer = json.loads(done.out)
+    (refusal,) = answer["refusals"]
+    assert (done.code, answer["ok"], "rows" in answer) == (2, False, False)
+    return str(refusal["message"])
 
 
 def states(rows: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
@@ -256,8 +278,8 @@ def states(rows: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
 # -- S-038-18 ------------------------------------------------------------------------------
 
 
-def product_forge(us: ModuleType) -> Forge:
-    forge = Forge(us)
+def product_forge() -> Forge:
+    forge = Forge()
     forge.add(f"{HOME}#1")  # no children, no question
     forge.add(f"{HOME}#2", said(QUESTION, BOT, "NONE", bot=True), labels=("upstream", "needs-decision"))
     forge.add(
@@ -281,11 +303,9 @@ def product_forge(us: ModuleType) -> Forge:
     return forge
 
 
-def test_s038_18_one_line_per_open_report_of_the_home_and_every_listed_repo(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = product_forge(us)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+def test_s038_18_one_line_per_open_report_of_the_home_and_every_listed_repo(tmp_path: Path) -> None:
+    forge = product_forge()
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert code == 1
     assert [r["ref"] for r in rows] == [f"{HOME}#1", f"{HOME}#2", f"{API}#3", f"{API}#4", f"{SDK}#5", f"{SDK}#6"]
     assert states(rows) == {
@@ -308,51 +328,61 @@ def test_s038_18_one_line_per_open_report_of_the_home_and_every_listed_repo(
     }
 
 
-def test_s038_18_the_text_lines_and_exit_0_when_nothing_is_due(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_18_the_text_lines_and_exit_0_when_nothing_is_due(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{HOME}#2", said(QUESTION, "amy"), labels=("upstream", "needs-decision"))
     forge.add(f"{API}#4", subs=(f"{API}#40",))
     forge.add(f"{API}#40", labels=())
     forge.add(f"{API}#9", labels=("bug",))  # no upstream label: not a report
     forge.add(f"{SDK}#7", state="CLOSED", reason="COMPLETED")  # a closed report: not read
-    assert us.main([HOME], forge.readers, checkout(tmp_path)) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        f"{HOME}#2 ASKED waits on a reply",
-        f"{API}#4 ROUTED children 0/1 closed {API}#40:open",
+    done = ran_state(forge, checkout(tmp_path), "--text")
+    assert done.code == 0
+    assert done.out.splitlines() == [
+        f"home: {HOME}",
+        f"ref: {HOME}#2  state: ASKED  note: waits on a reply",
+        f"ref: {API}#4  state: ROUTED  note: children 0/1 closed {API}#40:open",
     ]
 
 
-def test_s038_18_comments_are_paged_back_to_the_question(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_18_comments_are_paged_back_to_the_question(tmp_path: Path) -> None:
+    forge = Forge()
     pages = ([said(QUESTION, BOT, "NONE", bot=True)], [said("+1", "eve", "NONE")])
     forge.add(f"{HOME}#2", said("acme/api owns it"), labels=("upstream", "needs-decision"), older=pages)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#2": ("ANSWERED", "answered by @amy")})
     assert [kind for _, kind, _ in forge.calls].count("comments") == 2
 
 
-def test_s038_18_a_labelled_report_with_no_question_waits_too(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+@pytest.mark.parametrize(("by", "state"), [("amy", "ANSWERED"), ("bob", "ASKED")])
+def test_3536_a_relayed_answer_counts_by_the_default_branchs_maintainer(tmp_path: Path, by: str, state: str) -> None:
+    """The branch's working tree names bob the maintainer, and the default branch amy"""
+    forge = Forge()
+    relay = said(questions.relay(1, by=by, asked_body=QUESTION), BOT, "NONE", bot=True)
+    forge.add(f"{HOME}#2", said(QUESTION, BOT, "NONE", bot=True), relay, labels=("upstream", "needs-decision"))
+
+    def naming(login: str) -> str:
+        return f'{CONFIG}\n[agents.roles]\nmaintainer = ["{login}"]\n'
+
+    root = checkout(tmp_path, naming("amy"))
+    (root / ".github" / "shipmill.toml").write_text(naming("bob"), encoding="utf-8")
+    _, rows = run_state(forge, root, "--bot-login", BOT)
+    assert states(rows)[f"{HOME}#2"][0] == state
+
+
+def test_s038_18_a_labelled_report_with_no_question_waits_too(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{HOME}#2", labels=("upstream", "needs-decision"), subs=(f"{API}#40",))
     forge.add(f"{API}#40", labels=(), state="CLOSED", reason="COMPLETED")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys)
+    code, rows = run_state(forge, checkout(tmp_path))
     assert (code, states(rows)) == (0, {f"{HOME}#2": ("ASKED", "labelled, no question")})
 
 
-def test_s038_18_a_pull_request_closed_unmerged_closes_the_report_as_not_planned(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_18_a_pull_request_closed_unmerged_closes_the_report_as_not_planned(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{HOME}#1", read_by(depends=(f"{API}#8", f"{API}#9")), body=f"Depends on {API}#8\nDepends on {API}#9\n")
     forge.add(f"{API}#8", labels=(), state="MERGED", kind="PullRequest")
     forge.add(f"{API}#9", labels=(), state="CLOSED", kind="PullRequest")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (
         1,
         {f"{HOME}#1": ("CLOSE_DUE", f"not_planned, children 2/2 closed {API}#8:merged {API}#9:closed_unmerged")},
@@ -360,56 +390,38 @@ def test_s038_18_a_pull_request_closed_unmerged_closes_the_report_as_not_planned
 
 
 @pytest.mark.parametrize("broken", [HOME, API, SDK])
-def test_s038_18_a_gh_failure_exits_2_with_no_partial_report(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], broken: str
-) -> None:
-    forge = product_forge(us)
+def test_s038_18_a_gh_failure_exits_2_with_no_partial_report(tmp_path: Path, broken: str) -> None:
+    forge = product_forge()
     forge.broken = broken
-    with pytest.raises(SystemExit) as stopped:
-        us.main([HOME, "--json"], forge.readers, checkout(tmp_path))
-    assert stopped.value.code == 2
-    out, err = capsys.readouterr()
-    assert out == ""
-    assert "Resource not accessible by integration" in err
+    assert "Resource not accessible by integration" in refused(forge, checkout(tmp_path))
 
 
-def test_s038_18_a_child_that_cant_be_read_exits_2(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_18_a_child_that_cant_be_read_exits_2(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{HOME}#1")
     forge.add(f"{HOME}#2", read_by(depends=(f"{SDK}#99",)), body=f"Depends on {SDK}#99\n")  # no such issue
-    with pytest.raises(SystemExit) as stopped:
-        us.main([HOME, "--bot-login", BOT], forge.readers, checkout(tmp_path))
-    assert stopped.value.code == 2
-    out, err = capsys.readouterr()
-    assert out == "" and "Could not resolve to an issue 99" in err
+    assert "Could not resolve to an issue 99" in refused(forge, checkout(tmp_path), "--bot-login", BOT)
 
 
 @pytest.mark.parametrize(
     ("config", "said"),
     [
-        ("[agents]\napp_id = 7\n", "has no [product] repos"),
+        (AGENTS, "has no [product] repos"),
         ('[product]\nhome = "acme/product"\n', "has no [product] repos"),
-        (f'[product]\nrepos = ["{API}", "{HOME}"]\n', "lists the home repo"),
+        (f'{AGENTS}[product]\nrepos = ["{API}", "{HOME}"]\n', "lists the home repo"),
         ('[product]\nrepos = ["acme"]\n', "each repo is owner/name"),
         ("[product]\nrepos = []\n", "must list at least one repo"),
         (f'[product]\nhome = "{HOME}"\nrepos = ["{API}"]\n', "can't both be set"),
         (f'[product]\nrepos = ["{API}", "ACME/api"]\n', "twice"),
     ],
 )
-def test_s038_18_a_config_it_refuses_exits_2_before_any_read(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], config: str, said: str
-) -> None:
-    forge = product_forge(us)
-    with pytest.raises(SystemExit) as stopped:
-        us.main([HOME], forge.readers, checkout(tmp_path, config))
-    assert stopped.value.code == 2
-    assert said in capsys.readouterr().err
+def test_s038_18_a_config_it_refuses_exits_2_before_any_read(tmp_path: Path, config: str, said: str) -> None:
+    forge = product_forge()
+    assert said in refused(forge, checkout(tmp_path, NAMED + config))
     assert forge.calls == []
 
 
-def test_s038_18_the_listed_repos_are_read_with_the_product_token(us: ModuleType, tmp_path: Path) -> None:
+def test_s038_18_the_listed_repos_are_read_with_the_product_token(tmp_path: Path) -> None:
     """The home repo through the session's gh, each listed repo through `shipmill gh --product`
     as the plugin's pinned release, run in the checkout"""
     top = checkout(tmp_path)
@@ -419,7 +431,7 @@ def test_s038_18_the_listed_repos_are_read_with_the_product_token(us: ModuleType
         ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"data": {}}), "")
 
-    readers = us.default_readers(HOME, top, execute)
+    readers = product_readers(HOME, functools.partial(state_upstream.product_gh, top), execute)
     for repo in (HOME, API):
         readers(repo)("query { x }", {"owner": "o"})
     version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
@@ -433,9 +445,9 @@ def test_s038_18_the_listed_repos_are_read_with_the_product_token(us: ModuleType
 
 @pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"])
 def test_s038_19_an_untrusted_report_reads_untrusted_and_nothing_of_it_is_read(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], association: str
+    tmp_path: Path, association: str
 ) -> None:
-    forge = Forge(us)
+    forge = Forge()
     # it would read CLOSE_DUE, ANSWERED, or ROUTE_DUE if its fields were read
     forge.add(
         f"{API}#3",
@@ -449,7 +461,7 @@ def test_s038_19_an_untrusted_report_reads_untrusted_and_nothing_of_it_is_read(
     )
     forge.add(f"{SDK}#30", labels=(), state="CLOSED", reason="COMPLETED")
     forge.add(f"{HOME}#1", author="eve", association=association)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert code == 0
     assert states(rows) == {
         f"{HOME}#1": ("UNTRUSTED", f"opened by @eve ({association.lower()})"),
@@ -460,25 +472,21 @@ def test_s038_19_an_untrusted_report_reads_untrusted_and_nothing_of_it_is_read(
     assert forge.read(f"{API}#3") == [] and forge.read(f"{SDK}#30") == [] and forge.read(f"{HOME}#1") == []
 
 
-def test_s038_19_the_bot_login_and_trusted_authors_are_read(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_19_the_bot_login_and_trusted_authors_are_read(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{HOME}#1", author=BOT, association="NONE", bot=True)
     forge.add(f"{API}#2", author="max", association="MEMBER")
     forge.add(f"{SDK}#3", author="cat", association="COLLABORATOR")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert code == 1
     assert {r["state"] for r in rows} == {"ROUTE_DUE"}
     # without --bot-login the bot's own report is no one's it trusts
-    code, rows = run_state(us, forge, checkout(tmp_path / "again"), capsys)
+    code, rows = run_state(forge, checkout(tmp_path / "again"))
     assert states(rows)[f"{HOME}#1"] == ("UNTRUSTED", "opened by @shipmill-app[bot] (none)")
 
 
-def test_s038_19_an_outsiders_comment_never_answers_and_their_marker_never_asks(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_19_an_outsiders_comment_never_answers_and_their_marker_never_asks(tmp_path: Path) -> None:
+    forge = Forge()
     labels = ("upstream", "needs-decision")
     forge.add(f"{HOME}#1", said(QUESTION, BOT, "NONE", bot=True), said("acme/api!", "eve", "NONE"), labels=labels)
     forge.add(
@@ -488,7 +496,7 @@ def test_s038_19_an_outsiders_comment_never_answers_and_their_marker_never_asks(
         said(QUESTION, "eve", "NONE"),
         labels=labels,
     )
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert states(rows) == {
         f"{HOME}#1": ("ASKED", "waits on a reply"),
         f"{HOME}#2": ("ANSWERED", "answered by @amy"),
@@ -499,10 +507,8 @@ def test_s038_19_an_outsiders_comment_never_answers_and_their_marker_never_asks(
 # -- S-038-20 ------------------------------------------------------------------------------
 
 
-def test_s038_20_children_are_sub_issues_and_depends_readings_each_once_across_repos(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_20_children_are_sub_issues_and_depends_readings_each_once_across_repos(tmp_path: Path) -> None:
+    forge = Forge()
     body = f"Depends on {API}#10\nDepends on ACME/API#11 and {SDK}#12\n- Depends on #13\n"
     read = read_by(depends=(f"{API}#10", "ACME/API#11", f"{SDK}#12", "#13"))
     forge.add(f"{HOME}#1", read, body=body, subs=(f"{API}#11",))
@@ -510,7 +516,7 @@ def test_s038_20_children_are_sub_issues_and_depends_readings_each_once_across_r
     forge.add(f"{API}#11", labels=())
     forge.add(f"{SDK}#12", labels=(), state="CLOSED", reason="COMPLETED")
     forge.add(f"{HOME}#13", labels=(), state="CLOSED", reason="COMPLETED")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (
         0,
         {
@@ -526,32 +532,28 @@ def test_s038_20_children_are_sub_issues_and_depends_readings_each_once_across_r
     assert forge.read(f"{SDK}#12") == [(SDK, "children")] and forge.read(f"{HOME}#13") == [(HOME, "children")]
 
 
-def test_s038_20_a_depends_reading_alone_makes_a_child(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_20_a_depends_reading_alone_makes_a_child(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{SDK}#5", body=f"Depends on {API}#10\n")
     # spec 160 (#2960): the line alone makes no child
-    code, rows = run_state(us, forge, checkout(tmp_path / "line"), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path / "line"), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{SDK}#5": ("ROUTE_DUE", "no children")})
-    forge = Forge(us)
+    forge = Forge()
     forge.add(f"{SDK}#5", read_by(repo=SDK, depends=(f"{API}#10",)), body=f"Depends on {API}#10\n")
     forge.add(f"{API}#10", labels=(), state="CLOSED", reason="NOT_PLANNED")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (
         1,
         {f"{SDK}#5": ("CLOSE_DUE", f"not_planned, children 1/1 closed {API}#10:not_planned")},
     )
 
 
-def test_s038_20_a_stand_in_line_puts_link_in_the_route_due_note(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = Forge(us)
+def test_s038_20_a_stand_in_line_puts_link_in_the_route_due_note(tmp_path: Path) -> None:
+    forge = Forge()
     forge.add(f"{API}#2", body=f"We need a bulk endpoint.\n\nStands in for {SDK}#31\n")
     forge.add(f"{API}#3", body=f"- stands in for: https://github.com/{SDK}/issues/32\n")
     forge.add(f"{API}#4", body=f"Mentions {SDK}#33, which it stands in for only mid-line\n")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys)
+    code, rows = run_state(forge, checkout(tmp_path))
     assert (code, states(rows)) == (
         1,
         {
@@ -563,39 +565,49 @@ def test_s038_20_a_stand_in_line_puts_link_in_the_route_due_note(
     # once linked, the stand-in's issue is a child like any other
     forge.add(f"{SDK}#31", labels=())
     forge.issues[("acme", "api", 2)]["subs"] = (f"{SDK}#31",)
-    code, rows = run_state(us, forge, checkout(tmp_path / "again"), capsys)
+    code, rows = run_state(forge, checkout(tmp_path / "again"))
     assert states(rows)[f"{API}#2"] == ("ROUTED", f"children 0/1 closed {SDK}#31:open")
 
 
 # -- S-038-21 ------------------------------------------------------------------------------
 
 
-def upstream_line(ref: str, state: str, note: str = "a note from a report's text") -> str:
-    return json.dumps({"ref": ref, "state": state, "note": note})
+def upstream_row(ref: str, state: str, note: str = "a note from a report's text") -> dict[str, str]:
+    return {"ref": ref, "state": state, "note": note}
 
 
-def spawned(code: int, out: str = "", err: str = "") -> Any:
-    calls: list[tuple[list[str], Path | None]] = []
+def reports(*rows: dict[str, str]) -> state_upstream.UpstreamReports:
+    """What `state upstream` reads for the rows"""
+    found = tuple(ReportRow(row["ref"], ReportState(row["state"]), row["note"]) for row in rows)
+    return state_upstream.UpstreamReports("state upstream", HOME, any(row.state in ACTION for row in found), found)
 
-    def execute(cmd: list[str], cwd: Path | None, env: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
-        calls.append((cmd, cwd))
-        return subprocess.CompletedProcess(cmd, code, out, err)
 
-    return execute, calls
+def answering(answer: state_upstream.UpstreamReports | Exception) -> tuple[Any, list[tuple[str, Path, str | None]]]:
+    """A read that gives the answer, or fails with it, and what it was asked"""
+    calls: list[tuple[str, Path, str | None]] = []
+
+    def read(home: str, top: Path, bot_login: str | None) -> state_upstream.UpstreamReports:
+        calls.append((home, top, bot_login))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return read, calls
 
 
 def test_s038_21_the_watch_reports_the_due_asked_and_untrusted_reports(ws: ModuleType, tmp_path: Path) -> None:
     lines = [
-        upstream_line(f"{HOME}#1", "ROUTE_DUE"),
-        upstream_line(f"{HOME}#2", "ASKED"),
-        upstream_line(f"{API}#3", "ANSWERED"),
-        upstream_line(f"{API}#4", "ROUTED"),
-        upstream_line(f"{SDK}#5", "CLOSE_DUE"),
-        upstream_line(f"{SDK}#6", "UNTRUSTED"),
-        upstream_line(f"{SDK}#7", "ASKED"),
+        upstream_row(f"{HOME}#1", "ROUTE_DUE"),
+        upstream_row(f"{HOME}#2", "ASKED"),
+        upstream_row(f"{API}#3", "ANSWERED"),
+        upstream_row(f"{API}#4", "ROUTED"),
+        upstream_row(f"{SDK}#5", "CLOSE_DUE"),
+        upstream_row(f"{SDK}#6", "UNTRUSTED"),
+        upstream_row(f"{SDK}#7", "ASKED"),
     ]
-    execute, calls = spawned(1, "\n".join(lines) + "\n")
-    rows = ws.coordinator_rows(CONFIG, tmp_path / "shipmill.toml", HOME, tmp_path, BOT, execute)
+    read, calls = answering(reports(*lines))
+    w = ws.configured(CONFIG, tmp_path, repo=HOME, bot_login=BOT)
+    rows = ws.upstream_rows(w, read)
     assert [(r.state, r.subject, r.detail) for r in rows] == [
         ("UPSTREAM_DUE", HOME, f"ROUTE_DUE {HOME}#1; ANSWERED {API}#3; CLOSE_DUE {SDK}#5"),
         ("UPSTREAM_ASKED", HOME, f"{HOME}#2 {SDK}#7"),
@@ -605,44 +617,35 @@ def test_s038_21_the_watch_reports_the_due_asked_and_untrusted_reports(ws: Modul
     assert "UPSTREAM_DUE" in ws.AGENT and "UPSTREAM_ASKED" in ws.ACTION and "UPSTREAM_ASKED" not in ws.AGENT
     assert "UPSTREAM_UNTRUSTED" not in ws.ACTION and "UPSTREAM_UNTRUSTED" not in ws.AGENT
     assert all("a note" not in (r.detail + (r.fix or "")) for r in rows)  # refs only, never a report's text (D-16)
-    # one run, in the checkout, with the --bot-login
-    assert calls == [([sys.executable, str(ws.UPSTREAM_STATE), HOME, "--json", "--bot-login", BOT], tmp_path)]
+    # one read, of the checkout, with the --bot-login
+    assert calls == [(HOME, tmp_path, BOT)]
 
 
 def test_s038_21_the_gate_starts_a_session_for_due_reports_only(ws: ModuleType, tmp_path: Path) -> None:
-    def decision(*lines: str) -> Action:
-        execute, _ = spawned(1 if any("_DUE" in line or "ANSWERED" in line for line in lines) else 0, "\n".join(lines))
-        rows = ws.coordinator_rows(CONFIG, tmp_path / "shipmill.toml", HOME, tmp_path, BOT, execute)
+    def decision(*lines: dict[str, str]) -> Action:
+        w = ws.configured(CONFIG, tmp_path, repo=HOME, bot_login=BOT)
+        rows = ws.upstream_rows(w, answering(reports(*lines))[0])
         printed = "\n".join(json.dumps(r.json(), sort_keys=True) for r in rows)
         return decide(parse_findings(printed), [], None, NOW, dt.timedelta(hours=1)).action
 
-    assert decision(upstream_line(f"{API}#3", "ROUTE_DUE")) == Action.LAUNCH
-    assert decision(upstream_line(f"{API}#3", "CLOSE_DUE")) == Action.LAUNCH
-    assert decision(upstream_line(f"{API}#3", "ASKED"), upstream_line(f"{API}#4", "UNTRUSTED")) == Action.QUIET
-    assert decision(upstream_line(f"{API}#4", "ROUTED")) == Action.QUIET
+    assert decision(upstream_row(f"{API}#3", "ROUTE_DUE")) == Action.LAUNCH
+    assert decision(upstream_row(f"{API}#3", "CLOSE_DUE")) == Action.LAUNCH
+    assert decision(upstream_row(f"{API}#3", "ASKED"), upstream_row(f"{API}#4", "UNTRUSTED")) == Action.QUIET
+    assert decision(upstream_row(f"{API}#4", "ROUTED")) == Action.QUIET
 
 
 @pytest.mark.parametrize(
-    ("code", "out", "err"),
+    "message",
     [
-        (2, "", "error: reading the upstream reports of acme/api: Resource not accessible by integration\n"),
-        (2, "", "shipmill: gh --product acme/api needs [agents] app_id\nerror: something\n"),
-        (1, "not json\n", ""),
-        (0, upstream_line(f"{API}#3", "ROUTE_DUE"), ""),  # an exit code its lines don't explain
-        (1, upstream_line(f"{API}#3", "ASKED"), ""),
-        (0, upstream_line("acme/api#x", "ASKED"), ""),
-        (0, upstream_line(f"{API}#3", "WHATEVER"), ""),
-        (3, "", ""),
+        "reading the upstream reports of acme/api: Resource not accessible by integration",
+        "gh --product acme/api needs [agents] app_id\nsomething",
     ],
 )
-def test_s038_21_a_failing_run_is_one_unreadable_row(
-    ws: ModuleType, tmp_path: Path, code: int, out: str, err: str
-) -> None:
-    execute, _ = spawned(code, out, err)
-    rows = ws.coordinator_rows(CONFIG, tmp_path / "shipmill.toml", HOME, tmp_path, BOT, execute)
-    assert [(r.state, r.subject) for r in rows] == [("UPSTREAM_UNREADABLE", HOME)]
-    row = rows[0]
-    assert row.detail.startswith("error:")
+def test_s038_21_a_failing_read_is_one_unreadable_row(ws: ModuleType, tmp_path: Path, message: str) -> None:
+    w = ws.configured(CONFIG, tmp_path, repo=HOME)
+    (row,) = ws.upstream_rows(w, answering(ShipmillError(message))[0])
+    assert (row.state, row.subject) == ("UPSTREAM_UNREADABLE", HOME)
+    assert row.detail == f"error: {message}".splitlines()[0]
     assert row.fix == f"see why: uv run --directory {tmp_path} --no-project python {ws.UPSTREAM_STATE} {HOME}"
     assert row.json()["agent"] is False and "UPSTREAM_UNREADABLE" in ws.ACTION
 
@@ -655,13 +658,12 @@ def test_s038_21_a_failing_run_is_one_unreadable_row(
         '[product]\nhome = "acme/product"\n',  # a component
     ],
 )
-def test_s038_21_without_product_repos_no_upstream_state_runs(
+def test_s038_21_without_product_repos_no_upstream_read_is_made(
     ws: ModuleType, tmp_path: Path, config: str | None
 ) -> None:
-    execute, calls = spawned(1, upstream_line(f"{API}#3", "ROUTE_DUE"))
-    policy = None if config is None else tmp_path / "shipmill.toml"
-    assert ws.coordinator_rows(config, policy, "o/r", tmp_path, BOT, execute) == []
-    assert calls == []
+    read, calls = answering(reports(upstream_row(f"{API}#3", "ROUTE_DUE")))
+    w = ws.watch(tmp_path) if config is None else ws.configured(ws.whole(config), tmp_path)
+    assert ws.upstream_rows(w, read) == [] and calls == []
 
 
 @pytest.mark.parametrize(
@@ -672,10 +674,9 @@ def test_s038_21_without_product_repos_no_upstream_state_runs(
         f'[product]\nrepos = ["{API}"] # one\n[agents]\napp_id = 7\n',
     ],
 )
-def test_s038_21_product_repos_reads_the_same_on_310(ws: ModuleType, tmp_path: Path, text: str) -> None:
+def test_s038_21_product_repos_is_read(ws: ModuleType, tmp_path: Path, text: str) -> None:
     policy = tmp_path / "shipmill.toml"
-    assert ws.product_repos(text, policy) == ws.product_repos_310(text, policy)
-    assert ws.product_repos(text, policy) is not None
+    assert product_repos(text, policy) is not None
 
 
 @pytest.mark.parametrize(
@@ -689,25 +690,8 @@ def test_s038_21_product_repos_reads_the_same_on_310(ws: ModuleType, tmp_path: P
     ],
 )
 def test_s038_21_a_malformed_repos_is_refused(ws: ModuleType, tmp_path: Path, text: str) -> None:
-    with pytest.raises(ws.Refused):
-        ws.product_repos(text, tmp_path / "shipmill.toml")
-    with pytest.raises(ws.Refused):
-        ws.product_repos_310(text, tmp_path / "shipmill.toml")
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        f'[product]\nrepos = ["{API}",\n',  # never closes
-        f'[product]\nrepos = [\n  "{API}",\n]\n',  # an array on several lines: 3.11+ reads it
-        f'[product]\nrepos = ["{API}"] x\n',
-        f'[product]\nrepos.x = ["{API}"]\n',
-        f'[product]\nrepos = ["{API}"]\nrepos = ["{SDK}"]\n',
-    ],
-)
-def test_s038_21_the_310_reader_refuses_repos_it_cant_read(ws: ModuleType, tmp_path: Path, text: str) -> None:
-    with pytest.raises(ws.Refused, match=r"can't read \[product\]"):
-        ws.product_repos_310(text, tmp_path / "shipmill.toml")
+    with pytest.raises(Refused):  # the reader of the other scripts
+        product_repos(text, tmp_path / "shipmill.toml")
 
 
 # -- S-042-7 -------------------------------------------------------------------------------
@@ -724,12 +708,10 @@ def read_check(by: str = BOT) -> dict[str, Any]:
     return read_by(by, depends=(f"{SDK}#9",), check="yes")
 
 
-def checked_forge(
-    us: ModuleType, *comments: dict[str, Any], body: str = CHECKED, reason: str = "COMPLETED", by: str = BOT
-) -> Forge:
+def checked_forge(*comments: dict[str, Any], body: str = CHECKED, reason: str = "COMPLETED", by: str = BOT) -> Forge:
     """A report with a sub-issue closed early and a Depends on pull request merged late, its body
     read by by (read_check)"""
-    forge = Forge(us)
+    forge = Forge()
     read = (read_check(by),) if "## Check" in body else (read_by(by, depends=(f"{SDK}#9",)),)
     forge.add(f"{HOME}#1", *read, *comments, body=body + f"\nDepends on {SDK}#9\n", subs=(f"{API}#40",))
     forge.add(f"{API}#40", labels=(), state="CLOSED", reason=reason, closed_at=EARLY)
@@ -740,21 +722,19 @@ def checked_forge(
 CHILDREN = f"children 2/2 closed {API}#40:closed {SDK}#9:merged"
 
 
-def test_s042_7_a_report_with_a_check_whose_children_landed_reads_verify_due(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = checked_forge(us)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+def test_s042_7_a_report_with_a_check_whose_children_landed_reads_verify_due(tmp_path: Path) -> None:
+    forge = checked_forge()
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("VERIFY_DUE", f"{CHILDREN}: run its ## Check")})
-    assert "VERIFY_DUE" in us.ACTION and "CHECK_FAILED" in us.ACTION
+    assert {ReportState.VERIFY_DUE, ReportState.CHECK_FAILED} <= set(ACTION)
     # the same report without a check reads CLOSE_DUE as before
-    forge = checked_forge(us, body="The index warns on a new key.\n\nCheck it in production.\n")
-    code, rows = run_state(us, forge, checkout(tmp_path / "plain"), capsys, "--bot-login", BOT)
+    forge = checked_forge(body="The index warns on a new key.\n\nCheck it in production.\n")
+    code, rows = run_state(forge, checkout(tmp_path / "plain"), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("CLOSE_DUE", f"completed, {CHILDREN}")})
     # an open child still reads ROUTED with a check, and nothing is due
-    forge = checked_forge(us)
+    forge = checked_forge()
     forge.issues[("acme", "api", 40)].update(state="OPEN", stateReason=None, closedAt=None)
-    code, rows = run_state(us, forge, checkout(tmp_path / "open"), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path / "open"), "--bot-login", BOT)
     assert (code, states(rows)) == (0, {f"{HOME}#1": ("ROUTED", f"children 1/2 closed {API}#40:open {SDK}#9:merged")})
 
 
@@ -768,10 +748,10 @@ def test_s042_7_a_report_with_a_check_whose_children_landed_reads_verify_due(
     ],
 )
 def test_s042_7_a_trusted_check_failed_comment_after_the_newest_close_reads_check_failed(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], comment: dict[str, Any]
+    tmp_path: Path, comment: dict[str, Any]
 ) -> None:
-    forge = checked_forge(us, said("looking", at=BETWEEN), comment)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    forge = checked_forge(said("looking", at=BETWEEN), comment)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("CHECK_FAILED", f"check failed {AFTER} {CHILDREN}")})
 
 
@@ -784,45 +764,39 @@ def test_s042_7_a_trusted_check_failed_comment_after_the_newest_close_reads_chec
         said("The check failed.\n" + FAILED, "amy", "OWNER", at=AFTER),  # the marker isn't its first line
     ],
 )
-def test_s042_7_any_other_check_failed_comment_leaves_it_verify_due(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], comment: dict[str, Any]
-) -> None:
-    forge = checked_forge(us, comment)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+def test_s042_7_any_other_check_failed_comment_leaves_it_verify_due(tmp_path: Path, comment: dict[str, Any]) -> None:
+    forge = checked_forge(comment)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("VERIFY_DUE", f"{CHILDREN}: run its ## Check")})
 
 
-def test_s042_7_the_bot_s_check_failed_comment_counts_only_with_the_bot_login(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_s042_7_the_bot_s_check_failed_comment_counts_only_with_the_bot_login(tmp_path: Path) -> None:
     # without --bot-login the maintainer's own account reads the body (D-16)
-    forge = checked_forge(us, said(FAILED, BOT, "NONE", bot=True, at=AFTER), body=CHECKED, by="maria")
+    forge = checked_forge(said(FAILED, BOT, "NONE", bot=True, at=AFTER), body=CHECKED, by="maria")
     forge.issues[("acme", "product", 1)].update(author={"__typename": "User", "login": "amy"})
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys)
+    code, rows = run_state(forge, checkout(tmp_path))
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("VERIFY_DUE", f"{CHILDREN}: run its ## Check")})
 
 
 @pytest.mark.parametrize("failed", [False, True])
 def test_s042_7_a_child_closed_as_not_planned_reads_close_due_not_planned_over_the_check(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], failed: bool
+    tmp_path: Path, failed: bool
 ) -> None:
     comments = [said(FAILED, "amy", "OWNER", at=AFTER)] if failed else []
-    forge = checked_forge(us, *comments, reason="NOT_PLANNED")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    forge = checked_forge(*comments, reason="NOT_PLANNED")
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     note = f"not_planned, children 2/2 closed {API}#40:not_planned {SDK}#9:merged"
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("CLOSE_DUE", note)})
 
 
-def test_s042_7_a_fix_child_closed_after_the_check_failed_makes_it_verify_due_again(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = checked_forge(us, said(FAILED, "amy", "OWNER", at=AFTER))
+def test_s042_7_a_fix_child_closed_after_the_check_failed_makes_it_verify_due_again(tmp_path: Path) -> None:
+    forge = checked_forge(said(FAILED, "amy", "OWNER", at=AFTER))
     forge.issues[("acme", "product", 1)]["subs"] = (f"{API}#40", f"{API}#41")
     forge.add(f"{API}#41", labels=())
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)[f"{HOME}#1"][0]) == (0, "ROUTED")
     forge.issues[("acme", "api", 41)].update(state="CLOSED", stateReason="COMPLETED", closedAt="2026-10-22T10:00:00Z")
-    code, rows = run_state(us, forge, checkout(tmp_path / "fixed"), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path / "fixed"), "--bot-login", BOT)
     note = f"children 3/3 closed {API}#40:closed {API}#41:closed {SDK}#9:merged: run its ## Check"
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("VERIFY_DUE", note)})
 
@@ -834,11 +808,9 @@ WAITING = threads.check_waiting('`@amy` answered "leave it open": she runs the #
     "comment",
     [said(WAITING, BOT, "NONE", bot=True, at=AFTER), said(WAITING, "max", "MEMBER", at=AFTER)],
 )
-def test_s042_14_a_trusted_check_waiting_comment_reads_asked(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], comment: dict[str, Any]
-) -> None:
-    forge = checked_forge(us, comment)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+def test_s042_14_a_trusted_check_waiting_comment_reads_asked(tmp_path: Path, comment: dict[str, Any]) -> None:
+    forge = checked_forge(comment)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (0, {f"{HOME}#1": ("ASKED", f"check waiting on @amy since {AFTER} {CHILDREN}")})
 
 
@@ -850,53 +822,37 @@ def test_s042_14_a_trusted_check_waiting_comment_reads_asked(
         said(WAITING, "amy", "OWNER", at=BETWEEN),  # before the newest close, the Depends on pull request's
     ],
 )
-def test_s042_14_any_other_check_waiting_comment_leaves_it_verify_due(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], comment: dict[str, Any]
-) -> None:
-    forge = checked_forge(us, comment)
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+def test_s042_14_any_other_check_waiting_comment_leaves_it_verify_due(tmp_path: Path, comment: dict[str, Any]) -> None:
+    forge = checked_forge(comment)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("VERIFY_DUE", f"{CHILDREN}: run its ## Check")})
 
 
-def test_s042_14_a_check_failed_comment_after_it_reads_check_failed(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_s042_14_a_check_failed_comment_after_it_reads_check_failed(tmp_path: Path) -> None:
     later = "2026-10-22T10:00:00Z"
-    forge = checked_forge(us, said(WAITING, "amy", "OWNER", at=AFTER), said(FAILED, "amy", "OWNER", at=later))
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    forge = checked_forge(said(WAITING, "amy", "OWNER", at=AFTER), said(FAILED, "amy", "OWNER", at=later))
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (1, {f"{HOME}#1": ("CHECK_FAILED", f"check failed {later} {CHILDREN}")})
 
 
-def test_s042_7_an_untrusted_report_with_a_check_stays_untrusted(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = checked_forge(us, said(FAILED, "amy", "OWNER", at=AFTER))
+def test_s042_7_an_untrusted_report_with_a_check_stays_untrusted(tmp_path: Path) -> None:
+    forge = checked_forge(said(FAILED, "amy", "OWNER", at=AFTER))
     forge.issues[("acme", "product", 1)].update(author={"__typename": "User", "login": "eve"}, authorAssociation="NONE")
-    code, rows = run_state(us, forge, checkout(tmp_path), capsys, "--bot-login", BOT)
+    code, rows = run_state(forge, checkout(tmp_path), "--bot-login", BOT)
     assert (code, states(rows)) == (0, {f"{HOME}#1": ("UNTRUSTED", "opened by @eve (none)")})
 
 
-def test_s042_7_a_closed_child_without_a_close_time_exits_2(
-    us: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    forge = checked_forge(us, by="maria")  # read by the maintainer's own account: no --bot-login
+def test_s042_7_a_closed_child_without_a_close_time_exits_2(tmp_path: Path) -> None:
+    forge = checked_forge(by="maria")  # read by the maintainer's own account: no --bot-login
     forge.issues[("other-org", "sdk", 9)]["closedAt"] = None
-    with pytest.raises(SystemExit) as stopped:
-        us.main(
-            [HOME],
-            forge.readers,
-            checkout(tmp_path),
-        )
-    assert stopped.value.code == 2
-    out, err = capsys.readouterr()
-    assert out == "" and f"no close time for its closed children {SDK}#9" in err
+    assert f"no close time for its closed children {SDK}#9" in refused(forge, checkout(tmp_path))
 
 
-def test_s042_7_the_comments_and_children_queries_ask_for_their_times(us: ModuleType) -> None:
+def test_s042_7_the_comments_and_children_queries_ask_for_their_times() -> None:
     # parent_check dates a check-failed comment against the newest child close, and the body's
     # createdAt binds its reading (spec 160)
-    assert us.REPORT.count("createdAt") == 2 and us.COMMENTS.count("createdAt") == 1
-    assert "closedAt" in us.REPORT and us.children_query(1).count("closedAt") == 2
+    assert upstream_reads.REPORT.count("createdAt") == 2 and upstream_reads.COMMENTS.count("createdAt") == 1
+    assert "closedAt" in upstream_reads.REPORT and upstream_reads.children_query(1).count("closedAt") == 2
 
 
 # -- S-042-8 -------------------------------------------------------------------------------
@@ -904,31 +860,23 @@ def test_s042_7_the_comments_and_children_queries_ask_for_their_times(us: Module
 
 def test_s042_8_the_upstream_due_row_names_verify_due_and_check_failed_reports(ws: ModuleType, tmp_path: Path) -> None:
     lines = [
-        upstream_line(f"{HOME}#1", "CHECK_FAILED"),
-        upstream_line(f"{API}#3", "VERIFY_DUE"),
-        upstream_line(f"{SDK}#5", "CLOSE_DUE"),
-        upstream_line(f"{SDK}#6", "ROUTED"),
+        upstream_row(f"{HOME}#1", "CHECK_FAILED"),
+        upstream_row(f"{API}#3", "VERIFY_DUE"),
+        upstream_row(f"{SDK}#5", "CLOSE_DUE"),
+        upstream_row(f"{SDK}#6", "ROUTED"),
     ]
-    execute, _ = spawned(1, "\n".join(lines) + "\n")
-    rows = ws.coordinator_rows(CONFIG, tmp_path / "shipmill.toml", HOME, tmp_path, BOT, execute)
+    w = ws.configured(CONFIG, tmp_path, repo=HOME, bot_login=BOT)
+    rows = ws.upstream_rows(w, answering(reports(*lines))[0])
     assert [(r.state, r.detail) for r in rows] == [
         ("UPSTREAM_DUE", f"CLOSE_DUE {SDK}#5; VERIFY_DUE {API}#3; CHECK_FAILED {HOME}#1"),
     ]
     assert rows[0].json()["agent"] is True
     for state in ("VERIFY_DUE", "CHECK_FAILED"):
         # the gate starts the coordinator's session for either alone
-        execute, _ = spawned(1, upstream_line(f"{API}#3", state) + "\n")
-        found = ws.coordinator_rows(CONFIG, tmp_path / "shipmill.toml", HOME, tmp_path, BOT, execute)
+        found = ws.upstream_rows(w, answering(reports(upstream_row(f"{API}#3", state)))[0])
         assert [(r.state, r.detail) for r in found] == [("UPSTREAM_DUE", f"{state} {API}#3")]
         printed = "\n".join(json.dumps(r.json(), sort_keys=True) for r in found)
         assert decide(parse_findings(printed), [], None, NOW, dt.timedelta(hours=1)).action == Action.LAUNCH
-    # upstream_state.py's exit-1 states are the watch's, in one order
-    sys.path.insert(0, str(SCRIPTS))
-    try:
-        us = load("upstream_state_s042_8", SCRIPTS / "upstream_state.py")
-    finally:
-        sys.path.remove(str(SCRIPTS))
-    assert ws.UPSTREAM_ACTION == us.ACTION and frozenset(us.STATES) == ws.UPSTREAM_STATES
 
 
 def test_s042_8_the_watch_counts_check_failed_as_a_triage_action(ws: ModuleType) -> None:
@@ -936,3 +884,38 @@ def test_s042_8_the_watch_counts_check_failed_as_a_triage_action(ws: ModuleType)
     found = ws.intake("o/r", 1, line + "\n", [], lambda n: [])
     assert [(r.state, r.detail, r.json()["agent"]) for r in found] == [("ISSUES", "CHECK_FAILED #12", True)]
     assert {"VERIFY_DUE", "CHECK_FAILED"} <= ws.TRIAGE_ACTION
+
+
+# -- S-169-20: the command in commands/ ------------------------------------------------------------
+
+
+def test_s169_20_state_upstream_refuses_its_arguments_before_any_read(tmp_path: Path) -> None:
+    assert "home must be owner/name" in refusal(*WORDS, "acme")
+    assert "home must be owner/name" in refusal(*WORDS, "acme/..")
+    assert "--bot-login must not be empty" in refusal(*WORDS, HOME, "--bot-login", " ")
+    assert "required: owner/name" in refusal(*WORDS)
+    shown = help_of(*WORDS)
+    assert "Exit 1 when a report needs the coordinator" in shown and all(state in shown for state in ReportState)
+
+
+def test_s169_20_state_upstream_outside_a_home_checkout_is_refused(tmp_path: Path) -> None:
+    inited_checkout(tmp_path)
+    said = refusal("--repo", str(tmp_path), *WORDS, HOME)
+    assert said.startswith(
+        f"no .github/shipmill.toml at origin/HEAD in {tmp_path.resolve()}: run `state upstream` in the home repo's"
+    )
+
+
+def test_s169_20_state_upstream_reads_the_settings_of_the_checkouts_top(tmp_path: Path) -> None:
+    forge = Forge()
+    forge.add(f"{HOME}#1")
+    inside = checkout(tmp_path) / "src" / "deep"
+    inside.mkdir(parents=True)
+    assert run_state(forge, inside) == (1, [{"ref": f"{HOME}#1", "state": "ROUTE_DUE", "note": "no children"}])
+
+
+def test_s169_20_state_upstream_reads_the_settings_strictly(tmp_path: Path) -> None:
+    """A changed case: the whole config is read, not [product] alone, so a key it doesn't know refuses"""
+    done = ran_state(product_forge(), checkout(tmp_path, f"no_such_key = 1\n{CONFIG}"))
+    (found,) = json.loads(done.out)["refusals"]
+    assert (done.code, "no_such_key" in found["message"]) == (2, True), found

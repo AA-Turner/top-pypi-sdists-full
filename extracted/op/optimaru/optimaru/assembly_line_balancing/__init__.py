@@ -169,16 +169,15 @@ def solve(
     ``config`` becomes the base settings (None = engine defaults: 30 s budget, ALNS on).
     Explicit keyword arguments override config. A zero time budget
     (``time_limit_seconds=0``) returns the construction, or a complete warm-start seed,
-    unchanged; ``SolverConfig.step_count_limit = N`` bounds the search to N steps (0 = no
+    unchanged; ``config.stop.step_limit = N`` bounds the search to N steps (0 = no
     step limit). ``stop_at_first_feasible`` stops as soon as hard 0 is reached.
 
     ``full_assert`` re-verifies every incremental score against a full recompute
     (a debugging aid; much slower).
 
     ``constraints`` picks the cost function directly (see `optimaru.assembly_line_balancing.constraints`);
-    only the listed constraints are scored, a name picked several times once per pick, and the
-    solve is single-start (``parallel_solver_count`` is ignored there). None uses every default
-    constraint at its default weight::
+    only the listed constraints are scored, a name picked several times once per pick. None uses
+    every default constraint at its default weight::
 
         from optimaru.assembly_line_balancing.constraints import get_constraints
         solved = alb.solve(problem, constraints=get_constraints())

@@ -1,8 +1,9 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: lazy-model
-Version: 0.4.0
+Version: 0.4.1
 Summary: 
 License: Apache-2.0
+License-File: LICENSE
 Author: Roman Right
 Author-email: roman-right@protonmail.com
 Requires-Python: >=3.9,<4.0
@@ -10,8 +11,15 @@ Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: pydantic (>=1.9.0)
 Description-Content-Type: text/markdown
+
+> **Deprecated: lazy-model is no longer maintained. Lazy parsing is built into Beanie from 2.3.**
 
 # Lazy parsing for Pydantic models
 

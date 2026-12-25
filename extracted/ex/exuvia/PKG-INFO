@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.167
+Version: 0.4.182
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -29,6 +29,8 @@ Requires-Dist: websockets>=13
 Requires-Dist: xlsxwriter>=3.1
 Provides-Extra: charts
 Requires-Dist: vl-convert-python>=1.7; extra == 'charts'
+Provides-Extra: clickhouse
+Requires-Dist: clickhouse-connect>=1.14; extra == 'clickhouse'
 Provides-Extra: dev
 Requires-Dist: pytest>=8; extra == 'dev'
 Provides-Extra: iceberg
@@ -38,6 +40,7 @@ Provides-Extra: postgres
 Requires-Dist: psycopg[binary]>=3.2; extra == 'postgres'
 Provides-Extra: sources
 Requires-Dist: adbc-driver-postgresql>=1.11; extra == 'sources'
+Requires-Dist: clickhouse-connect>=1.14; extra == 'sources'
 Requires-Dist: oracledb>=3.4; extra == 'sources'
 Description-Content-Type: text/markdown
 
@@ -102,7 +105,7 @@ the scheduling and storage of an orchestrator without slow deploy loops:
 | Scheduling | none | whole DAG / asset jobs | **per node, cron or live when a view opens** |
 | Iteration loop | fast | slow (deploy) | **fast — edit, run, inspect data and UI** |
 | Reading it | top to bottom | a DAG diagram and a run log | **a canvas, or the same graph as a notebook** |
-| Outputs | in memory, gone when the kernel restarts | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
+| Outputs | the last one, inside the notebook file | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
 | AI | sidebar chat | none | **built-in & MCP agents that build, run and visually test apps, plus `exuvia.llm` in nodes** |
 | Apps and UI | widgets and HTML built from Python | none (a separate web app) | **views: TypeScript, React and CSS served as standalone apps** |
 | Telling people | export it and send it yourself | an email when a task fails | **email reports with charts and view pictures, a run-by-run timeline, and a Data API** |
@@ -167,6 +170,7 @@ building: see below.
 To run agents as nodes, try the [local Codex CLI example](https://github.com/rlancer/exuvia/blob/main/examples/cli_agents/README.md).
 Push a brief and two Codex sessions review it in parallel. A third uses both
 answers to recommend a next step. All three use your local ChatGPT login.
+The [cloud session example](https://github.com/rlancer/exuvia/blob/main/examples/cloud_session/README.md) hands the work to a Claude Code session in the cloud instead.
 
 ## Set up with your agent
 
@@ -230,8 +234,8 @@ on GitHub:
 - **Building apps:** [The canvas](https://github.com/rlancer/exuvia/blob/main/docs/canvas.md) · [Views](https://github.com/rlancer/exuvia/blob/main/docs/views.md) · [Static / edge publishing](https://github.com/rlancer/exuvia/blob/main/docs/publish-views.md) · [Live nodes](https://github.com/rlancer/exuvia/blob/main/docs/live-nodes.md) · [Documents](https://github.com/rlancer/exuvia/blob/main/docs/documents.md) · [Downloads](https://github.com/rlancer/exuvia/blob/main/docs/downloads.md)
 - **AI and agents:** [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) · [MCP](https://github.com/rlancer/exuvia/blob/main/docs/mcp.md)
 - **Automation and delivery:** [Timeline](https://github.com/rlancer/exuvia/blob/main/docs/timeline.md) · [Email from nodes](https://github.com/rlancer/exuvia/blob/main/docs/node-email.md) · [Publishing](https://github.com/rlancer/exuvia/blob/main/docs/publishing.md)
-- **Deployment and administration:** [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) · [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) · [Hub](https://github.com/rlancer/exuvia/blob/main/docs/hub.md) · [Storage](https://github.com/rlancer/exuvia/blob/main/docs/storage.md) · [Records](https://github.com/rlancer/exuvia/blob/main/docs/records.md)
-- **Reference:** [Command line](https://github.com/rlancer/exuvia/blob/main/docs/command-line.md) · [HTTP API](https://github.com/rlancer/exuvia/blob/main/docs/http-api.md) · [Architecture](https://github.com/rlancer/exuvia/blob/main/docs/architecture.md) · [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md) · [Status](https://github.com/rlancer/exuvia/blob/main/docs/status.md)
+- **Deployment and administration:** [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) · [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) · [Hub](https://github.com/rlancer/exuvia/blob/main/docs/hub.md) · [Isolated projects](https://github.com/rlancer/exuvia/blob/main/docs/isolation.md) · [Storage](https://github.com/rlancer/exuvia/blob/main/docs/storage.md) · [Records](https://github.com/rlancer/exuvia/blob/main/docs/records.md)
+- **Reference:** [Command line](https://github.com/rlancer/exuvia/blob/main/docs/command-line.md) · [HTTP API](https://github.com/rlancer/exuvia/blob/main/docs/http-api.md) · [Architecture](https://github.com/rlancer/exuvia/blob/main/docs/architecture.md) · [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md)
 
 ## Contributing
 
@@ -239,11 +243,9 @@ See [CONTRIBUTING.md](https://github.com/rlancer/exuvia/blob/main/CONTRIBUTING.m
 for setting up a checkout, running tests, building the UI, image and website,
 and how releases work.
 
-## Status
+## Bugs and requests
 
-Prototype — see [Status](https://github.com/rlancer/exuvia/blob/main/docs/status.md)
-for what is built and what is not yet implemented. Found a bug, or something
-missing? Open an issue at
+Found a bug, or something missing? Open an issue at
 [github.com/rlancer/exuvia/issues](https://github.com/rlancer/exuvia/issues) (or
 have your agent draft one with `report_issue`).
 

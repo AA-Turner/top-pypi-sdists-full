@@ -9,11 +9,10 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import networkx
-from cle import SymbolType
 
 from angr import ailment
 from angr.analyses.analysis import AnalysesHub, Analysis
-from angr.analyses.cfg import CFGFast
+from angr.analyses.cfg import CFGBase
 from angr.analyses.typehoon.typehoon import Typehoon
 from angr.analyses.typehoon.typevars import TypeVariableManager
 from angr.enums import Flavors
@@ -21,9 +20,10 @@ from angr.errors import AngrAIError, AngrDecompilationComplexityError
 from angr.go.optimization_passes import get_go_optimization_passes
 from angr.go.typehoon.typehoon import GoTypehoon
 from angr.knowledge_plugins.functions.function import Function
+from angr.knowledge_plugins.variables.data_symbols import data_symbol_table
 from angr.rust.optimization_passes import get_rust_optimization_passes
 from angr.rust.typehoon.typehoon import RustTypehoon
-from angr.sim_variable import SimMemoryVariable, SimRegisterVariable, SimStackVariable
+from angr.sim_variable import SimRegisterVariable, SimStackVariable
 from angr.utils import timethis
 from angr.utils.garbage_collection import large_young_generation
 from angr.utils.loader import is_in_readonly_section, is_in_readonly_segment
@@ -47,6 +47,7 @@ from .notes import DecompilationNote
 from .optimization_passes.optimization_pass import OptimizationPassStage
 from .presets import DECOMPILATION_PRESETS, DecompilationPreset
 from .region_identifier import RegionIdentifier
+from .region_simplifiers.conditional_update import ConditionalUpdateUnfolder
 from .sequence_walker import SequenceWalker
 from .structured_codegen import DummyStructuredCodeGenerator
 from .structured_codegen.c import CStructuredCodeGenerator
@@ -174,7 +175,7 @@ class Decompiler(Analysis):
     def __init__(
         self,
         func: Function | str | int,
-        cfg: CFGFast | CFGModel | None = None,
+        cfg: CFGBase | CFGModel | None = None,
         options=None,
         preset: str | DecompilationPreset | None = None,
         optimization_passes=None,
@@ -212,19 +213,12 @@ class Decompiler(Analysis):
         if not isinstance(func, Function):
             func = self.kb.functions[func]
         self.func: Function = func
-        if self.func.evicted:
-            l.warning(
-                "The Function instance %r has been evicted. Pass in a non-evicted Function instance or the "
-                "function address instead to avoid unexpected decompilation output caused by using out-dated "
-                "data.",
-                func,
-            )
 
         self._flavor = flavor
 
         if cfg is None:
             cfg = self.func._function_manager.kb.cfgs.get_most_accurate()
-        self._cfg = cfg.model if isinstance(cfg, CFGFast) else cfg
+        self._cfg = cfg.model if isinstance(cfg, CFGBase) else cfg
         self._options = self._parse_options(options) if options else []
         self.options_by_class: defaultdict[str, list[tuple[DecompilationOption, Any]]] = defaultdict(list)
         for o, v in self._options:
@@ -756,6 +750,7 @@ class Decompiler(Analysis):
 
             # rewrite the sequence node to remove phi expressions
             seq_node = self.transform_seqnode_from_ssa(seq_node)
+            ConditionalUpdateUnfolder(seq_node, clinic._ail_manager)
 
             # update memory data
             if self._cfg is not None and self._update_memory_data:
@@ -1000,21 +995,8 @@ class Decompiler(Analysis):
         return seq_node
 
     def _set_global_variables(self):
-        global_variables = self.kb.variables["global"]
-        for symbol in self.project.loader.main_object.symbols:
-            if symbol.type == SymbolType.TYPE_OBJECT:
-                # we do not recreate a global variable that already exists, because we would lose the types that earlier
-                # decompilations inferred for the global variable
-                if global_variables.get_global_variables(symbol.rebased_addr):
-                    continue
-                ident = global_variables.next_variable_ident("global")
-                variable = SimMemoryVariable(symbol.rebased_addr, symbol.size or 1, name=symbol.name, ident=ident)
-                variable.renamed = True
-                global_variables.set_variable(
-                    "global",
-                    symbol.rebased_addr,
-                    variable,
-                )
+        table = data_symbol_table(self.project.loader.main_object)
+        self.kb.variables["global"].add_data_symbol_variables(table)
 
     def reflow_variable_types(self, cache: DecompilationCache):
         """
@@ -1093,6 +1075,7 @@ class Decompiler(Analysis):
                 stackvar_max_sizes=tv_max_sizes,
                 tv_manager=tv_manager,
             )
+            tp.update_generated_structs(self.func.addr)
             tp.update_variable_types(
                 self.func.addr,
                 {v: t for v, t in var_to_typevar.items() if isinstance(v, (SimRegisterVariable, SimStackVariable))},

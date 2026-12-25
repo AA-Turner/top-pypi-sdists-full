@@ -28,21 +28,24 @@ if triton is not None:
         page_size,
         num_slots,
         HD: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         t = tl.program_id(0)
+        h = tl.program_id(1)
         slot = tl.load(slot_ptr + t).to(tl.int64)
         # index_put_'s wrap of a negative index (Python floor division).
         slot = tl.where(slot < 0, slot + num_slots, slot)
         page = slot // page_size
         off = slot - page * page_size
         base = cache_ptr + page * page_stride + off * token_stride
+        h_off = h * HEAD_DIM
         cols = tl.arange(0, BLOCK)
-        m = cols < HD
-        kk = tl.load(k_ptr + t * k_row_stride + cols, mask=m)
-        vv = tl.load(v_ptr + t * v_row_stride + cols, mask=m)
-        tl.store(base + cols, kk.to(cache_ptr.dtype.element_ty), mask=m)
-        tl.store(base + HD + cols, vv.to(cache_ptr.dtype.element_ty), mask=m)
+        m = cols < HEAD_DIM
+        kk = tl.load(k_ptr + t * k_row_stride + h_off + cols, mask=m)
+        vv = tl.load(v_ptr + t * v_row_stride + h_off + cols, mask=m)
+        tl.store(base + h_off + cols, kk.to(cache_ptr.dtype.element_ty), mask=m)
+        tl.store(base + HD + h_off + cols, vv.to(cache_ptr.dtype.element_ty), mask=m)
 
 
 def bypass_scatter_serves(kv_cache: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> bool:
@@ -70,8 +73,10 @@ def bypass_scatter(
     n = int(num_tokens)
     if n <= 0:
         return
-    hd = int(num_kv_heads) * int(head_dim)
-    _bypass_scatter_kernel[(n,)](
+    h = int(num_kv_heads)
+    d = int(head_dim)
+    hd = h * d
+    _bypass_scatter_kernel[(n, h)](
         k,
         v,
         slot_mapping,
@@ -83,5 +88,6 @@ def bypass_scatter(
         int(kv_cache.shape[1]),
         int(kv_cache.shape[0]) * int(kv_cache.shape[1]),
         HD=hd,
-        BLOCK=triton.next_power_of_2(hd),
+        HEAD_DIM=d,
+        BLOCK=triton.next_power_of_2(d),
     )

@@ -28,6 +28,15 @@ from bitfab.sandbox import (
     sandbox_now,
 )
 from bitfab.service_calls import ServiceCallHeldBackError, refuse, sending_own_call
+from bitfab.when_no_recording import (
+    FAIL,
+    checked_when_no_recording,
+    fails_unrecorded,
+    keep_mark,
+    mark_start,
+    no_recording_message,
+    started_empty,
+)
 
 GITHUB_SANDBOX_NAME = "GitHub"
 API_URL = "https://api.github.com"
@@ -53,6 +62,8 @@ WHOLE_MAX_PAGES = 30
 MAX_SAVED_ANSWER_BYTES = 4 * 1024 * 1024
 READ_REAL_WRITE_FAKE = "read-real-write-fake"
 READ_WHOLE_OBJECT = "test-read-whole-object"
+SEARCH_CODE_PATH = "/search/code"
+SEARCH_CODE = f"GET {SEARCH_CODE_PATH}"
 GITHUB_MODES = (READ_REAL_WRITE_FAKE, READ_WHOLE_OBJECT)
 GITHUB_SPAN_PREFIX = "github."
 MISSING = object()
@@ -338,6 +349,8 @@ def stored_reader(state: dict[str, Any]) -> Reader:
     def read(path: str, accept: str) -> tuple[int, dict[str, str], bytes]:
         saved = (state.get("readAnswers") or {}).get(read_answer_key(path, accept))
         if not isinstance(saved, dict):
+            if fails_unrecorded(state):
+                raise _no_recording(f"GET {path}", READ_WHOLE_OBJECT)
             missed = state.setdefault("notRecorded", [])
             if path not in missed:
                 missed.append(path)
@@ -354,6 +367,32 @@ def stored_reader(state: dict[str, Any]) -> Reader:
         return int(saved["status"]), dict(saved.get("headers") or {}), body_bytes
 
     return read
+
+
+class GitHubNotRecordedError(ServiceCallHeldBackError):
+    pass
+
+
+def _no_recording(what: str, mode: str) -> GitHubNotRecordedError:
+    return refuse(
+        GitHubNotRecordedError(
+            no_recording_message(GITHUB_SANDBOX_NAME, "github", mode, what)
+        )
+    )
+
+
+def _without_snapshot(
+    state: dict[str, Any], upstream: Upstream, what: str, repo: str
+) -> dict[str, Any]:
+    if fails_unrecorded(state):
+        mode = READ_WHOLE_OBJECT if upstream.whole_objects else READ_REAL_WRITE_FAKE
+        raise _no_recording(what, mode)
+    if not started_empty(state):
+        return _no_snapshot(repo)
+    if what == SEARCH_CODE:
+        found = {"total_count": 0, "incomplete_results": False, "items": []}
+        return _result(200, found, "started-empty")
+    return _not_found("started-empty")
 
 
 def empty_writes() -> dict[str, Any]:
@@ -394,8 +433,8 @@ def state_from_snapshot(snapshot: Any) -> dict[str, Any]:
     notes = list(given.get("notes") or [])
     if not repos:
         notes.append(
-            "The original trace has no GitHub snapshot, so every repo call answers "
-            "404 instead of guessing which commit the repo was at."
+            "The original trace has no GitHub snapshot, so the sandbox cannot tell "
+            "which commit a repo was at."
         )
     return {
         "capturedAt": given.get("capturedAt"),
@@ -2456,7 +2495,7 @@ def _search_code(
     )
     repos = state["repos"]
     if not repos:
-        return _no_snapshot(repo_name or "the repo")
+        return _without_snapshot(state, upstream, SEARCH_CODE, repo_name or "the repo")
     repo = (
         _find_repo(state, repo_name)
         if repo_name
@@ -2554,7 +2593,8 @@ def _route_repo(
 ) -> dict[str, Any]:
     name = f"{found.group('owner')}/{found.group('name')}"
     if not state["repos"]:
-        return _no_snapshot(name)
+        what = f"{method} {found.group(0)}"
+        return _without_snapshot(state, upstream, what, name)
     repo = _find_repo(state, name)
     if repo is None:
         return _not_in_snapshot(name)
@@ -2590,7 +2630,7 @@ def answer_github_request(
     body = params.get("body")
     if method == "POST" and TOKEN_PATH.match(path):
         return _installation_token()
-    if method == "GET" and path == "/search/code":
+    if method == "GET" and path == SEARCH_CODE_PATH:
         return _search_code(state, upstream, query)
     found = REPO_PATH.match(path)
     if found is None:
@@ -2648,6 +2688,8 @@ def answer_github_call(
     params = dict(call.kwargs)
     try:
         answer = answer_github_request(state, upstream, params)
+    except GitHubNotRecordedError:
+        raise
     except Exception as error:
         if _is_write(params):
             raise refuse(
@@ -2686,6 +2728,8 @@ def github_sandbox(
     cache_dir: str | os.PathLike[str] | None = None,
     mode: str = READ_REAL_WRITE_FAKE,
     _reader: Reader | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The GitHub sandbox: answers GitHub REST calls during replay as of the trace's time.
 
@@ -2728,9 +2772,25 @@ def github_sandbox(
             code search are never saved, so they answer 404 in this mode.
             Writes stay in the sandbox in both modes. The test mode may
             change or be removed.
+        when_no_recording: What a replay does with a trace that has no
+            GitHub recording it can use (no snapshot), such as one from before GitHub
+            recording was turned on. ``"fail"`` (default) fails the replay item
+            on the first call that needs GitHub's original data, even when the
+            replayed code catches the error, and the error names the ways to
+            replay it. ``"empty"`` starts from an empty GitHub instead: code
+            search finds nothing and every other repository read or write gets a
+            404, and the replay goes on. A trace that did record GitHub is
+            replayed from its recording either way, and with ``start`` this has
+            no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
 
     Raises:
-        ValueError: When ``mode`` is not one of the sandbox's modes.
+        ValueError: When ``mode`` or ``when_no_recording`` is not one the
+            sandbox has.
     """
     if mode not in GITHUB_MODES:
         raise ValueError(
@@ -2738,7 +2798,13 @@ def github_sandbox(
             f"{', '.join(repr(m) for m in GITHUB_MODES)}."
         )
     upstream = make_upstream(token, cache_dir, _reader, mode == READ_WHOLE_OBJECT)
-    chosen = start or recorded_state
+    when = checked_when_no_recording(GITHUB_SANDBOX_NAME, when_no_recording)
+
+    def start_from_trace(ctx: SandboxStartCtx) -> dict[str, Any]:
+        state = state_from_snapshot(recorded_state(ctx))
+        if state["repos"] and mode != READ_WHOLE_OBJECT:
+            return state
+        return mark_start(state, ctx, when)
 
     return Sandbox(
         name=GITHUB_SANDBOX_NAME,
@@ -2746,8 +2812,11 @@ def github_sandbox(
         handle=lambda state, call: answer_github_call(state, call, upstream),
         is_write=is_github_write,
         accessed_object=github_accessed_object,
-        start=lambda ctx: state_from_snapshot(chosen(ctx)),
+        start=start_from_trace
+        if start is None
+        else lambda ctx: state_from_snapshot(start(ctx)),
         integration="github",
         mode=mode,
-        load=lambda _ctx, value: state_from_snapshot(value),
+        inside_trace_only=inside_trace_only,
+        load=lambda _ctx, value: keep_mark(state_from_snapshot(value), value, when),
     )

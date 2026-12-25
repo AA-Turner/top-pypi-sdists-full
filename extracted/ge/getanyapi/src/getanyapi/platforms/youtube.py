@@ -287,7 +287,7 @@ class YoutubeCommunityPostCommentsInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     requireFields: NotRequired[list[Literal["replies"] | str]]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `likes` or `replies`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `replies`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     url: Required[str]
@@ -412,7 +412,7 @@ class YoutubeSearchHashtagInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     type: NotRequired[Literal["all"]]
-    """Content filter. Only "all" is served: no source we buy returns a Shorts row with the channel and publish time this endpoint requires."""
+    """Content filter. Only "all" is served: the videos YouTube lists under the hashtag, Shorts among them where the serving source has them."""
 
 
 class YoutubeSearchShortsInput(TypedDict, total=False):
@@ -752,11 +752,11 @@ class YoutubeChannelLivesLive(BaseModel):
     )
     length_text: str | None = Field(
         alias="lengthText",
-        description="Stream length as YouTube shows it, such as 3:29:31, or LIVE while it is streaming; null when the serving source does not report it.",
+        description="Stream length as YouTube shows it, such as 3:29:31, LIVE while it is streaming, or Upcoming before it starts; null when the serving source does not report it.",
     )
     published_time: str = Field(
         alias="publishedTime",
-        description="Populated whenever the provider has data for the entity.",
+        description='When the stream took place, as YouTube shows it, such as "Streamed 2 days ago", or "Scheduled for" and its start before it begins; empty while it is live. Some sources give a date and time instead. Populated whenever the provider has data for the entity.',
     )
     title: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -765,7 +765,7 @@ class YoutubeChannelLivesLive(BaseModel):
         description="Populated whenever the provider has data for the entity."
     )
     views: int = Field(
-        description='Views of a past stream, or people watching a stream that is live now. Every source reads it from YouTube\'s rounded label ("60K watching" is 60000), so it is approximate.'
+        description='Views of a past stream, or people watching a stream that is live now. Every source reads it from YouTube\'s rounded label ("60K watching" is 60000), so it is approximate; 0 where YouTube shows no count, as on a members-only stream or one that has not started.'
     )
 
 
@@ -977,7 +977,10 @@ class YoutubeCommentRepliesData(BaseModel):
     comments: list[YoutubeCommentRepliesComment] = Field(
         description="Populated whenever the provider has data for the entity."
     )
-    next_cursor: str = Field(alias="nextCursor")
+    next_cursor: str = Field(
+        alias="nextCursor",
+        description="YouTube's own token for the next page of replies. Pass it back as continuationToken to continue. Empty on the last page.",
+    )
 
 
 class YoutubeCommentRepliesComment(BaseModel):
@@ -1163,7 +1166,7 @@ class YoutubePlaylistVideo(BaseModel):
     length_seconds: int = Field(alias="lengthSeconds")
     length_text: str = Field(
         alias="lengthText",
-        description="Populated whenever the provider has data for the entity.",
+        description="Video length as YouTube shows it, such as 11:56; empty while a video is live or not yet started. Populated whenever the provider has data for the entity.",
     )
     thumbnail: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -2183,7 +2186,7 @@ class YoutubeNamespace:
         pagination (text, author, likes, publish time).
 
         Example:
-            res = client.youtube.comment_replies(continuationToken="Eg0SC19fZm1EajBaSjFRGAYygwEaUBIaVWd3aXRjRk9fdmtpM0x4LUNfZDRBYUFCQWciAggAKhhVQ1g2T1EzRGtjc2JZTkU2SDh1UVF1VkEyC19fZm1EajBaSjFRQABICoIBAggBQi9jb21tZW50LXJlcGxpZXMtaXRlbS1VZ3dpdGNGT192a2kzTHgtQ19kNEFhQUJBZw==")
+            res = client.youtube.comment_replies(continuationToken="Eg0SC1dMRGFTUS00aTBFGAYygwEaUBIaVWd3cEM3Q3Z4UTgzazVHYWNkQjRBYUFCQWciAggAKhhVQ2JsZnVXXzRyYWtJZjJoNmFxQU5lZkEyC1dMRGFTUS00aTBFQAFICoIBAggBQi9jb21tZW50LXJlcGxpZXMtaXRlbS1VZ3dwQzdDdnhRODNrNUdhY2RCNEFhQUJBZw==")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.comment_replies", dict(input), options
@@ -2265,7 +2268,7 @@ class YoutubeNamespace:
         plus playlist owner and totals).
 
         Example:
-            res = client.youtube.playlist(playlistId="PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj")
+            res = client.youtube.playlist(playlistId="PLSQl0a2vh4HAIu1ZvUEjn1xWBBa7RPQFL")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.playlist", dict(input), options
@@ -2433,7 +2436,7 @@ class YoutubeNamespace:
         views, length, publish time).
 
         Example:
-            res = client.youtube.search_hashtag(hashtag="funny")
+            res = client.youtube.search_hashtag(hashtag="nasa")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_hashtag", dict(input), options
@@ -3037,7 +3040,7 @@ class AsyncYoutubeNamespace:
         pagination (text, author, likes, publish time).
 
         Example:
-            res = client.youtube.comment_replies(continuationToken="Eg0SC19fZm1EajBaSjFRGAYygwEaUBIaVWd3aXRjRk9fdmtpM0x4LUNfZDRBYUFCQWciAggAKhhVQ1g2T1EzRGtjc2JZTkU2SDh1UVF1VkEyC19fZm1EajBaSjFRQABICoIBAggBQi9jb21tZW50LXJlcGxpZXMtaXRlbS1VZ3dpdGNGT192a2kzTHgtQ19kNEFhQUJBZw==")
+            res = client.youtube.comment_replies(continuationToken="Eg0SC1dMRGFTUS00aTBFGAYygwEaUBIaVWd3cEM3Q3Z4UTgzazVHYWNkQjRBYUFCQWciAggAKhhVQ2JsZnVXXzRyYWtJZjJoNmFxQU5lZkEyC1dMRGFTUS00aTBFQAFICoIBAggBQi9jb21tZW50LXJlcGxpZXMtaXRlbS1VZ3dwQzdDdnhRODNrNUdhY2RCNEFhQUJBZw==")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.comment_replies", dict(input), options
@@ -3119,7 +3122,7 @@ class AsyncYoutubeNamespace:
         plus playlist owner and totals).
 
         Example:
-            res = client.youtube.playlist(playlistId="PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj")
+            res = client.youtube.playlist(playlistId="PLSQl0a2vh4HAIu1ZvUEjn1xWBBa7RPQFL")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.playlist", dict(input), options
@@ -3287,7 +3290,7 @@ class AsyncYoutubeNamespace:
         views, length, publish time).
 
         Example:
-            res = client.youtube.search_hashtag(hashtag="funny")
+            res = client.youtube.search_hashtag(hashtag="nasa")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "youtube.search_hashtag", dict(input), options

@@ -1,7 +1,7 @@
 """Spec 166 build 4 (#3270): `domain/` concepts, part two. The goal and its typed end (M-1), the
 direction's reads, the goal's state and the item graph move from `model.py`, the
 graph's filters and their walk from `present.py` (P-4), `views.GraphView` becomes
-`domain.graph_filter.ItemGraphFilter` (P-1), and the lane and the version move from `lanes.py`
+`domain.items.graph_filter.ItemGraphFilter` (P-1), and the lane and the version move from `lanes.py`
 and `version.py`. Each old module imports each moved name back, as the same object, and the
 graph's output stays byte for byte (S-166-32's part)"""
 
@@ -14,10 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import cli, lanes, model, present, product, version, views
-from shipmill.domain import goal, goal_state, graph, graph_filter, lane
-from shipmill.domain import version as domain_version
+from shipmill import lanes, model, ops, present, product, version, views
+from shipmill.commands import items_show
+from shipmill.commands.items_show import ItemsShown, shown
+from shipmill.domain.items import goal, goal_state, graph, graph_filter
+from shipmill.domain.release import lane
+from shipmill.domain.release import version as domain_version
 from shipmill.errors import ReleaseError
+from shipmill.policy import direction
 from shipmill.store import codec
 
 from .test_s163_views import GOAL, GRAPHS, goal_root
@@ -63,6 +67,13 @@ def dropped() -> model.ItemGraph:
     return dataclasses.replace(goal_root(), detail=model.Detail(by="v2.0", facts=facts))
 
 
+def graph_json(shown: ItemsShown) -> str:
+    """The printed JSON without the two keys every moved command's result starts with (S-169-16)"""
+    record = json.loads(present.render(shown, present.Format.JSON))
+    assert record.pop("ok") is True and record.pop("command") == "items show"
+    return json.dumps(record) + "\n"
+
+
 def test_s166_32_each_filters_json_and_text_equal_their_output_before_4_0() -> None:
     """S-166-32 (P-4): `items show`'s JSON and text for each `--view`, on the same graphs, equal
     what main printed before build 4, captured in the golden file: an issue, a pull request and a
@@ -71,11 +82,10 @@ def test_s166_32_each_filters_json_and_text_equal_their_output_before_4_0() -> N
     found = {}
     for make in (*GRAPHS, met, dropped):
         whole = make()
-        for name, view in cli.GRAPH_VIEWS.items():
-            picked = view(whole)
-            found[f"{make.__name__} {name.value} json"] = present.render(picked, present.Format.JSON)
-            asked = cli.GRAPH_ASKED.get(name, ())
-            found[f"{make.__name__} {name.value} text"] = present.render(picked, present.Format.TEXT, asked)
+        for name in graph_filter.ItemGraphFilter:
+            picked = shown(whole, name)
+            found[f"{make.__name__} {name.value} json"] = graph_json(picked)
+            found[f"{make.__name__} {name.value} text"] = present.render(picked, present.Format.TEXT)
     assert found == golden
     assert '\\"end\\": \\"Met: 2026-10-01\\"' in json.dumps(golden["met tree json"])
 
@@ -87,14 +97,14 @@ def test_s166_8_goal_facts_hold_the_end_as_typed_fields() -> None:
     assert typing.get_type_hints(goal.GoalFacts)["end"] == goal.GoalEnd | None
     assert typing.get_type_hints(goal.GoalEnd) == {"on": dt.date, "reason": str | None}
     assert product.GoalEnd is goal.GoalEnd is model.GoalEnd
-    assert product.parse_end(". Met: 2026-10-01") == MET
-    assert product.parse_end(". Dropped: 2026-10-01: no demand") == DROPPED
+    assert direction.parse_end(". Met: 2026-10-01") == MET
+    assert direction.parse_end(". Dropped: 2026-10-01: no demand") == DROPPED
     assert (MET.state, DROPPED.state) == ("met", "dropped")
     assert model.GoalFacts(GOAL, "x", MET).state == "met" and model.GoalFacts(GOAL, "x").state is None
     with pytest.raises(ValueError, match="end is None or a"):
         model.GoalFacts(GOAL, "x", "Met: 2026-10-01")  # type: ignore[arg-type]
     with pytest.raises(ReleaseError, match="a dropped goal names its reason"):
-        product.parse_end(". Dropped: 2026-10-01")
+        direction.parse_end(". Dropped: 2026-10-01")
 
 
 def test_s166_8_the_cache_keeps_a_goals_end_as_its_typed_fields() -> None:
@@ -176,22 +186,22 @@ def test_model_imports_each_moved_name_back(module: object) -> None:
 
 
 def test_present_imports_the_filters_back_and_views_declares_none() -> None:
-    """P-4, P-1: the filters and their walk are `domain.graph_filter`'s, which `present` imported
+    """P-4, P-1: the filters and their walk are `domain.items.graph_filter`'s, which `present` imported
     back until build 11 made it generic (P-2), and `views` holds no graph filter name"""
     for name in FILTERS:
         assert callable(getattr(graph_filter, name)) or name == "NAMED_BY", name
         assert not hasattr(present, name), name
     assert [f.value for f in graph_filter.ItemGraphFilter] == ["tree", "take", "waits", "waited-by", "members"]
-    assert set(cli.GRAPH_VIEWS) == set(graph_filter.ItemGraphFilter)
+    assert set(items_show.FILTERS) == set(graph_filter.ItemGraphFilter)
     assert not hasattr(views, "GraphView") and not hasattr(views, "ItemGraphFilter")
 
 
-def test_items_show_refuses_an_unknown_view_as_before(capsys: pytest.CaptureFixture[str]) -> None:
-    """S-166-2: the rename leaves `--view`'s refusal as it read, naming `GraphView`"""
-    with pytest.raises(SystemExit) as raised:
-        cli._parser().parse_args(["items", "show", "1", "--view", "tress"])
-    assert raised.value.code == 2
-    assert "argument --view: invalid GraphView value: 'tress'" in capsys.readouterr().err
+def test_items_show_refuses_an_unknown_view() -> None:
+    """S-169-16: `--view`'s refusal is the frame's, and names the views it takes"""
+    with pytest.raises(ops.Refused) as raised:
+        items_show.run(["1", "--view", "tress"])
+    [refusal] = raised.value.refusals
+    assert refusal.code is ops.Code.BAD_ARGUMENTS and "argument --view: invalid choice: 'tress'" in refusal.message
 
 
 def test_lane_and_version_are_the_domains() -> None:

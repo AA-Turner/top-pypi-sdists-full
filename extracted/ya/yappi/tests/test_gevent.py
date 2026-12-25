@@ -147,19 +147,13 @@ class TestAPI(GeventTest):
 
         tstats = yappi.get_thread_stats()
 
-        self.assertEqual(
-            len(tstats), 2, "Incorrect number of contexts captured"
-        )
-
-        # First stat should be of threadA since it is sorted by ttot
-        statsA = tstats[0]
-        self.assertEqual(statsA.tid, t.ident)
-        self.assertEqual(statsA.name, t.__class__.__name__)
-
-        statsMain = tstats[1]
+        # Either thread can use more CPU and appear first.
         main_thread = threading.current_thread()
-        self.assertEqual(statsMain.tid, main_thread.ident)
-        self.assertEqual(statsMain.name, main_thread.__class__.__name__)
+        self.assertCountEqual(
+            [(stat.tid, stat.name) for stat in tstats],
+            [(t.ident, t.__class__.__name__),
+             (main_thread.ident, main_thread.__class__.__name__)],
+        )
 
 
 class SingleThreadTests(GeventTest):

@@ -21,7 +21,6 @@ This follows the same callable pattern as kubeflow.trainer.options for SDK consi
 """
 
 from dataclasses import dataclass
-from typing import Any
 
 from kubeflow_spark_api import models
 
@@ -43,8 +42,16 @@ class Labels:
     Args:
         labels: Dictionary of label key-value pairs.
 
-    Example:
-        options = [Labels({"app": "spark", "team": "data-eng"})]
+    Example::
+
+        options = [
+            Labels(
+                {
+                    "app": "spark",
+                    "team": "data-eng",
+                }
+            ),
+        ]
         spark = client.connect(..., options=options)
     """
 
@@ -86,12 +93,15 @@ class Annotations:
     Args:
         annotations: Dictionary of annotation key-value pairs.
 
-    Example:
+    Example::
+
         options = [
-            Annotations({
-                "description": "Daily ETL pipeline",
-                "owner": "data-team@company.com"
-            })
+            Annotations(
+                {
+                    "description": "Daily ETL pipeline",
+                    "owner": "data-team@company.com",
+                }
+            ),
         ]
         spark = client.connect(..., options=options)
     """
@@ -122,115 +132,6 @@ class Annotations:
 
 
 @dataclass
-class PodTemplateOverride:
-    """Override pod template specifications for Spark Connect driver or executors.
-
-    Provides full control over Kubernetes pod specifications for advanced use cases
-    like custom volumes, init containers, sidecars, or security contexts.
-
-    Supported resources:
-        - Spark Connect
-
-    Supported backends:
-        - Kubernetes
-
-    Note:
-        PodTemplateOverride is currently supported only for Spark Connect.
-        It is not supported for Spark batch jobs submitted with ``submit_job()``.
-
-    Args:
-        role: Target role ("driver" or "executor").
-        template: Pod template specification dict.
-
-    Example:
-        options = [
-            PodTemplateOverride(
-                role="executor",
-                template={
-                    "spec": {
-                        "securityContext": {
-                            "runAsUser": 1000,
-                            "fsGroup": 1000,
-                        }
-                    }
-                },
-            )
-        ]
-        spark = client.connect(..., options=options)
-
-    Warning:
-        Pod template overrides can conflict with SDK-managed settings.
-        Use with caution and test thoroughly.
-    """
-
-    role: str  # "driver" or "executor"
-    template: dict[str, Any]
-
-    def __call__(
-        self,
-        resource: SparkResource,
-        backend: RuntimeBackend,
-    ) -> None:
-        """Apply pod template override to the SparkConnect model.
-
-        Args:
-            resource: Spark resource to modify.
-            backend: Backend instance for validation.
-
-        Raises:
-            ValueError: If backend does not support pod template overrides,
-                the resource is not SparkConnect, or the role is invalid.
-        """
-        from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
-
-        if not isinstance(backend, KubernetesBackend):
-            raise ValueError(
-                f"PodTemplateOverride option is not compatible with "
-                f"{type(backend).__name__}. Supported backends: KubernetesBackend"
-            )
-
-        if not isinstance(resource, models.SparkV1alpha1SparkConnect):
-            raise ValueError("PodTemplateOverride is currently supported only for SparkConnect.")
-
-        if self.role == "driver":
-            role_spec = resource.spec.server
-        elif self.role == "executor":
-            role_spec = resource.spec.executor
-        else:
-            raise ValueError(f"Invalid role '{self.role}'. Must be 'driver' or 'executor'.")
-
-        # Get or create template
-        if role_spec.template is None:
-            role_spec.template = models.IoK8sApiCoreV1PodTemplateSpec()
-
-        # Convert existing template to dict, merge, and convert back
-        existing_dict = role_spec.template.to_dict() if role_spec.template else {}
-        self._deep_merge(existing_dict, self.template)
-
-        # Ensure spec.containers exists (required by PodSpec validation)
-        if (
-            "spec" in existing_dict
-            and existing_dict["spec"] is not None
-            and (
-                "containers" not in existing_dict["spec"]
-                or existing_dict["spec"]["containers"] is None
-            )
-        ):
-            existing_dict["spec"]["containers"] = []
-
-        role_spec.template = models.IoK8sApiCoreV1PodTemplateSpec.from_dict(existing_dict)
-
-    @staticmethod
-    def _deep_merge(target: dict[str, Any], source: dict[str, Any]) -> None:
-        """Deep merge source dict into target dict."""
-        for key, value in source.items():
-            if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                PodTemplateOverride._deep_merge(target[key], value)
-            else:
-                target[key] = value
-
-
-@dataclass
 class NodeSelector:
     """Add node selector constraints to Spark pods.
 
@@ -243,9 +144,15 @@ class NodeSelector:
     Args:
         selectors: Dictionary of node label key-value pairs.
 
-    Example:
+    Example::
+
         options = [
-            NodeSelector({"node-type": "spark", "gpu": "true"})
+            NodeSelector(
+                {
+                    "node-type": "spark",
+                    "gpu": "true",
+                }
+            ),
         ]
         spark = client.connect(..., options=options)
     """
@@ -322,14 +229,15 @@ class Toleration:
         value: Taint value (if operator is Equal).
         effect: Taint effect (NoSchedule, PreferNoSchedule, or NoExecute).
 
-    Example:
+    Example::
+
         options = [
             Toleration(
                 key="spark-workload",
                 operator="Equal",
                 value="true",
-                effect="NoSchedule"
-            )
+                effect="NoSchedule",
+            ),
         ]
         spark = client.connect(..., options=options)
     """
@@ -402,6 +310,140 @@ class Toleration:
 
 
 @dataclass
+class DynamicAllocation:
+    """Enable dynamic allocation of Spark executors (.spec.dynamicAllocation).
+
+    With dynamic allocation, Spark scales the number of executors up and down
+    with the workload instead of running a fixed executor count.
+
+    Supported backends:
+        - Kubernetes
+
+    Args:
+        max_executors: Upper bound for the number of executors. Must be at least 1.
+        min_executors: Lower bound for the number of executors. Spark uses 0 when
+            unset.
+        initial_executors: Initial number of executors to request. Must be between
+            ``min_executors`` and ``max_executors``.
+        shuffle_tracking_enabled: Track shuffle files on executors so that
+            dynamic allocation works without an external shuffle service. When
+            unset, the Spark Operator enables it.
+        shuffle_tracking_timeout: Timeout in milliseconds after which executors
+            holding shuffle data can be removed when shuffle tracking is enabled.
+            When unset, such executors are kept as long as their shuffle data is
+            in use.
+
+    Raises:
+        TypeError: If a count or the timeout is not an integer.
+        ValueError: If the values are out of range or inconsistent.
+
+    Example::
+
+        options = [
+            DynamicAllocation(
+                max_executors=20,
+                min_executors=1,
+                initial_executors=2,
+            ),
+        ]
+        spark = client.connect(..., options=options)
+    """
+
+    max_executors: int
+    min_executors: int | None = None
+    initial_executors: int | None = None
+    shuffle_tracking_enabled: bool | None = None
+    shuffle_tracking_timeout: int | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "max_executors",
+            "min_executors",
+            "initial_executors",
+            "shuffle_tracking_timeout",
+        ):
+            value = getattr(self, field_name)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise TypeError(f"{field_name} must be an integer, got {type(value).__name__}")
+
+        if self.max_executors < 1:
+            raise ValueError(f"max_executors must be at least 1, got {self.max_executors}")
+        if self.min_executors is not None:
+            if self.min_executors < 0:
+                raise ValueError(f"min_executors must be non-negative, got {self.min_executors}")
+            if self.min_executors > self.max_executors:
+                raise ValueError(
+                    f"min_executors ({self.min_executors}) cannot be greater than "
+                    f"max_executors ({self.max_executors})"
+                )
+        if self.initial_executors is not None:
+            if self.initial_executors < (self.min_executors or 0):
+                raise ValueError(
+                    f"initial_executors ({self.initial_executors}) cannot be less than "
+                    f"min_executors ({self.min_executors or 0})"
+                )
+            if self.initial_executors > self.max_executors:
+                raise ValueError(
+                    f"initial_executors ({self.initial_executors}) cannot be greater than "
+                    f"max_executors ({self.max_executors})"
+                )
+        if self.shuffle_tracking_timeout is not None and self.shuffle_tracking_timeout < 0:
+            raise ValueError(
+                f"shuffle_tracking_timeout must be non-negative, got {self.shuffle_tracking_timeout}"
+            )
+
+    def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
+        """Apply dynamic allocation to the Spark resource.
+
+        Args:
+            resource: Spark resource to modify.
+            backend: Backend instance for validation.
+
+        Raises:
+            ValueError: If backend does not support dynamic allocation, or if the
+                executor instances exceed ``max_executors``.
+
+            TypeError: If the resource is not a supported Spark resource.
+        """
+        from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
+
+        if not isinstance(backend, KubernetesBackend):
+            raise ValueError(
+                f"DynamicAllocation option is not compatible with {type(backend).__name__}. "
+                f"Supported backends: KubernetesBackend"
+            )
+
+        if not isinstance(
+            resource, (models.SparkV1alpha1SparkConnect, models.SparkV1beta2SparkApplication)
+        ):
+            raise TypeError(f"Unsupported Spark resource type: {type(resource).__name__}")
+
+        executor = resource.spec.executor
+        instances = executor.instances if executor is not None else None
+        if instances is not None and instances > self.max_executors:
+            raise ValueError(
+                f"Executor instances ({instances}) cannot be greater than max_executors "
+                f"({self.max_executors}): Spark starts with at least that many executors "
+                "and fails at startup. Lower num_executors or Executor.num_instances, "
+                "or raise max_executors."
+            )
+
+        fields = {
+            "enabled": True,
+            "initial_executors": self.initial_executors,
+            "min_executors": self.min_executors,
+            "max_executors": self.max_executors,
+            "shuffle_tracking_enabled": self.shuffle_tracking_enabled,
+            "shuffle_tracking_timeout": self.shuffle_tracking_timeout,
+        }
+
+        if isinstance(resource, models.SparkV1alpha1SparkConnect):
+            resource.spec.dynamic_allocation = models.SparkV1alpha1DynamicAllocation(**fields)
+        else:
+            resource.spec.dynamic_allocation = models.SparkV1beta2DynamicAllocation(**fields)
+
+
+@dataclass
 class Name:
     """Set a custom name for the Spark resource.
 
@@ -422,10 +464,10 @@ class Name:
     Args:
         name: Custom name for the session. Must be a valid Kubernetes resource name.
 
-    Example:
-        ```python
+    Example::
+
         from kubeflow.spark import SparkClient
-        from kubeflow.spark.types.options import Name
+        from kubeflow.spark.options import Name
 
         client = SparkClient()
 
@@ -434,7 +476,6 @@ class Name:
 
         # Auto-generated name
         spark = client.connect()  # Creates "spark-connect-a1b2c3d4"
-        ```
     """
 
     name: str
@@ -458,3 +499,91 @@ class Name:
             )
 
         resource.metadata.name = self.name
+
+
+@dataclass
+class Dependencies:
+    """Add JARs and Maven packages to Spark resources (.spec.deps).
+
+    Declares runtime dependencies for the Spark Connect server or Spark application
+    through the ``deps`` field of the custom resource. The Spark Operator passes them to
+    Spark as ``--jars``, ``--packages``, ``--exclude-packages`` and ``--repositories``.
+
+    Use this option when the Spark image does not already include a library you need,
+    for example a JDBC driver, a Delta Lake or Iceberg package.
+
+    Supported backends:
+        - Kubernetes
+
+    Args:
+        jars: JAR URIs to add to the driver and executor classpaths, e.g.
+            ``"local:///opt/spark/jars/my-plugin.jar"`` or an ``https://`` URL.
+        packages: Maven coordinates in ``"groupId:artifactId:version"`` form.
+        exclude_packages: Maven coordinates in ``"groupId:artifactId"`` form to exclude
+            while resolving ``packages``.
+        repositories: Additional remote Maven repositories to search for ``packages``,
+            e.g. an internal mirror for clusters without access to Maven Central.
+
+    Example::
+
+        from kubeflow.spark import Dependencies, SparkClient
+
+        client = SparkClient()
+
+        # Fetch a JDBC driver from Maven Central at startup
+        spark = client.connect(
+            options=[
+                Dependencies(packages=["org.postgresql:postgresql:42.7.4"]),
+            ],
+        )
+
+        # Resolve packages from an internal mirror and add a local JAR
+        spark = client.connect(
+            options=[
+                Dependencies(
+                    jars=["local:///opt/spark/jars/my-plugin.jar"],
+                    packages=["io.delta:delta-spark_2.13:4.0.0"],
+                    repositories=["https://maven.internal.example.com/releases"],
+                ),
+            ],
+        )
+    """
+
+    jars: list[str] | None = None
+    packages: list[str] | None = None
+    exclude_packages: list[str] | None = None
+    repositories: list[str] | None = None
+
+    def __call__(self, resource: SparkResource, backend: RuntimeBackend) -> None:
+        """Apply dependencies to the Spark resource.
+
+        Args:
+            resource: Spark resource to modify.
+            backend: Backend instance for validation.
+
+        Raises:
+            ValueError: If backend does not support dependencies.
+
+            TypeError: If the resource is not a supported Spark resource.
+        """
+        from kubeflow.spark.backends.kubernetes.backend import KubernetesBackend
+
+        if not isinstance(backend, KubernetesBackend):
+            raise ValueError(
+                f"Dependencies option is not compatible with {type(backend).__name__}. "
+                f"Supported backends: KubernetesBackend"
+            )
+
+        if isinstance(resource, models.SparkV1alpha1SparkConnect):
+            deps_model = models.SparkV1alpha1Dependencies
+        elif isinstance(resource, models.SparkV1beta2SparkApplication):
+            deps_model = models.SparkV1beta2Dependencies
+        else:
+            raise TypeError(f"Unsupported Spark resource type: {type(resource).__name__}")
+
+        resource.spec.deps = deps_model(
+            jars=self.jars,
+            packages=self.packages,
+            exclude_packages=self.exclude_packages,
+            repositories=self.repositories,
+        )

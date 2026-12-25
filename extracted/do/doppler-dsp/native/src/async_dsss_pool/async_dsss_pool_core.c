@@ -74,8 +74,9 @@ dp_async_dsss_pool_create (
   for (size_t i = 0; i < n_receivers; i++)
     {
       /* The receiver validates every parameter it takes; the first refusal
-         refuses the pool. */
-      s->rx[i] = dp_async_dsss_receiver_create (
+         refuses the pool. Cold: none of these searches, so none pays for
+         its search's memory. */
+      s->rx[i] = dp__async_dsss_receiver_create_cold (
           code, code_len, chip_rate, symbol_rate, sample_rate, m, cn0_dbhz,
           pfa, pd, doppler_uncertainty, segments, sps, differential,
           refine_max_error_db, refine_samples_per_symbol,
@@ -87,8 +88,9 @@ dp_async_dsss_pool_create (
           dp_async_dsss_pool_destroy (s);
           return NULL;
         }
-      /* N engines each starting a pool of every core would oversubscribe
-         N-fold: the parallelism is across receivers instead. */
+      /* N engines each starting a receiver's default workers would
+         oversubscribe N-fold: the parallelism is across receivers
+         instead. */
       (void)dp_async_dsss_receiver_set_threads (s->rx[i], 1);
       /* No search of its own: idle until the controller seeds it (§6). */
       (void)dp_async_dsss_receiver_set_pooled (s->rx[i], true);
@@ -146,11 +148,12 @@ dp_async_dsss_pool_state_t *
 dp_async_dsss_pool_create_ccsds415 (const uint8_t *code, size_t code_len,
                                     size_t n_receivers, double carrier_freq_hz,
                                     double lost_confirm_s, int threads,
-                                    bool refine, const char **why)
+                                    bool refine, double sample_rate,
+                                    const char **why)
 {
   dp_ccsds_415_rx_t a;
   if (dp_ccsds_415_rx (&a, code_len, carrier_freq_hz, lost_confirm_s, refine,
-                       why)
+                       sample_rate, why)
       != 0)
     return NULL;
   if (n_receivers < 1 || n_receivers > ASYNC_DSSS_POOL_MAX_RECEIVERS)

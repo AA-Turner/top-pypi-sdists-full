@@ -50,10 +50,13 @@ class ChatgptSearchInput(TypedDict, total=False):
                 "description",
                 "domain",
                 "entities",
+                "image",
+                "merchants",
                 "name",
                 "phone",
                 "places",
                 "position",
+                "rating",
                 "reviewCount",
                 "snippet",
                 "webSearchTriggered",
@@ -70,7 +73,7 @@ class ChatgptSearchInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     webSearch: NotRequired[Literal["force", "auto"]]
-    """Whether to insist ChatGPT browses the web. force instructs it to search and is the default; auto lets ChatGPT decide, which is cheaper and answers from memory roughly half the time. When the cheaper source cannot answer, an auto request is served by a source that always searches, at that source's higher price. Check webSearchTriggered for what actually happened - an answer written without a search is not web-grounded. Default: force."""
+    """Whether to insist ChatGPT browses the web. force instructs it to search and is the default; auto lets ChatGPT decide, and it answers from memory roughly half the time. When the source that lets it decide cannot answer, an auto request is served by a source that always searches, at that source's higher price. Check webSearchTriggered for what actually happened - an answer written without a search is not web-grounded. Default: force."""
 
 
 class ChatgptSearchData(BaseModel):

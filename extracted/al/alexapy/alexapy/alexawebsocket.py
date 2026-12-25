@@ -436,7 +436,7 @@ class WebsocketEchoClient:
         Returns:
             Text: [description]
         """
-        date = datetime.datetime.utcnow().isoformat("T") + "Z"
+        date = datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z")
         data = f"{method}\n{path}\n{date}\n{body}\n{self._mac_dms['adp_token']}"
         private_key_string = f"-----BEGIN RSA PRIVATE KEY-----\n{self._mac_dms['device_private_key']}\n-----END RSA PRIVATE KEY-----"  # noqa: E501
 

@@ -1,0 +1,1361 @@
+"""`shipmill status` (specs 008 and 009, spec 169 slice 20, S-169-31): a short linked summary of the
+factory. A heading with the verdict (STUCK, WAITS ON YOU, WORKING, IDLE), then one line per thing
+worth knowing, each reason for the verdict among them, and each item a direct link.
+
+`read` makes every read once, in this process: the settings committed at origin/HEAD through
+`policy.load` (#3237), `state watch`'s rows and this host's two sections of them, `state triage`'s
+rows, the open pull requests, and this host's gate. The verdict and the lines are worked out from those
+facts (`report`), with nothing read. This host's machinery is read through the checks `shipmill
+factory` prints (spec 044), each on its own, summed up on one `factory` line (D-55). `--rows` gives the
+watch's rows alone. It imports nothing of the gate, and reads no worktree (D-55, D-66)"""
+
+import argparse
+import dataclasses
+import datetime as dt
+import importlib.metadata
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from shipmill import cli_command, ops, policy
+from shipmill.agent_as_person import NAME as AGENT_AS_PERSON
+from shipmill.agent_as_person import Flagged
+from shipmill.agent_as_person import read as read_agent_as_person
+from shipmill.app import Identity
+from shipmill.catch_up import Main as Main  # the gate's catch-up reads the branch the same way (#886)
+from shipmill.catch_up import read_main as read_main
+from shipmill.commands import arguments
+from shipmill.commands.state_triage import Asked as TriageAsked
+from shipmill.commands.state_triage import Triage
+from shipmill.commands.state_triage import read as read_triage
+from shipmill.commands.state_watch import Asked as WatchAsked
+from shipmill.commands.state_watch import Config as WatchConfig
+from shipmill.commands.state_watch import Watched
+from shipmill.commands.state_watch import read as read_watch
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.gate.start_record import parse_start
+from shipmill.domain.gate.triage_line import TriageIssue, kept_of
+from shipmill.domain.gate.watch_row import WatchRow
+from shipmill.domain.grammar import LOGIN
+from shipmill.domain.items import label as label_names
+from shipmill.domain.items import label_registry
+from shipmill.domain.items.holder import Holder
+from shipmill.domain.items.item import MergeState
+from shipmill.domain.items.label import Labels
+from shipmill.domain.items.triage_shown import TriageRow
+from shipmill.domain.items.triage_states import ISSUE_BUCKETS, issue_bucket
+from shipmill.domain.reference import ItemRef
+from shipmill.forge import gh_call, person_reads
+from shipmill.forge.landing_branch import gh_read as gh_read
+from shipmill.forge.landing_branch import landing_branch
+from shipmill.forge.landing_branch import read_branch as read_branch
+from shipmill.forge.repo_gh import RepoGh
+from shipmill.gitrepo import Git
+from shipmill.ops.host_checks import (
+    CANT,
+    CHECKOUT_MISSING,
+    checkout_state,
+    github,
+    headless_running,
+    item,
+    line_of,
+    said,
+    session_values,
+    with_fixes,
+)
+from shipmill.ops.host_checks import HOST_PREFLIGHT as HOST_PREFLIGHT
+from shipmill.ops.host_checks import Check as Check
+from shipmill.ops.host_checks import Detail as Detail
+from shipmill.ops.host_checks import GateState as GateState
+from shipmill.ops.host_checks import Reason as Reason
+from shipmill.ops.host_checks import Verdict as Verdict
+from shipmill.ops.host_checks import checkout_check as checkout_check
+from shipmill.ops.host_checks import cli_update as cli_update
+from shipmill.ops.host_checks import failed_check as failed_check
+from shipmill.ops.host_checks import gate_check as gate_check
+from shipmill.ops.host_checks import github_app_check as github_app_check
+from shipmill.ops.host_checks import guarded as guarded
+from shipmill.ops.host_checks import load_fix as load_fix
+from shipmill.ops.host_checks import prune_check as prune_check
+from shipmill.ops.host_checks import row_fix as row_fix
+from shipmill.ops.host_checks import sessions_check as sessions_check
+from shipmill.ops.host_checks import shipmill_check as shipmill_check
+from shipmill.plugin import GateCli
+from shipmill.policy import role_table
+from shipmill.policy.agents import MAINTAINER, AgentsConfig, Filler, Mode, RolesConfig
+from shipmill.policy.autonomy import Autonomy, AutonomyPolicy, EnvironmentName, Hold, Source, StageKind, StageLevel
+from shipmill.policy.gate_job import CHECK_FAILURES as CHECK_FAILURES
+from shipmill.policy.gate_job import Gate as Gate
+from shipmill.policy.gate_job import Job as Job
+from shipmill.policy.gate_job import JobFiles as JobFiles
+from shipmill.policy.gate_job import first_line as first_line
+from shipmill.policy.refused_key import RefusedKey
+from shipmill.policy.roles import GATE_MAINTAINER, LoginReader, ResolvedRole, resolve
+from shipmill.policy.table import CONFIG_PATH, raw
+from shipmill.policy.triage_settings import TriageSettings
+from shipmill.store import checkout
+from shipmill.store.gate_job import DECISION as DECISION
+from shipmill.store.gate_job import (
+    gate_cli_of,
+    gate_of,
+    host_run,
+    with_tick,
+)
+from shipmill.store.gate_job import parse_job as parse_job
+from shipmill.store.gate_job import parse_waketime as parse_waketime
+from shipmill.store.gate_records import PRUNE, load_prune
+from shipmill.store.gates import app_login
+from shipmill.store.origin_head import state_folder
+from shipmill.store.repo_checkout import repo_of, top_of
+from shipmill.upgrades import Offer, offers, pending
+
+NAME = "status"
+HELP = "say whether the factory works or is stuck, with a line per thing worth knowing (specs 008, 009)"
+
+type Runner = gh_call.Execute
+"""A command's run, as gh_call runs it: a test's stand-in, else the real one"""
+
+Row = WatchRow  # the watch's row (spec 166 Part 5 step 7): status reads it in this process, never a line
+Issue = TriageIssue  # the triage line, under status's old name for it (#3178)
+
+
+# watch_state.py's rows by the verdict they bring (S-009-2, S-009-5)
+STUCK_ROWS = (
+    "BOT_FAILED",
+    "BOT_STALLED",
+    "BOT_PLAN_FAILED",  # the planner refuses the default branch: no release cuts past it (#276)
+    "WORK_BRANCH_STALE",
+    "NOT_PUBLISHED",
+    "OPERATE_FAILED",
+    "UNHEALTHY",
+    "INCIDENT_OPEN",
+)
+# a hold is a person stopping the factory on purpose (D-15): theirs to lift, not a fault. A
+# chain's item in a repo without a gate, a cycle through another repo's items (spec 041), or
+# a chain walk that fails, waits on a person too (spec 017): none stops this repo's releases,
+# and no session can clear it
+CHAIN_ROWS = ("CHAIN_NO_GATE", "CHAIN_CYCLE", "CHAIN_UNREADABLE")  # CHAIN_CYCLE: spec 041
+# spec 086: a chain's head idle 7 days or more, on its own line; report-only, so no verdict
+CHAIN_STALLED = "CHAIN_STALLED"
+# spec 022's rows, which watch_state.py reads from `shipmill milestones` (#475): a goal's
+# milestone waiting on its specs (no verdict: the build work is the factory's), and one a
+# stable tag overtook, renamed to the version the lane cuts next
+MILESTONE_WAITING = "MILESTONE_WAITING"
+MILESTONE_OVERTAKEN = "MILESTONE_OVERTAKEN"
+# spec 068's: an open milestone its release shipped, closed by its fix, and none above the
+# newest stable tag, created by its fix, the maintainer's step only (D-32)
+MILESTONE_RELEASED = "MILESTONE_RELEASED"
+MILESTONE_MISSING = "MILESTONE_MISSING"
+PRS_PARKED = "PRS_PARKED"  # #853: a person's open pull requests, each waiting on its assignees
+# spec 070: an accepted opportunity's class of service that waits on the maintainer's choice
+CLASS_ROWS = ("CLASS_CONFLICT", "FIXED_DATE_AT_RISK", "FIXED_DATE_NO_DATE")
+# spec 074: the accepted opportunities the spec gate owes, and the requests triage handed to
+# intake a day ago or more, each line its issues and the row's fix
+INTAKE_LINES = (("spec due", "SPEC_DUE"), ("feedback due", "FEEDBACK_DUE"))
+# #1680: watch_state.py's goal plans waiting on the maintainer's answer, `#N ...`, as fleet.py
+# queue lists them: each a WAITS ON YOU reason naming its link, on the goal plan line
+PLAN_OPEN = "PLAN_OPEN"
+PLAN_NUMBERS = re.compile(r"#[1-9]\d*(?: #[1-9]\d*)*")
+YOURS_ROWS = (
+    "HOLD",
+    "PROMOTION_DUE",
+    "POSTMORTEM_DUE",
+    "UNTRUSTED",
+    "BRANCH_DELETE_OFF",
+    "PLUGIN_SHADOWING",  # S-039-6: a person removes the keyed installs, with plugin-clean
+    MILESTONE_OVERTAKEN,
+    MILESTONE_RELEASED,  # spec 068: the close, which a watch pass runs as it does the rename
+    *CHAIN_ROWS,
+    *CLASS_ROWS,
+)
+RELEASE_ROWS = ("BOT_OK", "BOT_NONE", "BOT_FAILED", "BOT_STALLED", "BOT_PLAN_FAILED", "WORK_BRANCH_STALE")
+TAG_ROWS = ("PUBLISHED", "PUBLISHING", "NOT_PUBLISHED", "PREDATES_PUBLISH", "NO_REGISTRY")
+# rows whose facts the summary shows in their own words; any other goes under "other" (S-009-13)
+PLACED = {
+    *STUCK_ROWS,
+    *YOURS_ROWS,
+    *RELEASE_ROWS,
+    *TAG_ROWS,
+    "ISSUES",
+    "ISSUES_OPEN",
+    "ISSUES_IN_PROGRESS",  # S-130-9: tier 6's under [agents] wip, data for the gate's wip clause
+    "PRS_OPEN",
+    PRS_PARKED,  # #853: the parked line says it, with whom each waits on
+    "NEEDS_DECISION",
+    "RUNS_ACTIVE",
+    "AGENT_SESSION",
+    "LOOP",
+    "TRIAGE_MODE",
+    "SHIPMILL_VERSION",
+    "SHIPMILL_OUTDATED",  # spec 044: the shipmill check's, with SKILL_SHADOWED
+    "SKILL_SHADOWED",
+    "GATE_NO_APP",  # D-19's row; the github app line says the same
+    "GATE_SESSIONS_DEAD",  # #500: the gate line says it, from the same SESSION_DEAD decision
+    CHECKOUT_MISSING,  # #1155: the sessions check says it, a reason that waits on you
+    "HOST_UNKNOWN",  # the sessions line says it
+    "UPGRADE_PENDING",  # spec 014: the upgrade lines say it, each with its issue (S-014-15)
+    MILESTONE_WAITING,  # spec 022: the milestone lines say both
+    MILESTONE_MISSING,  # spec 068: the milestone lines say it with its create, the maintainer's (D-32)
+    CHAIN_STALLED,  # spec 086: the stalled chains line says it, with its fix
+    *(state for _, state in INTAKE_LINES),  # spec 074: their own lines, with their fix
+    PLAN_OPEN,  # #1680: the goal plan line says it, each plan a reason that waits on you
+    # #1787: silent here, never on the goal plan line: such a plan waits on its open items with
+    # another parent, not on you, and `items show N` says so (#1724)
+    "PLAN_FILED",
+    # #1824: the App's held drafts, report-only: the drafts line lists each, and a question-held
+    # one is in NEEDS_DECISION too
+    "AGENT_DRAFT_HELD",
+    # #1824: a row of the sweep's (S-149-8), never in the full report status reads
+    "PLAN_STATE",
+}
+# #1824: watch_state.py's rows shown on the "other" line on purpose, in their own words with
+# their fix, since no other line of the summary says them; tests/test_status_placed.py fails
+# on a state the watch prints that is in neither this nor PLACED
+OTHER_ROWS = frozenset(
+    {
+        "PLANS",  # an action: a goal's plan needs a product-intake session (PLAN_DUE the weekly retro's, D-165)
+        "AGENT_DRAFT",  # an action: a session marks the App's drafts ready and lands them
+        "BASE_RED",  # an action: the default branch reads red, with its repair or question
+        "DIRECTION_MISSING",  # an action: the direction's answer is the maintainer's (D-34)
+        "DIRECTION_PENDING",  # an action: a session asks for the direction or takes up its answer
+        "DIRECTION_DUE",  # an action: the weekly retro opens a due goal's Direction proposal (spec 110, D-165)
+        "GOALS",  # report-only: each goal's measure reading beside its state (spec 110)
+        "LAND_DUE",  # an action: the land window is open for a queued pull request
+        "UPSTREAM_DUE",  # an action: the coordinator routes, closes, or checks upstream reports
+        "UPSTREAM_ASKED",  # an action: an upstream report's question waits on the maintainer
+        "UPSTREAM_UNREADABLE",  # an action: the upstream reports weren't read
+        "VETOED",  # an action: a veto to take up, a pull request's on no other line
+        "PYPI_WAIT",  # report-only: names the reads this report lacks, with the publish fix
+        "DEPLOYMENTS_FORBIDDEN",  # report-only: environments not read, with the App's grant as fix
+        "DRIFT",  # report-only: a trend past its baseline, with the trends.py report as fix
+        "GATE_IDLE",  # report-only: an item the gate hands no session until it changes
+        "GATE_PAUSED",  # report-only: no session starts on the paused credential or host (S-089-13)
+        "GATE_RETRY",  # report-only: an item in the gate's backoff, its time and count (S-089-13)
+        "GATE_NO_GITHUB",  # report-only: an item whose session never reached GitHub, with its fix (S-095-9)
+        "LAND_QUEUED",  # report-only: a pull request queued for the land window, and why it waits
+        "UPSTREAM_UNTRUSTED",  # report-only: an outsider's upstream report, an interactive review's
+    }
+)
+# the release rows the repo line names in place of "release ok" (S-009-17)
+RELEASE_PROBLEMS = ("BOT_FAILED", "BOT_STALLED", "BOT_PLAN_FAILED", "WORK_BRANCH_STALE", "NOT_PUBLISHED")
+
+# S-009-18, S-127-7: the line each open issue is listed on comes from its state's holder and
+# step in triage_state.py's STATES (triage_states.issue_bucket), printed in ISSUE_BUCKETS' order
+# read for recently closed issues, not open ones: a close to check, each state on its line
+# with what checking it takes (a person's item closed by hand: its ## Check, spec 017)
+# spec 111: a closed won't fix whose non-goal the direction no longer lists, to triage again
+CLOSED_LINES = (
+    ("suspect close", "SUSPECT_CLOSE", ""),
+    ("verify close", "VERIFY_CLOSED", ": run its ## Check"),
+    ("recheck close", "DECLINE_RECHECK", ": its non-goal is gone"),
+)
+CLOSED_STATES = {state for _, state, _ in CLOSED_LINES}
+# spec 053: watch_state.py's ISSUES row for an approved spec nobody split, `SPEC_UNSPLIT S-NNN <title> (<path>): ...`
+SPEC_UNSPLIT = "SPEC_UNSPLIT"
+# the needs-decision items share one fix, shown once after the group (S-011-12)
+DECISION_FIX = "answer the needs-decision question on each item named"
+# spec 040: under land = "propose", github-pr-triage labels a pull request that passes every
+# check with it, and a person merges; a repo without the label has no such pull request
+READY_LABEL = label_registry.READY
+# D-153: a person's pull request for the maintainer, as triage_state.py's item_roles reads its
+# labels case-blind, human counting as role:maintainer (spec 036)
+MAINTAINER_LABELS = frozenset({label_names.HUMAN, label_names.ROLE + MAINTAINER})
+MERGE_FIX = f'merge each pull request named once you have read it, or set land = "act" in [autonomy] in {CONFIG_PATH}'
+
+
+@dataclass(frozen=True, slots=True)
+class Pull:
+    """An open pull request; merge is GitHub's mergeStateStatus (spec 166 Part 5 step 10: the
+    item model's `MergeState`), base its base branch, ready whether it is labelled shipmill-ready
+    (spec 040), maintainer whether it is labelled role:maintainer or human, which counts as it
+    (spec 036, D-153)"""
+
+    number: int
+    draft: bool
+    merge: MergeState
+    base: str
+    ready: bool = False
+    maintainer: bool = False
+    # spec 130: labelled needs-decision, its head branch (None: not read), and whether that head
+    # is in another repo, which the start predicate's stack clause reads
+    asked: bool = False
+    branch: str | None = None
+    fork: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Described:
+    """The newest version tag a commit descends from, and the commits since; tag None
+    without one"""
+
+    tag: str | None
+    past: int
+
+    def text(self) -> str:
+        if self.tag is None:
+            return "no release yet"
+        return f"at {self.tag}" if not self.past else f"at {self.tag} +{self.past}"
+
+
+@dataclass(frozen=True, slots=True)
+class Facts:
+    repo: str
+    rows: Sequence[Row]
+    issues: Sequence[Issue]
+    pulls: Sequence[Pull]
+    main: Main
+    version: Described  # origin's main.branch
+    gate: Gate
+    cli: str  # the installed CLI's version
+    now: dt.datetime
+    checkout: Path  # the checkout --repo names, which a git fix runs in (D-23)
+    command: str  # how a fix names the CLI: cli_command()'s form
+    agent_as_person: Flagged | None = None  # spec 012's check, read only with [agents] app_id
+    upgrades: Sequence[Offer] = ()  # spec 014's pending upgrades, each with its open issue
+    # spec 040: the config's [autonomy] and the environments [environments] declares, read at
+    # origin/HEAD (#3237); the hold comes from the HOLD rows
+    autonomy: AutonomyPolicy = field(default_factory=AutonomyPolicy)
+    environments: tuple[EnvironmentName, ...] = ()
+    refused: tuple[RefusedKey, ...] = ()  # spec 052, R-16: the keys the settings refused, from policy.load
+    # S-094-4: spec 036's resolved maintainer role, whose assigned items wait on them (#1641)
+    maintainer: tuple[Filler, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    """The verdict, its STUCK or WAITS ON YOU reasons with their fixes (each also a line of
+    the summary, with its fix, so not printed), what is WORKING or IDLE otherwise, and the
+    summary's lines (S-009-16, S-011-12)"""
+
+    verdict: Verdict
+    reasons: list[Reason]
+    working: list[str]
+    lines: list[str]
+
+    def text(self, repo: str) -> str:
+        return "\n".join([f"{repo} ({github(repo)}): {self.verdict.text}", *self.lines]) + "\n"
+
+
+# -- reading -------------------------------------------------------------------------------
+
+
+def maintainer_of(roles: Sequence[ResolvedRole]) -> tuple[Filler, ...]:
+    """S-094-4: who fills spec 036's maintainer role among the resolved roles, which
+    roles.resolve always gives first; none when the roles name no maintainer"""
+    return next((r.fillers for r in roles if r.name.value == MAINTAINER), ())
+
+
+def head_branch(raw: Mapping[str, Any]) -> str | None:
+    """A pull request's head branch as gh pr list gave it; None when the read gave none"""
+    found = raw.get("headRefName")
+    if found is not None and (not isinstance(found, str) or not found):
+        raise ShipmillError(f"gh pr list gave #{raw['number']} a headRefName that is no branch: {found!r}")
+    return found
+
+
+def cross_repo(raw: Mapping[str, Any]) -> bool:
+    """A pull request whose head is in another repo, as gh pr list gave it; a read that gave none
+    reads False, its branch unread too, so no stack branches from it either way"""
+    found = raw.get("isCrossRepository", False)
+    if not isinstance(found, bool):
+        raise ShipmillError(f"gh pr list gave #{raw['number']} an isCrossRepository that is no boolean: {found!r}")
+    return found
+
+
+def merge_state(raw: Mapping[str, Any]) -> MergeState:
+    """A pull request's mergeStateStatus as gh pr list gave it, one of GitHub's (spec 166 Part 5 step 10)"""
+    found = raw.get("mergeStateStatus")
+    try:
+        return MergeState(str(found))
+    except ValueError:
+        given = f"#{raw['number']} a mergeStateStatus GitHub doesn't give: {found!r}"
+        raise ShipmillError(f"gh pr list gave {given}") from None
+
+
+def read_pulls(repo: str, run: Runner | None = None, pause: Callable[[float], None] | None = None) -> list[Pull]:
+    """The open pull requests, with their labels in the same read (spec 040's shipmill-ready,
+    D-153's role:maintainer or human, spec 130's needs-decision) and the head the start
+    predicate's stack clause reads (spec 130); a head the read gave no branch of is none a stack
+    can branch from, so the blocker clause holds what waits on it"""
+    fields = "number,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository"
+    cmd = ["gh", "pr", "list", "-R", repo, "--json", fields, "-L", "1000"]
+    found = json.loads(gh_read(cmd, run, "gh pr list", pause))
+    pulls = []
+    for p in found:
+        labels = Labels.of(str(name["name"]) for name in p["labels"])  # S-151-4: one comparison, case-blind
+        pulls.append(
+            Pull(
+                int(p["number"]),
+                bool(p["isDraft"]),
+                merge_state(p),
+                str(p["baseRefName"]),
+                READY_LABEL in labels,
+                any(name in labels for name in MAINTAINER_LABELS),
+                label_names.NEEDS_DECISION in labels,
+                head_branch(p),
+                cross_repo(p),
+            )
+        )
+    return pulls
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    """The config committed at origin/HEAD (#3237), never the working tree's: its text and its
+    settings, read once through `policy.load`, which refuses a key it doesn't know (D-224); both None
+    when origin/HEAD has no config"""
+
+    text: str | None
+    settings: policy.Settings | None
+
+    @property
+    def agents(self) -> AgentsConfig | None:
+        return None if self.settings is None else self.settings.agents
+
+    def raw(self) -> Mapping[str, Any]:
+        """Its tables as the file writes them, which spec 014's pending upgrades read"""
+        return {} if self.text is None else raw(self.text, str(CONFIG_PATH))
+
+    @property
+    def mode_set(self) -> bool:
+        """[agents] names mode (D-20)"""
+        table = self.raw().get("agents")
+        return isinstance(table, Mapping) and "mode" in table
+
+    def watched(self, root: Path) -> WatchConfig | None:
+        """As the watch takes the config its caller read"""
+        if self.settings is None:
+            return None
+        agents = self.raw().get("agents")
+        return WatchConfig(root / CONFIG_PATH, self.settings, agents if isinstance(agents, Mapping) else None)
+
+
+def config_at(root: Path, ref: str = checkout.ORIGIN_HEAD) -> Config:
+    """The config committed at ref, origin/HEAD for status (#3237), as `autonomy` and `window` read it:
+    a checkout behind origin reports origin's autonomy and fixes. A ref the checkout lacks is refused,
+    naming the commands that set it; a config `policy.load` can't read is refused, naming the key"""
+    text = checkout.text_at(root, ref)
+    return Config(None, None) if text is None else Config(text, policy.load(text, f"{CONFIG_PATH} at {ref}"))
+
+
+def read_upgrades(repo: str, config: Config, run: Runner | None = None) -> tuple[Offer, ...]:
+    """Spec 014: the config's pending upgrades, less the declined ones, each with its open
+    shipmill-upgrade issue; GitHub is read only when one is pending"""
+    from shipmill.github import UPGRADE_LABEL, labelled_command, parse_labelled
+
+    tables = config.raw()
+    if not tables or not pending(tables):
+        return ()
+    cmd = ["gh", *labelled_command(UPGRADE_LABEL), "-R", repo]
+    return offers(tables, parse_labelled(gh_read(cmd, run, "gh issue list")))
+
+
+def issue_of(row: TriageRow) -> Issue:
+    """A triage row as the summary reads an issue: its state and note, whom a WITH_PERSON issue
+    waits on, and what an intake or a start record adds; its title is shown text, never compared"""
+    parent = None if row.parent is None else ItemRef.parse(row.parent)
+    parked = None if row.parked is None else dt.date.fromisoformat(row.parked)
+    start = None if row.start is None else parse_start({str(row.number): dict(row.start)})[0][1]
+    holder = Holder(row.holder) if row.holder else None
+    return Issue(
+        row.number,
+        row.state,
+        row.note,
+        tuple(row.assignees or ()),
+        row.closed,
+        tuple(row.teams or ()),
+        row.verdict,
+        parent,
+        row.proposal,
+        tuple(row.grouped or ()),
+        row.title,
+        parked,
+        holder,
+        kept_of(row.state, row.verdict, row.proposal, row.note),
+        start,
+        row.in_flight,
+    )
+
+
+def hold_of(rows: Sequence[Row]) -> Hold:
+    """The open shipmill-hold issues, from watch_state.py's HOLD rows: the hold `shipmill
+    autonomy` reads through gh, with no read of its own"""
+    return Hold(tuple(r.subject for r in rows if r.state == "HOLD"))
+
+
+def stage_levels(
+    policy: AutonomyPolicy, environments: Sequence[EnvironmentName], rows: Sequence[Row]
+) -> tuple[StageLevel, ...]:
+    """Every stage as `shipmill autonomy --json` lists it, under the hold the rows show"""
+    return policy.levels(hold_of(rows), environments)
+
+
+def stage_text(level: StageLevel) -> str:
+    """S-040-10: a stage and its effective level, marked when the hold lowers it"""
+    held = " (held)" if level.source is Source.HOLD else ""
+    return f"{level.stage} {level.effective}{held}"
+
+
+def autonomy_value(levels: Sequence[StageLevel]) -> str:
+    return " · ".join(stage_text(level) for level in levels)
+
+
+def describe(git: Git, rev: str) -> Described:
+    """After watch_state.py's fetch of the tags; `git describe --long` prints <tag>-<n>-g<sha>"""
+    if not git.ok("describe", "--tags", "--match", "v[0-9]*", rev):
+        return Described(None, int(git.run("rev-list", "--count", rev).strip()))
+    tag, past, _ = git.run("describe", "--tags", "--long", "--match", "v[0-9]*", rev).strip().rsplit("-", 2)
+    return Described(tag, int(past))
+
+
+# -- the report ----------------------------------------------------------------------------
+
+
+def numbers(found: Sequence[int]) -> str:
+    return " ".join(f"#{n}" for n in found) or "none"
+
+
+def _row_numbers(rows: Sequence[Row], state: str) -> list[int]:
+    return [int(n) for r in rows if r.state == state for n in re.findall(r"#(\d+)", r.detail)]
+
+
+def to_land(rows: Sequence[Row]) -> list[int]:
+    """The pull requests in the PRS_OPEN row, newest first; its detail is only `#N` tokens"""
+    for r in rows:
+        if r.state == "PRS_OPEN" and re.fullmatch(r"#\d+(?: #\d+)*", r.detail) is None:
+            raise ShipmillError(f"watch_state.py's PRS_OPEN row is unreadable: {r.detail!r}")
+    return sorted(set(_row_numbers(rows, "PRS_OPEN")), reverse=True)
+
+
+PARKED_PULL = re.compile(r" #(\d+) \((@[^()]+)\)")
+PARKED_MERGE = re.compile(r"TO_MERGE((?: #\d+)+)")
+# spec 041 (#1645): a pull request that depends on items still open (S-160-23), and those items
+PARKED_WAIT = re.compile(r" #(\d+) \(([\w.-]+/[\w.-]+#\d+(?: [\w.-]+/[\w.-]+#\d+)*)\)")
+PARKED_PARTS = ("WITH_PERSON ", "TO_MERGE ", "WAITS_ON ")  # the order watch_state.py writes them in
+
+
+@dataclass(frozen=True, slots=True)
+class Parked:
+    """The PRS_PARKED rows' pull requests, newest first: a person's, each with whom it waits on
+    (#853), under land = "propose" the ones labelled shipmill-ready, to merge (S-061-11), and
+    the ones that depend on an open item, each with those items (spec 041, S-160-23)"""
+
+    people: list[tuple[int, str]]
+    merge: list[int]
+    waits: list[tuple[int, tuple[str, ...]]] = field(default_factory=list)
+
+
+def parked(rows: Sequence[Row]) -> Parked:
+    """The PRS_PARKED rows as watch_state.py writes them: `WITH_PERSON #N (@login ...) ...`,
+    `TO_MERGE #N ...`, and `WAITS_ON #N (owner/repo#M ...) ...`, each at most once, in that
+    order, joined by `; `, and nothing else"""
+    people: list[tuple[int, str]] = []
+    merge: list[int] = []
+    waits: list[tuple[int, tuple[str, ...]]] = []
+    for r in rows:
+        if r.state != PRS_PARKED:
+            continue
+        parts = r.detail.split("; ")
+        kinds = [next((i for i, k in enumerate(PARKED_PARTS) if part.startswith(k)), -1) for part in parts]
+        if -1 in kinds or kinds != sorted(set(kinds)):
+            raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
+        for part in parts:
+            if (to_merge := PARKED_MERGE.fullmatch(part)) is not None:
+                merge += [int(n) for n in re.findall(r"#(\d+)", to_merge.group(1))]
+                continue
+            if part.startswith("WAITS_ON "):
+                rest = part.removeprefix("WAITS_ON")
+                held = PARKED_WAIT.findall(rest)
+                if not held or "".join(f" #{n} ({on})" for n, on in held) != rest:
+                    raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
+                waits += [(int(n), tuple(on.split(" "))) for n, on in held]
+                continue
+            rest = part.removeprefix("WITH_PERSON")
+            pulls = PARKED_PULL.findall(rest)
+            named = all(p[:1] == "@" and LOGIN.fullmatch(p[1:]) for _, who in pulls for p in who.split(" "))
+            if rest == part or not pulls or "".join(f" #{n} ({p})" for n, p in pulls) != rest or not named:
+                raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
+            people += [(int(n), who) for n, who in pulls]
+    return Parked(sorted(people, reverse=True), sorted(set(merge), reverse=True), sorted(waits, reverse=True))
+
+
+def parked_pulls(rows: Sequence[Row]) -> list[tuple[int, str]]:
+    """#853: the PRS_PARKED row's person's pull requests, newest first, each with whom it waits
+    on as watch_state.py names them"""
+    return parked(rows).people
+
+
+def open_plans(facts: Facts) -> list[tuple[int, str]]:
+    """#1680: the goal plans watch_state.py's PLAN_OPEN rows name, each with its fix, the
+    maintainer's answer; numbers only, never a plan's text (D-16). A plan that also waits on a
+    needs-decision question is that question's alone, as fleet.py queue lists it (S-069-6)"""
+    asked = set(waiting(facts).issues)
+    found = []
+    for r in facts.rows:
+        if r.state == PLAN_OPEN:
+            if PLAN_NUMBERS.fullmatch(r.detail) is None:
+                raise ShipmillError(f"watch_state.py's {PLAN_OPEN} row is unreadable: {r.detail!r}")
+            numbers = (int(n) for n in re.findall(r"#(\d+)", r.detail))
+            found += [(n, row_fix(facts.repo, r)) for n in numbers if n not in asked]
+    return found
+
+
+def land_stage(facts: Facts) -> StageLevel:
+    """The land stage as `shipmill autonomy` lists it, under the hold (spec 040)"""
+    for level in stage_levels(facts.autonomy, facts.environments, facts.rows):
+        if level.stage == StageKind.LAND:
+            return level
+    raise ValueError("AutonomyPolicy.levels lists no land stage")
+
+
+def to_merge(facts: Facts) -> list[int]:
+    """S-040-11: under land = "propose", with a gate, the pull requests to land that are
+    labelled shipmill-ready: a person's to merge, which watch_state.py lists in PRS_PARKED as
+    TO_MERGE (S-061-11). None under observe, act, or without [agents]"""
+    if facts.gate.agents is None or land_stage(facts).effective is not Autonomy.PROPOSE:
+        return []
+    ready = {p.number for p in facts.pulls if p.ready}
+    return sorted({*(n for n in to_land(facts.rows) if n in ready), *parked(facts.rows).merge}, reverse=True)
+
+
+def landing_fix(facts: Facts) -> str | None:
+    """S-011-13, S-040-11: with pull requests waiting and nothing landing them, no gate or
+    land = "observe", how to land them; None when the gate's work or none waiting"""
+    if not to_land(facts.rows):
+        return None
+    land = f"/shipmill:github-pr-triage {facts.repo}"
+    if facts.gate.agents is None:
+        return f"add [agents] to {CONFIG_PATH} for a gate to land them, or land them by hand: {land}"
+    if land_stage(facts).effective is Autonomy.OBSERVE:
+        return f'set land = "propose" or "act" in [autonomy], or land them by hand: {land}'
+    return None
+
+
+def landing_reasons(facts: Facts) -> tuple[list[Reason], list[str]]:
+    """The open pull requests by [autonomy] land (S-009-26, S-040-11): waiting on you when no
+    gate or land = "observe"; under propose, those labelled shipmill-ready waiting on you to
+    merge and the rest the gate's work; under act, all the gate's work"""
+    found = to_land(facts.rows)
+    merge = to_merge(facts)
+    if not found and not merge:
+        return [], []
+    fix = landing_fix(facts)
+    listed = f"pull request {numbers(found)}"
+    if facts.gate.agents is None and fix is not None:
+        return [Reason(f"{listed} wait to land: no gate lands pull requests (no [agents] in the config)", fix)], []
+    if fix is not None:
+        return [Reason(f"{listed} wait to land: [autonomy] land is observe, so no session lands them", fix)], []
+    rest = [n for n in found if n not in merge]
+    yours = [Reason(f"pull request {numbers(merge)} labelled {READY_LABEL} wait on you to merge", MERGE_FIX)]
+    working = [f"pull request {numbers(rest)} to land"]
+    return (yours if merge else []), (working if rest else [])
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """The items waiting on a decision, told apart: the NEEDS_DECISION row's pull requests
+    are those in the open pull request list; triage_state.py names the issues"""
+
+    issues: list[int]
+    pulls: list[int]
+
+
+def waiting(facts: Facts) -> Waiting:
+    pulls = {p.number for p in facts.pulls}
+    named = _row_numbers(facts.rows, "NEEDS_DECISION")
+    issues = sorted({i.number for i in facts.issues if i.state == "NEEDS_DECISION"}, reverse=True)
+    return Waiting(issues, sorted({n for n in named if n in pulls}, reverse=True))
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionsRoom:
+    """Spec 120 (S-120-9): the repo's [agents] questions limit against the items that wait on the
+    maintainer's answer, counted as the gate's walk counts them: the numbers of watch_state.py's
+    NEEDS_DECISION rows, issues and pull requests alike"""
+
+    limit: int
+    waiting: int
+
+    @property
+    def free(self) -> int:
+        """How many answers bring the waiting items under the limit; 0 below it"""
+        return max(self.waiting - self.limit + 1, 0)
+
+    def text(self) -> str:
+        waits = "1 waits" if self.waiting == 1 else f"{self.waiting} wait"
+        found = f"{waits} on your answer, the limit is {self.limit}"
+        if self.free == 0:
+            return found
+        answered = "1 is answered" if self.free == 1 else f"{self.free} are answered"
+        return f"{found}: the gate starts no build work until {answered}"
+
+    def record(self) -> dict[str, object]:
+        return {"limit": self.limit, "waiting": self.waiting, "free": self.free}
+
+
+def questions_room(facts: Facts) -> QuestionsRoom | None:
+    """None without [agents] questions, so every output without the key is as it was"""
+    agents = facts.gate.agents
+    if agents is None or agents.questions is None:
+        return None
+    return QuestionsRoom(agents.questions, len(set(_row_numbers(facts.rows, "NEEDS_DECISION"))))
+
+
+def verdict(facts: Facts) -> tuple[Verdict, list[Reason], list[str]]:
+    """The worst verdict that applies with every reason for it, worst first, each with its
+    fix (S-011-12); for WORKING or IDLE, what is going on instead"""
+    rows, repo = facts.rows, facts.repo
+    checks = host_checks(facts)  # S-044-3: the host's reasons, read through the factory checks
+    stuck = [Reason(said(r), row_fix(repo, r)) for r in rows if r.state in STUCK_ROWS]
+    stuck += [r for c in checks for r in c.stuck]
+    wait = waiting(facts)
+    yours = []
+    if wait.issues:
+        yours.append(Reason(f"issue {numbers(wait.issues)} waits on your decision", DECISION_FIX))
+    if wait.pulls:
+        yours.append(Reason(f"pull request {numbers(wait.pulls)} waits on your decision", DECISION_FIX))
+    yours += [Reason(f"goal plan {item(repo, n, False)} waits on your answer", f) for n, f in open_plans(facts)]
+    yours += [r for c in checks if c.check in GATE_CHECKS for r in c.yours]
+    yours += [Reason(said(r), row_fix(repo, r)) for r in rows if r.state in YOURS_ROWS]
+    yours += [r for c in checks if c.check not in GATE_CHECKS for r in c.yours]
+    land_yours, land_working = landing_reasons(facts)
+    yours += land_yours
+    working = [said(r) for r in rows if r.agent and r.state not in STUCK_ROWS]
+    working += land_working
+    working += [
+        f"session {r.subject}: {r.detail}" for r in rows if r.state == "AGENT_SESSION" and r.detail.startswith("gate ")
+    ]
+    running = headless_running(facts.gate)
+    if running is not None:
+        working.append(f"the gate: {running}")
+    active = [r for r in rows if r.state == "RUNS_ACTIVE"]
+    if active:
+        working.append(f"{len(active)} workflow run(s) active")
+    if stuck:
+        return Verdict.STUCK, stuck + yours, []
+    if yours:
+        return Verdict.WAITS, yours, []
+    if working:
+        return Verdict.WORKING, [], working
+    return Verdict.IDLE, [], ["nothing to do"]
+
+
+def _group(label_: str, values: Sequence[str]) -> list[str]:
+    """One value per line, the label on the first; nothing when there are none (S-009-23)"""
+    return [line_of(label_ if i == 0 else "", v) for i, v in enumerate(values)]
+
+
+def _fixed(label_: str, values: Sequence[tuple[str, str | None]]) -> list[str]:
+    """A group whose values may carry a fix: each fix on an indented `fix:` line aligned with
+    the values, after the last of the run of values sharing it, and not when the line before
+    already says it (S-011-12)"""
+    lines = []
+    for i, (value, fix) in enumerate(values):
+        lines.append(line_of(label_ if i == 0 else "", value))
+        shared = i + 1 < len(values) and values[i + 1][1] == fix
+        if fix is not None and not shared and fix not in lines[-1]:
+            lines.append(line_of("", f"fix: {fix}"))
+    return lines
+
+
+def reason_fix(repo: str, r: Row) -> str | None:
+    """The fix a summary line shows for a row it places: a row that is a reason always has
+    one; any other only shows its own, under `other`"""
+    return row_fix(repo, r) if r.state in STUCK_ROWS or r.state in YOURS_ROWS else None
+
+
+def repo_lines(facts: Facts) -> list[str]:
+    """S-009-17: the default branch against GitHub's, its version, and the release's state,
+    then the fix of each release problem that is a reason"""
+    fixes = [f for r in facts.rows if r.state in RELEASE_PROBLEMS if (f := reason_fix(facts.repo, r)) is not None]
+    return with_fixes(repo_line(facts), fixes)
+
+
+def repo_line(facts: Facts) -> str:
+    state = checkout_state(facts.main, facts.checkout)
+    # BOT_NONE: no release workflow or policy, so no release to call ok; no verdict reason
+    problems = ["no release workflow"] if any(r.state == "BOT_NONE" for r in facts.rows) else []
+    for r in facts.rows:
+        if r.state in RELEASE_PROBLEMS:
+            run = re.search(r"https://\S+", r.detail) if r.state == "BOT_FAILED" else None
+            problems.append(f"{r.state} {run.group() if run else r.subject}")
+    at = f" {facts.version.text()}" if facts.version.tag is not None else f", {facts.version.text()}"
+    return line_of("repo", f"{state}{at}, {'; '.join(problems) or 'release ok'}")
+
+
+def _subject_item(repo: str, r: Row) -> str:
+    """A row whose subject is an issue, "#N", as its link"""
+    found = re.fullmatch(r"#(\d+)", r.subject)
+    return item(repo, int(found.group(1)), False) if found else f"{r.subject} {r.detail}"
+
+
+def _promotion(repo: str, r: Row) -> str:
+    """The environment, and the proposal issue's link when operate opened one"""
+    proposal = re.match(r"#(\d+) ", r.detail)
+    return f"{r.subject} {item(repo, int(proposal.group(1)), False)}" if proposal else f"{r.subject}: {r.detail}"
+
+
+def issue_value(repo: str, issue: Issue) -> str:
+    """An issue on its line with what acting on it needs, from triage_state.py's note, never
+    its title (S-011-18): an in-progress issue's open pull requests, and why a parked one is
+    parked"""
+    shown = item(repo, issue.number, False)
+    if issue.closed:  # a closed issue's VETOED line (spec 030)
+        return f"{shown} (closed)"
+    if issue.state == "IN_PROGRESS":
+        opened = [int(n) for n in re.findall(r"(?<![\w/])#(\d+):open\b", issue.note)]
+        return f"{shown} → {', '.join(item(repo, n, True) for n in opened)}" if opened else shown
+    if issue.state in ("AGENT_DRAFT", "AGENT_DRAFT_HELD"):  # #914: the App's drafts, `#N:draft`
+        drafts = [int(n) for n in re.findall(r"(?<![\w/])#(\d+):draft\b", issue.note)]
+        return f"{shown} → {', '.join(f'{item(repo, n, True)} (draft)' for n in drafts)}" if drafts else shown
+    if issue.state == "BLOCKED":
+        # A hold may carry a mark, (native) or (child), and a parent's note starts with
+        # "children K/N closed" (spec 017)
+        waits = re.findall(r"([\w.-]+/[\w.-]+#\d+):(\w+)(?:\((\w+)\))?", issue.note)
+        if waits:
+            named = ", ".join(f"{ref} ({state}{f', {mark}' if mark else ''})" for ref, state, mark in waits)
+            children = re.match(r"children \d+/\d+ closed\b", issue.note)
+            progress = f"; {children.group()}" if children else ""
+            when = "it closes or merges" if len(waits) == 1 else "they close or merge"
+            return f"{shown} waits on {named}{progress}; unblocks when {when}"
+        if issue.note == "labelled blocked":
+            remove = f"gh issue edit {issue.number} -R {repo} --remove-label blocked"
+            return f"{shown} labelled blocked: {remove} once it can go on"
+        return shown
+    if issue.state == "TRIAGED" and issue.verdict is not None:  # S-088-8: what it was triaged as
+        return f"{shown} triaged: {issue.verdict}"
+    if issue.state in ("POSTPONED", "TRIAGED"):
+        return f"{shown} {issue.state.lower()}"
+    if issue.state == "WITH_PERSON":  # the logins and teams it waits on, never the note's text (D-16)
+        return f"{shown} ({' '.join([*(f'@{p}' for p in issue.assignees), *issue.teams])})"
+    return shown
+
+
+CHAIN_ITEM = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
+
+
+def chain_item(subject: str) -> str:
+    """A chain row's item, owner/repo#N (which may be another repo's), with its link"""
+    found = CHAIN_ITEM.fullmatch(subject)
+    return f"{subject} {github(found['repo'])}/issues/{found['number']}" if found else subject
+
+
+def chain_value(r: Row) -> str:
+    """A CHAIN_NO_GATE, CHAIN_CYCLE, or CHAIN_UNREADABLE row in its own words, its item
+    (owner/repo#N, which may be another repo's; a cycle's first) with its link"""
+    return f"{r.state} {chain_item(r.subject)}: {r.detail}"
+
+
+def milestone_value(r: Row) -> str:
+    """A milestone row in its own words: a waiting goal's reasons each name the milestone"""
+    return f"{r.state} {r.detail}" if r.state == MILESTONE_WAITING else said(r)
+
+
+def pull_value(facts: Facts, number: int) -> str:
+    """A pull request to land, with what GitHub says keeps it from merging (S-011-17)"""
+    shown = item(facts.repo, number, True)
+    for p in facts.pulls:
+        if p.number == number and p.merge == "BEHIND":
+            return f"{shown} behind {p.base}: gh pr update-branch {number} -R {facts.repo}"
+        if p.number == number and p.merge == "DIRTY":
+            return f"{shown} conflicts with {p.base}: needs a rebase"
+    return shown
+
+
+def upgrade_value(facts: Facts, offer: Offer) -> tuple[str, str]:
+    """S-014-15: a pending upgrade and its fix, the open issue's link, else the --apply
+    command; an offer to the maintainer, not a reason for the verdict"""
+    upgrade = offer.upgrade
+    value = f"{upgrade.id} (shipmill {upgrade.version}): {upgrade.changes}"
+    if offer.issue is None:
+        return value, f"{facts.command} upgrade --apply {upgrade.id}"
+    return value, f"{github(facts.repo)}/issues/{offer.issue}"
+
+
+def item_lines(facts: Facts) -> list[str]:
+    """The lines shown only when they hold something, between repo and open issues"""
+    repo, rows = facts.repo, facts.rows
+    pulls = {p.number for p in facts.pulls}
+
+    def of(*states: str) -> list[Row]:
+        return [r for r in rows if r.state in states]
+
+    def fixed(r: Row) -> str | None:
+        return reason_fix(repo, r)
+
+    wait = waiting(facts)
+    decide = [*(item(repo, n, False) for n in wait.issues), *(item(repo, n, True) for n in wait.pulls)]
+    lines = _fixed("needs decision", [(v, DECISION_FIX) for v in decide])
+    room = questions_room(facts)  # S-120-9: only with [agents] questions
+    lines += [] if room is None else [line_of("questions", room.text())]
+    lines += _fixed("goal plan", [(item(repo, n, False), f) for n, f in open_plans(facts)])  # #1680
+    lines += _fixed("hold", [(_subject_item(repo, r), fixed(r)) for r in of("HOLD")])
+    lines += _fixed("incident", [(_subject_item(repo, r), fixed(r)) for r in of("INCIDENT_OPEN")])
+    lines += _fixed("postmortem", [(_subject_item(repo, r), fixed(r)) for r in of("POSTMORTEM_DUE")])
+    lines += _fixed("promotion", [(_promotion(repo, r), fixed(r)) for r in of("PROMOTION_DUE")])
+    lines += _fixed("operate", [(f"{r.subject} {r.detail}", fixed(r)) for r in of("OPERATE_FAILED", "UNHEALTHY")])
+    untrusted = [(r, int(n)) for r in of("UNTRUSTED") for n in re.findall(r"#(\d+)", r.detail)]
+    lines += _fixed("untrusted", [(item(repo, n, n in pulls), fixed(r)) for r, n in untrusted])
+    lines += _fixed("chain", [(chain_value(r), fixed(r)) for r in of(*CHAIN_ROWS)])
+    # spec 086: each head idle a week or more, its subject and detail, and its chains.py show
+    lines += _fixed("stalled chains", [(f"{chain_item(r.subject)}: {r.detail}", r.fix) for r in of(CHAIN_STALLED)])
+    # spec 068: a missing milestone is no reason for the verdict, but its line keeps its create
+    marked = of(MILESTONE_WAITING, MILESTONE_OVERTAKEN, MILESTONE_RELEASED, MILESTONE_MISSING)
+    lines += _fixed(
+        "milestone", [(milestone_value(r), r.fix if r.state == MILESTONE_MISSING else fixed(r)) for r in marked]
+    )
+    # spec 070: each opportunity whose class waits on you, with its link
+    lines += _fixed("class", [(f"{r.state} {_subject_item(repo, r)}: {r.detail}", fixed(r)) for r in of(*CLASS_ROWS)])
+    for name, state, check in CLOSED_LINES:
+        closed = sorted((i.number for i in facts.issues if i.state == state), reverse=True)
+        lines += _group(name, [f"{item(repo, n, False)}{check}" for n in closed])
+    lines += _fixed("branches", [("merged branches kept", fixed(r)) for r in of("BRANCH_DELETE_OFF")][:1])
+    # S-039-6: the project- and local-scope installs that shadow the user install, with plugin-clean
+    lines += _fixed("plugin", [(r.detail.partition("; ")[0], fixed(r)) for r in of("PLUGIN_SHADOWING")])
+    lines += _fixed("upgrade", [upgrade_value(facts, o) for o in facts.upgrades])
+    # spec 053: an approved spec nobody split, an ISSUES row of its own that triage_state.py doesn't read
+    unsplit = [r for r in of("ISSUES") if r.detail.startswith(f"{SPEC_UNSPLIT} ")]
+    lines += _fixed("to split", [(f"{r.detail.split(' ')[1]} {r.subject}", r.fix) for r in unsplit])
+    for name, state in INTAKE_LINES:  # spec 074: each issue's link, never its text (D-16)
+        listed = [(r, int(n)) for r in of(state) for n in re.findall(r"#(\d+)", r.detail)]
+        lines += _fixed(name, [(item(repo, n, False), r.fix) for r, n in listed])
+    # an upgrade's issue is github-ship-watch's, listed on its upgrade line, never as triage's work
+    owned = {o.issue for o in facts.upgrades if o.issue is not None}
+    for name in ISSUE_BUCKETS:  # S-127-7: by the state table's holder and step; a closed one is on its own line
+        found = sorted(
+            (
+                i
+                for i in facts.issues
+                if i.state not in CLOSED_STATES and issue_bucket(i.state) == name and i.number not in owned
+            ),
+            key=lambda i: i.number,
+            reverse=True,
+        )
+        values = [issue_value(repo, i) for i in found]
+        if name == "parked":  # #853: a person's pull requests wait on their assignees, as an issue does
+            values += [f"{item(repo, n, True)} ({people})" for n, people in parked_pulls(rows)]
+            # spec 041 (#1645): a pull request that depends on an item still open (S-160-23)
+            values += [f"{item(repo, n, True)} (waits on {', '.join(on)})" for n, on in parked(rows).waits]
+        lines += _group(name, values)
+        if name == "in progress":  # S-009-24: the pull requests waiting to land follow the work
+            merge = to_merge(facts)  # S-040-11: shipmill-ready ones under propose are yours to merge
+            land = [pull_value(facts, n) for n in to_land(rows) if n not in merge]
+            # without [agents] there is no landing line, so the fix follows the pull requests
+            fix = landing_fix(facts) if facts.gate.agents is None else None
+            lines += _fixed("to land", [(v, fix) for v in land])
+            lines += _fixed("to merge", [(pull_value(facts, n), MERGE_FIX) for n in merge])
+    drafts = sorted((p.number for p in facts.pulls if p.draft), reverse=True)
+    ready = [f"{item(repo, n, True)}: gh pr ready {n} -R {repo} once it is ready" for n in drafts]
+    lines += _group("drafts", ready)  # S-011-19
+    lines += _group("sessions", session_values(facts.rows, facts.gate, facts.now))
+    runs = of("RUNS_ACTIVE")
+    # the run's link, before the "; " that starts what its jobs do (#1014)
+    shown = ", ".join(f"{r.subject} {r.detail.partition('; ')[0].rsplit(', ', 1)[-1]}" for r in runs)
+    lines += _group("runs", [f"{len(runs)}: {shown}"] if runs else [])
+    other = [(f"{r.state} {r.subject} {r.detail}", r.fix) for r in rows if r.state not in PLACED]
+    lines += _fixed("other", other)
+    return lines
+
+
+def count_line(label_: str, count: int, link: str) -> str:
+    """S-009-19: the count and the list's link, or none"""
+    return line_of(label_, f"{count} {link}" if count else "none")
+
+
+def landing_value(land: StageLevel) -> str:
+    """S-009-25 by [autonomy] land (spec 040), never [agents] prs: what a session does with a
+    pull request at land's effective level"""
+    if land.effective is Autonomy.ACT:
+        return "act: the gate merges pull requests on green CI"
+    if land.effective is Autonomy.PROPOSE:
+        held = " (held)" if land.source is Source.HOLD else ""
+        return f"propose{held}: the gate reviews and labels {READY_LABEL}, a person merges"
+    return "observe: the gate reviews in its session only and lands nothing"
+
+
+def autonomy_lines(facts: Facts) -> list[str]:
+    """S-040-10: every stage's effective level, after the repo line, always shown"""
+    levels = stage_levels(facts.autonomy, facts.environments, facts.rows)
+    return with_fixes(line_of("autonomy", autonomy_value(levels)), [])
+
+
+def agents_lines(facts: Facts) -> list[str]:
+    """S-009-21, S-009-25: with [agents], the gate's mode and whether it lands pull requests"""
+    agents = facts.gate.agents
+    if agents is None:
+        return []
+    mode = str(agents.mode) if facts.gate.mode_set else f"{Mode.INTERACTIVE} (not set)"
+    land = landing_fix(facts)
+    landing = line_of("landing", landing_value(land_stage(facts)))
+    return [line_of("mode", mode), *with_fixes(landing, [] if land is None else [land])]
+
+
+# -- the factory's checks (spec 044) -------------------------------------------------------
+
+GATE_CHECKS = ("gate", "sessions", "github app")  # their waits-on-you reasons come before the rows'
+
+
+def gate_prune_check(gate: Gate, command: str) -> Check:
+    if gate.prune_error is not None:
+        return failed_check("prune", gate.prune_error, command)
+    return prune_check(gate.prune, command)
+
+
+def host_checks(facts: Facts) -> list[Check]:
+    """The checks `shipmill status` reads from its facts, each on its own: every check of
+    `shipmill factory` but the worktrees (S-044-5), the prune among them (S-045-11). A host
+    section whose rows weren't read is its check's error, its rows' read first as factory's
+    shipmill check reads them before the gate's CLI (#745)"""
+    command, gate = facts.command, facts.gate
+
+    def sessions() -> Check:
+        if gate.sessions_error is not None:
+            return failed_check("sessions", gate.sessions_error, command)
+        return sessions_check(facts.rows, gate, facts.now)
+
+    def shipmill() -> Check:
+        cli_error = gate.cli_error if gate.shipmill_error is None else gate.shipmill_error
+        return shipmill_check(facts.rows, facts.cli, gate.cli, cli_error, facts.repo, command)
+
+    return [
+        guarded("gate", command, lambda: gate_check(gate, facts.repo, facts.now, command)),
+        guarded("sessions", command, sessions),
+        guarded("github app", command, lambda: github_app_check(gate, facts.repo, command)),
+        guarded("shipmill", command, shipmill),
+        guarded("checkout", command, lambda: checkout_check(facts.main, facts.checkout)),
+        guarded("prune", command, lambda: gate_prune_check(gate, command)),
+    ]
+
+
+def factory_value(checks: Sequence[Check], command: str) -> str:
+    """S-044-2: OK, or the problems counted with the first; `can't check here` when no check
+    found a problem and one had nothing to check on this host (S-044-11)"""
+    problems = [c for c in checks if not c.ok]
+    if problems:
+        first = problems[0]
+        return f"{len(problems)} problem(s): {first.check} {first.value}; {command} factory"
+    cant = [c.value for c in checks if c.value.startswith(CANT)]
+    return cant[0] if cant else "OK"
+
+
+def factory_lines(facts: Facts) -> list[str]:
+    """S-044-1: the one factory line, after landing, then the fix of each reason it gives"""
+    checks = host_checks(facts)
+    fixes = [r.fix for c in checks for r in (*c.stuck, *c.yours)]
+    return with_fixes(line_of("factory", factory_value(checks, facts.command)), fixes)
+
+
+def agent_as_person_lines(facts: Facts) -> list[str]:
+    """S-012-7: a WARN row when agent-marked items went out under a person's login, its fix on
+    an indented `fix:` line (S-011-12); a warning beside the verdict, not a reason for it"""
+    found = facts.agent_as_person
+    if found is None or not found.urls:
+        return []
+    return with_fixes(line_of("WARN", f"{AGENT_AS_PERSON}: {found.summary()}"), [found.fix(facts.command)])
+
+
+def refused_lines(facts: Facts) -> list[str]:
+    """S-052-9: a FAIL row for each refused key the config sets, its catalogue entry's fix on
+    an indented `fix:` line (S-011-12); beside the verdict, as the key stops only its feature"""
+    return [line for r in facts.refused for line in with_fixes(line_of("FAIL", f"refused: {r.what}"), [r.fix])]
+
+
+def report(facts: Facts) -> Report:
+    found, reasons, working = verdict(facts)
+    open_ = sum(1 for i in facts.issues if i.state not in CLOSED_STATES and not i.closed)
+    lines = [
+        *repo_lines(facts),
+        *autonomy_lines(facts),
+        *item_lines(facts),
+        count_line("open issues", open_, f"{github(facts.repo)}/issues"),
+        count_line("pull requests", len(facts.pulls), f"{github(facts.repo)}/pulls"),
+        *agents_lines(facts),
+        *factory_lines(facts),
+        *refused_lines(facts),
+        *agent_as_person_lines(facts),
+    ]
+    return Report(found, reasons, working, lines)
+
+
+# -- this host's gate records ---------------------------------------------------------------
+
+
+def host_gate(
+    repo: str, config: Config, host: Host, state: Path | None, check: Callable[[int, Path], Identity]
+) -> Gate:
+    """The gate as the picture reads it: [agents] of the config at origin/HEAD, the job on this
+    host, the App check, the gate's own CLI against the latest release (S-031-17), its last prune
+    (S-045-11), tick and sweep (S-048-13); each part that can't be read is its check's error"""
+    gate = gate_of(repo, config.agents, config.mode_set, host.home, host.platform, host.run, check, host.uid)
+    try:
+        gate = dataclasses.replace(gate, cli=host.gate_cli(repo, state, host.home))
+    except CHECK_FAILURES as exc:  # S-044-4: the shipmill check's error, not the report's end
+        gate = dataclasses.replace(gate, cli_error=first_line(exc))
+    try:
+        gate = dataclasses.replace(gate, prune=None if state is None else load_prune(state / PRUNE))
+    except CHECK_FAILURES as exc:
+        gate = dataclasses.replace(gate, prune_error=first_line(exc))
+    return with_tick(gate, state)
+
+
+# -- the command ----------------------------------------------------------------------------
+
+
+type Settle = Callable[[Path, str], person_reads.PersonReads]
+"""Whose the GitHub reads of a checkout's command are (spec 112)"""
+
+
+def settle(top: Path, repo: str) -> person_reads.PersonReads:
+    return person_reads.settled(top, repo, state_folder(top), os.environ, Path.home())
+
+
+def app_checks(repo: str, state: Path | None, home: Path) -> tuple[Callable[[int, Path], Identity], LoginOf]:
+    """The App check the picture reads as (spec 005) and the App bot's login, each signed at the call
+    (#694) and reading the gate's cached bot ids (#1034)"""
+    from shipmill.app import BOT_IDS, BotIds, Openssl, UrllibApi, app_check, app_login
+
+    api, signer = UrllibApi(), Openssl()
+
+    def check(app_id: int, key: Path) -> Identity:
+        bots = BotIds((state or home) / BOT_IDS, write=False)
+        return app_check(repo, key, home, signer, api, bots=bots)(app_id)
+
+    return check, app_login(signer, api)
+
+
+type LoginOf = Callable[[int, Path], str | None]
+"""The App bot's login, given the App's id and key"""
+
+type Watch = Callable[[WatchAsked, Path, dt.datetime, WatchConfig | None], Watched]
+"""`state watch`'s read in this process, with the config status read"""
+
+
+def watch(asked: WatchAsked, top: Path, now: dt.datetime, config: WatchConfig | None) -> Watched:
+    """The watch's report, or one host section, read with the config status read at origin/HEAD (#3237)"""
+    return read_watch(asked, top, now, configured=lambda _: config)
+
+
+HOST_SECTIONS = ("sessions", "shipmill")  # #745: this host's rows, a check each, read on their own
+
+
+@dataclass(frozen=True)
+class Host:
+    """What status reads besides the checkout, each a parameter a test passes (D-208): the home
+    folder, the platform, the user's id, the host's login and the gate's SHIPMILL_MAINTAINER for the
+    roles (S-036-5, #1314), whose reads they are (spec 112), the App's checks, the reads it makes in
+    this process (the watch, its host sections, triage), the gate's CLI record, the installed CLI's
+    version, the clock, and the runner of the launchd and sysctl reads"""
+
+    home: Path = field(default_factory=Path.home)
+    platform: str = sys.platform
+    uid: int = field(default_factory=os.getuid)
+    login: LoginReader | None = None
+    maintainer: str = field(default_factory=lambda: os.environ.get(GATE_MAINTAINER, ""))
+    settle: Settle = settle
+    apps: Callable[[str, Path | None, Path], tuple[Callable[[int, Path], Identity], LoginOf]] = app_checks
+    watch: Watch = watch
+    triage: Callable[[TriageAsked, Path, dt.datetime], Triage] = read_triage
+    gate_cli: Callable[[str, Path | None, Path], GateCli | None] = gate_cli_of
+    cli: Callable[[], str] = lambda: importlib.metadata.version("shipmill")
+    now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
+    run: Runner = host_run
+    gh: Runner | None = None  # what runs every gh call in the place of gh (#3141); None: gh itself
+    git_env: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Status(ops.Result):
+    """The picture (spec 009, D-201): the verdict, STUCK, WAITS ON YOU, WORKING or IDLE, with its
+    reasons and their fixes or what is going on instead, the summary's lines, whether a row needs
+    action, which sets exit 1 (S-169-31, S-009-14), the watch's rows and this host's, every stage's
+    level, this host's checks, what the reads had to say beside them, and the config's refused keys"""
+
+    repo: str
+    verdict: str
+    action: bool
+    reasons: tuple[Reason, ...]
+    working: tuple[str, ...]
+    lines: tuple[str, ...]
+    rows: tuple[Mapping[str, object], ...]
+    autonomy: tuple[Mapping[str, object], ...]
+    checks: tuple[Mapping[str, object], ...]
+    notes: tuple[str, ...]
+    refused: tuple[Mapping[str, str], ...] = ()  # S-052-11: the config's refused keys, as autonomy gives them
+
+    @property
+    def heading(self) -> str:
+        return f"{self.repo} ({github(self.repo)}): {self.verdict}"
+
+
+@dataclass(frozen=True, slots=True)
+class StatusRows(ops.Result):
+    """`--rows`: the watch's rows, this host's included, as `state watch` prints them, whether one
+    needs action, and what the read had to say beside them"""
+
+    repo: str
+    action: bool
+    rows: tuple[Mapping[str, object], ...]
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What one status run is asked: the repo, owner/name, else the checkout's GitHub origin, and
+    whether it gives the watch's rows alone"""
+
+    repo: str | None = None
+    rows: bool = False
+
+
+def bot_login(repo: str, agents: AgentsConfig | None, host: Host, login: LoginOf, notes: list[str]) -> str | None:
+    """#311: the App bot's login for a read the App check gave none (`--rows`, or a failed check),
+    as `store.gates.app_login` reads it by the config's app_id; one that can't be read is a note, and
+    the questions read unanswered"""
+
+    def read(app_id: int, key: Path) -> str | None:
+        try:
+            return login(app_id, key)
+        except ShipmillError as exc:
+            notes.append(f"the App's bot login is unknown, so its questions read unanswered: {exc}")
+            return None
+
+    return app_login(repo, None if agents is None else agents.app_id, host.home, host.platform, read)
+
+
+def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusRows:
+    """The picture of the checkout at root's repo, or with `rows` the watch's rows alone. The settings
+    are read once, at origin/HEAD (#3237), and the roles from them as the gate's reads take them
+    (S-036-5); every GitHub read is run as `host.settle` says (spec 112). Each part of this host's
+    machinery that can't be read is its check's error, never the report's end (D-55)"""
+    host = host or Host()
+    top, git = top_of(root, host.git_env, NAME)
+    repo = repo_of(top, git, asked.repo, NAME)
+    config = config_at(top)
+    login = host.login or RepoGh(top).login
+    agents = config.agents
+    resolved = resolve(RolesConfig() if agents is None else agents.roles, login, host.maintainer)
+    reads = host.settle(top, repo)
+    if reads.line is not None:  # S-112-20: whose reads they are, one line on stderr, as `goals report` says it
+        print(reads.line, file=sys.stderr)
+    notes: list[str] = []
+    now = host.now()
+    state = state_folder(top)
+    check, login_of = host.apps(repo, state, host.home)
+    with gh_call.environment(reads.env), gh_call.executing(host.gh):
+        gate = None if asked.rows else host_gate(repo, config, host, state, check)
+        bot = None if gate is None else gate.login
+        if bot is None:  # #311: --rows, or a failed check, still count the App's questions
+            bot = bot_login(repo, config.agents, host, login_of, notes)
+        flags = tuple(r.value for r in resolved)
+        asked_watch = WatchAsked(repo, bot_login=bot, role=flags, no_host=not asked.rows)
+        watched = host.watch(asked_watch, top, now, config.watched(top))
+        notes += watched.notes
+        if gate is None:
+            return StatusRows(NAME, repo, watched.action, watched.rows, tuple(notes))
+        rows = tuple(WatchRow.of(r) for r in watched.rows) + host_rows(repo, top, now, host)
+        failed = {section: error for section, error in host_failures(rows)}
+        gate = dataclasses.replace(gate, sessions_error=failed.get("sessions"), shipmill_error=failed.get("shipmill"))
+        rows = tuple(r for r in rows if r.state != FAILED_SECTION)
+        app_id = None if gate.agents is None else gate.agents.app_id  # S-012-7, S-012-8: only as an App
+        people = None if app_id is None else read_agent_as_person(repo, gh_call.run, now, app_id)
+        main = read_main(git, landing_branch(repo, config.settings))
+        roles_table = role_table.parsed(list(flags)) if flags else None
+        settings = config.settings
+        setup = TriageSettings.of(settings).setup(repo, bot, roles_table)
+        triage = host.triage(TriageAsked(repo, setup, roles=flags), top, now)
+        facts = Facts(
+            repo=repo,
+            rows=rows,
+            issues=[issue_of(r) for r in triage.rows],
+            pulls=read_pulls(repo),
+            main=main,
+            version=describe(git, main.remote),
+            gate=gate,
+            cli=host.cli(),
+            now=now,
+            checkout=top,
+            command=cli_command(),
+            agent_as_person=people,
+            upgrades=read_upgrades(repo, config),
+            autonomy=AutonomyPolicy() if settings is None else settings.autonomy,
+            environments=() if settings is None else tuple(EnvironmentName(name) for name in settings.environments),
+            refused=() if settings is None else settings.refused,  # S-052-9, R-16: as policy.load refused them
+            maintainer=maintainer_of(resolved),
+        )
+    found = report(facts)
+    levels = stage_levels(facts.autonomy, facts.environments, facts.rows)
+    return Status(
+        NAME,
+        repo,
+        found.verdict.text,
+        any(r.action for r in rows),
+        tuple(found.reasons),
+        tuple(found.working),
+        tuple(found.lines),
+        tuple(r.json() for r in rows),
+        tuple(level.record() for level in levels),
+        tuple(c.record() for c in host_checks(facts)),
+        tuple(notes),
+        tuple(key.record() for key in facts.refused),
+    )
+
+
+FAILED_SECTION = "HOST_SECTION_FAILED"  # a host section that failed to read, never printed: its check's error
+
+
+def host_rows(repo: str, top: Path, now: dt.datetime, host: Host) -> tuple[WatchRow, ...]:
+    """#745: this host's sections, each read on its own, as factory reads them, the repo's
+    PLUGIN_SHADOWING alone (#764): one that fails to read is its check's error (S-044-4), carried as a
+    FAILED_SECTION row the picture takes off"""
+    found: list[WatchRow] = []
+    for section in HOST_SECTIONS:
+        try:
+            found += (WatchRow.of(r) for r in host.watch(WatchAsked(repo, host=section), top, now, None).rows)
+        except CHECK_FAILURES as exc:
+            found.append(WatchRow(FAILED_SECTION, section, first_line(exc), False))
+    return tuple(found)
+
+
+def host_failures(rows: Sequence[WatchRow]) -> list[tuple[str, str]]:
+    return [(r.subject, r.detail) for r in rows if r.state == FAILED_SECTION]
+
+
+def dropped(args: argparse.Namespace) -> str | None:
+    """S-161-17, D-205: the refusal of a dropped flag, naming what to run instead; None for none"""
+    cmd = cli_command()
+    named = "" if args.slug is None else f" -R {args.slug}"
+    if args.item is not None:
+        goal = re.fullmatch(r"G-[1-9][0-9]*", args.item.strip(), re.ASCII)
+        number = re.search(r"([1-9][0-9]*)/?$", args.item.strip(), re.ASCII)
+        item_ = args.item.strip() if goal else (number.group(1) if number else "N")
+        return f"status --item is dropped (spec 161): run `{cmd} items show {item_}{named}`"
+    if args.summary or args.full:
+        return f"status --summary is dropped (spec 161): run `{cmd} status`, whose verdict and summary say it"
+    return None
+
+
+def run(argv: Sequence[str], host: Host | None = None) -> Status | StatusRows:
+    parser = arguments(
+        NAME,
+        f"{HELP[0].upper()}{HELP[1:]}. Exit 1 when a row needs action. The settings are read at origin/HEAD.",
+    )
+    parser.add_argument(
+        "slug", nargs="?", metavar="owner/name", help="the GitHub repo (default: origin's); --repo is its checkout"
+    )
+    parser.add_argument("--rows", action="store_true", help="print the watch's rows, this host's included, instead")
+    # S-161-17: dropped (D-205), each refused naming what to run instead
+    parser.add_argument("--item", metavar="REF", help=argparse.SUPPRESS)
+    parser.add_argument("--summary", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    gone = dropped(args)
+    if gone is not None:
+        raise ops.refuse(ops.Code.BAD_ARGUMENTS, gone)
+    if args.rows and args.json:
+        parser.error("--rows goes without --json: it prints the watch's rows, as JSON off a terminal")
+    return read(Asked(args.slug, args.rows), args.repo, host)

@@ -315,14 +315,7 @@ def _paged_decode_gqa_stage1_kernel(
     SINGLE_STAGE: tl.constexpr,
     HAS_SINK: tl.constexpr,
 ):
-    """GQA-grouped Tensor-Core Split-K Flash-Decoding Stage 1 (or 1-stage direct output).
-
-    Packs all ``GQA_RATIO`` query heads sharing one KV head into a single
-    program so each K/V tile is loaded from HBM ONCE per KV head (4x-8x less
-    KV HBM traffic than per-Q-head Stage 1) and scored via ``tl.dot``.
-    When ``SINGLE_STAGE=True``, folds optional ``attn_sink`` and writes
-    directly to ``out_ptr`` in a single kernel launch.
-    """
+    """Score query heads sharing a KV head together and write the final output in single-stage mode."""
     b = tl.program_id(0)
     kv_h = tl.program_id(1)
     s = tl.program_id(2)

@@ -4,7 +4,7 @@ GitHub's time stamp, a marker key's whole number, time and date, a config upgrad
 label registry's color, config section and key, spec number and placeholder, the texts the gate's
 records key by, the eval suite's source, commit and case-file lines, and a goal plan's lines. The few other `domain`
 modules that import `re` each read one kind of text (`tests/test_v2_imports.py`, RE_ALLOWED);
-`model.py` imports each of the older ones back.
+`model.py` imports each of the older ones back, but the label registry's, which `domain.items.label_registry` reads.
 """
 
 import datetime as dt
@@ -18,6 +18,7 @@ type Pattern = re.Pattern[str]
 # A number of a person's text, 18 digits at most, so it reads as an int (Python refuses one past
 # 4,300 digits) and fits SQLite's 64-bit INTEGER; a longer one is off the grammar
 NUMBER = r"[1-9]\d{0,17}"
+LARGEST = 10**18 - 1  # the last number NUMBER reads, so a writer refuses what a reader would
 REF = re.compile(rf"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>{NUMBER})")
 
 REPO = re.compile(r"[\w.-]+/[\w.-]+")  # S-153-1: an owner/name in REF's grammar
@@ -52,6 +53,10 @@ LOGIN = re.compile(PERSON.pattern + r"(?:\[bot\])?")
 # characters, a legacy login's trailing or doubled '-' and a managed user's '_' included (#2926),
 # since LOGIN's loose class would take the punctuation after it (#2934)
 MENTIONED = r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}"
+# A login mentioned bare: not inside a word, an email, a path, or a mention's own text, nor an App's
+BARE_MENTION = re.compile(rf"(?<![A-Za-z0-9_`@/.+-])@(?P<login>{MENTIONED})(?![A-Za-z0-9_-])(?!\[bot\])")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 # The legacy relay's first line (needs-decision.md before spec 160), the login bare or in a code
 # span (D-61), its groups named `bare` and `span`: app_gh's write guard refuses a comment opening
@@ -62,22 +67,27 @@ DECISION_BY_NAMED = re.compile(
 )
 
 SHA = re.compile(r"[0-9a-f]{40}")
+ASK_HASH = re.compile(r"[0-9a-f]{64}")  # S-160-18: the SHA-256 of an ask a question names
 COMMIT_OID = re.compile(r"[0-9a-f]{4,40}")  # a commit's object id, abbreviated or whole
 UPGRADE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")  # a config upgrade's id (D-30)
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)")
 COMMENT_ID = re.compile(NUMBER)  # a comment's databaseId
-# A marker key's whole number, time to the second in UTC, and date (spec 160, `domain.codec`)
+# A marker key's whole number, time to the second in UTC, and date (spec 160, `domain.marks.codec`)
 WHOLE = re.compile(rf"0|{NUMBER}")
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+CHECK_TIME = re.compile(  # a check's, a comment's or a commit's time as GitHub writes one (#962)
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
+PROTECTED_AREA = re.compile(r"- `([^`]*)`: (\S.*)")  # a REVIEW.md's Protected areas item
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# The label registry's (spec 128, `domain.label_registry`): a label's color, the config section and
+# The label registry's (spec 128, `domain.items.label_registry`): a label's color, the config section and
 # key that name a label, a spec's number, and the one placeholder of a prefix's description
 LABEL_COLOR = re.compile(r"[0-9a-f]{6}")
 CONFIG_SECTION = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 CONFIG_KEY = re.compile(r"[a-z][a-z0-9_]*")
 SPEC_NUMBER = re.compile(r"[0-9]{3}")
 LABEL_PLACEHOLDER = re.compile(r"\{[^}]*\}")
-# The gate's records (spec 169, `domain.gate_records`): a subject's hand in handed.json, `<kind> #<N>`; a
+# The gate's records (spec 169, `domain.gate.gate_records`): a subject's hand in handed.json, `<kind> #<N>`; a
 # waited item as its waits names it, stricter than REF (S-153-8: it keeps refusing what it refused, and
 # its owner/name is safe inside a query); a worktree's head, a SHA-1 or a SHA-256 in full; a refused
 # key as tick.json names it, `[agents] plugin_update`
@@ -86,33 +96,112 @@ WAITED_REPO = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
 WAITED = re.compile(rf"({WAITED_REPO})#([1-9]\d*)")
 FULL_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REFUSAL_KEY = re.compile(r"(\[[^\]\s]+\]) (\S+)")
-# A GitHub budget's bucket (spec 114, `domain.bucket`), and the reads of the gate's journals (specs 113
+# A GitHub budget's bucket (spec 114, `domain.gate.bucket`), and the reads of the gate's journals (specs 113
 # and 129): a span back from now, an origin on GitHub, a host's name (no space and no slash, so never a
 # path), and a row's name in `states`, a triage state or a tier 6 kind, never an item's text
 BUCKET = re.compile(r"host|app-[1-9][0-9]*-[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?")  # EMU owners carry `_`
 SPAN = re.compile(r"([1-9][0-9]*)([hd])")  # ASCII digits alone: \d takes `1\u0660d` as 10 days
-GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+GITHUB_ORIGIN = re.compile(r"(?:^|[/@.])github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
 HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 KIND_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
-# The watch's row (spec 169, `domain.watch_row`): the triage state an ISSUES row's detail starts with
+# The watch's row (spec 169, `domain.gate.watch_row`): the triage state an ISSUES row's detail starts with
 TRIAGE_STATE = re.compile(r"[A-Z][A-Z_]*")
-# The triage read's (spec 169, `domain.triage_text` and `domain.triage_patch`): a spec file an
+# The triage read's (spec 169, `domain.items.triage_text` and `domain.items.triage_patch`): a spec file an
 # issue's body names (spec 053), a link to it too, a longer word around it not; a spec's title and
 # status lines, as specs.py reads them; and the notes of the read's own states, whose times and
 # numbers --patch keeps: a check that waits (spec 133), a veto window's end, an item's number, and
 # a held project's head
 SPEC_FILE = re.compile(r"(?<![\w.-])docs/specs/\d{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?![\w-]|\.\w)")
+# A line typed in a pull request's body that counts for nothing since spec 160: `Spec for #N`, whose pair
+# `spec open` writes, and `Part of #N`, whose pair `pr open --part-of` writes
+TYPED_SPEC_FOR = re.compile(r"^\s*(?:[-*]\s+)?Spec for\s+(?:[\w.-]+/[\w.-]+)?#[0-9]+\b")
+TYPED_PART_OF = re.compile(r"^\s*(?:[-*]\s+)?Part of:?\s+(?:[\w.-]+/[\w.-]+)?#[0-9]+\b", re.IGNORECASE)
 SPEC_TITLE = re.compile(r"^# S-\d{3,}: \S")
 SPEC_STATUS = re.compile(r"^status: (\S+)$")
 CHECK_WAITS_UNTIL = re.compile(r"check waits until (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(?: |$)")
 WINDOW_UNTIL = re.compile(r"veto window of #\d+ until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 NAMED_NUMBER = re.compile(r"#(\d+)")
 HELD_HEAD = re.compile(r"\Aproject #(\d+) held\Z")
-# A start record (spec 130, `domain.start_record`): the item a hold is on, the pull request of a stack's
+# A start record (spec 130, `domain.gate.start_record`): the item a hold is on, the pull request of a stack's
 # base, and the number of the issue the record is of
 HOLD_ITEM = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
 HOLD_PULL = re.compile(r"#(?P<number>[1-9]\d*)")
 START_NUMBER = re.compile(r"[1-9]\d*")
+# The merge gate's checks (`domain.gate.check_entries`): the run and the job an Actions URL names, `page` the
+# run's own URL, and the check run another app's URL names, as a `repairs=` URL names a base's failed run
+WORKFLOW_RUN_URL = re.compile(
+    r"(?P<page>https://[^/]+/[^/]+/[^/]+/actions/runs/(?P<run>[0-9]+))(?:/job/(?P<job>[0-9]+)|/attempts/[0-9]+)?/?"
+)
+CHECK_RUN_URL = re.compile(r"https://[^/]+/[^/]+/[^/]+/runs/([0-9]+)/?")
+# The watch's tiers 1 to 3 (spec 169, `domain.gate.watch_tiers`): the run a workflow run's URL names, a version
+# tag (never a moving major one such as v0), a release's work branch, land.WORK_PREFIX and a version tag, a
+# commit as base_red.py prints it, and a pull request or an issue as a row lists it
+RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+VERSION_TAG = re.compile(r"^v\d+\.\d+")
+WORK_BRANCH = re.compile(r"^refs/heads/(shipmill/v\d+\.\d+\S*)$")
+SHORT_OID = re.compile(r"[0-9a-f]{7,64}")
+LISTED_NUMBER = re.compile(r"#(\d+)")
+# The watch's other rows (spec 169 slice 19, `domain.gate.watch_release`, `watch_operate` and `watch_host`): a
+# release's tag as the marketplace names it, and any of shipmill's (version.PATTERN); an environment's
+# name; the incident a postmortem names, `owner/repo#N`, the issue's URL, or `#N` for the repo itself, one
+# a line
+RELEASE_REF = re.compile(r"^v\d+\.\d+\.\d+$")
+RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?(?:\.dev(\d+))?")
+ENVIRONMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+POSTMORTEM_NAMES = re.compile(
+    r"^Incident:[ \t]*(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)|([\w.-]+/[\w.-]+)?#(\d+))[ \t]*$",
+    re.MULTILINE,
+)
+# The gate's log on this host: a decision's line (QUIET, LAUNCH, SESSION_DEAD, ..., or an error; PYPI_WAIT
+# too, from a release before D-164) and the UTC time it starts with since spec 113; the fixes the gate
+# writes for a refused token or key file (claude_token.rejected_fix and key_rejected_fix, specs 035 and
+# 100) and for a session's own log, and a log's path
+GATE_DECISION = re.compile(r"^(?:[A-Z][A-Z_]*|error): ")
+GATE_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00 ")
+TOKEN_REJECTED = re.compile(
+    r"the token in (?P<path>.+) was not accepted; run claude setup-token and save it to (?P=path)"
+)
+KEY_REJECTED = re.compile(
+    r"the key in (?P<path>.+) was not accepted; create a Console API key and save it to (?P=path)"
+)
+SESSION_LOG_FIX = re.compile(r"tail -n 20 \S+\.log|claude logs [\w-]+")
+LOG_PATH = re.compile(r"\S+\.log")
+# launchd's: `launchctl print`'s state and last exit code of a job, the characters a gate job's label
+# replaces (launchd.label), and the owner/name its arguments run the gate for
+LAUNCHD_STATE = re.compile(r"^\tstate = (.+)$", re.MULTILINE)
+LAST_EXIT = re.compile(r"^\tlast exit code = (.+)$", re.MULTILINE)
+LABEL_UNSAFE = re.compile(r"[^a-z0-9.-]")
+GATE_JOB_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+# What the host answers: `shipmill --version` (S-031-25), and the folders of uv's cache that hold uvx's
+# environments
+CLI_VERSION = re.compile(r"shipmill (\d+\.\d+\.\d+)")
+UV_CACHE_ENVS = re.compile(r"archive-v\d+|environments-v\d+")
+# gh's line for a read GitHub refuses: a deployments read of an App without deployments: read (#973), only
+# that 403; and a jobs read it refuses the token (403) or doesn't show it (404)
+NO_INTEGRATION_ACCESS = re.compile(r"\bResource not accessible by integration \(HTTP 403\)")
+JOBS_UNREADABLE = re.compile(r"\(HTTP 40[34]\)")
+# An item as `script chains impact --json` names it, and the item an error of that walk names (specs 041 and 086)
+CHAIN_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#[1-9]\d*$")
+NAMED_REF = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+#[1-9]\d*\b")
+# The alias of a subject in the watch's GraphQL read of the handed subjects (#2085)
+SUBJECT_ALIAS = re.compile(r"h\d+")
+
+# What the watch reads of an intake row's note (D-114, spec 106): the plan's items with
+# another parent, the plan that replaced one, and the issue a note names
+ANOTHER_PARENT = re.compile(r"(?:^|; )another parent: (#[1-9]\d*(?:, #[1-9]\d*)*)(?:; |$)")
+REPLACED_BY = re.compile(r"by #([1-9]\d*)")
+# git cat-file -e's error for a path its ref lacks (LC_ALL=C); any other failure is a failure
+GIT_ABSENT = re.compile(r"^fatal: path '[^']*' (?:does not exist|exists on disk, but not) in '")
+# A checkout's workflow files: one that calls shipmill's operate, one with a schedule, a release caller,
+# and pyproject.toml's [project] table and name
+OPERATE_USES = re.compile(
+    r"^\s*(?:-\s*)?uses:\s*[\"']?(?:[\w.-]+/[\w.-]+/\.github/workflows/operate\.ya?ml@|\./\.github/workflows/operate\.ya?ml)",
+    re.MULTILINE,
+)
+SCHEDULE_KEY = re.compile(r"^\s*schedule:", re.MULTILINE)
+CALLS_RELEASE = re.compile(r"shipmill|release-lanes|\./\.github/workflows/prepare\.yml")
+PROJECT_TABLE = re.compile(r"^\[project\]\s*$(.*?)(?=^\[|\Z)", re.MULTILINE | re.DOTALL)
+PROJECT_NAME = re.compile(r'^name\s*=\s*"([^"]+)"', re.MULTILINE)
 # owner/name, as github-ship-watch's fleet.py checks it: a name isn't only dots (R-7)
 OWNER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.+$)[A-Za-z0-9._-]+$")
 # The eval suite's (spec 025, `domain.eval_suite`): a case's source issue, `owner/repo#N`, and its
@@ -135,10 +224,57 @@ CLAUDE_CO_AUTHOR = re.compile(r"^Co-Authored-By: Claude\b", re.IGNORECASE | re.M
 CLAUDE_SESSION = re.compile(r"^Claude-Session:", re.IGNORECASE | re.MULTILINE)
 CO_AUTHOR_EMAIL = re.compile(r"^co-authored-by:.*<([^<>\s]+)>\s*$", re.IGNORECASE | re.MULTILINE)
 TRAILER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*?)\s*$")
+WRITTEN_TRAILER = re.compile(r"[A-Za-z0-9-]+: .+")  # a trailer's line as git and shipmill write it
 PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
+# The id a change's `Shipmill-Session:` line names, a lowercase UUID (spec 119)
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# The id a review's writer goes by, and a commit's line that names its session, the key in any case (S-118-7)
+REVIEW_WRITER = re.compile(r"[a-z0-9-]{1,64}")
+SESSION_TRAILER = re.compile(r"shipmill-session:[ \t]*([A-Za-z0-9-]{1,64})", re.IGNORECASE)
 # A `Files:` line of a verdict (spec 085), and a path it or a plan names in backticks
 FILES_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?Files:(?P<paths>.*)$")
 BACKTICKED = re.compile(r"`([^`]+)`")
+FILES_WORD = re.compile(r"^\s*(?:[-*+]\s+)?Files:", re.IGNORECASE)  # such a line of a plan, in any case
+# A CVE's or a GitHub advisory's id (D-104), whose three groups use GitHub's 32 letters and digits
+ADVISORY = re.compile(r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b", re.IGNORECASE)
+# The merge gate's (spec 171 slice 5): the issue an agent's branch names, `<prefix>/<N>-<slug>` (D-91, #1943),
+# and a Dependabot alert written as #N, which GitHub reads as the issue of that number (#1321), alone or in
+# a list: `Dependabot alerts #N, #M and #K`
+BRANCH_ISSUE = re.compile(r"[A-Za-z0-9._-]+/([1-9][0-9]*)-[A-Za-z0-9._-]+")
+DEPENDABOT = re.compile(
+    r"\bdependabot(?:\s+alerts?)?:?\s+#[0-9]+\b(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)#[0-9]+\b)*", re.IGNORECASE
+)
+# The weekly retro's texts (specs 027, 030 and 058): a comment's id at the end of its url, the line
+# GitHub's Revert button writes in a revert's body, the quality bar's ids in a plan's `Serves:`, and
+# a spec's file name, its `serves:` line and an item of its `## Issues`
+COMMENT_URL = re.compile(r"#issuecomment-([1-9][0-9]*)$")
+REVERTS = re.compile(r"^\s*Reverts (?:([\w.-]+/[\w.-]+))?#([1-9][0-9]*)\s*$")
+QUALITY_ID = re.compile(r"Q-[1-9][0-9]*")
+QUALITY_IDS = re.compile(r"quality bar \(([^()]*)\)")
+SPEC_NAMED = re.compile(r"^\d{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
+SPEC_SERVES = re.compile(r"^serves:(.*)$")
+SPEC_ISSUE = re.compile(r"^- (?:([\w.-]+/[\w.-]+))?#(\d+)\b")
+# An upstream stand-in's "Stands in for owner/repo#N" line (spec 038), and each reference it names:
+# owner/repo#N or the issue's or pull request's URL (`domain.items.upstream_reports`)
+STANDS_IN = re.compile(r"^[ \t]*(?:[-*][ \t]+)?stands in for\b:?(?P<refs>.*)$", re.IGNORECASE | re.MULTILINE)
+STANDS_IN_REF = re.compile(
+    r"(?:https://github\.com/)?(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)(?:#|/issues/|/pull/)(?P<num>\d+)"
+)
+# The weekly retro's findings and rule proposals (spec 077): a question's numbered option and the mark of
+# its recommended one, the I-n, N-n, Q-n and D-n ids a finding cites, a title's punctuation and spacing,
+# and a proposal body's fences, its `## ` sections, its `- #N` lines and its Shown failing lines
+OPTION = re.compile(r"^\s*([1-9][0-9]*)\.\s+(.+)$")
+RECOMMENDED = " (recommended)"
+OPTION_NAMED = re.compile(r"\boptions?[ \t]+#?[1-9][0-9]*\b", re.IGNORECASE)  # an option by its number (#3309)
+CITED = re.compile(r"(?<![\w-])([DINQ]-[1-9][0-9]*)(?![\w-])")
+TITLE_NOISE = re.compile(r"[\W_]+")
+BODY_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+SECTION_HEADING = re.compile(r"^##[ \t]+(.*?)[ \t]*$")
+ENDS_SECTION = re.compile(r"^#{1,2}(?:[ \t]|$)")  # a level 1 or 2 heading ends a section
+RAISED_LINE = re.compile(r"^- #([1-9][0-9]*)\b")
+COMMAND_LINE = re.compile(r"^Command:[ \t]*(\S.*)$")
+HEAD_LINE = re.compile(r"^Head:[ \t]*([0-9a-f]{40})[ \t]*$")
+EXIT_LINE = re.compile(r"^Exit:[ \t]*(-?[0-9]+)[ \t]*$")
 # The leak check's (spec 081, `domain.leaks`): a dotenv line, a URL's password, each known token
 # format with the name a finding gives it, a run long enough to look random, and one of hex alone
 DOTENV_LINE = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)")
@@ -183,16 +319,59 @@ def private_term(text: str) -> Pattern:
     return re.compile(rf"(?<!{_EDGE}){body}(?!{_EDGE})", re.IGNORECASE)
 
 
-# A goal's horizon (spec 105, `domain.goal`): a date in ASCII digits, or a release with an optional `v`
+# A goal's horizon (spec 105, `domain.items.goal`): a date in ASCII digits, or a release with an optional `v`
 HORIZON_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 HORIZON_RELEASE = re.compile(r"v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-# A goal plan's lines (specs 028 and 097, `domain.goal_plan`): a Work item, the earlier items it
+# A goal plan's lines (specs 028 and 097, `domain.items.goal_plan`): a Work item, the earlier items it
 # names at its end, that end written another way, and the plan a goal's next plan follows
 _WORK_ID = rf"W-(?a:{NUMBER})"
 PLAN_ITEM = re.compile(rf"- (?P<id>{_WORK_ID}) (?P<kind>feature|fix|existing): (?P<text>\S.*)")
 PLAN_AFTER = re.compile(rf"\(after (?P<ids>{_WORK_ID}(?:, {_WORK_ID})*)\)$")
 PLAN_AFTER_LIKE = re.compile(r"\(after\b[^()]*\)$")
 PLAN_FOLLOWS = re.compile(rf"Follows: #(?P<number>(?a:{NUMBER}))")
+
+# The commits and texts `review history` reads (spec 073, `domain.items.area_history`): a commit as `--before`
+# names it; git's revert message, and the line GitHub's Revert button writes in a pull request's body; the
+# pull request a squash or a merge commit's subject names; and one a revert's title names
+REVERTS_COMMIT = re.compile(r"^This reverts commit ([0-9a-f]{7,40})\b", re.MULTILINE)
+REVERTS_PULL = re.compile(r"^\s*Reverts (?:([\w.-]+/[\w.-]+))?#([1-9][0-9]*)\s*$")
+SQUASHED_PULL = re.compile(r" \(#([1-9][0-9]*)\)$")
+MERGED_PULL = re.compile(r"^Merge pull request #([1-9][0-9]*) from ")
+NAMED_PULL = re.compile(r"#([1-9][0-9]*)\b")
+
+
+def noted_state(repo: str, number: int) -> re.Pattern[str]:
+    """An item as state triage's note names a hold on it, `owner/repo#N:<state>`, in any case"""
+    return re.compile(rf"(?<![\w.-]){re.escape(repo)}#{number}:", re.IGNORECASE)
+
+
+def path_named(path: str, *, directory: bool) -> re.Pattern[str]:
+    """S-073-3: a path named in text as a whole path, not part of a longer one; a directory with or
+    without its trailing slash, not a path inside it. A top-level directory needs its slash: bare,
+    `tests` or `docs` is a word of prose, not a path"""
+    slash = "" if not directory else "/?" if "/" in path else "/"
+    return re.compile(rf"(?<![\w./-]){re.escape(path)}{slash}(?![\w/-]|\.\w)")
+
+
+# The intake read's texts (specs 022, 028, 101, 106 and 111): the goal ids a text names anywhere, an
+# issue's or a pull request's URL, an accept naming a goal or a new one, a question's `1. <text>`
+# line, the non-goal a decline's reason names, a plan's and a spec's `Serves:` and a spec's status, a
+# check issue's `## Cleanup` and its open boxes, a head's note once its check closed, and the issue
+# an `existing` or a feature Work item names
+GOAL_NAMED = re.compile(r"(?<![\w-])G-[1-9][0-9]*(?![\w-])")
+ISSUE_URL = re.compile(r"^https://[^/]+/([\w.-]+/[\w.-]+)/(?:issues|pull)/[1-9][0-9]*$")
+ACCEPT_GOAL = re.compile(r"^accept[ \t]+(G-[1-9][0-9]*)[ \t]*\.?$", re.IGNORECASE)
+ACCEPT_NEW_GOAL = re.compile(r"^accept[ \t]+new[ \t]+goal[ \t]*\.?$", re.IGNORECASE)
+OPTION_LINE = re.compile(r"^\s*([1-9][0-9]*)\.\s+(.+)$")
+REASON_NON_GOAL = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)[ \t]+)?(?<![\w-])(N-[1-9][0-9]*)(?![\w-])")
+PLAN_FIELD_SERVES = re.compile(r"^\s*(?:[-*]\s+)?Serves:(.*)$")
+SPEC_STATUS_LINE = re.compile(r"^status:[ \t]*(\S+)[ \t]*$")
+CLEANUP_SECTION = re.compile(r"^##[ \t]+Cleanup[ \t]*$", re.MULTILINE)
+SECTION_START = re.compile(r"^##[ \t]", re.MULTILINE)
+UNCHECKED = re.compile(r"^[ \t]*[-*][ \t]+\[ \][ \t]+(.+?)[ \t]*$", re.MULTILINE)
+CHECKED_NOTE = re.compile(r"check #[1-9][0-9]* closed; the head is open")
+EXISTING_REF = re.compile(r"^(?:([\w.-]+)/([\w.-]+))?#([1-9][0-9]*)$")
+OPPORTUNITY_ITEM = re.compile(r"^#([1-9][0-9]*)\b")
 
 
 def path_glob(path: str) -> re.Pattern[str]:
@@ -266,3 +445,15 @@ def glob_regex(path: str) -> re.Pattern[str]:
             parts.append(re.escape(path[i]))
             i += 1
     return re.compile("".join(parts), re.DOTALL)
+
+
+# A change's zones (spec 030, `domain.gate.change_text` and `ops`' classification): a unified diff's hunk
+# header, a plan's `Proof:` line after an optional bullet, the Actions run a URL on it names, and a
+# spec's file name, never TEMPLATE.md
+PATCH_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+PROOF_LINE = re.compile(r"^\s*(?:[-*]\s+)?Proof:(.*)$")
+RUN_URL = re.compile(
+    r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/actions/runs/(?P<run>\d+)"
+    r"(?:/attempts/(?P<attempt>\d+)|/job/\d+)?/?(?![\w/])"
+)
+SPEC_NAME = re.compile(r"[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md")

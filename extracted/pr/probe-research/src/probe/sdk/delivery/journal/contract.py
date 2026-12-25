@@ -45,7 +45,8 @@ V1_QUEUE_FOLDERS = (
 #: `dead_letters.json`, `ignored_points.json`, `kept_coordinates.json`, `hidden_secrets.json`, `progress.json`, `team_slowed_at`, `sender_id`,
 #: `drainer.log`;
 #: `correlations/` and `correlation-stripes/` (locks); `.ignored_points.json.lock` and `.kept_coordinates.json.lock`, `.hidden_secrets.json.lock`;
-#: every dot name but a hosted dataset's copy (`_HOST_COPY`), so
+#: `wal/` (rows `log()` wrote, `journal/row_log`): every reader of a queue puts them in `ops/` first, and the import
+#: refuses a path it does not know; every dot name but a hosted dataset's copy (`_HOST_COPY`), so
 #: `.registrations.json` too (`awaited.REGISTRATIONS_INDEX_NAME`, T9.22): read only when a write is appended, to stamp a
 #: use with the registrations it waits for, and the import appends nothing; each queued use already carries its
 #: `read_after`, and its release finds the registration by op id in `ops/` (review of #6879 X1).

@@ -1,0 +1,149 @@
+[project]
+name = "python-nmap"
+version = "0.8.3"
+description = "python-nmap is a python library which helps in using nmap port scanner. It allows to easilly manipulate nmap scan results and will be a perfect tool for systems administrators who want to automatize scanning task and reports. It also supports nmap script outputs. It can even be used asynchronously. Results are returned one host at a time to a callback function defined by the user."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Programming Language :: Python",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: GNU General Public License (GPL)",
+    "Operating System :: OS Independent",
+    "Topic :: System :: Monitoring",
+    "Topic :: System :: Networking",
+    "Topic :: System :: Networking :: Firewalls",
+    "Topic :: System :: Networking :: Monitoring",
+]
+
+[[project.authors]]
+name = "Alexandre Norman"
+email = "norman@xael.org"
+
+[build-system]
+requires = ["uv_build>=0.12.20,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pudb>=2019.2",
+    "setuptools>=84.2.1",
+    "sphinx>=9.2.0",
+]
+tests = [
+    "coverage>=5.5",
+    "nose2>=0.16.0",
+    "tox>=3.28.0",
+]
+linter = ["ruff>=0.0.17"]
+
+[tool.ruff]
+src = ["nmap"]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "C90",
+    "B",
+    "I",
+    "N",
+    "S",
+    "BLE",
+    "A",
+    "COM",
+    "C4",
+    "DTZ",
+    "T10",
+    "DJ",
+    "EM",
+    "ISC",
+    "ICN",
+    "INP",
+    "PIE",
+    "T20",
+    "Q",
+    "RSE",
+    "RET",
+    "SLF",
+    "SIM",
+    "TID",
+    "TCH",
+    "INT",
+    "PTH",
+    "ERA",
+    "PD",
+    "PLE",
+    "PLR",
+    "PLW",
+    "PT",
+    "TRY",
+    "PERF",
+    "RUF",
+    "RUF100",
+]
+ignore = [
+    "PT009",
+    "DJ008",
+    "RUF001",
+    "RUF002",
+    "T201",
+    "S308",
+    "RET504",
+    "RET505",
+    "TRY003",
+    "EM101",
+    "EM102",
+    "TC001",
+    "TC002",
+    "TC003",
+]
+fixable = [
+    "E",
+    "W",
+    "I",
+    "B",
+    "COM",
+    "C4",
+    "EM",
+    "ISC",
+    "ICN",
+    "PIE",
+    "RSE",
+    "RET",
+    "SIM",
+    "TID",
+    "PLE",
+    "PLR",
+    "PLW",
+    "PERF",
+    "RUF100",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.flake8-quotes]
+docstring-quotes = "double"
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = [
+    "F401",
+    "F403",
+]
+
+[tool.ruff.lint.isort]
+extra-standard-library = ["dateutil"]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "first-party",
+    "local-folder",
+]

@@ -27,6 +27,8 @@ _CHUNK = 1024 * 1024
 _FORMAT = tarfile.PAX_FORMAT
 #: Folders holding staged bytes (an upload's blob, one waiting for its scan, a multipart upload's copy): capped and
 #: named on the loss report when left out; the queue files never are.
+#: How long a spill waits for another process that is putting logged rows in line.
+_LAND_WAIT_SECONDS = 1.0
 _BYTES_FOLDERS = ("blobs", "waiting", "multipart/staged")
 #: The receipt namespace under a queue (`contract.V1_RECEIPTS`), packed with it.
 _RECEIPTS = "delivery-v1"
@@ -114,11 +116,17 @@ def _get_end_bytes(body: int) -> int:
 def make_spill_plan(queue: Path, *, max_bytes: int | None = None) -> SpillPlan:
     """The frozen v1 files of ``queue`` and its receipt namespace (`contract.V1_QUEUE_FOLDERS`/`V1_QUEUE_FILES`),
     never a link, a lock file (dot names) or anything else in the folder (another credential's queue, a kept key):
-    the queue files first, then staged bytes oldest first while the tar stays within ``max_bytes``."""
+    the queue files first, then staged bytes oldest first while the tar stays within ``max_bytes``. Logged rows are put
+    in line first (no server unpacks a row file); one that could not be counts as ``unlisted``."""
+    from probe.sdk.delivery.journal.journal import Journal
+    from probe.sdk.delivery.journal.row_log.landing import queue_rows
+    from probe.sdk.delivery.journal.row_log.row_log import count_unlanded_rows
+
+    queue_rows(Journal(queue), lock_timeout=_LAND_WAIT_SECONDS)
     max_bytes = MAX_SPILL_BYTES if max_bytes is None else max_bytes
     files: list[_Member] = []
     blobs: list[_Member] = []
-    unlisted = 0
+    unlisted = count_unlanded_rows(queue)
     for path, is_listed in _iter_v1_files(queue):
         if not is_listed:
             unlisted += 1

@@ -73,7 +73,7 @@ DEFAULT_TILE = {"tile_m": 128, "tile_n": 64, "stages": 2}
 #: (``NI8_QINK``) loses to the side kernel because every CTA would round
 #: its full row block on its own critical path. The long-context build
 #: keeps 64-key tiles and the pre-pass (-6% / -5% of a long walk otherwise).
-VERIFY_TILE = {**DEFAULT_TILE, "tile_n": 32, "vref": 1}
+VERIFY_TILE = {**DEFAULT_TILE, "tile_n": 32, "vref": 1, "codec_only": 1}
 #: Longest per-sequence KV extent (tokens) at which the verify build still
 #: wins: its in-loop cost is ~5% of the walk, the side kernels ~2.6 us.
 VERIFY_TILE_MAX_K = 2048
@@ -83,8 +83,11 @@ VERIFY_TILE_MAX_K = 2048
 #: shared-memory table (whose space the third stage then takes). The decode
 #: leaves the mainloop's critical path, spread over a grid of its own, and the
 #: producer becomes a pure copy with two tiles of lookahead. Bit-identical to
-#: the in-loop decode. Selected per launch by :func:`served_tile`.
-PREDEC_TILE = {**DEFAULT_TILE, "stages": 3, "predec": 1}
+#: the in-loop decode. With ``codec_only: 1`` (``NI8_CODEC_ONLY=1``), the dead
+#: bf16 fresh phase is compiled out (hybrid prefill uses ``fresh_s8`` in the
+#: pre-decode kernel, so the mainloop runs with ``has_fresh=0``), cutting
+#: D=256 register spills by ~90%. Selected per launch by :func:`served_tile`.
+PREDEC_TILE = {**DEFAULT_TILE, "stages": 3, "predec": 1, "codec_only": 1}
 #: The build axes the pre-decoded build's WIDE layout takes at head_dim 128
 #: (tile axis ``wide``: 1, :func:`_predec_layout`). Two 16-row m-tiles per warp
 #: (``NI8_WARP_MT``) feed each K and V fragment, K scale and V norm read from
@@ -942,7 +945,7 @@ def launch_tile(
 
 def predec_fallback_tile(tile: dict) -> dict:
     "Convert a predecode tile to its in-loop fallback."
-    t = {k: v for k, v in tile.items() if k not in ("warp_mt", "wide")}
+    t = {k: v for k, v in tile.items() if k not in ("warp_mt", "wide", "codec_only")}
     return {**t, "predec": 0, "stages": DEFAULT_TILE["stages"]}
 
 
@@ -1244,7 +1247,7 @@ def _module_uncached(
 ):
     tile = _predec_layout(head_dim, dict(DEFAULT_TILE, **(tile or {})))
     ablate = int(tile.get("ablate", 0))  # bench-only bound finding, see the .cu header
-    codec_only = int(tile.get("codec_only", 0))  # bench-only: fresh path compiled out
+    codec_only = int(tile.get("codec_only", 0))  # fresh (bf16) phase compiled out (NI8_CODEC_ONLY)
     profile = int(tile.get("profile", 0))  # bench-only: per-warp clock64 phase accounting
     pair = int(tile.get("pair", 0))  # prototype: two A tiles per warp per B fragment (codec-only)
     pair_qreg = int(tile.get("pair_qreg", 0))  # pair prototype: both Q m-tiles in registers
@@ -2099,6 +2102,11 @@ def turbo_attn_int8_paged_varlen(
             tile = predec_fallback_tile(tile)
     # A launch that fell back to the in-loop build keeps the bf16 fresh phase.
     fresh_s8 = fresh_s8 and bool(int(tile.get("predec", 0)))
+    # A NI8_CODEC_ONLY=1 build compiles out the bf16 fresh phase; whenever a
+    # launch genuinely needs it (hybrid with fresh_s8=False, e.g. the
+    # TKV_PREFILL_INT8_FRESH_S8=0 ablation seam), route to codec_only=0.
+    if fresh_key is not None and not fresh_s8 and int(tile.get("codec_only", 0)):
+        tile = {k: v for k, v in tile.items() if k != "codec_only"}
     _record_tile(
         tile,
         int(k_bit_width),

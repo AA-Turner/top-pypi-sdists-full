@@ -17,10 +17,16 @@ from ...values.unstorable import MAX_METRIC_KEY_BYTES
 from ...values.unstorable import STEP_MAX as _STEP_MAX
 from ...values.unstorable import STEP_MIN as _STEP_MIN
 from ...values.unstorable import key_too_long as _key_too_long
-from ....models import MetricPointIn
 from probe.sdk.run.handle import _UNSET
 from ..losses import BLIND_RESUME_DROP_DETAIL, LossKind
 from probe.sdk.run.media import send_media, split_media
+from probe.sdk.run.metrics.encode import (
+    PointGroup,
+    build_point_models,
+    can_hold_long_key,
+    encode_points,
+    read_numbers,
+)
 from probe.sdk.run.metrics.values import (
     _FLATTEN_MAX_DEPTH,
     _NESTED_KEY_BUDGET,
@@ -198,19 +204,22 @@ class MetricsMixin:
                 and guard_step is not _UNSET
                 and guard_step is not None
             )
-            # Plan (d): only a Mapping value (and any DictConfig) flattens to `/` keys (DESIGN.md).
-            if _is_omegaconf(metrics) or any(isinstance(value, Mapping) for value in metrics.values()):
-                metrics = self._flatten_metrics(metrics)
-            # `probe.Audio` / `probe.Image` values upload as files at this call's step, never as points (P5a).
-            media, metrics = split_media(metrics)
-            numeric: dict[str, float] = {}
+            media: dict[str, Any] = {}
             other: dict[str, Any] = {}
-            for key, value in metrics.items():
-                as_number = _as_metric_value(value)
-                if as_number is None:
-                    other[key] = _json_safe(key, value)
-                else:
-                    numeric[key] = as_number
+            numeric = read_numbers(metrics)  # nearly every call: no Python call a metric
+            if numeric is None:
+                # Plan (d): only a Mapping value (and any DictConfig) flattens to `/` keys (DESIGN.md).
+                if _is_omegaconf(metrics) or any([isinstance(value, Mapping) for value in metrics.values()]):
+                    metrics = self._flatten_metrics(metrics)
+                # `probe.Audio` / `probe.Image` values upload as files at this call's step, never as points (P5a).
+                media, metrics = split_media(metrics)
+                numeric = {}
+                for key, value in metrics.items():
+                    as_number = _as_metric_value(value)
+                    if as_number is None:
+                        other[key] = _json_safe(key, value)
+                    else:
+                        numeric[key] = as_number
             if guarded and self._resume_key_floors is None and guard_step <= self._resume_from_step:
                 dropped = self._drop_below_resume(guard_step, strict=strict)
                 # Blind: the catalog was unread, so a key the first execution never logged may be here (N19).
@@ -249,7 +258,7 @@ class MetricsMixin:
             if numeric and wall_clock is None:
                 # Plan 1.4: stamp when the loop LOGGED the points, frozen into the journaled body (DESIGN.md).
                 wall_clock = _log_stamp()
-            points = [(key, value, dims, labs, span_id, agg) for key, value in numeric.items()]
+            points = [PointGroup(numeric, dims, labs, span_id, agg)] if numeric else []
             if media:
                 send_media(self, media, step)
             if not numeric and not other:
@@ -284,7 +293,7 @@ class MetricsMixin:
         self,
         kind: str,
         step: int | None,
-        points: list[tuple],
+        points: list[PointGroup],
         other: dict[str, Any],
         wall_clock: str | None,
         strict: bool | None,
@@ -292,8 +301,7 @@ class MetricsMixin:
         stacklevel: int,
     ):
         """Write one step's row: every numeric point in ONE metrics POST, the
-        rest as the step record. ``points`` are ``(key, value, dimensions,
-        labels, span_id, agg)``; ``stacklevel`` makes a warning name the
+        rest as the step record. ``stacklevel`` makes a warning name the
         caller's ``log()`` line, however deep this was reached from. Warnings
         go through ``_diagnostics.warn``: this also runs inside ``finish()``,
         where a warning raised by ``-W error`` would read as a lost row."""
@@ -317,11 +325,11 @@ class MetricsMixin:
                     stacklevel=stacklevel,
                 )
             return None
-        kept = [point for point in points if not _key_too_long(point[0])]
-        if len(kept) != len(points):
+        if any([can_hold_long_key(group.values) for group in points]):
+            kept = [group._replace(values={key: value for key, value in group.values.items() if not _key_too_long(key)})
+                    for group in points]  # fmt: skip
             warned = self.__dict__.setdefault("_long_keys_warned", set())
-            for point in points:
-                key = point[0]
+            for key in [key for group in points for key in group.values]:
                 if _key_too_long(key) and key not in warned:
                     warned.add(key)
                     _diagnostics.warn(
@@ -329,29 +337,19 @@ class MetricsMixin:
                         f"{MAX_METRIC_KEY_BYTES} bytes ({len(key.encode('utf-8', 'surrogatepass'))} given).",
                         stacklevel=stacklevel,
                     )
-            points = kept
+            points = [group for group in kept if group.values]
             if not points and not other:
                 return None
         if points:
             # Past the server's cap a call goes as several POSTs, never dropped whole (S12).
-            result = _send_metric_points(
-                self,
-                [
-                    MetricPointIn(
-                        key=key,
-                        kind=kind,
-                        value=value,
-                        step_index=step,
-                        wall_clock=wall_clock,
-                        dimensions=dims,
-                        labels=labs or None,
-                        span_id=span_id,
-                        agg=agg,
-                    )
-                    for key, value, dims, labs, span_id, agg in points
-                ],
-                is_strict=strict,
-            )
+            encoded = encode_points(points, kind=kind, step=step, wall_clock=wall_clock)
+            if encoded is None or not _log_row(self, encoded, is_strict=strict):
+                bodies = (
+                    _build_encoded_bodies(encoded)
+                    if encoded is not None
+                    else _build_model_bodies(build_point_models(points, kind=kind, step=step, wall_clock=wall_clock))
+                )
+                result = _send_metric_bodies(self, bodies, is_strict=strict)
             # Returned even when a step record is also written: callers key off
             # this to tell "confirmed" from "spooled" (connectors/harbor.py).
 
@@ -501,5 +499,5 @@ class MetricsMixin:
             dimensions=dims or None,
             strict=strict,
         )
-from probe.sdk.run.metrics.derived import _send_metric_points  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.metrics.derived import _build_encoded_bodies, _build_model_bodies, _log_row, _send_metric_bodies  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.pending import _CLOSE_LOCK_WAIT_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first

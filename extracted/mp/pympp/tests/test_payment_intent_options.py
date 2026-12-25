@@ -60,7 +60,7 @@ def settle_tempo_with(monkeypatch: pytest.MonkeyPatch, **hooks: Any) -> None:
     wrap = payment_intent_method.with_payment_intent_input
 
     def wrapped(method: Any, *args: Any, **kwargs: Any) -> Any:
-        settle = {"verify": None, "validate": None, "broadcast": None, **hooks}
+        settle = {"validate": None, "broadcast": None, **hooks}
         method = wrap(replace(method, **settle), *args, **kwargs)
         definition = {
             field.name: getattr(method.method, field.name) for field in fields(method.method)
@@ -221,8 +221,10 @@ async def test_compose_and_direct_broadcast_accept_private_options(payment):
     handler = server.compose(
         (server.methods[0], {"amount": "0.50", "payment_intent_options": resolver})
     )
-    paid = credential(challenges(await handler(http_request()))[0])
-    await server.broadcast_credential(paid, payment_intent_options=resolver)
+    challenge = challenges(await handler(http_request()))[0]
+    await server.broadcast_credential(credential(challenge), payment_intent_options=resolver)
+    # A separate credential: a Stripe charge is recorded per credential and pays once.
+    paid = credential(challenge, spt="spt_second", valid=True)
     assert isinstance(await handler(http_request(paid.to_authorization())), PaymentVerified)
     assert resolver.await_count == 2 and len(client.payment_intents.calls) == 2
 
@@ -232,7 +234,12 @@ async def test_attempt_options_are_isolated(payment):
     challenge = await issue(server)
     await asyncio.gather(
         *(
-            pay(server, credential(challenge).to_authorization(), {"customer": customer})
+            # Separate credentials: a copy of one sent meanwhile is refused before Stripe sees it.
+            pay(
+                server,
+                credential(challenge, spt=f"spt_{customer}", valid=True).to_authorization(),
+                {"customer": customer},
+            )
             for customer in ("cus_a", "cus_b")
         )
     )
@@ -282,7 +289,7 @@ async def test_legacy_crypto_rail_remains_supported(monkeypatch):
         calls.append("verify")
         return Receipt.success("0xlegacy", method="tempo")
 
-    settle_tempo_with(monkeypatch, verify=verify)
+    settle_tempo_with(monkeypatch, broadcast=verify)
     client, payments = make_payments(deposit_addresses={"tempo": TEMPO_ADDRESS})
     method = payments.tempo.charge()
     server = Mpp(methods=method, realm="example.com", secret_key="secret")
@@ -294,20 +301,3 @@ async def test_legacy_crypto_rail_remains_supported(monkeypatch):
     challenge = await issue(server, resolver)
     await pay(server, credential(challenge).to_authorization(), resolver)
     assert calls == ["resolve", "verify"] and len(client.payment_intents.calls) == 1
-
-
-async def test_replacing_the_existing_tempo_callback_preserves_event_behavior(monkeypatch):
-    # The actual rail rejects this malformed transaction before either callback;
-    # use a verify-only rail to isolate callback registration behavior.
-    async def verify(context):
-        return Receipt.success("0xcallback", method="tempo")
-
-    settle_tempo_with(monkeypatch, verify=verify)
-    client, payments = make_payments(deposit_addresses={"tempo": TEMPO_ADDRESS})
-    method, callback = payments.tempo.charge(), AsyncMock()
-    method = replace(method, on_payment_success=callback)
-    server = Mpp(methods=method, realm="example.com", secret_key="secret")
-    challenge = await issue(server, {"metadata": {"order": "123"}})
-    await pay(server, credential(challenge).to_authorization(), {"metadata": {"order": "123"}})
-    callback.assert_awaited_once()
-    assert client.payment_intents.calls[0][0]["metadata"]["order"] == "123"

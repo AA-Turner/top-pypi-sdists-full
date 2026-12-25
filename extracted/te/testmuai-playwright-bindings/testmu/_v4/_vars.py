@@ -23,6 +23,7 @@ import logging
 import string
 import time
 
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,20 @@ _GLOBAL_PREFIX = "global."
 # the in-product runtime where session data always reflects the latest
 # generated value and is_persist only gates the TMS write-back.
 _global_cache: dict = {}
+
+# The inbox of the Test Inbox email block running now (``testmu.email_page``), or None. A value
+# the block's body stores under its own name is stored as ``inbox.<inbox>.<name>`` too, as
+# Classic Kane names email values.
+_email_inbox: ContextVar = ContextVar("testmu_email_inbox", default=None)
+
+
+def email_value_name(name, inbox=None):
+    """``inbox.<inbox>.<name>`` for a plain name set inside an email block; None for a name with a
+    dot (``inbox.signup.otp`` is already one, ``global.otp`` is no inbox field) or outside one."""
+    inbox = inbox if inbox is not None else _email_inbox.get()
+    if not inbox or not name or "." in name:
+        return None
+    return f"inbox.{inbox}.{name}"
 
 _MUSTACHE_RE = re.compile(r"\{\{(.+?)\}\}")
 _DOLLAR_RE = re.compile(r"\$\{(.+?)\}")
@@ -137,6 +152,10 @@ def set_var(name, value):
     else:
         _variable_store[name] = value
         record_variable(name, value)  # report on this step's end hook
+        also = email_value_name(name)
+        if also is not None:
+            _variable_store[also] = value
+            record_variable(also, value)
 
 
 def var(template, path=None, transform=None):
@@ -292,6 +311,11 @@ def _resolve_single(name):
     if parts[0] == "totp" and len(parts) >= 2:
         var_name = parts[1]
         return _resolve_totp(var_name)
+
+    # {{inbox.x.y}} → a value an email read stored; the exact name wins over a user variable
+    # named "inbox"
+    if parts[0] == "inbox" and len(parts) == 3 and name in _variable_store:
+        return _plain_lookup(name)
 
     # {{inbox.x}} → the run's Test Inbox address. A host that made it already (auteur
     # seeds the store before the code runs) wins; otherwise the provider makes it on first

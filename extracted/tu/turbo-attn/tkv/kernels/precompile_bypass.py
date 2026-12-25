@@ -1,30 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
-"""The kernels a ``tkv-bypass`` boot loads, named without a calibration store.
-
-``--kv-cache-dtype auto`` serves raw 16-bit KV through the ``tkv-bypass`` runtime
-(``tkv.runtime.bypass_bf16``). That runtime launches the same split-K decode and verify kernels
-as the codec, built with ``loader_kind="bypass"``: a different module (``..._ldbypass_dev``)
-from the codec's, keyed by no bit width and no calibration. ``tkv.kernels.precompile --bypass``
-and ``tkv.kernels.bake_manifest {names,manifest,key,verify} -- --bypass ...`` plan and build
-exactly these, where ``--from-store`` plans the codec's.
-
-What a bypass boot requests, and so what is planned here:
-
-* single-token decode: one module per decode pick cell the dispatch can launch for the shape
-  (``decode_compile_axes`` for the bypass loader, plus the cell an untuned call resolves to).
-  Sliding-window layers launch the SAME full-range module: the window is a launch argument of
-  the bypass decode, so no SWA decode module exists to plan;
-* MTP verify (``--num-spec-tokens K > 0``): the verify module at ``block_m = 1 + K`` for each
-  window kind a layer of the shape has (full always, sliding where the model has sliding layers);
-* the shape-independent helpers the launches run from (``precompile`` builds them for every
-  deployment: page metadata, prefill split-combine);
-* the sparse top-k selection of a model whose config declares a block-sparse (QSA) indexer: the
-  indexer selects pages the same way whatever the KV dtype.
-
-The bypass runtime attaches no recent ring and no codec fusion, so neither is a planned axis. Its
-prefill is the CuTeDSL kernel the boot warms, which no manifest names.
-"""
+"""Identify kernels for bypass mode without a calibration store."""
 
 from __future__ import annotations
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 ENV = "PROBE_EPHEMERAL"
 
@@ -79,8 +80,14 @@ def _fstype_at(real: str) -> str | None:
     return None
 
 
+def has_machine_marker(env: Mapping[str, str] | None = None) -> bool:
+    """A scheduler or cloud started this process (``env``, else the process's own): a pod, a batch job, a CI job."""
+    env = os.environ if env is None else env
+    return any(env.get(name) for name in MACHINE_MARKERS)
+
+
 def machine_is_disposable() -> bool:
-    if any(os.environ.get(name) for name in MACHINE_MARKERS):
+    if has_machine_marker():
         return True
     if (os.environ.get("CI") or "").strip().lower() in {"1", "true", "yes"}:
         return True

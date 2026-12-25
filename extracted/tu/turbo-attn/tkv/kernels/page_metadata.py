@@ -39,7 +39,7 @@ _FUNCTIONS = ["compute_page_metadata", "compute_decode_plan"]
 
 
 def _device_fatbin() -> str:
-    """The device-only module's fatbin path (planned, guarded, fetched or built)."""
+    """Return the fatbin path for the device-only module."""
     from tkv.kernels import _devmod
     from tkv.kernels._jit_common import BINDING_CFLAGS, NVCC_DIAGNOSTIC_FLAGS, gencode_flags
 

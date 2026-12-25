@@ -636,20 +636,42 @@ inline void sparse_index_score(const TopkVariant& v,
   const size_t smem = qbytes + tile;
   TORCH_CHECK(smem <= 48u * 1024u, "the score-select tile needs ", smem,
               " bytes of shared memory, over the 48 KiB a block gets without an opt-in");
+  auto cached_occ = [&](const void* kern, int threads, size_t bytes, int fallback) -> int {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    struct OccEntry {
+      int dev;
+      const void* kern;
+      int threads;
+      size_t bytes;
+      int occ;
+    };
+    static thread_local OccEntry cache[32] = {};
+    const size_t h = ((reinterpret_cast<uintptr_t>(kern) >> 4) ^ bytes ^ ((size_t)dev << 3)) & 31u;
+    OccEntry& e = cache[h];
+    if (e.kern == kern && e.dev == dev && e.threads == threads && e.bytes == bytes) {
+      return e.occ;
+    }
+    int occ = 0;
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, kern, threads, bytes) != cudaSuccess) {
+      (void)cudaGetLastError();
+      occ = fallback;
+    }
+    e = {dev, kern, threads, bytes, occ};
+    return occ;
+  };
   int resident = 1;
   int resident_occ = 1;
   {
-    int occ = 0;
-    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, v.k[kTopkIndexScore], v.m.threads,
-                                                      smem) != cudaSuccess) {
-      (void)cudaGetLastError();
-      occ = 1;
-    }
+    const int occ = cached_occ(v.k[kTopkIndexScore], v.m.threads, smem, 1);
+    static thread_local int cached_dev = -1, cached_sms = 0;
     int dev = 0;
-    int sms = 0;
     cudaGetDevice(&dev);
-    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
-    resident = (occ < 1 ? 1 : occ) * (sms < 1 ? 1 : sms);
+    if (dev != cached_dev) {
+      cudaDeviceGetAttribute(&cached_sms, cudaDevAttrMultiProcessorCount, dev);
+      cached_dev = dev;
+    }
+    resident = (occ < 1 ? 1 : occ) * (cached_sms < 1 ? 1 : cached_sms);
     resident_occ = occ < 1 ? 1 : occ;
   }
   a.resident = resident;
@@ -659,12 +681,7 @@ inline void sparse_index_score(const TopkVariant& v,
     if (bytes > 48u * 1024u) {
       return false;
     }
-    int occ = 0;
-    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, kern, v.m.threads, bytes)
-        != cudaSuccess) {
-      (void)cudaGetLastError();
-      return false;
-    }
+    const int occ = cached_occ(kern, v.m.threads, bytes, -1);
     return occ >= resident_occ;
   };
   auto carve_ring = [&]() {
@@ -689,22 +706,41 @@ inline void sparse_index_score(const TopkVariant& v,
     // walking two tiles or more: one CTA per tile would leave the selection
     // of every token of the group to its last CTA alone (persist_group).
     const int64_t per = resident / groups;
+    const bool ring_quant =
+        ((a.vec8 && a.key_fmt == 2) || (a.key_fmt == 3 && D == 128 && key_group == 128))
+        && a.ids_in == nullptr;
+    const bool one_tok_ring = (group == 1 && groups == 1 && ring_quant);
+    const int64_t tile_cap = one_tok_ring ? col_tiles : (col_tiles / 2);
+    // For single-token decode (one_tok_ring), leave >= 64 resident CTA slots
+    // (32 SMs on sm_120) free so a non-cooperative launch is guaranteed
+    // co-resident AND can overlap with side-stream kernels (e.g. QSA
+    // fused_compress_store) without cudaLaunchCooperativeKernel's GPU-wide
+    // cross-stream serialization.
+    const int64_t noncoop_per =
+        (one_tok_ring && resident >= 96) ? (resident - 64) : per;
     const int64_t persist =
-        std::min<int64_t>(std::min<int64_t>(per, col_tiles / 2), kIndexMaxPersist);
+        std::min<int64_t>(std::min<int64_t>(noncoop_per, tile_cap), kIndexMaxPersist);
     const int64_t sel_words = T * (kIndexPersistHistWords + 2 * persist + 1);
+    const bool multi_persist =
+        unit == 1 && cm == nullptr && a.max_chunks >= 1 && persist >= 2 && W > 2 * k
+        && col_tiles >= (one_tok_ring ? persist : 2 * persist) && words >= T * W + sel_words;
+    // When groups already fill >= half the resident CTAs (per < 2), int8/fp8
+    // still win by running one ring CTA per group (persist = 1, non-cooperative):
+    // stages Q once, runs the fast int8/fp8 ring MMA, and selects with no global
+    // barriers or histograms.
+    const bool single_persist =
+        !multi_persist && ring_quant && unit == 1 && cm == nullptr && W > k && col_tiles >= 2;
     // One score per column only: a unit or column-mapped selection keeps its own path.
-    if (unit == 1 && cm == nullptr && a.max_chunks >= 1 && persist >= 2 && W > 2 * k
-        && col_tiles >= 2 * persist && words >= T * W + sel_words) {
-      a.persist = (int)persist;
+    if (multi_persist || single_persist) {
+      a.persist = multi_persist ? (int)persist : 1;
       // bf16 keys staged in runs double-buffer their tiles in the ring
       // instantiation (TqIndexScoreArgs::ring) when both slots fit without
       // costing a resident CTA: on the 4090 it wins from 2 tiles per CTA up.
       int role = kTopkIndexScore;
       size_t launch_smem = smem;
       size_t head = qbytes;
-      const size_t l0_bytes = group == 1 ? (size_t)kIndexL0Bins * 4 : 0;
-      if (((a.vec8 && a.key_fmt == 2) || (a.key_fmt == 3 && D == 128 && key_group == 128))
-          && a.ids_in == nullptr) {
+      const size_t l0_bytes = (multi_persist && group == 1) ? (size_t)kIndexL0Bins * 4 : 0;
+      if (ring_quant) {
         // int8 and fp8 slots ring through as many as fit without costing a
         // resident CTA (TqIndexScoreArgs::ring_n), the level-0 histogram
         // first: it saves a pass over the scores and a grid barrier.
@@ -713,9 +749,10 @@ inline void sparse_index_score(const TopkVariant& v,
             (size_t)v.m.score_cols * (a.key_fmt == 2 ? kIndexS8Slot : kIndexFp8SmemStride);
         const size_t qhead =
             a.key_fmt == 2 ? (size_t)rows_pad * kIndexS8Slot + 256u : qbytes + 512u;
+        // Direct-to-global H=4 scoring (group > 1, no l0 histogram) needs no
+        // acc_s SMEM buffer, freeing room for a 4th ring slot within 48 KiB.
         const size_t acc_ring =
-            ((a.key_fmt == 2 || a.key_fmt == 3) && H == 4) ? (size_t)group * v.m.score_cols * 4
-                                                           : acc;
+            (H == 4) ? (l0_bytes == 0 ? 0u : (size_t)group * v.m.score_cols * 4) : acc;
         int best_n = 0;
         size_t best_smem = 0;
         bool best_l0 = false;
@@ -762,8 +799,20 @@ inline void sparse_index_score(const TopkVariant& v,
           launch_smem += l0_bytes;
         }
       }
-      v.launch_cooperative(role, dim3((int)groups, (int)persist), dim3(v.m.threads),
-                           launch_smem, stream, a);
+      if (multi_persist) {
+        if (one_tok_ring && groups * persist <= resident - 64) {
+          v.launch(role, dim3((int)groups, (int)persist), dim3(v.m.threads),
+                   launch_smem, stream, a);
+        } else {
+          v.launch_cooperative(role, dim3((int)groups, (int)persist), dim3(v.m.threads),
+                               launch_smem, stream, a);
+        }
+      } else if (role == kTopkIndexScoreRing) {
+        v.launch(role, dim3((int)groups, 1), dim3(v.m.threads), launch_smem, stream, a);
+      } else {
+        a.persist = 0;
+        v.launch(kTopkIndexScore, dim3((int)groups, col_tiles), dim3(v.m.threads), smem, stream, a);
+      }
       C10_CUDA_KERNEL_LAUNCH_CHECK();
       return;
     }
@@ -823,21 +872,24 @@ inline void sparse_index_score(const TopkVariant& v,
 }
 
 // Pooled index keys into int8 slots (TqIndexKeyStoreArgs).
-// tensors: 0 rows (n, 128) bf16  1 pages (n,) int32  2 out (P, >= kIndexS8Slot) int8
+// tensors (7 for plain store, 10 for fused write + pool + RMSNorm + store):
+//   0 rows (n, 128) bf16  1 pages? (n,) int32  2 out (P, >= kIndexS8Slot) int8
 //   3 positions? (n,) int32 with 4 inv_freq? (rot / 2,) fp32, or 5 cos? 6 sin? (n, rot)
-// ints: rot, rope_is_bf16 (for inv_freq: round the cosine and sine to bf16).
+//   7 index_view? (P, ratio, 128) bf16  8 slots? (n,) int32|int64  9 norm_w? (128,) fp32
+// ints: rot, rope_is_bf16 [, eps_bits (uint32 bit-pattern of float32 eps)].
 inline void sparse_index_key_store(const TopkVariant& v,
                                    const std::vector<c10::optional<torch::Tensor>>& t,
                                    const std::vector<int64_t>& ints)
 {
-  TORCH_CHECK(t.size() == 7 && ints.size() == 2,
+  TORCH_CHECK((t.size() == 7 || t.size() == 10) && (ints.size() == 2 || ints.size() == 3),
               "sparse_index_key_store: malformed argument lists");
   auto opt = [&](int i) -> const torch::Tensor* {
-    return (t[i].has_value() && t[i]->defined()) ? &*t[i] : nullptr;
+    return (i < (int)t.size() && t[i].has_value() && t[i]->defined()) ? &*t[i] : nullptr;
   };
-  TORCH_CHECK(opt(0) && opt(1) && opt(2), "rows, pages and out are required");
+  const bool fused = opt(7) != nullptr;
+  TORCH_CHECK(opt(0) && opt(2) && (fused || opt(1)),
+              "rows, out, and either pages or index_view are required");
   const auto& rows = *opt(0);
-  const auto& pages = *opt(1);
   const auto& out = *opt(2);
   const int64_t n = rows.size(0);
   const int64_t rot = ints[0];
@@ -845,7 +897,6 @@ inline void sparse_index_key_store(const TopkVariant& v,
                   && rows.size(1) == 128 && rows.stride(1) == 1 && rows.stride(0) % 4 == 0
                   && ((uintptr_t)rows.data_ptr() & 7u) == 0u,
               "rows must be bfloat16 (n, 128), contiguous in dim");
-  check_i32_vec(pages, n, "pages");
   TORCH_CHECK(out.is_cuda() && out.scalar_type() == at::kChar && out.dim() == 2
                   && out.size(1) >= kIndexS8Slot && out.stride(1) == 1 && out.stride(0) % 16 == 0
                   && ((uintptr_t)out.data_ptr() & 15u) == 0u,
@@ -854,13 +905,47 @@ inline void sparse_index_key_store(const TopkVariant& v,
   TqIndexKeyStoreArgs a{};
   a.rows = rows.data_ptr();
   a.rows_s0 = rows.stride(0);
-  a.pages = pages.data_ptr<int>();
   a.out = (unsigned char*)out.data_ptr();
   a.out_s0 = out.stride(0);
   a.n = (int)n;
   a.num_pages = (int)out.size(0);
   a.rot = (int)rot;
   a.rope_is_bf16 = ints[1] != 0 ? 1 : 0;
+  if (fused) {
+    TORCH_CHECK(opt(8) && opt(9), "fused write_pool_store requires index_view, slots, and norm_w");
+    const auto& iv = *opt(7);
+    const auto& sl = *opt(8);
+    const auto& nw = *opt(9);
+    TORCH_CHECK(iv.is_cuda() && iv.scalar_type() == at::kBFloat16 && iv.dim() == 3
+                    && iv.size(2) == 128 && iv.stride(2) == 1 && iv.size(1) > 0
+                    && iv.size(0) >= out.size(0) && iv.stride(0) % 4 == 0 && iv.stride(1) % 4 == 0
+                    && ((uintptr_t)iv.data_ptr() & 7u) == 0u,
+                "index_view must be bfloat16 (pages, ratio, 128), unit last stride, 8B aligned");
+    TORCH_CHECK(sl.is_cuda() && (sl.scalar_type() == at::kInt || sl.scalar_type() == at::kLong)
+                    && sl.dim() == 1 && sl.size(0) >= n && sl.is_contiguous(),
+                "slots must be contiguous CUDA int32/int64 vector of at least ", n, " entries");
+    TORCH_CHECK(nw.is_cuda() && nw.scalar_type() == at::kFloat && nw.dim() == 1
+                    && nw.size(0) == 128 && nw.is_contiguous()
+                    && ((uintptr_t)nw.data_ptr() & 15u) == 0u,
+                "norm_w must be contiguous fp32 (128,), 16B aligned");
+    a.index_view = iv.data_ptr();
+    a.index_s0 = iv.stride(0);
+    a.index_s1 = iv.stride(1);
+    a.slots = sl.data_ptr();
+    a.slots_is_i64 = sl.scalar_type() == at::kLong ? 1 : 0;
+    a.norm_w = nw.data_ptr<float>();
+    a.ratio = (int)iv.size(1);
+    float eps = 1e-6f;
+    if (ints.size() == 3) {
+      const uint32_t bits = (uint32_t)(ints[2] & 0xFFFFFFFFLL);
+      memcpy(&eps, &bits, sizeof(float));
+    }
+    a.eps = eps;
+  } else {
+    const auto& pages = *opt(1);
+    check_i32_vec(pages, n, "pages");
+    a.pages = pages.data_ptr<int>();
+  }
   const auto* pos = opt(3);
   const auto* inv = opt(4);
   const auto* cs = opt(5);

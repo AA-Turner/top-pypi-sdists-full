@@ -2,7 +2,9 @@
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
 "Register TKV as a vLLM attention backend."
 
-from tkv.integrations.vllm.plugin import register_tkv
+from tkv.integrations.vllm.plugin import StaleVllmForkError, register_tkv
+
+__all__ = ["StaleVllmForkError", "register_tkv"]
 
 # Auto-register on import so ``import tkv.integrations.vllm`` is
 # enough in scripts that don't go through the entry-point loader. The
@@ -10,17 +12,22 @@ from tkv.integrations.vllm.plugin import register_tkv
 # preferred path. Guarded so CPU-only CI (no vLLM installed) can still
 # import downstream test modules that reference the backend without
 # trying to monkey-patch ``vllm.v1.worker``. A STOCK (non-fork) vLLM
-# raises AttributeError on the fork-only ``TURBO_ATTN`` backend-enum
-# slot — same situation (this vLLM can't host the backend), same skip.
+# raises StaleVllmForkError (or AttributeError on older builds) — same
+# situation (this vLLM can't host the backend), same skip on bare import
+# while the vLLM plugin entry point raises loudly.
 try:
     register_tkv()
-except (ImportError, AttributeError) as _e:
-    if "vllm" not in str(_e) and "TURBO_ATTN" not in str(_e):
+except (ImportError, AttributeError, StaleVllmForkError) as _e:
+    if (
+        not isinstance(_e, StaleVllmForkError)
+        and "vllm" not in str(_e)
+        and "TURBO_ATTN" not in str(_e)
+    ):
         raise
     import logging as _logging
 
     _logging.getLogger(__name__).info(
-        "vLLM not importable or lacks the TURBO_ATTN slot (stock build); "
+        "vLLM not importable or lacks required fork hooks (stock build); "
         "skipping TKV auto-register (%s)",
         _e,
     )

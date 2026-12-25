@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from shipmill import item_facts, model
+from shipmill.domain.items.item_text import text_asks
 from shipmill.forge.reads import BATCH as BATCH
 from shipmill.forge.reads import DIRECTION_TEXT as DIRECTION_TEXT
 from shipmill.forge.reads import DIRECTION_TREE as DIRECTION_TREE
@@ -122,8 +123,9 @@ def fingerprint() -> list[str]:
         hints = typing.get_type_hints(record)  # resolved, so a forward reference prints as its type
         for f in fields(record):
             # without the module's prefix, which Python versions print for an alias or not, nor the
-            # domain module a type moved into from model (spec 166), so a move changes no shape
-            shown = re.sub(r"shipmill\.(?:model|domain\.\w+)\.", "", str(hints[f.name]))
+            # domain module a type moved into from model (spec 166) or its area (spec 170), so a
+            # move changes no shape
+            shown = re.sub(r"shipmill\.(?:model|domain(?:\.[a-z_]\w*)+)\.", "", str(hints[f.name]))
             found.append(f"{record.__name__}.{f.name}: {shown}")
             for name in re.findall(r"[A-Z]\w+", str(hints[f.name])):
                 nested = getattr(model, name, None)
@@ -161,12 +163,13 @@ def source_checkout(version: str | None = None, direct_url: str | None = None) -
 
 def text_read(
     ref: ItemRef, body: str, author: model.Author, at: dt.datetime, app: str | None
-) -> tuple[bool, tuple[model.Marker, ...], tuple[model.Malformed, ...]]:
+) -> tuple[bool, tuple[model.Marker, ...], tuple[model.Malformed, ...], tuple[str, ...]]:
     """`store.cache.TextRead` as the triage read extracts a text (`EXTRACTION`): whether it is
-    shipmill's own, and its markers and malformed lines, app the App's login where one is set"""
+    shipmill's own, its markers and malformed lines, and the asks its question names, app the App's
+    login where one is set"""
     owner, name = ref.repo.split("/")
     marks, malformed = item_facts.text_marks(body, author, at, (owner, name), app)
-    return item_facts.own_text(body, author, app), marks, malformed
+    return item_facts.own_text(body, author, app), marks, malformed, text_asks(body, author, app, marks)
 
 
 class Cache(_StoreCache):
@@ -188,7 +191,7 @@ class Cache(_StoreCache):
 
 class StoredReads:
     """#2939, S-158-11, D-196: the runner and executor the triage rules' repo reads go through
-    (`triage.rules_of`'s run and execute, for a caller that passes it no
+    (`items_show.triage_rules`'s run and execute, for a caller that passes it no
     `store.answers.KeptRepoReads`; `items show` passes run for accepted work's reads alone), each of
     GitHub's answers served from the cache while read no longer than max_age ago, at most
     ANSWER_AGE (a release, a veto or a direction change is seen within the hour), else read

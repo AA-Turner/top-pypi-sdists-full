@@ -236,7 +236,7 @@ def resolve_cram_reference_input(inputs, base, *, pop=False):
 def _request_inputs(family, inputs, genome, base, stack):
     import isovar
     from isovar.cli.rna_args import alignment_file_from_args
-    from isovar.default_parameters import NUM_RNA_DECOMPRESSION_THREADS
+    from isovar import NUM_RNA_DECOMPRESSION_THREADS
     data = dict(inputs)
     if family == 'protein_hypotheses':
         raise ValueError('Replay a protein_hypotheses result file; live exports accept typed IsovarResult objects in Python')
@@ -312,7 +312,7 @@ def _reconstruct_catalog_input(inputs, genome, base, options, adapter):
     from varcode import load_vcf
     from orfdata import load_catalog
     from isovar.cli.rna_args import alignment_file_from_args
-    from isovar.default_parameters import NUM_RNA_DECOMPRESSION_THREADS
+    from isovar import NUM_RNA_DECOMPRESSION_THREADS
     from .antigen_input import AntigenDataset
     allowed = {
         'vcf', 'bam', 'catalog', 'expected_sha256',
@@ -479,6 +479,7 @@ def nc_orf_antigens_from_isovar_results(
     from .antigen_input import AntigenDataset
 
     resolved_scope = scope or InputScope()
+    combined_scope = resolved_scope
     combined = AntigenDataset({}, scope=resolved_scope)
     for isovar_result in isovar_results:
         nc_orf_result = getattr(isovar_result, 'nc_orf_result', None)
@@ -515,9 +516,14 @@ def nc_orf_antigens_from_isovar_results(
             )
         else:
             continue
+        combined_scope = combine_scopes(combined_scope, dataset.scope, 'Isovar ncORF results')
         for name, antigen in dataset.antigens.items():
             if name in combined.antigens and combined.antigens[name] != antigen:
                 raise ValueError('Isovar ncORF results produced conflicting candidate identities')
             combined.antigens[name] = antigen
         combined.source_evidence.update(dataset.source_evidence)
-    return combined
+    return AntigenDataset(
+        combined.antigens,
+        scope=combined_scope,
+        source_evidence=combined.source_evidence,
+    )

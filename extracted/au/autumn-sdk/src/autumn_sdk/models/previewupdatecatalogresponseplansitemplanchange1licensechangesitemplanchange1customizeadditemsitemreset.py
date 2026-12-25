@@ -1532,6 +1532,7 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1CustomizeUpsertLicensesIte
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[
         Nullable[
@@ -1550,6 +1551,8 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1CustomizeUpsertLicensesIte
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[
@@ -1561,7 +1564,14 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1CustomizeUpsertLicensesIte
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)
@@ -1741,6 +1751,8 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1LicenseChangesItemPrevious
     r"""Version slug of the license-plan row this link points at."""
     included: NotRequired[float]
     r"""Number of license assignments included with this plan for free."""
+    unlimited: NotRequired[bool]
+    r"""Whether this plan allows unlimited license assignments."""
 
 
 class PreviewUpdateCatalogResponsePlansItemPlanChange1LicenseChangesItemPreviousAttributes1(
@@ -1755,9 +1767,12 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1LicenseChangesItemPrevious
     included: Optional[float] = None
     r"""Number of license assignments included with this plan for free."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this plan allows unlimited license assignments."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["version", "version_slug", "included"])
+        optional_fields = set(["version", "version_slug", "included", "unlimited"])
         serialized = handler(self)
         m = {}
 

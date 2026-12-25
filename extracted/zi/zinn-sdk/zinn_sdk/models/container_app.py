@@ -15,6 +15,8 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.container_app_crash_type_0 import ContainerAppCrashType0
     from ..models.container_app_env import ContainerAppEnv
+    from ..models.container_app_preview_type_1 import ContainerAppPreviewType1
+    from ..models.container_app_processes_item import ContainerAppProcessesItem
     from ..models.container_app_runtime import ContainerAppRuntime
     from ..models.container_app_sleep import ContainerAppSleep
     from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
@@ -32,7 +34,8 @@ class ContainerApp:
         org_id (UUID):
         name (str):
         slug (str):
-        host (str): The app's address, `<slug>.<containers domain>`.
+        host (str): The app's free address, `<label>.<containers domain>`: the name the customer picked
+            (`changeContainerAddress`), else the slug it was created with.
         plan (str):
         status (ContainerAppStatus): `sleeping`: a free app with no request for `sleep.idle_minutes` runs 0 replicas;
             its address serves a branded "waking up" page and the first request wakes it (it turns `running` again within
@@ -63,6 +66,11 @@ class ContainerApp:
         console_allowed (bool | Unset): getContainer only: whether the caller may open this app's web console. True for
             a signed-in owner, super_admin or manager of the app's org OR of a true reseller ancestor of it; never for an
             API key or a sibling org.
+        previous_host (None | str | Unset): The old free address, 301-redirecting to `host` until `previous_host_until`.
+        previous_host_until (datetime.datetime | None | Unset): When the old address is released (30 days after the
+            change).
+        address_next_change_at (datetime.datetime | None | Unset): The earliest time the address may change again (one
+            change per 30 days).
         limit_paused (bool | Unset): True when this free-plan app is `suspended` because it used a whole monthly traffic
             meter (requests or bandwidth). Only this app pauses and nothing is deleted; it starts again when it is upgraded
             or on the first day of next month (UTC).
@@ -75,6 +83,13 @@ class ContainerApp:
             account. Default on.
         runtime (ContainerAppRuntime | Unset): The runtime line picked per stack, e.g. `{"node": "24"}`. A stack not
             listed builds with what the repository declares, else our default.
+        processes (list[ContainerAppProcessesItem] | Unset): The app's cron jobs and background workers (ZDQ-04 S3).
+            Their live state is `getContainerProcesses`.
+        pr_previews (bool | Unset): Preview deploys (ZDQ-06a, section 6.7b). On a paid plan, every GitHub pull request
+            against the app's branch gets its own preview app with its own URL, rebuilt on each push to the pull request and
+            deleted when it closes or merges. We post the link as one pull request comment we keep editing. Default on.
+        preview (ContainerAppPreviewType1 | None | Unset): Set on a PREVIEW app only (null on a production app): the
+            production app it previews, the pull request number, the `owner/repo` and the commit last built.
         upgrade_to (ContainerAppUpgradeToType1 | None | Unset): The plan this app's Upgrade button moves it to (the free
             plan's is the cheapest paid plan of the same size: own domain, always on, no badge, same app, no rebuild).
             `null` on the largest plan.
@@ -101,16 +116,23 @@ class ContainerApp:
     updated_at: datetime.datetime
     health: ContainerHealthSummary | Unset = UNSET
     console_allowed: bool | Unset = UNSET
+    previous_host: None | str | Unset = UNSET
+    previous_host_until: datetime.datetime | None | Unset = UNSET
+    address_next_change_at: datetime.datetime | None | Unset = UNSET
     limit_paused: bool | Unset = UNSET
     sleep: ContainerAppSleep | Unset = UNSET
     source: ContainerAppSource | Unset = UNSET
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppRuntime | Unset = UNSET
+    processes: list[ContainerAppProcessesItem] | Unset = UNSET
+    pr_previews: bool | Unset = UNSET
+    preview: ContainerAppPreviewType1 | None | Unset = UNSET
     upgrade_to: ContainerAppUpgradeToType1 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
+        from ..models.container_app_preview_type_1 import ContainerAppPreviewType1  # noqa: PLC0415
         from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1  # noqa: PLC0415
 
         id = str(self.id)
@@ -165,6 +187,28 @@ class ContainerApp:
 
         console_allowed = self.console_allowed
 
+        previous_host: None | str | Unset
+        if isinstance(self.previous_host, Unset):
+            previous_host = UNSET
+        else:
+            previous_host = self.previous_host
+
+        previous_host_until: None | str | Unset
+        if isinstance(self.previous_host_until, Unset):
+            previous_host_until = UNSET
+        elif isinstance(self.previous_host_until, datetime.datetime):
+            previous_host_until = self.previous_host_until.isoformat()
+        else:
+            previous_host_until = self.previous_host_until
+
+        address_next_change_at: None | str | Unset
+        if isinstance(self.address_next_change_at, Unset):
+            address_next_change_at = UNSET
+        elif isinstance(self.address_next_change_at, datetime.datetime):
+            address_next_change_at = self.address_next_change_at.isoformat()
+        else:
+            address_next_change_at = self.address_next_change_at
+
         limit_paused = self.limit_paused
 
         sleep: dict[str, Any] | Unset = UNSET
@@ -180,6 +224,23 @@ class ContainerApp:
         runtime: dict[str, Any] | Unset = UNSET
         if not isinstance(self.runtime, Unset):
             runtime = self.runtime.to_dict()
+
+        processes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.processes, Unset):
+            processes = []
+            for processes_item_data in self.processes:
+                processes_item = processes_item_data.to_dict()
+                processes.append(processes_item)
+
+        pr_previews = self.pr_previews
+
+        preview: dict[str, Any] | None | Unset
+        if isinstance(self.preview, Unset):
+            preview = UNSET
+        elif isinstance(self.preview, ContainerAppPreviewType1):
+            preview = self.preview.to_dict()
+        else:
+            preview = self.preview
 
         upgrade_to: dict[str, Any] | None | Unset
         if isinstance(self.upgrade_to, Unset):
@@ -218,6 +279,12 @@ class ContainerApp:
             field_dict["health"] = health
         if console_allowed is not UNSET:
             field_dict["console_allowed"] = console_allowed
+        if previous_host is not UNSET:
+            field_dict["previous_host"] = previous_host
+        if previous_host_until is not UNSET:
+            field_dict["previous_host_until"] = previous_host_until
+        if address_next_change_at is not UNSET:
+            field_dict["address_next_change_at"] = address_next_change_at
         if limit_paused is not UNSET:
             field_dict["limit_paused"] = limit_paused
         if sleep is not UNSET:
@@ -228,6 +295,12 @@ class ContainerApp:
             field_dict["auto_deploy"] = auto_deploy
         if runtime is not UNSET:
             field_dict["runtime"] = runtime
+        if processes is not UNSET:
+            field_dict["processes"] = processes
+        if pr_previews is not UNSET:
+            field_dict["pr_previews"] = pr_previews
+        if preview is not UNSET:
+            field_dict["preview"] = preview
         if upgrade_to is not UNSET:
             field_dict["upgrade_to"] = upgrade_to
 
@@ -237,6 +310,8 @@ class ContainerApp:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
         from ..models.container_app_env import ContainerAppEnv  # noqa: PLC0415
+        from ..models.container_app_preview_type_1 import ContainerAppPreviewType1  # noqa: PLC0415
+        from ..models.container_app_processes_item import ContainerAppProcessesItem  # noqa: PLC0415
         from ..models.container_app_runtime import ContainerAppRuntime  # noqa: PLC0415
         from ..models.container_app_sleep import ContainerAppSleep  # noqa: PLC0415
         from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1  # noqa: PLC0415
@@ -316,6 +391,49 @@ class ContainerApp:
 
         console_allowed = d.pop("console_allowed", UNSET)
 
+        def _parse_previous_host(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        previous_host = _parse_previous_host(d.pop("previous_host", UNSET))
+
+        def _parse_previous_host_until(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                previous_host_until_type_0 = datetime.datetime.fromisoformat(data)
+
+                return previous_host_until_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        previous_host_until = _parse_previous_host_until(d.pop("previous_host_until", UNSET))
+
+        def _parse_address_next_change_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                address_next_change_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return address_next_change_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        address_next_change_at = _parse_address_next_change_at(d.pop("address_next_change_at", UNSET))
+
         limit_paused = d.pop("limit_paused", UNSET)
 
         _sleep = d.pop("sleep", UNSET)
@@ -340,6 +458,34 @@ class ContainerApp:
             runtime = UNSET
         else:
             runtime = ContainerAppRuntime.from_dict(_runtime)
+
+        _processes = d.pop("processes", UNSET)
+        processes: list[ContainerAppProcessesItem] | Unset = UNSET
+        if _processes is not UNSET:
+            processes = []
+            for processes_item_data in _processes:
+                processes_item = ContainerAppProcessesItem.from_dict(processes_item_data)
+
+                processes.append(processes_item)
+
+        pr_previews = d.pop("pr_previews", UNSET)
+
+        def _parse_preview(data: object) -> ContainerAppPreviewType1 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                preview_type_1 = ContainerAppPreviewType1.from_dict(data)
+
+                return preview_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ContainerAppPreviewType1 | None | Unset, data)
+
+        preview = _parse_preview(d.pop("preview", UNSET))
 
         def _parse_upgrade_to(data: object) -> ContainerAppUpgradeToType1 | None | Unset:
             if data is None:
@@ -380,11 +526,17 @@ class ContainerApp:
             updated_at=updated_at,
             health=health,
             console_allowed=console_allowed,
+            previous_host=previous_host,
+            previous_host_until=previous_host_until,
+            address_next_change_at=address_next_change_at,
             limit_paused=limit_paused,
             sleep=sleep,
             source=source,
             auto_deploy=auto_deploy,
             runtime=runtime,
+            processes=processes,
+            pr_previews=pr_previews,
+            preview=preview,
             upgrade_to=upgrade_to,
         )
 

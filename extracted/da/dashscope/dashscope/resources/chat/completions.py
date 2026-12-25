@@ -25,7 +25,7 @@ from typing import (
 from typing_extensions import Literal
 
 from dashscope.errors import response_error
-from dashscope.protocols.base import ChatRequest
+from dashscope.protocols.base import ChatRequest, _check_token_limits
 from dashscope.resources._blocking import run_blocking
 from dashscope.resources._oss import (
     OSS_RESOLVE_HEADERS,
@@ -140,6 +140,7 @@ def _build_request(
     temperature: Optional[float],
     top_p: Optional[float],
     max_tokens: Optional[int],
+    max_completion_tokens: Optional[int],
     stop: Union[str, List[str], None],
     seed: Optional[int],
     repetition_penalty: Optional[float],
@@ -210,6 +211,11 @@ def _build_request(
         and client.protocol.name == "native"
         and (parameters or {}).get("incremental_output") is False
     )
+    # Reject conflicting token caps before any side effect: the upload
+    # below posts local media to OSS, and a request that can never be
+    # sent must not upload anything first. The protocol builders check
+    # again, but only after the upload has already happened.
+    _check_token_limits(max_tokens, max_completion_tokens, parameters)
     # Local paths / file:// URIs in media parts upload to OSS first; only
     # the native protocol resolves oss:// inputs (1.x behavior). The
     # per-call key/workspace win so the upload lands in the same account
@@ -232,6 +238,7 @@ def _build_request(
         temperature=temperature,
         top_p=top_p,
         max_tokens=max_tokens,
+        max_completion_tokens=max_completion_tokens,
         stop=stop,
         seed=seed,
         repetition_penalty=repetition_penalty,
@@ -937,6 +944,7 @@ class Completions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -976,6 +984,7 @@ class Completions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1015,6 +1024,7 @@ class Completions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1053,6 +1063,7 @@ class Completions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1081,6 +1092,17 @@ class Completions:
     ) -> Union[ChatCompletion, ChatStream, "APIResponse"]:
         """Run one chat completion.
 
+        ``max_tokens`` is deprecated upstream; prefer
+        ``max_completion_tokens`` (the cap on generated tokens, thinking
+        included). Passing both raises ``ValueError``.
+
+        ``extra_body`` is a raw escape hatch: it is deep-merged into the
+        final request body after protocol validation, so a conflict it
+        introduces (say ``max_completion_tokens`` next to a named
+        ``max_tokens``) is not rejected locally -- both fields reach the
+        wire and the server answers with an error. Overrides passed via
+        ``parameters`` stay under the local checks.
+
         ``raw=True`` returns the :class:`~dashscope.transport.APIResponse`
         before any error check, so a caller can read the status, headers and
         ``elapsed`` of the response or re-parse it itself. It is only
@@ -1098,6 +1120,7 @@ class Completions:
             temperature=temperature,
             top_p=top_p,
             max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
             stop=stop,
             seed=seed,
             repetition_penalty=repetition_penalty,
@@ -1154,6 +1177,7 @@ class AsyncCompletions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1193,6 +1217,7 @@ class AsyncCompletions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1232,6 +1257,7 @@ class AsyncCompletions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1270,6 +1296,7 @@ class AsyncCompletions:
         temperature: Optional[float] = None,
         top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
         stop: Union[str, List[str], None] = None,
         seed: Optional[int] = None,
         repetition_penalty: Optional[float] = None,
@@ -1298,6 +1325,17 @@ class AsyncCompletions:
     ) -> Union[ChatCompletion, AsyncChatStream, "APIResponse"]:
         """Run one chat completion.
 
+        ``max_tokens`` is deprecated upstream; prefer
+        ``max_completion_tokens`` (the cap on generated tokens, thinking
+        included). Passing both raises ``ValueError``.
+
+        ``extra_body`` is a raw escape hatch: it is deep-merged into the
+        final request body after protocol validation, so a conflict it
+        introduces (say ``max_completion_tokens`` next to a named
+        ``max_tokens``) is not rejected locally -- both fields reach the
+        wire and the server answers with an error. Overrides passed via
+        ``parameters`` stay under the local checks.
+
         ``raw=True`` returns the :class:`~dashscope.transport.APIResponse`
         before any error check, so a caller can read the status, headers and
         ``elapsed`` of the response or re-parse it itself. It is only
@@ -1319,6 +1357,7 @@ class AsyncCompletions:
             temperature=temperature,
             top_p=top_p,
             max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
             stop=stop,
             seed=seed,
             repetition_penalty=repetition_penalty,

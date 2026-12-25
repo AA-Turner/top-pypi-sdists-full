@@ -1,13 +1,12 @@
 """Functions to get OSC types from datagrams and vice versa"""
 
 import struct
+from datetime import datetime, timedelta
+from typing import cast
 
 from pythonosc.parsing import ntp
-from datetime import datetime, timedelta
 
-from typing import Union, Tuple, cast
-
-MidiPacket = Tuple[int, int, int, int]
+MidiPacket = tuple[int, int, int, int]
 
 
 class ParseError(Exception):
@@ -43,13 +42,13 @@ def write_string(val: str) -> bytes:
     try:
         dgram = val.encode("utf-8")  # Default, but better be explicit.
     except (UnicodeEncodeError, AttributeError) as e:
-        raise BuildError(f"Incorrect string, could not encode {e}")
+        raise BuildError(f"Incorrect string, could not encode {e}") from e
     diff = _STRING_DGRAM_PAD - (len(dgram) % _STRING_DGRAM_PAD)
     dgram += b"\x00" * diff
     return dgram
 
 
-def get_string(dgram: bytes, start_index: int) -> Tuple[str, int]:
+def get_string(dgram: bytes, start_index: int) -> tuple[str, int]:
     """Get a python string from the datagram, starting at pos start_index.
 
     According to the specifications, a string is:
@@ -89,9 +88,9 @@ def get_string(dgram: bytes, start_index: int) -> Tuple[str, int]:
     except UnicodeDecodeError as error:
         raise ParseError(f"Could not decode OSC string: {error}") from error
     except IndexError as ie:
-        raise ParseError(f"Could not parse datagram {ie}")
+        raise ParseError(f"Could not parse datagram {ie}") from ie
     except TypeError as te:
-        raise ParseError(f"Could not parse datagram {te}")
+        raise ParseError(f"Could not parse datagram {te}") from te
 
 
 def write_int(val: int) -> bytes:
@@ -103,10 +102,10 @@ def write_int(val: int) -> bytes:
     try:
         return struct.pack(">i", val)
     except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
+def get_int(dgram: bytes, start_index: int) -> tuple[int, int]:
     """Get a 32-bit big-endian two's complement integer from the datagram.
 
     Args:
@@ -120,6 +119,8 @@ def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -127,7 +128,27 @@ def get_int(dgram: bytes, start_index: int) -> Tuple[int, int]:
             start_index + _INT_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
+
+
+def get_char(dgram: bytes, start_index: int) -> tuple[str, int]:
+    """Get an ASCII character, sent as 32 bits, from the datagram.
+
+    The character is in the lowest byte of a 32-bit big-endian integer.
+
+    Args:
+      dgram: A datagram packet.
+      start_index: An index where the character starts in the datagram.
+
+    Returns:
+      A tuple containing the character as a one-character string and the new
+      end index.
+
+    Raises:
+      ParseError if the datagram could not be parsed.
+    """
+    val, index = get_int(dgram, start_index)
+    return chr(val & 0xFF), index
 
 
 def write_int64(val: int) -> bytes:
@@ -139,10 +160,10 @@ def write_int64(val: int) -> bytes:
     try:
         return struct.pack(">q", val)
     except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_int64(dgram: bytes, start_index: int) -> Tuple[int, int]:
+def get_int64(dgram: bytes, start_index: int) -> tuple[int, int]:
     """Get a 64-bit big-endian signed integer from the datagram.
 
     Args:
@@ -156,6 +177,8 @@ def get_int64(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -163,10 +186,10 @@ def get_int64(dgram: bytes, start_index: int) -> Tuple[int, int]:
             start_index + _INT64_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def get_uint64(dgram: bytes, start_index: int) -> Tuple[int, int]:
+def get_uint64(dgram: bytes, start_index: int) -> tuple[int, int]:
     """Get a 64-bit big-endian unsigned integer from the datagram.
 
     Args:
@@ -180,6 +203,8 @@ def get_uint64(dgram: bytes, start_index: int) -> Tuple[int, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _UINT64_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -189,10 +214,10 @@ def get_uint64(dgram: bytes, start_index: int) -> Tuple[int, int]:
             start_index + _UINT64_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def get_timetag(dgram: bytes, start_index: int) -> Tuple[Tuple[datetime, int], int]:
+def get_timetag(dgram: bytes, start_index: int) -> tuple[tuple[datetime, int], int]:
     """Get a 64-bit OSC time tag from the datagram.
 
     Args:
@@ -207,6 +232,8 @@ def get_timetag(dgram: bytes, start_index: int) -> Tuple[Tuple[datetime, int], i
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _TIMETAG_DGRAM_LEN:
             raise ParseError("Datagram is too short")
 
@@ -219,7 +246,7 @@ def get_timetag(dgram: bytes, start_index: int) -> Tuple[Tuple[datetime, int], i
 
         return (utc, fraction), start_index + _TIMETAG_DGRAM_LEN
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
 def write_float(val: float) -> bytes:
@@ -230,11 +257,11 @@ def write_float(val: float) -> bytes:
     """
     try:
         return struct.pack(">f", val)
-    except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+    except (struct.error, OverflowError) as e:
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_float(dgram: bytes, start_index: int) -> Tuple[float, int]:
+def get_float(dgram: bytes, start_index: int) -> tuple[float, int]:
     """Get a 32-bit big-endian IEEE 754 floating point number from the datagram.
 
     Args:
@@ -248,6 +275,8 @@ def get_float(dgram: bytes, start_index: int) -> Tuple[float, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _FLOAT_DGRAM_LEN:
             # Noticed that Reaktor doesn't send the last bunch of \x00 needed to make
             # the float representation complete in some cases, thus we pad here to
@@ -258,7 +287,7 @@ def get_float(dgram: bytes, start_index: int) -> Tuple[float, int]:
             start_index + _FLOAT_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
 def write_double(val: float) -> bytes:
@@ -270,10 +299,10 @@ def write_double(val: float) -> bytes:
     try:
         return struct.pack(">d", val)
     except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_double(dgram: bytes, start_index: int) -> Tuple[float, int]:
+def get_double(dgram: bytes, start_index: int) -> tuple[float, int]:
     """Get a 64-bit big-endian IEEE 754 floating point number from the datagram.
 
     Args:
@@ -287,6 +316,8 @@ def get_double(dgram: bytes, start_index: int) -> Tuple[float, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _DOUBLE_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -296,10 +327,10 @@ def get_double(dgram: bytes, start_index: int) -> Tuple[float, int]:
             start_index + _DOUBLE_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
-def get_blob(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
+def get_blob(dgram: bytes, start_index: int) -> tuple[bytes, int]:
     """Get a blob from the datagram.
 
     According to the specifications, a blob is made of
@@ -334,10 +365,10 @@ def write_blob(val: bytes) -> bytes:
     """Returns the datagram for the given blob parameter value.
 
     Raises:
-      - BuildError if the value was empty or if its size didn't fit an OSC int.
+      - BuildError if the value is not bytes-like or if its size didn't fit an OSC int.
     """
-    if not val:
-        raise BuildError("Blob value cannot be empty")
+    if not isinstance(val, (bytes, bytearray)):
+        raise BuildError("Blob value must be bytes or bytearray")
     dgram = write_int(len(val))
     dgram += val
     while len(dgram) % _BLOB_DGRAM_PAD != 0:
@@ -345,7 +376,7 @@ def write_blob(val: bytes) -> bytes:
     return dgram
 
 
-def get_date(dgram: bytes, start_index: int) -> Tuple[float, int]:
+def get_date(dgram: bytes, start_index: int) -> tuple[float, int]:
     """Get a 64-bit big-endian fixed-point time tag as a date from the datagram.
 
     According to the specifications, a date is represented as is:
@@ -364,6 +395,8 @@ def get_date(dgram: bytes, start_index: int) -> Tuple[float, int]:
     Raises:
       ParseError if the datagram could not be parsed.
     """
+    if start_index < 0:
+        raise ParseError("start_index < 0")
     # Check for the special case first.
     if dgram[start_index : start_index + _TIMETAG_DGRAM_LEN] == ntp.IMMEDIATELY:
         return IMMEDIATELY, start_index + _TIMETAG_DGRAM_LEN
@@ -374,17 +407,17 @@ def get_date(dgram: bytes, start_index: int) -> Tuple[float, int]:
     return ntp.ntp_time_to_system_epoch(seconds), start_index
 
 
-def write_date(system_time: Union[int, float]) -> bytes:
+def write_date(system_time: int | float) -> bytes:
     if system_time == IMMEDIATELY:
         return ntp.IMMEDIATELY
 
     try:
         return ntp.system_time_to_ntp(system_time)
     except ntp.NtpError as ntpe:
-        raise BuildError(ntpe)
+        raise BuildError(ntpe) from ntpe
 
 
-def write_rgba(val: bytes) -> bytes:
+def write_rgba(val: int) -> bytes:
     """Returns the datagram for the given rgba32 parameter value
 
     Raises:
@@ -393,10 +426,10 @@ def write_rgba(val: bytes) -> bytes:
     try:
         return struct.pack(">I", val)
     except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_rgba(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
+def get_rgba(dgram: bytes, start_index: int) -> tuple[int, int]:
     """Get an rgba32 integer from the datagram.
 
     Args:
@@ -410,6 +443,8 @@ def get_rgba(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         return (
@@ -417,7 +452,7 @@ def get_rgba(dgram: bytes, start_index: int) -> Tuple[bytes, int]:
             start_index + _INT_DGRAM_LEN,
         )
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e
 
 
 def write_midi(val: MidiPacket) -> bytes:
@@ -435,10 +470,10 @@ def write_midi(val: MidiPacket) -> bytes:
         value = sum((value & 0xFF) << 8 * (3 - pos) for pos, value in enumerate(val))
         return struct.pack(">I", value)
     except struct.error as e:
-        raise BuildError(f"Wrong argument value passed: {e}")
+        raise BuildError(f"Wrong argument value passed: {e}") from e
 
 
-def get_midi(dgram: bytes, start_index: int) -> Tuple[MidiPacket, int]:
+def get_midi(dgram: bytes, start_index: int) -> tuple[MidiPacket, int]:
     """Get a MIDI message (port id, status byte, data1, data2) from the datagram.
 
     Args:
@@ -452,6 +487,8 @@ def get_midi(dgram: bytes, start_index: int) -> Tuple[MidiPacket, int]:
       ParseError if the datagram could not be parsed.
     """
     try:
+        if start_index < 0:
+            raise ParseError("start_index < 0")
         if len(dgram[start_index:]) < _INT_DGRAM_LEN:
             raise ParseError("Datagram is too short")
         val = struct.unpack(">I", dgram[start_index : start_index + _INT_DGRAM_LEN])[0]
@@ -460,4 +497,4 @@ def get_midi(dgram: bytes, start_index: int) -> Tuple[MidiPacket, int]:
         )
         return (midi_msg, start_index + _INT_DGRAM_LEN)
     except (struct.error, TypeError) as e:
-        raise ParseError(f"Could not parse datagram {e}")
+        raise ParseError(f"Could not parse datagram {e}") from e

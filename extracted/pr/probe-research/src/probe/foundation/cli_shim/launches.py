@@ -22,8 +22,9 @@ from probe.foundation.os_backend.ended_child import has_child_ended, load_cgroup
 from probe.foundation.service_api.env import SERVICE_OWNED_ENV
 
 #: While the program outlives the service: these reach it from the terminal already (its own
-#: process group is the shim's), the rest are passed on.
-TERMINAL_SIGNALS = ("SIGINT", "SIGQUIT", "SIGTSTP")
+#: process group is the shim's), the rest are passed on. Never SIGTSTP: Ctrl-Z stops this shim too,
+#: else the shell waits on it with the program stopped.
+TERMINAL_SIGNALS = ("SIGINT", "SIGQUIT")
 PASSED_ON = ("SIGTERM", "SIGHUP")
 #: How often a program waited for alone is looked at between its command's messages, in seconds.
 ALONE_POLL_S = 0.2
@@ -45,6 +46,8 @@ class ProgramLauncher:
         self._ended_cgroup: str | None = None
         #: A program was started: the command's job ran, whatever happens to it after.
         self.has_launched = False
+        #: How that program ended, as a shell reports it (128 + N for a signal): kept once the command was told.
+        self.exit_status: int | None = None
         self._buffer = b""
         self._fds: list[int] = []
         self.is_open = True
@@ -72,14 +75,34 @@ class ProgramLauncher:
                     with contextlib.suppress(OSError):
                         self.program.send_signal(message["signal"])
 
+    def is_command_alive(self) -> bool:
+        """Is the command still on its channel (nothing else holds its end once our copy is let go)?"""
+        self._close_held()
+        while self.is_open and self._receive_within(0):
+            pass
+        return self.is_open
+
+    def wait_for_program(self) -> bool:
+        """The service went away before the command asked for its program: wait until it asks (True)
+        or ends without asking (False). Our copy of its end goes first, else a dead command looks alive."""
+        self._close_held()
+        while self.is_open and not self.has_launched:
+            self._receive_within(None)
+        return self.has_launched
+
     def wait_alone(self) -> int:
         """The service or the command went away while the program runs (H5, U-D1): wait for it
         here, passing SIGTERM and SIGHUP on. A command that outlived its service (a person's run,
         `commands.PERSON_RUNS`) is still served: its signals, then the exit it records. The
-        program's exit status as a shell reports it (128 + N for a signal)."""
-        program = self.program
-        if program is None:
+        program's `exit_status`, once the command recorded it; 70 when there was no program."""
+        if self.program is not None:
+            self._wait_for_program_end(self.program)
+        if self.exit_status is None:
             return 70
+        self._wait_for_command_end()
+        return self.exit_status
+
+    def _wait_for_program_end(self, program: subprocess.Popen) -> None:
         for name in TERMINAL_SIGNALS:
             with contextlib.suppress(Exception):
                 signal.signal(getattr(signal, name), signal.SIG_IGN)
@@ -91,34 +114,33 @@ class ProgramLauncher:
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     program.wait(timeout=ALONE_POLL_S)
                 continue
-            try:
-                ready, _, _ = select.select([self.channel], [], [], ALONE_POLL_S)
-            except (OSError, ValueError):
-                self.is_open = False  # gone: the program alone is waited for
-                continue
-            if ready:
-                self.receive()
-        code = program.returncode
+            self._receive_within(ALONE_POLL_S)
         self.report_exit()
-        self._wait_for_command_end()
-        return 128 - code if code < 0 else code
 
     def _wait_for_command_end(self) -> None:
         """Until a command still on the channel closes it (it ended), at most COMMAND_END_WAIT_S."""
         deadline = time.monotonic() + COMMAND_END_WAIT_S
         while self.is_open and time.monotonic() < deadline:
-            try:
-                ready, _, _ = select.select([self.channel], [], [], max(0.0, deadline - time.monotonic()))
-            except (OSError, ValueError):
-                return
-            if ready:
-                self.receive()
+            self._receive_within(max(0.0, deadline - time.monotonic()))
+
+    def _receive_within(self, seconds: float | None) -> bool:
+        """Take what the command sends within `seconds` (None: whenever it does); False when nothing came."""
+        try:
+            ready, _, _ = select.select([self.channel], [], [], seconds)
+        except (OSError, ValueError):
+            self.is_open = False
+            return False
+        if ready:
+            self.receive()
+        return bool(ready)
 
     def report_exit(self) -> None:
         """The program ended: its status goes to the command, with the cgroup it died in (`OomCounter`)."""
         if self.program is None or not self._has_ended(self.program):
             return
-        self._send({"exit": self.program.returncode, "cgroup": self._ended_cgroup})
+        code = self.program.returncode
+        self.exit_status = 128 - code if code < 0 else code
+        self._send({"exit": code, "cgroup": self._ended_cgroup})
         self.program = self._ended_cgroup = None
 
     def _has_ended(self, program: subprocess.Popen) -> bool:

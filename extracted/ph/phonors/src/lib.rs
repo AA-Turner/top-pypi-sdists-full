@@ -17,6 +17,7 @@ mod collision_matrix;
 mod common;
 mod derivative_dynmat;
 mod diagonalize;
+mod dipole_dipole;
 mod dynmat;
 mod fc2;
 mod fc3;
@@ -1243,24 +1244,54 @@ fn py_charge_sum<'py>(
     Ok(())
 }
 
-/// Build the q=0 reciprocal dipole-dipole correction.
+/// Terms of the dipole-dipole part of the Gonze-Lee NAC, with an error
+/// message for invalid input.
+fn dipole_dipole_sums(
+    py: Python<'_>,
+    reciprocal_lattice: &[[f64; 3]; 3],
+    dielectric: &[[f64; 3]; 3],
+    born: &[[[f64; 3]; 3]],
+    pos: &[[f64; 3]],
+    lambda: f64,
+) -> PyResult<dipole_dipole::DipoleDipoleSums> {
+    py.detach(|| {
+        dipole_dipole::DipoleDipoleSums::new(reciprocal_lattice, dielectric, born, pos, lambda)
+    })
+    .ok_or_else(|| {
+        PyValueError::new_err(
+            "lambda must be nonzero and finite, dielectric must be \
+             positive definite, and the reciprocal lattice must not be singular",
+        )
+    })
+}
+
+/// Build the q=0 correction of the dipole-dipole part of the Gonze-Lee
+/// NAC.
 ///
 /// Writes into ``dd_q0`` (complex128, shape ``(num_patom, 3, 3)``).
-/// ``g_list`` is ``(num_G, 3)`` cartesian reciprocal vectors,
 /// ``born`` is ``(num_patom, 3, 3)``, ``dielectric`` is ``(3, 3)``,
-/// ``pos`` is ``(num_patom, 3)`` cartesian positions.  ``lambda``
-/// is the Ewald parameter.  The |K|=0 threshold is the algorithmic
-/// constant `Q2_ZERO_TOLERANCE` (in `dynmat.rs`); it is not exposed
-/// because no caller varies it.
+/// ``reciprocal_lattice`` is ``(3, 3)`` with the basis vectors in
+/// columns, ``pos`` is ``(num_patom, 3)`` cartesian positions.
+///
+/// ``lambda`` is the Ewald parameter.  This function and the other
+/// functions of the Gonze-Lee NAC calculate both the sum over the
+/// reciprocal lattice vectors and the sum over the lattice vectors, so
+/// that the result does not depend on ``lambda``.  The terms larger than
+/// 1e-16 in the exponential function are included, and they are selected
+/// in the functions.  The same ``lambda`` must be given to all of them.
+/// The definition is in `src/dipole_dipole.rs`.
+///
+/// The |K|=0 threshold is the algorithmic constant `Q2_ZERO_TOLERANCE`
+/// (in `dipole_dipole.rs`); it is not exposed because no caller varies it.
 #[pyfunction]
 #[pyo3(name = "recip_dipole_dipole_q0")]
 #[allow(clippy::too_many_arguments)]
 fn py_recip_dipole_dipole_q0<'py>(
     py: Python<'py>,
     mut dd_q0: PyReadwriteArray3<'py, Complex64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     born: PyReadonlyArray3<'py, f64>,
     dielectric: PyReadonlyArray2<'py, f64>,
+    reciprocal_lattice: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
     lambda: f64,
 ) -> PyResult<()> {
@@ -1278,15 +1309,9 @@ fn py_recip_dipole_dipole_q0<'py>(
     if pos.shape() != [num_patom, 3] {
         return Err(PyValueError::new_err("pos must have shape (num_patom, 3)"));
     }
-    let g_shape = g_list.shape();
-    if g_shape.len() != 2 || g_shape[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_G, 3)"));
-    }
 
     let diel = mat3_f(&dielectric)?;
-
-    let g_flat = c_slice(&g_list, "g_list must be C-contiguous")?;
-    let g_slice: &[[f64; 3]] = group_as_array(g_flat);
+    let rec = mat3_f(&reciprocal_lattice)?;
 
     let pos_flat = c_slice(&pos, "pos must be C-contiguous")?;
     let pos_slice: &[[f64; 3]] = group_as_array(pos_flat);
@@ -1294,37 +1319,42 @@ fn py_recip_dipole_dipole_q0<'py>(
     let born_flat = c_slice(&born, "born must be C-contiguous")?;
     let born_slice: &[[[f64; 3]; 3]] = group_as_array_2d::<f64, 3, 3>(born_flat);
 
+    let sums = dipole_dipole_sums(py, &rec, &diel, born_slice, pos_slice, lambda)?;
+
     let dd_slice = c_slice_mut(&mut dd_q0, "dd_q0 must be C-contiguous")?;
     let dd_cmplx = complex_as_cmplx_mut(dd_slice);
 
     py.detach(|| {
+        let g_list = sums.reciprocal.lattice_vectors([0.0; 3]);
         dynmat::get_recip_dipole_dipole_q0(
-            dd_cmplx, g_slice, num_patom, born_slice, &diel, pos_slice, lambda,
+            dd_cmplx, &g_list, &sums.real, num_patom, born_slice, &diel, pos_slice, lambda,
         );
     });
 
     Ok(())
 }
 
-/// Build the Gonze-Lee reciprocal dipole-dipole correction at q.
+/// Build the dipole-dipole part of the Gonze-Lee NAC at q.
 ///
 /// Writes into ``dd`` (complex128, shape ``(num_patom, 3, num_patom, 3)``).
 /// ``dd_q0`` (complex128, shape ``(num_patom, 3, 3)``) is the q=0
 /// correction subtracted on the diagonal blocks.  ``q_direction_cart``
 /// is a 3-vector or ``None`` (use ``None`` when q is non-zero).
-/// ``factor`` is ``4*pi/V * unit_conversion``.
+/// ``factor`` is ``4*pi/V * unit_conversion``.  Both the sum
+/// over the reciprocal lattice vectors and that over the lattice vectors
+/// are included, as in ``recip_dipole_dipole_q0``.
 #[pyfunction]
 #[pyo3(name = "recip_dipole_dipole")]
-#[pyo3(signature = (dd, dd_q0, g_list, q_cart, born, dielectric, pos, factor, lambda_, q_direction_cart=None))]
+#[pyo3(signature = (dd, dd_q0, q_cart, born, dielectric, reciprocal_lattice, pos, factor, lambda_, q_direction_cart=None))]
 #[allow(clippy::too_many_arguments)]
 fn py_recip_dipole_dipole<'py>(
     py: Python<'py>,
     mut dd: PyReadwriteArray4<'py, Complex64>,
     dd_q0: PyReadonlyArray3<'py, Complex64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     q_cart: PyReadonlyArray1<'py, f64>,
     born: PyReadonlyArray3<'py, f64>,
     dielectric: PyReadonlyArray2<'py, f64>,
+    reciprocal_lattice: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
     factor: f64,
     lambda_: f64,
@@ -1349,15 +1379,12 @@ fn py_recip_dipole_dipole<'py>(
     if pos.shape() != [num_patom, 3] {
         return Err(PyValueError::new_err("pos must have shape (num_patom, 3)"));
     }
-    let g_shape = g_list.shape();
-    if g_shape.len() != 2 || g_shape[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_G, 3)"));
-    }
     if q_cart.shape() != [3] {
         return Err(PyValueError::new_err("q_cart must have shape (3,)"));
     }
 
     let diel = mat3_f(&dielectric)?;
+    let rec = mat3_f(&reciprocal_lattice)?;
 
     let q_view = q_cart.as_array();
     let q3 = [q_view[0], q_view[1], q_view[2]];
@@ -1376,14 +1403,13 @@ fn py_recip_dipole_dipole<'py>(
         }
     };
 
-    let g_flat = c_slice(&g_list, "g_list must be C-contiguous")?;
-    let g_slice: &[[f64; 3]] = group_as_array(g_flat);
-
     let pos_flat = c_slice(&pos, "pos must be C-contiguous")?;
     let pos_slice: &[[f64; 3]] = group_as_array(pos_flat);
 
     let born_flat = c_slice(&born, "born must be C-contiguous")?;
     let born_slice: &[[[f64; 3]; 3]] = group_as_array_2d::<f64, 3, 3>(born_flat);
+
+    let sums = dipole_dipole_sums(py, &rec, &diel, born_slice, pos_slice, lambda_)?;
 
     let dd_q0_flat = c_slice(&dd_q0, "dd_q0 must be C-contiguous")?;
     let dd_q0_cmplx: &[Cmplx] = {
@@ -1396,10 +1422,12 @@ fn py_recip_dipole_dipole<'py>(
     let dd_cmplx = complex_as_cmplx_mut(dd_slice);
 
     py.detach(|| {
+        let g_list = sums.reciprocal.lattice_vectors(q3);
         dynmat::get_recip_dipole_dipole(
             dd_cmplx,
             dd_q0_cmplx,
-            g_slice,
+            &g_list,
+            &sums.real,
             num_patom,
             q3,
             qd,
@@ -1416,15 +1444,15 @@ fn py_recip_dipole_dipole<'py>(
 
 #[pyfunction]
 #[pyo3(name = "derivative_recip_dipole_dipole")]
-#[pyo3(signature = (dd, g_list, q_cart, born, dielectric, pos, factor, lambda_, q_direction_cart=None))]
+#[pyo3(signature = (dd, q_cart, born, dielectric, reciprocal_lattice, pos, factor, lambda_, q_direction_cart=None))]
 #[allow(clippy::too_many_arguments)]
 fn py_derivative_recip_dipole_dipole<'py>(
     py: Python<'py>,
     mut dd: PyReadwriteArray5<'py, Complex64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     q_cart: PyReadonlyArray1<'py, f64>,
     born: PyReadonlyArray3<'py, f64>,
     dielectric: PyReadonlyArray2<'py, f64>,
+    reciprocal_lattice: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
     factor: f64,
     lambda_: f64,
@@ -1444,15 +1472,12 @@ fn py_derivative_recip_dipole_dipole<'py>(
     if pos.shape() != [num_patom, 3] {
         return Err(PyValueError::new_err("pos must have shape (num_patom, 3)"));
     }
-    let g_shape = g_list.shape();
-    if g_shape.len() != 2 || g_shape[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_G, 3)"));
-    }
     if q_cart.shape() != [3] {
         return Err(PyValueError::new_err("q_cart must have shape (3,)"));
     }
 
     let diel = mat3_f(&dielectric)?;
+    let rec = mat3_f(&reciprocal_lattice)?;
 
     let q_view = q_cart.as_array();
     let q3 = [q_view[0], q_view[1], q_view[2]];
@@ -1471,21 +1496,22 @@ fn py_derivative_recip_dipole_dipole<'py>(
         }
     };
 
-    let g_flat = c_slice(&g_list, "g_list must be C-contiguous")?;
-    let g_slice: &[[f64; 3]] = group_as_array(g_flat);
-
     let pos_flat = c_slice(&pos, "pos must be C-contiguous")?;
     let pos_slice: &[[f64; 3]] = group_as_array(pos_flat);
 
     let born_flat = c_slice(&born, "born must be C-contiguous")?;
     let born_slice: &[[[f64; 3]; 3]] = group_as_array_2d::<f64, 3, 3>(born_flat);
 
+    let sums = dipole_dipole_sums(py, &rec, &diel, born_slice, pos_slice, lambda_)?;
+
     let dd_slice = c_slice_mut(&mut dd, "dd must be C-contiguous")?;
     let dd_cmplx = complex_as_cmplx_mut(dd_slice);
 
     py.detach(|| {
+        let g_list = sums.reciprocal.lattice_vectors(q3);
         dynmat::get_derivative_recip_dipole_dipole(
-            dd_cmplx, g_slice, num_patom, q3, qd, born_slice, &diel, pos_slice, factor, lambda_,
+            dd_cmplx, &g_list, &sums.real, num_patom, q3, qd, born_slice, &diel, pos_slice, factor,
+            lambda_,
         );
     });
 
@@ -1501,8 +1527,9 @@ fn py_derivative_recip_dipole_dipole<'py>(
 /// be strictly ascending (sorted and unique) with every entry in
 /// ``0..num_phonons``.  Pass ``born=None`` for the no-NAC path;
 /// otherwise ``dielectric`` and ``reciprocal_lattice`` must also be
-/// provided.  ``q_direction`` selects the Gamma-limit direction
-/// (fractional) and may be left ``None``.
+/// provided.  ``q_direction`` (fractional) is the direction of the limit
+/// q -> 0 and is used only at the grid address ``[0, 0, 0]``.  When it is
+/// ``None``, the NAC terms are left out there.
 #[pyfunction]
 #[pyo3(name = "dynamical_matrices_at_gridpoints")]
 #[pyo3(signature = (
@@ -1657,14 +1684,15 @@ fn py_dynamical_matrices_at_gridpoints<'py>(
 /// NAC path).  Same output buffer layout as
 /// ``dynamical_matrices_at_gridpoints``.  ``undone_grid_points``
 /// must be strictly ascending (sorted and unique) with every entry
-/// in ``0..num_phonons``.
+/// in ``0..num_phonons``.  ``dd_q0`` is that of
+/// ``recip_dipole_dipole_q0`` with the same ``lambda_``.
 #[pyfunction]
 #[pyo3(name = "dynamical_matrices_at_gridpoints_gonze")]
 #[pyo3(signature = (
     dynmats, undone_grid_points, grid_addresses, qd_inv,
     fc, svecs, multi, mass, p2s_map, s2p_map,
     born, dielectric, reciprocal_lattice,
-    pos, dd_q0, g_list, nac_factor, lambda_,
+    pos, dd_q0, nac_factor, lambda_,
     q_direction=None,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -1685,7 +1713,6 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
     reciprocal_lattice: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
     dd_q0: PyReadonlyArray3<'py, Complex64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     nac_factor: f64,
     lambda_: f64,
     q_direction: Option<PyReadonlyArray1<'py, f64>>,
@@ -1742,10 +1769,6 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
             "dd_q0 must have shape (num_patom, 3, 3)",
         ));
     }
-    let g_shape = g_list.shape();
-    if g_shape.len() != 2 || g_shape[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_G, 3)"));
-    }
 
     let qd = mat3_f(&qd_inv)?;
     let diel = mat3_f(&dielectric)?;
@@ -1786,9 +1809,6 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
     let pos_flat = c_slice(&pos, "pos must be C-contiguous")?;
     let pos_slice: &[[f64; 3]] = group_as_array(pos_flat);
 
-    let g_flat = c_slice(&g_list, "g_list must be C-contiguous")?;
-    let g_slice: &[[f64; 3]] = group_as_array(g_flat);
-
     let dd_q0_flat = c_slice(&dd_q0, "dd_q0 must be C-contiguous")?;
     let dd_q0_cmplx: &[Cmplx] = {
         let n = dd_q0_flat.len();
@@ -1796,6 +1816,7 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
         unsafe { std::slice::from_raw_parts(ptr, n) }
     };
 
+    let sums = dipole_dipole_sums(py, &rec, &diel, born_slice, pos_slice, lambda_)?;
     let gonze = dynmat::GonzeNacParams {
         born: born_slice,
         dielectric: diel,
@@ -1804,7 +1825,7 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
         nac_factor,
         pos: pos_slice,
         dd_q0: dd_q0_cmplx,
-        g_list: g_slice,
+        sums,
         lambda: lambda_,
     };
 
@@ -1838,8 +1859,9 @@ fn py_dynamical_matrices_at_gridpoints_gonze<'py>(
 /// grid-point index.  Pass ``born=None`` for the no-NAC path; pass
 /// ``born=...`` (with ``dielectric``, ``reciprocal_lattice``,
 /// ``nac_factor``) for the Wang NAC path.  ``q_direction`` is the
-/// reduced-coordinate direction used to disambiguate the q -> 0 limit
-/// when needed.
+/// direction of the limit q -> 0 in reduced coordinates and is used only
+/// at the Gamma point.  When it is ``None``, the NAC terms are left out
+/// there.
 #[pyfunction]
 #[pyo3(name = "dynamical_matrices_at_qpoints")]
 #[pyo3(signature = (
@@ -1974,13 +1996,14 @@ fn py_dynamical_matrices_at_qpoints<'py>(
 
 /// Build dynamical matrices at the listed arbitrary q-points (Gonze-
 /// Lee NAC path).  Same output buffer layout as
-/// ``dynamical_matrices_at_qpoints``.
+/// ``dynamical_matrices_at_qpoints``.  ``dd_q0`` is that of
+/// ``recip_dipole_dipole_q0`` with the same ``lambda_``.
 #[pyfunction]
 #[pyo3(name = "dynamical_matrices_at_qpoints_gonze")]
 #[pyo3(signature = (
     dynmats, qpoints, fc, svecs, multi, mass, p2s_map, s2p_map,
     born, dielectric, reciprocal_lattice,
-    pos, dd_q0, g_list, nac_factor, lambda_,
+    pos, dd_q0, nac_factor, lambda_,
     q_direction=None, hermitianize=true,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -1999,7 +2022,6 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
     reciprocal_lattice: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
     dd_q0: PyReadonlyArray3<'py, Complex64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     nac_factor: f64,
     lambda_: f64,
     q_direction: Option<PyReadonlyArray1<'py, f64>>,
@@ -2049,9 +2071,6 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
             "dd_q0 must have shape (num_patom, 3, 3)",
         ));
     }
-    if g_list.shape().len() != 2 || g_list.shape()[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_g, 3)"));
-    }
 
     let diel = mat3_f(&dielectric)?;
     let rec = mat3_f(&reciprocal_lattice)?;
@@ -2077,8 +2096,6 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
         let ptr = dd_flat.as_ptr() as *const Cmplx;
         unsafe { std::slice::from_raw_parts(ptr, n) }
     };
-    let g_flat = c_slice(&g_list, "g_list must be C-contiguous")?;
-    let g_slice: &[[f64; 3]] = group_as_array(g_flat);
 
     let qd_dir: Option<[f64; 3]> = match q_direction.as_ref() {
         None => None,
@@ -2091,6 +2108,7 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
         }
     };
 
+    let sums = dipole_dipole_sums(py, &rec, &diel, born_slice, pos_slice, lambda_)?;
     let gonze = dynmat::GonzeNacParams {
         born: born_slice,
         dielectric: diel,
@@ -2099,7 +2117,7 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
         nac_factor,
         pos: pos_slice,
         dd_q0: dd_cmplx,
-        g_list: g_slice,
+        sums,
         lambda: lambda_,
     };
 
@@ -2133,7 +2151,11 @@ fn py_dynamical_matrices_at_qpoints_gonze<'py>(
 /// is float64 with shape ``(num_patom or num_satom, num_satom, 3, 3)``;
 /// ``fc_row_map`` is ``primitive.p2s_map`` for full fc and
 /// ``arange(num_patom)`` for compact fc.  Wang-NAC contributions are
-/// added when ``born`` and ``dielectric`` are provided.
+/// added when ``born`` and ``dielectric`` are provided.  ``q_direction``
+/// is the direction of the limit q -> 0 in reduced coordinates and is
+/// used only at the Gamma point.  When it is ``None``, the NAC terms are
+/// left out there.  Each ``(num_band, num_band)`` matrix is Hermitian
+/// symmetrized.
 #[pyfunction]
 #[pyo3(name = "derivative_dynmat_at_q")]
 #[pyo3(signature = (
@@ -2379,11 +2401,6 @@ fn optional_vec3(
 /// zeroed.  ``qpoints`` is float64 with shape ``(n_q, 3)`` in reduced
 /// coordinates.  The other arguments are those of
 /// ``derivative_dynmat_at_q``.
-///
-/// Unlike ``derivative_dynmat_at_q``, the Wang-NAC terms are left out
-/// at a q-point at Gamma unless ``q_direction`` is given, and every
-/// element of each ``(num_band, num_band)`` matrix is Hermitian
-/// symmetrized.
 #[pyfunction]
 #[pyo3(name = "derivative_dynmats_at_qpoints")]
 #[pyo3(signature = (
@@ -2471,13 +2488,13 @@ fn py_derivative_dynmats_at_qpoints<'py>(
 /// q-points in parallel over the q-points (Gonze-Lee NAC path).
 ///
 /// ``fc`` are the short-range force constants.  At each q-point, the
-/// derivative of the reciprocal dipole-dipole sum, which is that of
+/// derivative of the dipole-dipole part, which is that of
 /// ``derivative_recip_dipole_dipole`` divided by ``sqrt(m_i m_j)``, is
 /// added to the derivative of the short-range part, and every element
 /// of each ``(num_band, num_band)`` matrix is Hermitian symmetrized.
 ///
-/// ``pos`` (primitive-cell atom positions) and ``g_list`` are
-/// cartesian.  ``q_direction`` is in reduced coordinates and is used
+/// ``pos`` (primitive-cell atom positions) is cartesian.
+/// ``q_direction`` is in reduced coordinates and is used
 /// only at a q-point at Gamma, for the G = 0 term.  ``ddms``,
 /// ``qpoints`` and the remaining arguments are those of
 /// ``derivative_dynmats_at_qpoints``.
@@ -2485,7 +2502,7 @@ fn py_derivative_dynmats_at_qpoints<'py>(
 #[pyo3(name = "derivative_dynmats_at_qpoints_gonze")]
 #[pyo3(signature = (
     ddms, qpoints, fc, lattice, reclat, svecs, multi, mass, s2p_map, fc_row_map,
-    born, dielectric, pos, g_list, nac_factor, lambda_, q_direction=None,
+    born, dielectric, pos, nac_factor, lambda_, q_direction=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn py_derivative_dynmats_at_qpoints_gonze<'py>(
@@ -2503,7 +2520,6 @@ fn py_derivative_dynmats_at_qpoints_gonze<'py>(
     born: PyReadonlyArray3<'py, f64>,
     dielectric: PyReadonlyArray2<'py, f64>,
     pos: PyReadonlyArray2<'py, f64>,
-    g_list: PyReadonlyArray2<'py, f64>,
     nac_factor: f64,
     lambda_: f64,
     q_direction: Option<PyReadonlyArray1<'py, f64>>,
@@ -2529,17 +2545,24 @@ fn py_derivative_dynmats_at_qpoints_gonze<'py>(
     if pos.shape() != [input.num_patom, 3] {
         return Err(PyValueError::new_err("pos must have shape (num_patom, 3)"));
     }
-    if g_list.shape()[1] != 3 {
-        return Err(PyValueError::new_err("g_list must have shape (num_g, 3)"));
-    }
 
+    let dielectric = mat3_f(&dielectric)?;
+    let born_slice = group_as_array_2d::<f64, 3, 3>(c_slice(&born, "born must be C-contiguous")?);
+    let pos_slice = group_as_array(c_slice(&pos, "pos must be C-contiguous")?);
     let gonze = derivative_dynmat::DerivativeGonzeParams {
-        born: group_as_array_2d::<f64, 3, 3>(c_slice(&born, "born must be C-contiguous")?),
-        dielectric: mat3_f(&dielectric)?,
+        born: born_slice,
+        dielectric,
         q_direction: optional_vec3(q_direction.as_ref(), "q_direction must have shape (3,)")?,
         nac_factor,
-        pos: group_as_array(c_slice(&pos, "pos must be C-contiguous")?),
-        g_list: group_as_array(c_slice(&g_list, "g_list must be C-contiguous")?),
+        pos: pos_slice,
+        sums: dipole_dipole_sums(
+            py,
+            &input.reclat,
+            &dielectric,
+            born_slice,
+            pos_slice,
+            lambda_,
+        )?,
         lambda: lambda_,
     };
 

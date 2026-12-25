@@ -43,14 +43,17 @@ from polyscope_bindings import (
 
 from polyscope.enums import *  # noqa F403
 from polyscope.core import *  # noqa F403
+from polyscope.annotation import *  # noqa F403
 
 from polyscope.structure import *  # noqa F403
+from polyscope.quantity import *  # noqa F403
 from polyscope.floating_quantities import *  # noqa F403
 from polyscope.managed_buffer import *  # noqa F403
 from polyscope.implicit_helpers import *  # noqa F403
 from polyscope.device_interop import *  # noqa F403
 
 from polyscope.surface_mesh import *  # noqa F403
+from polyscope.simple_triangle_mesh import *  # noqa F403
 from polyscope.point_cloud import *  # noqa F403
 from polyscope.curve_network import *  # noqa F403
 from polyscope.volume_mesh import *  # noqa F403

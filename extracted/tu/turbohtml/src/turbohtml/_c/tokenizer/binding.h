@@ -88,6 +88,7 @@ typedef struct {
     PyObject *pattern_type;           /* re.Pattern, to recognize a compiled-regex filter */
     PyObject *re_compile;             /* re.compile, to turn a str pattern into a program for re()/re_first() */
     PyObject *mapping_abc;            /* collections.abc.Mapping, the shape test of turbohtml.build */
+    PyObject *dict_items_type;        /* dict_items, read off a view: PyPy's C API has no PyDictItems_Type */
     PyObject *tag_maker_type;         /* TagMaker, the base of turbohtml.build.ElementMaker */
     PyObject *tag_factory_type;       /* TagFactory, what E.<tag> returns */
     PyObject *markup_type;            /* turbohtml.markup.Markup, stamped onto escape() results */
@@ -126,7 +127,8 @@ typedef struct {
     PyObject *node_freelist;
     int node_freelist_len;
     uint64_t handles_created;    /* numbers each _TreeHandle, so no two trees salt their node hashes alike */
-    PyObject *codec_shift_cache; /* {id(CodecInfo): (CodecInfo, bool)}, the codec's shift answer (dom/node.c) */
+    PyObject *codec_shift_cache; /* codec identity -> (CodecInfo, markup translation table) */
+    PyObject *reverse_tables;
 } module_state;
 
 /* Register the types and enum into module/state. Each returns 0 or -1. */

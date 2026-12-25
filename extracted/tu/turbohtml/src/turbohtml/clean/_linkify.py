@@ -191,7 +191,7 @@ class PhoneNumbers:
     ignore_numbers_after: tuple[str, ...]
     _config: PhoneConfig = field(init=False, repr=False, compare=False)
 
-    def __init__(  # ruff:ignore[too-many-arguments]  # one keyword per setting, the dataclass field list
+    def __init__(  # ruff:ignore[too-many-parameters]  # one keyword per setting, the dataclass field list
         self,
         *,
         regions: Iterable[str] = (),
@@ -484,7 +484,8 @@ def linkify(text: str | Node, options: Linkify | None = None) -> str:
     """
     Find URLs, email addresses and phone numbers in HTML and wrap them in ``<a>`` links.
 
-    Existing markup is left untouched.
+    Strings are parsed with scripting enabled so ``noscript`` content stays plain text. A node retains
+    the scripting mode it was parsed with.
 
     :param text: the HTML to linkify, or an already parsed node (see :func:`linkify_node`), which skips the parse and
         links a copy so the node is left as it was.
@@ -515,7 +516,7 @@ class Linker:
         self.skip_tags = linkify_fold(config.skip_tags, "skip_tags", 0) if config.skip_tags is not None else ()
         self.parse_email = config.parse_email
         self.process_existing = config.process_existing
-        self.extra_tlds = linkify_fold(config.extra_tlds, "extra_tlds", 0) if config.extra_tlds else ()
+        self.extra_tlds = linkify_fold(config.extra_tlds, "extra_tlds", 0) if config.extra_tlds is not None else ()
         self.url_schemes = (
             linkify_fold(config.schemes, "schemes", 0) if config.schemes is not None else _DEFAULT_URL_SCHEMES
         )
@@ -524,15 +525,18 @@ class Linker:
 
     def linkify(self, text: str | Node) -> str:
         """
-        Linkify HTML, leaving everything but eligible text runs untouched.
+        Linkify HTML in a string or a copy of a node.
+
+        String input treats ``noscript`` as raw text. For nodes, the tree's scripting flag determines whether
+        the contents of ``noscript`` can contain links.
 
         :param text: the HTML to linkify, or an already parsed node (see :meth:`linkify_node`), which skips the parse
             and links a copy so the node is left as it was.
         :returns: the linkified HTML.
         """
         if isinstance(text, str):
-            return self.linkify_node(parse_fragment(text)).inner_html
-        linked = self.linkify_node(copy.deepcopy(text))
+            return self.linkify_node(parse_fragment(text, scripting=True)).inner_html
+        linked = copy.deepcopy(text)
         # the serializer writes a raw-text element's text unescaped, but the returned string is read as plain content
         if isinstance(linked, Element) and linked.tag in {
             "iframe",
@@ -543,8 +547,8 @@ class Linker:
             "style",
             "xmp",
         }:
-            return Element("div", None, linked.children).inner_html
-        return linked.inner_html
+            linked = Element("div", None, linked.children)
+        return self.linkify_node(linked).inner_html
 
     def linkify_node(self, node: _NODE_T) -> _NODE_T:
         """
@@ -665,7 +669,8 @@ def linkify_node(node: _NODE_T, options: Linkify | None = None) -> _NODE_T:
     """
     Find URLs, email addresses and phone numbers in an already parsed subtree and wrap them in ``<a>`` links, in place.
 
-    The tree form for a pipeline that parses once and serializes once; see :meth:`Linker.linkify_node`.
+    The tree's scripting flag determines whether the walk skips ``noscript``. Parse with ``scripting=True`` to
+    keep its contents as raw text.
 
     :param node: the element or document whose text runs to link.
     :param options: the configuration to apply; None uses ``DEFAULT_CALLBACKS`` and detects nothing else.
@@ -771,13 +776,13 @@ class LinkSpan:
 
     __slots__ = ("end", "is_email", "phone", "start", "text", "url")
 
-    def __init__(  # ruff:ignore[too-many-arguments]  # the five fields are the span's positional contract
+    def __init__(  # ruff:ignore[too-many-parameters]  # the five fields are the span's positional contract
         self,
         start: int,
         end: int,
         text: str,
         url: str,
-        is_email: bool,  # ruff:ignore[boolean-type-hint-positional-argument]  # the pre-existing positional contract
+        is_email: bool,  # ruff:ignore[boolean-annotated-positional-parameter]  # the pre-existing positional contract
         *,
         phone: PhoneNumber | None = None,
     ) -> None:

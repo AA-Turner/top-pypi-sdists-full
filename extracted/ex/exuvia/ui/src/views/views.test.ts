@@ -4,7 +4,7 @@ import { ViewError, evaluateBundle } from "./loader";
 import { CHANNEL, NO_ACTIONS, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
 import { ViewBridge, actionRefusal, docOf, frameDocument, refusal, resolveOutput, selectNodesToRun, splitOutput, type BridgeOptions, type PageRunRequest } from "./host";
 import { ViewRunTracker, refreshScope, runConfirmCopy } from "./runTracker";
-import { actionUnavailable, displayName, overridesOf, viewSession } from "./frame";
+import { actionUnavailable, displayName, formatActionConfirm, overridesOf, viewSession } from "./frame";
 import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
 import type { PageEvent } from "../pageEvents";
@@ -733,7 +733,17 @@ describe("actions and the session", () => {
     const base = { view: { name: "board", actions: ["copyLink" as const, "share" as const, "run" as const] }, surface: "app" as const, origin: "https://hub" };
     const params = { params: { as_of: "2026-11-06" }, specs: [] };
     const owner = viewSession({ ...base, access: FULL_ACCESS, page: { project: "Markets", share }, params, pinned: false, hubProject: "markets" });
-    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true, openExternal: false });
+    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true, openExternal: false, connect: false });
+    const withConnect = viewSession({
+      ...base,
+      view: { name: "board", actions: ["connect"] },
+      access: FULL_ACCESS,
+      page: { project: "Markets", share },
+      params,
+      pinned: false,
+      hubProject: "markets",
+    });
+    expect(withConnect.actions.connect).toBe(true);
     const withExternal = viewSession({
       ...base,
       view: { name: "board", actions: ["openExternal"] },
@@ -747,12 +757,15 @@ describe("actions and the session", () => {
     expect(owner).toMatchObject({ role: "owner", hub: true, project: { id: "markets", name: "Markets" }, surface: "app" });
     expect(owner.address).toBe("https://hub/p/markets/?app=board&p.as_of=2026-11-06");
     const byLink = viewSession({ ...base, access: viewer, page: { project: "Markets", share: null }, params, pinned: false, hubProject: "markets" });
-    expect(byLink).toMatchObject({ role: "viewer", link: true, user: null, actions: { copyLink: true, share: false, run: false } });
+    expect(byLink).toMatchObject({ role: "viewer", link: true, user: null, actions: { copyLink: true, share: false, run: false, connect: false } });
     const undeclared = viewSession({ ...base, view: { name: "board" }, access: FULL_ACCESS, page: null, params, pinned: false, hubProject: null });
     expect(undeclared.actions).toEqual(NO_ACTIONS);
     expect(actionUnavailable("run", { access: FULL_ACCESS, page: null, pinned: true, hub: false })).toMatch(/one moment/);
     expect(actionUnavailable("run", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);
     expect(actionUnavailable("share", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
+    expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: true, hub: true })).toMatch(/one moment/);
+    expect(actionUnavailable("connect", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
+    expect(actionUnavailable("connect", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);
   });
 
   it("gives a signed-in person's user id and a name, never the email", () => {
@@ -1048,5 +1061,124 @@ describe("versioned source files and DocumentViewer (#737)", () => {
     unregister();
   });
 });
+
+describe("view integrations & connect", () => {
+  it("validates integrations and connect protocol messages", () => {
+    expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "integrations", args: {} })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "request", id: 2, method: "connect", args: { id: "schwab" } })).toBe(true);
+    expect(isToHost({ channel: CHANNEL, type: "request", id: 3, method: "connect", args: { id: "  " } })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "request", id: 4, method: "connect", args: {} })).toBe(false);
+  });
+
+  it("gates integrations and connect by view manifest and requires user click for connect", async () => {
+    const sent: { id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const connected: string[] = [];
+    let isActive = true;
+    const sample = { id: "schwab", name: "Charles Schwab", description: "Brokerage", connected: false, expired: false, needsReconnect: false };
+    const view = { name: "portfolio", reads: [], actions: ["connect"], outputs: [] } as never;
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: {}, specs: [] },
+      false,
+      opts({
+        activated: () => isActive,
+        act: {
+          copyLink: async () => SESSION.address,
+          share: async () => {},
+          run: async () => ({ outcome: "already_fresh", started: [], requestId: null, params: {} }),
+          integrations: async () => [sample],
+          connect: async (id) => {
+            connected.push(id);
+            return { outcome: "connected", id, integration: { ...sample, connected: true } };
+          },
+        },
+      }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+
+    // integrations() does not require user click, only declared connect action.
+    isActive = false;
+    ask(1, "integrations", {});
+    // connect() without click is refused.
+    ask(2, "connect", { id: "schwab" });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+
+    // connect() with click succeeds.
+    isActive = true;
+    ask(3, "connect", { id: "schwab" });
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    stop();
+    vi.unstubAllGlobals();
+
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: true, result: [sample] });
+    expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/needs a click/) });
+    expect(by[3]).toMatchObject({ ok: true, result: { outcome: "connected", id: "schwab" } });
+    expect(connected).toEqual(["schwab"]);
+  });
+
+  it("gates declared project actions behind manifest entry and user click, and formats confirm text", async () => {
+    expect(formatActionConfirm("start_combo", "Start {contracts} contracts (${max_risk_usd} max)?", { contracts: 5, max_risk_usd: 25 }))
+      .toContain("Start 5 contracts ($25 max)?");
+    expect(formatActionConfirm("start_combo", null, { contracts: 5 })).toContain("Run action start_combo");
+    expect(formatActionConfirm("stop_combo", null, {})).toBe("Run project action stop_combo?");
+
+    const sent: { id: number; ok: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
+    let isActive = true;
+    const view = { name: "control", reads: [], actions: ["action:start_combo"], outputs: [] } as never;
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: {}, specs: [] },
+      false,
+      opts({
+        activated: () => isActive,
+        act: {
+          copyLink: async () => SESSION.address,
+          share: async () => {},
+          run: async () => ({ outcome: "already_fresh", started: [], requestId: null, params: {} }),
+          action: async (req) => {
+            calls.push(req);
+            return { outcome: "ran", action: req.name, result: { queued: true }, refreshed: ["status"] };
+          },
+        },
+      }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+
+    // Undeclared action is refused.
+    ask(1, "action", { name: "other_action", args: {} });
+    // Declared action without click is refused.
+    isActive = false;
+    ask(2, "action", { name: "start_combo", args: { contracts: 5 } });
+    // Declared action with click succeeds.
+    isActive = true;
+    ask(3, "action", { name: "start_combo", args: { contracts: 5 } });
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    stop();
+    vi.unstubAllGlobals();
+
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: false, error: expect.stringMatching(/does not declare "action:other_action"/) });
+    expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/needs a click/) });
+    expect(by[3]).toMatchObject({ ok: true, result: { outcome: "ran", action: "start_combo", result: { queued: true }, refreshed: ["status"] } });
+    expect(calls).toEqual([{ name: "start_combo", args: { contracts: 5 } }]);
+  });
+});
+
 
 

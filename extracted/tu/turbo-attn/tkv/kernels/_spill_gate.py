@@ -169,9 +169,12 @@ def _parse_entries(log: str, entry_pat: str) -> dict[str, tuple[int, int, int]]:
     return out
 
 
-def _parse_mtp(log: str, block_m: int) -> dict[str, tuple[int, int, int]]:
-    "Parse per-loader ptxas counts for the MTP entry at block_m."
-    pat = r"MTPILi" + str(block_m) + r"E(?:Li\d+E)?E)"
+def _parse_mtp(
+    log: str, block_m: int, range_policy: int = _RANGE_FULL
+) -> dict[str, tuple[int, int, int]]:
+    "Parse per-loader ptxas counts for the MTP entry at block_m and range_policy."
+    rp = "RangePolicy_SWA" if range_policy != _RANGE_FULL else "RangePolicy_FullAttention"
+    pat = rp + r"\S*MTPILi" + str(block_m) + r"E(?:Li\d+E)?E)"
     return _parse_entries(log, r"tq_decode_unified_splitk_mtp_kernel(?=\S*" + pat)
 
 
@@ -335,7 +338,7 @@ def probe_mtp_loaders(
         **score_mod_defines(float(softcap), bool(alibi), int(relbias)),
     }
     log = _run_ptxas(defines, arch)
-    parsed = _parse_mtp(log, block_m)
+    parsed = _parse_mtp(log, block_m, range_policy=range_policy)
     if not parsed:
         raise RuntimeError(
             f"spill-gate: no ptxas MTP line for block_m={block_m} "

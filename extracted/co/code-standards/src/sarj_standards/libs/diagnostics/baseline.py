@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import ast
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
-from itertools import chain
 import json
 from operator import itemgetter
 import os
@@ -13,7 +14,7 @@ import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- fixed read-only git argv.
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveInt
 
@@ -83,6 +84,13 @@ class RuleRemoval:
 class Provenance:
     consumer_base_sha: str
     catalog_digest: str
+
+
+STALE_DIGEST: Final = (
+    "diagnostic baseline policy digest does not match the executing Standards bundle. The rules still ran and accepted "
+    "counts still apply. After fixing any finding, run `code-standards baseline update --budget {name} --output {name}`; "
+    "in the code-standards repository, set provenance.catalogDigest to {expected}"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,38 +174,45 @@ def _read_changed_scope(
     staged: bool,
     context: initial_import.InitialImport | None,
 ) -> ChangedLineScope:
-    try:
-        names = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed Git argv with literal repository-relative paths.
-            (*common, "--raw", "--no-abbrev", "-z", "--"),
-            cwd=root,
-            env=environment,
-            check=False,
-            capture_output=True,
-            timeout=30,
+    def read(*arguments: str) -> bytes:
+        completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed Git argv with literal repository-relative paths.
+            (*common, *arguments), cwd=root, env=environment, check=False, capture_output=True, timeout=30
         )
-        changes = _changed_paths(names.stdout)
-        if changes.renamed:
-            selected = ()
-        patch = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed Git argv with literal repository-relative paths.
-            (*common, "--unified=0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--", *selected),
-            cwd=root,
-            env=environment,
-            check=False,
-            capture_output=True,
-            timeout=30,
-        )
-    except OSError, ValueError, subprocess.TimeoutExpired:
-        return UnavailableChangedLines()
-    if names.returncode != 0 or patch.returncode != 0:
-        return UnavailableChangedLines()
+        completed.check_returncode()
+        return completed.stdout
+
     try:
+        patch = _read_patch(root, read, selected, overlap=context is None)
         initial_import.validate(root, context, staged=staged)
-    except ValueError:
+    except OSError, ValueError, subprocess.SubprocessError:
         return UnavailableChangedLines()
-    affected = changes.paths & frozenset(selected) if selected else changes.paths
     return _changed_lines_from_patch(
-        patch.stdout.decode("utf-8", errors="surrogateescape"), affected, changes.identical_renames
+        patch.content.decode("utf-8", errors="surrogateescape"), patch.paths, patch.identical_renames
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _ChangedPatch:
+    paths: frozenset[str]
+    identical_renames: frozenset[str]
+    content: bytes
+
+
+def _read_patch(root: Path, read: Callable[..., bytes], selected: tuple[str, ...], *, overlap: bool) -> _ChangedPatch:
+    patch = partial(read, "--unified=0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+    expected = [path for path in selected if (root / path).is_file()] if overlap else []
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="changed-lines") as worker:
+        early = worker.submit(patch, "--no-renames", "--", *expected) if expected else None
+        changes = _changed_paths(read("--raw", "--no-abbrev", "-z", "--"))
+        scoped = bool(selected) and not changes.renamed
+        paths = changes.paths & frozenset(selected) if scoped else changes.paths
+        if not paths:
+            content = b""
+        elif early is not None and scoped and paths.issubset(expected) and early.exception() is None:
+            content = early.result()
+        else:
+            content = patch("--", *(sorted(paths) if scoped else ()))
+    return _ChangedPatch(paths, changes.identical_renames, content)
 
 
 def _changed_paths(payload: bytes) -> _ChangedPaths:
@@ -543,21 +558,44 @@ def _required_text(entry: dict[str, object], key: str, index: int) -> str:
     return value
 
 
+def accepted_positions(
+    findings: Sequence[Diagnostic],
+    counts: Mapping[str, int],
+    *,
+    earlier: frozenset[int] = frozenset(),
+    own_rows: Callable[[Diagnostic], Iterable[str]],
+    alternates: Callable[[Diagnostic], Iterable[str]],
+) -> frozenset[int]:
+    remaining = Counter(counts)
+    accepted: set[int] = set()
+
+    def take(positions: Iterable[int], rows: Callable[[Diagnostic], Iterable[str]]) -> None:
+        for position in positions:
+            row = next((value for value in rows(findings[position]) if remaining[value] > 0), None)
+            if row is not None:
+                remaining[row] -= 1
+                accepted.add(position)
+
+    everything = frozenset(range(len(findings)))
+    take(sorted(everything), own_rows)
+    take(sorted(earlier - accepted), alternates)
+    take(sorted(everything - earlier - accepted), alternates)
+    return frozenset(accepted)
+
+
+def _own_row(finding: Diagnostic) -> tuple[str, ...]:
+    return () if finding.fingerprint is None else (finding.fingerprint,)
+
+
 def within_budget(
     diagnostics: Iterable[Diagnostic],
     budget: Budget,
     *,
     alternates: Callable[[Diagnostic], Iterable[str]] | None = None,
 ) -> tuple[Diagnostic, ...]:
-    remaining = dict(budget.counts)
-    retained: list[Diagnostic] = []
-    for item in diagnostics:
-        candidates = chain((item.fingerprint,), () if alternates is None else alternates(item))
-        fingerprint = next((value for value in candidates if value is not None and remaining.get(value, 0) > 0), None)
-        if fingerprint is not None:
-            retained.append(item)
-            remaining[fingerprint] -= 1
-    return tuple(retained)
+    findings = tuple(diagnostics)
+    accepted = accepted_positions(findings, budget.counts, own_rows=_own_row, alternates=alternates or _own_row)
+    return tuple(item for position, item in enumerate(findings) if position in accepted)
 
 
 def render(
@@ -812,6 +850,11 @@ def tracked_terraform_test_paths(root: Path) -> tuple[str, ...]:
 
 def bundled_catalog_digest() -> str:
     return catalog_digest(Path(__file__).parents[2] / "configs")
+
+
+def newer_catalog_digest(budget: Budget) -> str | None:
+    expected = bundled_catalog_digest()
+    return None if budget.provenance is None or budget.provenance.catalog_digest == expected else expected
 
 
 def catalog_digest(configs: Path) -> str:

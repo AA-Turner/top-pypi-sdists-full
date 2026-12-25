@@ -20,6 +20,7 @@ import random
 import re
 import string
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -32,6 +33,20 @@ _variable_store: dict[str, Any] = {}
 _test_params: dict[str, Any] = {}
 _global_variables: list = []
 _GLOBAL_PREFIX = "global."
+
+# The inbox of the Test Inbox email block running now (``testmu_appium.email_page``), or None. A
+# value the block's body stores under its own name is stored as ``inbox.<inbox>.<name>`` too, as
+# Classic Kane names email values.
+_email_inbox: ContextVar = ContextVar("testmu_appium_email_inbox", default=None)
+
+
+def email_value_name(name: str, inbox: str | None = None) -> str | None:
+    """``inbox.<inbox>.<name>`` for a plain name set inside an email block; None for a name with a
+    dot (``inbox.signup.otp`` is already one, ``global.otp`` is no inbox field) or outside one."""
+    inbox = inbox if inbox is not None else _email_inbox.get()
+    if not inbox or not name or "." in name:
+        return None
+    return f"inbox.{inbox}.{name}"
 
 # Runtime-resolved global variables (bare name → value). Session-authoritative:
 # seeded once per name from ATMS on first read, overwritten by every
@@ -115,6 +130,10 @@ def set_var(name: str, value: Any) -> None:
     else:
         _variable_store[name] = value
         record_variable(name, value)
+        also = email_value_name(name)
+        if also is not None:
+            _variable_store[also] = value
+            record_variable(also, value)
 
 
 def _parse_if_string(value: Any) -> Any:
@@ -211,6 +230,10 @@ def _resolve_single(name: str) -> Any:
         return _resolve_totp(parts[1])
     if parts[0] == "smart" and len(parts) == 2:
         return record_read(name, _resolve_smart(parts[1]))
+    # {{inbox.x.y}} → a value an email read stored; the exact name wins over a user variable
+    # named "inbox"
+    if parts[0] == "inbox" and len(parts) == 3 and name in _variable_store:
+        return record_read(name, _variable_store[name])
     # {{inbox.x}} → the run's Test Inbox address. A value already in the store (a host that
     # made it first) wins, and a user variable named "inbox" keeps its meaning; otherwise
     # the inbox provider makes the address on first use.

@@ -75,9 +75,12 @@ dp_ratesync_loop_init (ratesync_loop_t *l, double sps, size_t m, double bn,
   /* Loop update period is one symbol: the TED fires once per on-time strobe,
      and bn is normalised to the symbol rate. */
   dp_loop_filter_init (&l->lf, bn, zeta, 1.0);
-  l->avgs = RATESYNC_LOCK_DEFAULT_AVGS;
-  dp_lockdet_init (&l->lock, RATESYNC_LOCK_DEFAULT_THRESH,
-                   RATESYNC_LOCK_DEFAULT_THRESH, RATESYNC_LOCK_DEFAULT_N_UP,
+  /* The in-phase detector's lock is another statistic: transitions only. */
+  const int    trans = ted == RATESYNC_TED_DTTL_INPHASE;
+  const double level
+      = trans ? RATESYNC_LOCK_TRANS_THRESH : RATESYNC_LOCK_DEFAULT_THRESH;
+  l->avgs = trans ? RATESYNC_LOCK_TRANS_AVGS : RATESYNC_LOCK_DEFAULT_AVGS;
+  dp_lockdet_init (&l->lock, level, level, RATESYNC_LOCK_DEFAULT_N_UP,
                    RATESYNC_LOCK_DEFAULT_N_DOWN);
   l->tlm.ctx        = NULL;
   l->tlm.filter_ctx = NULL;
@@ -140,7 +143,10 @@ dp_ratesync_loop_bind_cascade (ratesync_loop_t                *l,
      always did there. */
   if (rc->pulse != RC_PULSE_NONE)
     {
-      double k = dp_symsync_ted_slope (l->ted, rc->pulse, rc->beta, rc->span);
+      /* The in-phase DTTL's slope is the DTTL's (dttl_inphase_ted()). */
+      const int ted
+          = l->ted == RATESYNC_TED_DTTL_INPHASE ? RATESYNC_TED_DTTL : l->ted;
+      double k = dp_symsync_ted_slope (ted, rc->pulse, rc->beta, rc->span);
       if (k > 0.0)
         l->ted_scale = 1.0 / k;
     }
@@ -400,8 +406,8 @@ dp_ratesync_loop_set_telemetry (ratesync_loop_t *l, dp_tlm_t *tlm,
   5 /* ctrl, last_error, rate_est, lock_sum, lock_stat                        \
      */
 #define DP_RS_U64S                                                            \
-  10 /* ted, have_prev, prime_left, out_count, ring_n, state, present,        \
-        had_lock, miss_run, seed_left */
+  11 /* ted, have_prev, prime_left, out_count, ring_n, state, present,        \
+        had_lock, miss_run, seed_left, avgs */
 
 size_t
 dp_ratesync_loop_state_bytes (const ratesync_loop_t *l)
@@ -410,7 +416,7 @@ dp_ratesync_loop_state_bytes (const ratesync_loop_t *l)
          + DP_RS_U64S * sizeof (uint64_t) + sizeof (uint64_t) /* lock_count */
          + (RATESYNC_MAX_M / 2 + 1 + 1)
                * sizeof (float _Complex) /* ring+prev */
-         + sizeof (uint32_t) * 2         /* lockdet cnt, locked */
+         + dp_lockdet_state_bytes (&l->lock)
          + dp_loop_filter_state_bytes (&l->lf);
 }
 
@@ -438,11 +444,11 @@ dp_ratesync_loop_get_state (const ratesync_loop_t *l, void *blob)
   dp_w_u64 (&w, (uint64_t)(l->had_lock ? 1u : 0u));
   dp_w_u64 (&w, (uint64_t)l->miss_run);
   dp_w_u64 (&w, (uint64_t)l->seed_left);
+  dp_w_u64 (&w, (uint64_t)l->avgs);
   dp_w_u64 (&w, (uint64_t)l->lock_count);
   dp_w_bytes (&w, l->ring, sizeof (l->ring));
   dp_w_bytes (&w, &l->prev_on, sizeof (l->prev_on));
-  dp_w_u32 (&w, l->lock.cnt);
-  dp_w_u32 (&w, (uint32_t)l->lock.locked);
+  DP_W_CHILD (&w, dp_lockdet, &l->lock);
   dp_loop_filter_get_state (&l->lf, (char *)blob + w.off);
 }
 
@@ -489,11 +495,13 @@ dp_ratesync_loop_set_state (ratesync_loop_t *l, const void *blob)
     return DP_ERR_INVALID;
   n.state      = (int)st;
   n.seed_left  = (size_t)sl;
+  n.avgs       = (size_t)dp_r_u64 (&r);
   n.lock_count = (size_t)dp_r_u64 (&r);
+  if (n.avgs < 1u) /* what configure_lock_raw() never leaves */
+    return DP_ERR_INVALID;
   dp_r_bytes (&r, n.ring, sizeof (n.ring));
   dp_r_bytes (&r, &n.prev_on, sizeof (n.prev_on));
-  n.lock.cnt    = dp_r_u32 (&r);
-  n.lock.locked = (int)dp_r_u32 (&r);
+  DP_R_CHILD (&r, dp_lockdet, &n.lock);
   rc = dp_loop_filter_set_state (&l->lf, (const char *)blob + r.off);
   if (rc != DP_OK)
     return rc;
@@ -521,7 +529,8 @@ dp_ratesync_create (double sps, int pulse, double beta, size_t span, size_t m,
       || num_phases < 2u || (num_phases & (num_phases - 1u)) != 0u
       || !dp_loop_filter_params_ok (bn, zeta, 1.0)
       || (pulse != RATESYNC_PULSE_IANDD && pulse != RATESYNC_PULSE_RRC)
-      || (ted != RATESYNC_TED_GARDNER && ted != RATESYNC_TED_DTTL))
+      || (ted != RATESYNC_TED_GARDNER && ted != RATESYNC_TED_DTTL
+          && ted != RATESYNC_TED_DTTL_INPHASE))
     return NULL;
   /* rate = m/sps must not exceed 1: the terminal stage is a decimator here,
      and asking it to interpolate would let one input emit several strobes,
@@ -721,6 +730,17 @@ dp_ratesync_steps (dp_ratesync_state_t *state, const float _Complex *x,
     {
       for (size_t i = 0; i < x_len && n < max_out; i++)
         if (ratesync_step_ted (state, x[i], &out[n], RATESYNC_TED_DTTL))
+          {
+            n++;
+            if (state->loop.tlm.ctx)
+              dp_ratesync_loop_tlm_flush (&state->loop);
+          }
+    }
+  else if (state->loop.ted == RATESYNC_TED_DTTL_INPHASE)
+    {
+      for (size_t i = 0; i < x_len && n < max_out; i++)
+        if (ratesync_step_ted (state, x[i], &out[n],
+                               RATESYNC_TED_DTTL_INPHASE))
           {
             n++;
             if (state->loop.tlm.ctx)

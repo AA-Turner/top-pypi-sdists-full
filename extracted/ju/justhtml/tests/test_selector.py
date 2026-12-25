@@ -549,6 +549,18 @@ class TestNthChild(SelectorTestCase):
         assert len(result) == 3  # First 3
 
 
+class TestNthLastChild(SelectorTestCase):
+    """Test :nth-last-child() pseudo-class."""
+
+    def test_nth_last_child(self):
+        doc = JustHTML("<ul><li>1</li><li>2</li><li>3</li><li>4</li><li>5</li></ul>")
+        items = doc.query("li")
+        assert doc.query("li:nth-last-child(1)") == [items[4]]
+        assert doc.query("li:nth-last-child(odd)") == [items[0], items[2], items[4]]
+        assert doc.query("li:nth-last-child(-n+2)") == [items[3], items[4]]
+        assert doc.query("li:nth-last-child(invalid)") == []
+
+
 class TestNot(SelectorTestCase):
     """Test :not() pseudo-class."""
 
@@ -668,6 +680,23 @@ class TestNthOfType(SelectorTestCase):
     def test_nth_of_type_odd(self):
         result = query(self.get_sibling_doc(), "p:nth-of-type(odd)")
         assert len(result) == 2
+
+
+class TestNthLastOfType(SelectorTestCase):
+    """Test :nth-last-of-type() pseudo-class."""
+
+    def test_nth_last_of_type(self):
+        result = query(self.get_sibling_doc(), "p:nth-last-of-type(1)")
+        assert len(result) == 1
+        assert "fourth" in result[0].attrs.get("class", "")
+
+    def test_nth_last_of_type_skips_other_types(self):
+        result = query(self.get_sibling_doc(), "p:nth-last-of-type(2)")
+        assert len(result) == 1
+        assert "third" in result[0].attrs.get("class", "")
+
+    def test_nth_last_of_type_invalid(self):
+        assert query(self.get_sibling_doc(), "p:nth-last-of-type(invalid)") == []
 
 
 class TestOnlyOfType(SelectorTestCase):
@@ -2116,6 +2145,20 @@ class TestSelectorSecurity(SelectorTestCase):
         _query_descendants(doc, parsed, results, context=context)
         return results
 
+    def test_selector_limits_validate_budgets_at_construction(self):
+        for value in (True, 1.5, float("nan"), "100"):
+            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "max_match_bytes"):
+                SelectorLimits(max_match_bytes=value)
+        with self.assertRaisesRegex(ValueError, "max_match_depth"):
+            SelectorLimits(max_match_depth=-1)
+
+    def test_zero_selector_budgets_apply_to_first_item_and_part(self):
+        with self.assertRaisesRegex(SelectorError, "too many entries"):
+            parse_selector("li", limits=SelectorLimits(max_list_items=0))
+        with self.assertRaisesRegex(SelectorError, "too many parts"):
+            parse_selector("li", limits=SelectorLimits(max_complex_selector_parts=0))
+        assert parse_selector("li", limits=SelectorLimits(max_list_items=1, max_complex_selector_parts=1))
+
     def test_deeply_nested_not_selector_raises_selector_error(self):
         selector = ":not(" * 150 + "span" + ")" * 150
 
@@ -2225,6 +2268,8 @@ class TestSelectorSecurity(SelectorTestCase):
 
         assert len(self.assert_query_within_budget(doc, "li:nth-child(odd)", max_match_steps=30_000)) == 2_500
         assert len(self.assert_query_within_budget(doc, "li:last-of-type", max_match_steps=30_000)) == 1
+        assert len(self.assert_query_within_budget(doc, "li:nth-last-child(odd)", max_match_steps=30_000)) == 2_500
+        assert len(self.assert_query_within_budget(doc, "li:nth-last-of-type(-n+2)", max_match_steps=30_000)) == 2
 
     def test_contains_selector_does_not_recompute_descendant_text(self):
         doc = JustHTML("<div>" * 2_000 + "needle" + "</div>" * 2_000).root

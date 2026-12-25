@@ -88,9 +88,9 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
     # row measures the character backstop and is left off. A count the server
     # could not give (null) is left off too (`_UNKNOWN_COUNT_FIELDS`).
     EntityType.SUB_NOTE: ("tokens", "limit_tokens", "remaining_tokens", "notes_version"),
-    # A SAVED paper: what it says (the reader's summary, the abstract, the
-    # digest) and where it came from. Its card view caps every text leaf
-    # first and marks each cut as `<key>_truncated`, listed here so it shows.
+    # A SAVED paper: what it says (the reader's summary, the abstract) and
+    # where it came from. Its card view caps every text leaf first and marks
+    # each cut as `<key>_truncated`, listed here so it shows.
     EntityType.PAPER: (
         *_PAPER_CARD_TEXT,
         "source_url",
@@ -102,10 +102,6 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
         "lineage_state",
         "session_total",
         "agent_sessions",
-        "digest_status",
-        "digest_stale",
-        "digest_generated_at",
-        "digest",
         *(f"{key}_truncated" for key in (*_PAPER_CARD_TEXT, "title", "agent_sessions")),
     ),
     # The data catalog (C4). `ref` is the server's canonical address, the one

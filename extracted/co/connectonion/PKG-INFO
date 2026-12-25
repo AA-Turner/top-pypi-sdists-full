@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: connectonion
-Version: 1.9.8
+Version: 1.9.8.post1
 Summary: Connect your AI agent to Gmail, a real browser and your files, one command each. The agent CLI harness.
 Project-URL: Homepage, https://github.com/openonion/connectonion
 Project-URL: Documentation, https://docs.connectonion.com
@@ -44,7 +44,7 @@ Requires-Dist: pyasn1>=0.6.5
 Requires-Dist: pydantic<3,>=2.0.0
 Requires-Dist: pygments>=2.20.0
 Requires-Dist: pynacl>=1.6.2
-Requires-Dist: pypdf>=6.21.4
+Requires-Dist: pypdf>=7.2.0
 Requires-Dist: python-docx>=1.1.0
 Requires-Dist: python-dotenv>=1.2.2
 Requires-Dist: python-pptx>=1.0.0

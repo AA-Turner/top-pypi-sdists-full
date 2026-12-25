@@ -144,10 +144,10 @@ class ServiceDrainer(Drainer):
 
     def _has_work(self) -> bool:
         from ...journal.journal import Journal
-        from ...status_fields import StatusField
+        from ...status_fields import has_work_to_send
 
         status = Journal.read_status(self.directory, include_receipts=False) or {}
-        return bool(int(status.get(StatusField.PENDING) or 0) or int(status.get(StatusField.WAITING) or 0))
+        return has_work_to_send(status)
 
 
 def _get_side_kick_s() -> float:

@@ -11,6 +11,9 @@ from types import ModuleType
 import pytest
 
 from shipmill.agent_marker import marked
+from shipmill.domain.items import triage_text
+from shipmill.domain.measures import thread_answers
+from shipmill.state import triage as triage_state
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "github-ship-watch" / "SKILL.md"
@@ -29,22 +32,12 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    return load("triage_state", ROOT / "skills" / "github-issue-triage" / "scripts" / "triage_state.py")
+    return triage_state
 
 
 @pytest.fixture(scope="module")
 def dm() -> ModuleType:
     return load("shipmill_decisions", ROOT / "skills" / "github-issue-triage" / "scripts" / "decisions.py")
-
-
-@pytest.fixture(scope="module")
-def rt() -> ModuleType:
-    scripts = ROOT / "skills" / "github-ship-watch" / "scripts"
-    sys.path.insert(0, str(scripts))  # retro imports metrics, as when run from its folder
-    try:
-        return load("retro", scripts / "retro.py")
-    finally:
-        sys.path.remove(str(scripts))
 
 
 def raw_section() -> str:
@@ -78,12 +71,12 @@ def question(text: str, after: str) -> str:
 # -- S-034-8 -----------------------------------------------------------------------------------
 
 
-def test_s034_8_the_section_opens_the_issue_as_the_app(ts: ModuleType) -> None:
+def test_s034_8_the_section_opens_the_issue_as_the_app() -> None:
     opening = step(1)
     assert opening.startswith("1. **`open the direction question`**")
     assert "Open the issue as the App (hard rule 7) through `--body-file`" in opening
     assert "title `Write the product's direction (docs/product.md)`" in opening
-    assert f"label `{ts.DIRECTION_LABEL}`" in opening
+    assert f"label `{triage_text.DIRECTION_LABEL}`" in opening
     assert (
         "`gh label create shipmill-direction --description \"shipmill's question for the product's direction\"`"
         in opening
@@ -105,12 +98,12 @@ def test_s034_8_the_question_is_the_specs_word_for_word() -> None:
     assert GUIDE in asked
 
 
-def test_s034_8_the_question_carries_the_direction_zone_line(rt: ModuleType, dm: ModuleType) -> None:
+def test_s034_8_the_question_carries_the_direction_zone_line(dm: ModuleType) -> None:
     # #672: the retro counts asks per zone from the needs-decision marker's zone (spec 160)
     asked = question(raw_section(), "The question, word for word:")
     assert asked.splitlines()[1] == "<!-- shipmill:needs-decision zone=direction to=<login> -->"
     assert "direction" in dm.ZONES
-    assert rt.marker(marked(asked.replace("<login>", "amy"))) == ("asks", "direction", False)
+    assert thread_answers.marker(marked(asked.replace("<login>", "amy"))) == ("asks", "direction", False)
 
 
 def test_s034_8_the_question_goes_through_the_protocol_under_watch_only() -> None:
@@ -172,7 +165,7 @@ def test_s034_9_the_file_comes_from_the_reply_only_and_is_checked() -> None:
 def test_s034_9_the_pull_request_opens_as_the_app_and_is_never_merged() -> None:
     writing = step(4)
     assert "on the branch `shipmill/direction`" in writing
-    assert "open the pull request as the App (hard rule 7) through `--body-file`" in writing
+    assert "open the pull request as the App (hard rule 7) with `shipmill pr open " in writing
     assert "holds `Closes #<issue>` and the line ``Direction from `@<login>` in #<issue>``" in writing
     assert "Direction from @" not in writing, "the login sits in a code span (D-61, #771)"
     assert "The watch never merges it" in writing
@@ -188,7 +181,9 @@ def test_s034_9_a_closed_direction_pull_request_closes_the_issue_as_not_planned(
 
 def test_s034_9_each_pending_detail_the_script_emits_has_its_step() -> None:
     # every DIRECTION_PENDING detail watch_state.py writes names one step of the section
-    script = (ROOT / "src" / "shipmill" / "state" / "watch.py").read_text(encoding="utf-8")  # its logic (S-148-7)
+    script = (ROOT / "src" / "shipmill" / "domain" / "gate" / "watch_questions.py").read_text(
+        encoding="utf-8"
+    )  # its rules
     emitted = ["open the direction question", "ask the maintainer", "answered; take up the answer"]
     assert all(f'"{detail}"' in script for detail in emitted)
     assert 'f"pull request #{pr} closed unmerged, a decline: close #{number} as not planned"' in script

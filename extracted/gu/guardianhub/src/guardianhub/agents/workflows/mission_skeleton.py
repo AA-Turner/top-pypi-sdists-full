@@ -30,6 +30,7 @@ from . import runtime_gates
 from . import budget_gate
 from guardianhub.agents import eval_selection
 from guardianhub.agents import governance
+from guardianhub.agents.plan_risk import describe
 from .constants import get_activity_options
 from .utils import end_if_cancelled, failure_reason, with_unfinished_steps
 from guardianhub.config.settings import settings
@@ -528,12 +529,28 @@ class SpecialistMissionWorkflow:
         return audit
 
     async def _hold_for_risk_review(self, request: MissionRequest, decision: Any, risk_score: Any,
-                                    justification: Any, error_message: str):
+                                    justification: Any, error_message: str, rules: str = ""):
         """Adds the RISK_REVIEW gate and waits for its approver (gate_update_signal, through consent-management's
         clearance). None when approved; the HALTED result when rejected or when nobody decides in time."""
         item = runtime_gates.risk_review_gate(decision, risk_score, justification, error_message, request.metadata,
-                                              runtime_gates.staged_approver(self.gate_statuses))
+                                              runtime_gates.staged_approver(self.gate_statuses), rules)
         return await self._hold_for_review(request, item, "risk review")
+
+    async def _plan_rules(self, request: MissionRequest) -> str:
+        """The fixed rules the plan meets, in words; "" for none. Every agent's plan is checked, also when the agent
+        replaces the safety audit. A check that cannot run holds the plan."""
+        if not workflow.patched("plan-rules-v1"):
+            return ""
+        steps = getattr(request.macro_plan, "steps", None) or []
+        try:
+            out = await workflow.execute_activity(
+                "check_plan_rules", arg={"steps": [s.model_dump() if hasattr(s, "model_dump") else s for s in steps]},
+                start_to_close_timeout=timedelta(seconds=30), retry_policy=RetryPolicy(maximum_attempts=3))
+        except Exception as e:
+            end_if_cancelled(e)
+            workflow.logger.warning(f"⚠️ [PLAN_RULES] {type(e).__name__}: {e}")
+            return "the fixed rules could not be checked"
+        return describe(out.get("hits") or [])
 
     async def _hold_for_review(self, request: MissionRequest, item: Dict[str, Any], what: str):
         """A runtime gate (risk, budget or plan review): added to the gates, a timeline card, then a wait for its
@@ -579,7 +596,9 @@ class SpecialistMissionWorkflow:
         if not late:
             return
         await workflow.sleep(timedelta(seconds=late))
-        await self._read_evaluations({"previous_count": len(first.get("evaluator_scores") or []), "late": True})
+        # An unreadable first read (-1): any later answer replaces its row, also one without evaluator scores
+        previous = -1 if first.get("unreadable") else len(first.get("evaluator_scores") or [])
+        await self._read_evaluations({"previous_count": previous, "late": True})
 
     async def _read_evaluations(self, extra: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
@@ -920,12 +939,15 @@ class SpecialistMissionWorkflow:
         if workflow.patched("runtime-risk-review-v1"):
             # Runtime gates, step 1 (runtime_gates.py): a HALT in the hold band waits for a person instead of ending
             band = runtime_gates.audit_band(audit_decision, audit_score, audit_error_message, request.metadata)
-            workflow.logger.info(f"🛡️ [RISK_REVIEW] audit band: {band}")
+            rules = await self._plan_rules(request)
+            if rules and band == "proceed":
+                band = "hold"
+            workflow.logger.info(f"🛡️ [RISK_REVIEW] audit band: {band}{f' (rules: {rules})' if rules else ''}")
             await self._record_scores(request.session_id, [runtime_gates.audit_score(
                 audit_decision, audit_score, audit_error_message, request.metadata, band)])
             if band == "hold":
                 held = await self._hold_for_risk_review(request, audit_decision, audit_score, audit_justification,
-                                                        audit_error_message)
+                                                        audit_error_message, rules)
                 if held is not None:
                     return held
                 audit_decision = "PROCEED"      # approved: the plan runs

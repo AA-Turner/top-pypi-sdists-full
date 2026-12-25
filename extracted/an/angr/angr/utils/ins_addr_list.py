@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator, Iterator
+from typing import overload
 
 
 class InsAddrList:
@@ -53,7 +54,11 @@ class InsAddrList:
     def __bool__(self) -> bool:
         return len(self._ins_sizes) > 0
 
-    def __getitem__(self, idx):
+    @overload
+    def __getitem__(self, idx: int) -> int: ...
+    @overload
+    def __getitem__(self, idx: slice) -> list[int]: ...
+    def __getitem__(self, idx: int | slice) -> int | list[int]:
         if isinstance(idx, slice):
             return [self[i] for i in range(*idx.indices(len(self._ins_sizes)))]
         if idx < 0:
@@ -113,9 +118,20 @@ class InsAddrList:
     def __hash__(self):
         raise TypeError("unhashable type: 'InsAddrList'")
 
-    def extend(self, other: InsAddrList) -> None:
-        addrs = list(self) + list(other)
-        self._ins_sizes = bytes([addrs[i + 1] - addrs[i] for i in range(len(addrs) - 1)] + [0])
+    def extend(self, other: InsAddrList | list[int]) -> None:
+        if not isinstance(other, InsAddrList):
+            other = InsAddrList.from_addr_list(list(other))
+        if not other:
+            return
+        if not self._ins_sizes:
+            # an empty list has no meaningful base address; take the other list's base address and sizes
+            self._base_addr = other.base_addr
+            self._ins_sizes = other.ins_sizes
+            return
+        # the size of our last instruction becomes the distance to the first address of the other list, and the sizes of
+        # the other list (including the size of its last instruction) are kept as they are
+        last_addr = self._base_addr + sum(self._ins_sizes[:-1])
+        self._ins_sizes = self._ins_sizes[:-1] + bytes([other.base_addr - last_addr]) + other.ins_sizes
 
     def index(self, value, start=0, stop=None):
         if stop is None:

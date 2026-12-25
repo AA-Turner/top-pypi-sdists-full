@@ -197,11 +197,12 @@ HAS_PR_WATCH = 1
 # fingerprints: clang's runtime is bootstrap.toml's clang-rt group, and
 # nats-server (pinned by hash) its nats group (#2712).
 #
-# THREE BASES. build-and-test runs ubuntu-22.04 and ubuntu-24.04 on purpose
+# FOUR BASES. build-and-test runs ubuntu-22.04 and ubuntu-24.04 on purpose
 # (two glibcs): one image for both would leave the matrix naming two
 # environments while testing one. ubuntu:26.10 is the third, and it is not a
 # test leg: it is the one base whose CI_IMAGE_BASE_GROUPS includes bench
-# (GCC 16, bootstrap.toml [bench.apt]).
+# (GCC 16, bootstrap.toml [bench.apt]). almalinux:8 is the fourth, for the
+# package smoke alone: the stock distro plus a compiler (#2803).
 # `docs` is doxygen + graphviz for the doxygen job. NOT `runtime`: doppler
 # has no [runtime.*] tables (its FFT is vendored), and install-deps.sh
 # refuses a named group with nothing in it. LANDING=branch because the org
@@ -209,11 +210,16 @@ HAS_PR_WATCH = 1
 # ci/repin-image, and that run stays red until a human lands it.
 HAS_CI_IMAGE          = 1
 CI_IMAGE_REPO         = ghcr.io/doppler-dsp/doppler-ci
-CI_IMAGE_BASES        = ubuntu:22.04 ubuntu:24.04 ubuntu:26.10
+CI_IMAGE_BASES        = ubuntu:22.04 ubuntu:24.04 ubuntu:26.10 almalinux:8
 CI_IMAGE_GROUPS       = dev docs clang-rt nats
 # Ubuntu 26.10 is the bench image: its base also installs the bench group
 # (GCC 16, bootstrap.toml [bench.apt]). The other bases keep the default.
-CI_IMAGE_BASE_GROUPS  = ubuntu:26.10=dev,docs,clang-rt,nats,bench
+CI_IMAGE_BASE_GROUPS  = ubuntu:26.10=dev,docs,clang-rt,nats,bench \
+                        almalinux:8=pkg-smoke
+# AlmaLinux 8 stands in for a user's machine in the package smoke, so it gets
+# the consumer's toolchain and nothing else: a tool the image has and a user
+# lacks would hide a dependency our packages forgot to name.
+CI_IMAGE_BASE_SMOKE   = almalinux:8=package-smoke-image
 CI_IMAGE_LANDING      = branch
 CI_IMAGE_SMOKE_TARGET = build
 # The CI-image rebuild fetches each pinned base the way every other stock pull
@@ -2581,6 +2587,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 gen-c-api-run \
                 package-c package-c-tarball package-c-smoke vcpkg-smoke \
                 package-deb package-rpm package-linux package-linux-smoke \
+                package-smoke-image \
                 complex-helpers-check sdist release-notes \
                 release-pr release-notes-body-check \
                 release-freshness-check \
@@ -2598,7 +2605,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 jm-pin \
                 issue-link-check bootstrap-cmd-check \
                 validate validate-py validate-c validate-check \
-                validate-async-receiver-sweep validate-async-pool-sweep validate-mpsk-receiver-pullin \
+                 validate-async-receiver-sweep validate-async-receiver-noise validate-async-receiver-hits validate-async-receiver-hold validate-async-receiver-ber validate-ppe-noise validate-async-pool-sweep validate-mpsk-receiver-pullin validate-mpsk-receiver-timing \
                 validate-spellings-check \
                 limits-tests-check \
                 test-sweep validation-time-baseline \
@@ -2645,7 +2652,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 check-wheel-tags release-wheel-tags \
                 vendor-notices-check vendor-notices-write check-artifact-licenses \
                 release-smoke-packages consumer-walk docs-walk docs-walk-docker \
-                bench-python bench-rx bench-fft-split-sweep bench-fft-alone-sweep \
+                bench-python bench-rx bench-rx-threads bench-fft-split-sweep bench-fft-alone-sweep \
                 bench-fft-gather64-sweep \
                 bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-publish \
                 bench-docs \
@@ -2912,8 +2919,12 @@ kwarg-parity-check: ## Verify each binding accepts the keywords its stub publish
 # none -- the reader concludes the claim is unsupported (#795). In the
 # commit hook's docs-invariants list too (#3276: a commit that passed the
 # hook failed it in `make lint` and reached a push).
-doc-sections-check: ## Verify every `docs/x.md` section citation resolves
-	@$(UV) run python scripts/check_doc_sections.py
+#
+# With a base it also refuses a count in scripts/.doc-section-bare-exempt that
+# rose on the branch. docs-check runs it without one: its CI checkout is
+# shallow, and has no base to read.
+doc-sections-check: ## Verify every section citation resolves, and is a link on a docs page
+	@$(UV) run python scripts/check_doc_sections.py --base $(CHANGELOG_BASE)
 
 # The third half of a prose citation: a `dp_*` name a page tells the reader
 # to call. A fence marked skip= is not compiled and prose is not a fence, so
@@ -3418,7 +3429,7 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/wlan_presets_demo.py \
     src/doppler/examples/dsss_burst_receiver_demo.py \
     src/doppler/examples/dsss_burst_ber_demo.py \
-    src/doppler/examples/async_dsss_receiver_spec_demo.py \
+    src/doppler/examples/async_dsss_receiver_415_demo.py \
     src/doppler/examples/async_dsss_receiver_lifecycle.py \
     src/doppler/examples/async_dsss_pool_scene.py \
     src/doppler/examples/async_dsss_pool_demo.py \
@@ -3440,6 +3451,7 @@ GALLERY_SCRIPTS := \
     src/doppler/examples/mpsk_nda_theory_demo.py \
     src/doppler/examples/q15_uq15_demo.py \
     src/doppler/examples/receiver_lock_demo.py \
+    src/doppler/examples/lock_combine_demo.py \
     src/doppler/examples/spectrogram_demo.py \
     src/doppler/examples/symsync_demo.py \
     src/doppler/examples/symsync_theory_demo.py
@@ -4230,19 +4242,26 @@ package-linux: ## Build the .deb and .rpm packages in the pinned packager image,
 # (doppler#1524). What it checks is OUR packages, whose only archive
 # dependencies are libc6 and libc6-dev; what stock 24.04 had to download was
 # the consumer's toolchain, which the image already carries. So the leg loses
-# nothing and stops reaching a mirror that 404s mid-sync. The other three
-# stay stock: we have no image for them, and there the archive is the point.
+# nothing and stops reaching a mirror that 404s mid-sync.
+#
+# The AlmaLinux 8 leg runs on a pinned image too (#2803): stock almalinux:8
+# plus the consumer's toolchain, bootstrap.toml's [pkg-smoke.dnf]. On stock,
+# 170 MB of repository metadata and 78 MB of compiler came from a mirror on
+# every run, and a slow one spent the leg's whole deadline.
+#
+# Debian and Fedora stay stock, one per package format, and there the archive
+# is the point: they resolve our packages' dependencies against a live one.
 # Stock, but pulled through STOCK_REGISTRY (#1950): the same images, not
 # Docker Hub's anonymous quota.
 PKG_SMOKE_DISTROS ?= $(STOCK_REGISTRY)/debian:stable $(CI_IMAGE_2404) \
-                     $(STOCK_REGISTRY)/almalinux:8 $(STOCK_REGISTRY)/fedora:latest
+                     $(CI_IMAGE_ALMALINUX_8) $(STOCK_REGISTRY)/fedora:latest
 
 # $(call PKG_SMOKE_RUN,<target>,<packages dir, relative to the checkout>) --
 # the distro loop both package smokes run, so the packages CI just built and
 # the packages a user downloads are held to one script and one distro list.
 # Read-only mount: the script only reads the checkout (consumer sources).
-# The pinned-image leg runs with NO network: that is the claim it exists to
-# keep (the toolchain is baked, our packages install from local files). A
+# A pinned-image leg (CI_IMAGE_REPO's) runs with NO network: that is the claim
+# it exists to keep (the toolchain is baked, our packages install from local files). A
 # change that makes it NEED the archive -- a package the image lacks --
 # fails here ("Unable to locate package"), rather than quietly returning the
 # leg to the mirror it was moved off (doppler#1524). Offline, an
@@ -4262,7 +4281,7 @@ PKG_SMOKE_DISTROS ?= $(STOCK_REGISTRY)/debian:stable $(CI_IMAGE_2404) \
 PKG_SMOKE_DEADLINE ?= 600
 PKG_SMOKE_RUN = for d in $(PKG_SMOKE_DISTROS); do \
 	    echo ">> $$d"; \
-	    net=; [ "$$d" = "$(CI_IMAGE_2404)" ] && net=--network=none; \
+	    net=; case "$$d" in $(CI_IMAGE_REPO)@*) net=--network=none ;; esac; \
 	    ./scripts/with-deadline.sh $(PKG_SMOKE_DEADLINE) 1 \
 	        env $(STOCK_PULL) $$d \
 	        || { echo "$(1): could not pull $$d"; exit 1; }; \
@@ -4273,6 +4292,15 @@ PKG_SMOKE_RUN = for d in $(PKG_SMOKE_DISTROS); do \
 	        || { echo "$(1): FAILED in $$d (the line above says why: a deadline names itself, $(PKG_SMOKE_DEADLINE)s; any other exit is the leg's own)"; exit 1; }; \
 	 done; \
 	 echo "$(1): PASS in $(PKG_SMOKE_DISTROS)"
+
+# ci-image.yml's smoke of a new AlmaLinux image, before it is pushed
+# (CI_IMAGE_BASE_SMOKE). The full package smoke needs built packages, and CI
+# runs it on the pinned image; this asks only that the toolchain is there and
+# works with no network.
+package-smoke-image: ## IMAGE=<ref> Check the package smoke's AlmaLinux image: its toolchain works offline
+	@test -n '$(IMAGE)' || { echo "usage: make package-smoke-image IMAGE=<ref>"; exit 1; }
+	@docker run --rm --init --network=none -v "$(CURDIR)":/w:ro -w /w '$(IMAGE)' \
+	    bash tests/install/package-smoke-image.sh
 
 package-linux-smoke: package-linux ## Install the built packages in each of $(PKG_SMOKE_DISTROS) and consume them
 	@$(call PKG_SMOKE_RUN,package-linux-smoke,$(PKG_OUT_DIR))
@@ -4883,6 +4911,36 @@ validate-py: ## Regenerate the Python validation reports only (VALIDATORS=<valid
 validate-async-receiver-sweep: ## Re-run the AsyncDsssReceiver certification's full sweeps into its data/, then its report
 	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep
 
+# Its error-rate sweep alone (section 2.6, data/ber_sweep.txt): eight points
+# at 4,000 errors, one process each, the longest minutes. Nine cores.
+validate-async-receiver-ber: ## Re-run the AsyncDsssReceiver certification's error-rate sweep into its data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-ber
+
+# Its noise runs alone (section 2.4, data/noise_search.txt and
+# noise_rates.txt): three hours of noise through the receiver's own search,
+# and 96,000 false seeds at each carrier; and data/signal_rates.txt, 8,000
+# real seeds at each carrier. Five cores, under an hour.
+validate-async-receiver-noise: ## Re-run the AsyncDsssReceiver certification's noise-only sweep into its data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-noise
+
+# The refine's fine estimate against the truth
+# (data/refine_hits.txt, #4006): the receiver's own search hits at 4 and
+# 3 dB, 2,000 dwells a cell unless DWELLS says otherwise (whole multiples of
+# 20), then the characterization cells at 200. It needs `make build` first.
+validate-async-receiver-hits: ## Re-run the fine estimate on the search's own hits into the receiver's data/, then its report (DWELLS=<n> a cell)
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-hits $(or $(DWELLS),2000)
+
+# What a one-second dropout costs at the 4 dB floor (data/hold.txt, #4086):
+# 2,400 draws, a process a shard on every core. It needs `make build` first.
+validate-async-receiver-hold: ## Re-run the one-second dropouts into the AsyncDsssReceiver's data/, then its report
+	$(UV) run python src/doppler/dsss/tests/validation/async_dsss_receiver/validate.py --sweep-hold
+
+# The PolynomialPhaseEstimator certification's noise run (section 2.9,
+# data/noise.txt): 18.5 million noise dwells against the derived threshold,
+# on every core. It needs `make build` first.
+validate-ppe-noise: ## Re-run the PolynomialPhaseEstimator certification's noise sweep into its data/, then its report
+	$(UV) run python src/doppler/estimation/tests/validation/ppe/validate.py --sweep-noise
+
 # The AsyncDsssPool certification commits its full ghost sweep as
 # data/forced.csv, data/second.csv and data/alone.csv (twenty draws a cell,
 # both carriers; 502 s in 8 shards on swiftgo-ai9465, 20 cores,
@@ -4898,6 +4956,12 @@ validate-async-pool-sweep: ## Re-run the AsyncDsssPool certification's full ghos
 # needs `make build` first.
 validate-mpsk-receiver-pullin: ## Re-run the MpskReceiver pull-in sweep into its data/, then its report
 	$(UV) run python src/doppler/track/tests/validation/mpsk_receiver/validate.py --pullin
+
+# Section 2.13, from data/timing.csv: the C harness's settling and slip runs
+# for BPSK timing, about 9 minutes on a 16-core Core Ultra X7 358H, a core for
+# each of the two. It needs `make build` first.
+validate-mpsk-receiver-timing: ## Re-run the MpskReceiver BPSK timing runs into its data/, then its report
+	$(UV) run python src/doppler/track/tests/validation/mpsk_receiver/validate.py --timing
 
 # Runs the real `validate-py` and `validate` with stub validators, so it runs
 # no real validator and no harness; see the script for how each case is
@@ -6672,6 +6736,13 @@ bench-fft-alone-sweep: ## Print where FFT execute_many's few adjacent CF32 colum
 bench-fft-gather64-sweep: ## Print how FFT2D CF64 time depends on the columns gathered side by side (DP_FFT_MANY_GATHER64_BYTES)
 	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft2d_core
 	DP_FFT_GATHER64_SWEEP=1 $(BUILD_DIR)/native/src/fft2d/bench_fft2d_core
+
+# Not a published row: a table to run on purpose, the evidence for the
+# receiver's default thread count (#4024). THREADS="1 2 4 all", ROUNDS=3.
+bench-rx-threads: ## Print the AsyncDsssReceiver search's slowest pushes, wall and CPU time at several thread counts
+	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_async_dsss_receiver_core
+	DP_RX_THREADS="$(or $(THREADS),1 2 4 all)" DP_RX_THREADS_ROUNDS="$(ROUNDS)" \
+	  $(BUILD_DIR)/native/src/async_dsss_receiver/bench_async_dsss_receiver_core
 
 bench-rx: ## Time the AsyncDsssReceiver alone: tracking and searching at 415.1-B-1
 	@$(MAKE) -s bench BENCH_ARGS="--c-only async_dsss_receiver"

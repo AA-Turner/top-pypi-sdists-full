@@ -11,13 +11,16 @@ from unittest.mock import patch
 from freezegun import freeze_time
 import pytest
 
+from ical.calendar import Calendar
 from ical.exceptions import CalendarParseError
+from ical.store import TodoStore
+from ical.timeline import generic_timeline
 from ical.todo import Todo, TodoStatus
 from ical.types.recur import Frequency, Recur
-from ical.calendar import Calendar
-from ical.calendar_stream import CalendarStream, IcsCalendarStream
-from ical.types import Period, Uri, Image, Conference
+from ical.calendar_stream import IcsCalendarStream
+from ical.types import Period, Uri
 from ical.recur_adapter import merge_and_expand_items
+from ical.util import elapsed_duration
 from pathlib import Path
 
 _TEST_TZ = datetime.timezone(datetime.timedelta(hours=1))
@@ -46,7 +49,7 @@ def test_duration() -> None:
     # Both due and Duration can't be set
     with pytest.raises(
         CalendarParseError,
-        match="The calendar is not valid: Failed to parse TODO component: Value error, Only one of due or duration may be set.",
+        match=r"The calendar is not valid: Failed to parse TODO component: Value error, Only one of due or duration may be set\.",
     ):
         Todo(
             start=datetime.date(2022, 8, 7),
@@ -57,7 +60,7 @@ def test_duration() -> None:
     # Duration requires start date
     with pytest.raises(
         CalendarParseError,
-        match="^The calendar is not valid: Failed to parse TODO component: Value error, Duration requires that dtstart is specified$",
+        match=r"^The calendar is not valid: Failed to parse TODO component: Value error, Duration requires that dtstart is specified$",
     ):
         Todo(duration=datetime.timedelta(days=1))
 
@@ -87,15 +90,15 @@ def test_computed_duration_no_start_duration():
     assert todo.computed_duration == datetime.timedelta(days=1)
 
 
+def test_start_datetime_without_dtstart() -> None:
+    """A todo without dtstart has a None start_datetime."""
+    assert Todo().start_datetime is None
+
+
 @pytest.mark.parametrize(
     ("params"),
     [
         ({}),
-        (
-            {
-                "start": datetime.datetime(2022, 9, 6, 6, 0, 0),
-            }
-        ),
         (
             {
                 "due": datetime.datetime(2022, 9, 6, 6, 0, 0),
@@ -330,10 +333,10 @@ def test_repair_mismatched_due_datetime_and_dtstart() -> None:
     )
     assert len(calendar.todos) == 1
     assert calendar.todos[0].due == datetime.datetime(
-        2024, 3, 18, 15, 11, 51, tzinfo=datetime.timezone.utc
+        2024, 3, 18, 15, 11, 51, tzinfo=datetime.UTC
     )
     assert calendar.todos[0].dtstart == datetime.datetime(
-        2024, 3, 10, 0, 0, 0, tzinfo=datetime.timezone.utc
+        2024, 3, 10, 0, 0, 0, tzinfo=datetime.UTC
     )
 
 
@@ -465,9 +468,7 @@ def test_todo_recurrence_expansion_period() -> None:
         ],
     )
 
-    todos = [
-        item.item for item in merge_and_expand_items([todo], datetime.timezone.utc)
-    ]
+    todos = [item.item for item in merge_and_expand_items([todo], datetime.UTC)]
     assert len(todos) == 2
 
     assert todos[0].dtstart == datetime.datetime(2022, 8, 7, 9, 0, 0)
@@ -503,9 +504,9 @@ def test_rfc7986_todo_properties() -> None:
         or "IMAGE;DISPLAY=FULLSIZE:http://example.com/todo.jpg" in output_ics
     )
     assert (
-        "CONFERENCE;FEATURE=CHAT;LABEL=Slack Channel:https://slack.com/123"
+        "CONFERENCE;VALUE=URI;FEATURE=CHAT;LABEL=Slack Channel:https://slack.com/123"
         in output_ics
-        or "CONFERENCE;LABEL=Slack Channel;FEATURE=CHAT:https://slack.com/123"
+        or "CONFERENCE;VALUE=URI;LABEL=Slack Channel;FEATURE=CHAT:https://slack.com/123"
         in output_ics
     )
 
@@ -520,11 +521,11 @@ def test_todo_zero_duration_validation() -> None:
 
     with pytest.raises(
         CalendarParseError,
-        match="Only one of due or duration may be set.",
+        match=r"Only one of due or duration may be set\.",
     ):
         Todo(
-            dtstart=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.timezone.utc),
-            due=datetime.datetime(2025, 5, 1, 11, 0, tzinfo=datetime.timezone.utc),
+            dtstart=datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC),
+            due=datetime.datetime(2025, 5, 1, 11, 0, tzinfo=datetime.UTC),
             duration=datetime.timedelta(0),
         )
 
@@ -538,7 +539,7 @@ def test_todo_zero_duration_validation() -> None:
 
 def test_todo_due_equal_dtstart_preserved() -> None:
     """Test that a zero-duration task where due == dtstart does not shift dtstart backward."""
-    dt = datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.timezone.utc)
+    dt = datetime.datetime(2025, 5, 1, 10, 0, tzinfo=datetime.UTC)
     todo = Todo(dtstart=dt, due=dt)
     assert todo.dtstart == dt
     assert todo.due == dt
@@ -549,19 +550,15 @@ def test_todo_validator_ordering_with_until_and_date_repair() -> None:
     """Test that dtstart type repair happens before rrule.until validation."""
     todo = Todo(
         dtstart=datetime.date(2025, 5, 1),
-        due=datetime.datetime(2025, 5, 2, 10, 0, tzinfo=datetime.timezone.utc),
+        due=datetime.datetime(2025, 5, 2, 10, 0, tzinfo=datetime.UTC),
         rrule=Recur(
             freq=Frequency.DAILY,
-            until=datetime.datetime(2025, 5, 5, 10, 0, tzinfo=datetime.timezone.utc),
+            until=datetime.datetime(2025, 5, 5, 10, 0, tzinfo=datetime.UTC),
         ),
     )
-    assert todo.dtstart == datetime.datetime(
-        2025, 5, 1, 0, 0, tzinfo=datetime.timezone.utc
-    )
+    assert todo.dtstart == datetime.datetime(2025, 5, 1, 0, 0, tzinfo=datetime.UTC)
     assert todo.rrule is not None
-    assert todo.rrule.until == datetime.datetime(
-        2025, 5, 5, 10, 0, tzinfo=datetime.timezone.utc
-    )
+    assert todo.rrule.until == datetime.datetime(2025, 5, 5, 10, 0, tzinfo=datetime.UTC)
 
 
 @pytest.mark.parametrize(
@@ -579,3 +576,163 @@ def test_todo_status_case_insensitive(raw_status: str, expected: TodoStatus) -> 
     """Test that Todo STATUS values are parsed case-insensitively per RFC 5545."""
     todo = Todo.model_validate({"status": raw_status})
     assert todo.status == expected
+
+
+def test_todo_computed_duration_across_dst() -> None:
+    """Todo.computed_duration computes elapsed UTC duration across DST transitions."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    todo = Todo(
+        summary="DST",
+        dtstart=datetime.datetime(2026, 3, 8, 1, 30, tzinfo=ny),
+        due=datetime.datetime(2026, 3, 8, 3, 30, tzinfo=ny),
+    )
+    assert todo.computed_duration == datetime.timedelta(hours=1)
+
+
+def test_todo_end_from_duration_across_dst() -> None:
+    """Todo.end adds elapsed UTC duration across DST transitions."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    todo = Todo(
+        summary="DST",
+        dtstart=datetime.datetime(2026, 3, 8, 1, 30, tzinfo=ny),
+        duration=datetime.timedelta(hours=1),
+    )
+    assert isinstance(todo.end, datetime.datetime)
+    assert todo.end.isoformat() == "2026-03-08T03:30:00-04:00"
+
+
+def test_todo_end_and_computed_duration_without_dtstart() -> None:
+    """Todo.end and computed_duration handle missing dtstart without assert."""
+    todo = Todo.model_construct(duration=datetime.timedelta(hours=1))
+    assert todo.end is None
+    assert todo.computed_duration == datetime.timedelta(hours=1)
+
+
+def test_todo_dst_fallback_due_disambiguation_and_fold1_preserved() -> None:
+    """Todo across DST fall-back disambiguates due to fold=1 and preserves dtstart (#769)."""
+    la = zoneinfo.ZoneInfo("America/Los_Angeles")
+    # Ambiguous fold=0 inputs (as parsed from ICS) disambiguate due -> fold=1
+    from_fold0 = Todo(
+        summary="Fall-Back Todo",
+        dtstart=datetime.datetime(2023, 11, 5, 1, 45, tzinfo=la, fold=0),
+        due=datetime.datetime(2023, 11, 5, 1, 15, tzinfo=la, fold=0),
+    )
+    assert isinstance(from_fold0.dtstart, datetime.datetime)
+    assert isinstance(from_fold0.due, datetime.datetime)
+    assert from_fold0.dtstart == datetime.datetime(
+        2023, 11, 5, 1, 45, tzinfo=la, fold=0
+    )
+    assert from_fold0.due.fold == 1
+    assert from_fold0.computed_duration == datetime.timedelta(minutes=30)
+
+    # Explicit fold=1 due must not be treated as due < dtstart (wall-clock bug)
+    explicit_fold1 = Todo(
+        summary="Explicit fold=1 Todo",
+        dtstart=datetime.datetime(2023, 11, 5, 1, 45, tzinfo=la, fold=0),
+        due=datetime.datetime(2023, 11, 5, 1, 15, tzinfo=la, fold=1),
+    )
+    assert explicit_fold1.dtstart == datetime.datetime(
+        2023, 11, 5, 1, 45, tzinfo=la, fold=0
+    )
+    assert explicit_fold1.computed_duration == datetime.timedelta(minutes=30)
+
+
+@pytest.mark.parametrize(
+    ("dtstart", "expected"),
+    [
+        pytest.param(
+            datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+            [
+                datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+                datetime.datetime(2025, 5, 2, 9, 0, tzinfo=datetime.UTC),
+                datetime.datetime(2025, 5, 3, 9, 0, tzinfo=datetime.UTC),
+            ],
+            id="datetime-dtstart",
+        ),
+        pytest.param(
+            datetime.date(2025, 5, 1),
+            [
+                datetime.date(2025, 5, 1),
+                datetime.date(2025, 5, 2),
+                datetime.date(2025, 5, 3),
+            ],
+            id="date-dtstart",
+        ),
+    ],
+)
+def test_recurring_todo_without_due_or_duration(
+    dtstart: datetime.date | datetime.datetime,
+    expected: list[datetime.date | datetime.datetime],
+) -> None:
+    """Recurring Todo with dtstart and no due/duration expands via as_rrule (#705)."""
+    todo = Todo(
+        summary="Daily check-in",
+        dtstart=dtstart,
+        rrule=Recur.from_rrule("FREQ=DAILY;COUNT=3"),
+    )
+    rrule = todo.as_rrule()
+    assert rrule is not None
+    assert list(rrule) == expected
+    expanded = list(generic_timeline([todo], tzinfo=datetime.UTC))
+    assert [item.dtstart for item in expanded] == expected
+    assert all(item.due is None for item in expanded)
+
+
+def test_recurring_todo_without_due_via_store_and_rdate() -> None:
+    """TodoStore.todo_list() and RDATE-only recurring Todo work without due/duration."""
+    cal = Calendar()
+    store = TodoStore(cal)
+    store.add(
+        Todo(
+            uid="rrule-no-due",
+            summary="Daily check-in",
+            dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+            rrule=Recur.from_rrule("FREQ=DAILY;COUNT=3"),
+        )
+    )
+    items = list(store.todo_list())
+    assert len(items) == 1
+    assert items[0].dtstart == datetime.datetime(2025, 5, 3, 9, 0, tzinfo=datetime.UTC)
+    assert items[0].due is None
+
+    rdate_todo = Todo(
+        summary="RDATE-only todo",
+        dtstart=datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+        rdate=[datetime.datetime(2025, 5, 4, 9, 0, tzinfo=datetime.UTC)],
+    )
+    expanded = list(generic_timeline([rdate_todo], tzinfo=datetime.UTC))
+    assert [item.dtstart for item in expanded] == [
+        datetime.datetime(2025, 5, 1, 9, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2025, 5, 4, 9, 0, tzinfo=datetime.UTC),
+    ]
+
+
+def test_todo_dtstamp_factory_monkeypatch() -> None:
+    """Todo.dtstamp default factory looks up ical.todo.dtstamp_factory dynamically."""
+    fixed = datetime.datetime(2024, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
+    with patch("ical.todo.dtstamp_factory", return_value=fixed):
+        todo = Todo(summary="Patched timestamp")
+    assert todo.dtstamp == fixed
+
+
+def test_todo_dtstamp_parses_iso_strings() -> None:
+    """Todo.dtstamp uses parse_date_and_datetime like Event, Journal, and FreeBusy."""
+    dt_todo = Todo(dtstamp="2024-01-01T12:00:00Z")
+    assert dt_todo.dtstamp == datetime.datetime(2024, 1, 1, 12, 0, tzinfo=datetime.UTC)
+    assert isinstance(dt_todo.dtstamp, datetime.datetime)
+    assert dt_todo.dtstamp.tzinfo is datetime.UTC
+
+    date_todo = Todo(dtstamp="2024-01-01")
+    assert date_todo.dtstamp == datetime.date(2024, 1, 1)
+    assert type(date_todo.dtstamp) is datetime.date
+
+
+def test_todo_after_validator_repair_does_not_revalidate_recursively() -> None:
+    """Repairing dtstart inside mode='after' validators must not trigger recursive validation."""
+    with patch("ical.todo.elapsed_duration", wraps=elapsed_duration) as mock_elapsed:
+        todo = Todo(
+            dtstart=datetime.date(2025, 5, 1),
+            due=datetime.datetime(2025, 5, 2, 10, 0, tzinfo=datetime.UTC),
+        )
+    assert todo.dtstart == datetime.datetime(2025, 5, 1, 0, 0, tzinfo=datetime.UTC)
+    assert mock_elapsed.call_count == 1

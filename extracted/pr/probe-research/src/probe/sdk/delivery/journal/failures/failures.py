@@ -178,7 +178,15 @@ class FailuresMixin:
         one 401)."""
         for child in self.namespaces()[1:]:
             child.clear_auth_block()
-        self.write_status(auth_blocked_since=None, refused_fingerprints={}, held=0, close_held=0, held_at=None)
+        self.write_status(
+            auth_blocked_since=None,
+            refused_fingerprints={},
+            scope_refused_fingerprints={},
+            held=0,
+            close_held=0,
+            scope_held=0,
+            held_at=None,
+        )
         from ...outbox.lease import WAKE_NAME
 
         try:  # a worker sleeping on held runs looks again now (outbox_worker._wake_stamp)

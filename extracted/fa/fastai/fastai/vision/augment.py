@@ -378,6 +378,7 @@ def affine_coord(x: TensorImage,
     if mat is None: mat = _init_mat(x)[:,:2]
     coords = affine_grid(mat, x.shape[:2] + size, align_corners=align_corners)
     if coord_tfm is not None: coords = coord_tfm(coords)
+    mode,pad_mode = ifnone(mode, 'bilinear'),ifnone(pad_mode, PadMode.Reflection)
     return TensorImage(_grid_sample(x, coords, mode=mode, padding_mode=pad_mode, align_corners=align_corners))
 
 @patch
@@ -569,17 +570,9 @@ def flip_mat(
     batch:bool=False # Apply identical flip to entire batch
 ):
     "Return a random flip matrix"
-    def _def_draw(x): return x.new_ones(x.size(0))
-    mask = x.new_ones(x.size(0)) - 2*_draw_mask(x, _def_draw, draw=draw, p=p, batch=batch)
+    mask = 1 - 2*_draw_mask(x, 1, draw=draw, p=p, batch=batch)
     return affine_mat(mask,     t0(mask), t0(mask),  # chkstyle: ignore-node
                       t0(mask), t1(mask), t0(mask))
-
-# %% #ca49f33a
-def _get_default(x, mode, pad_mode):
-    if mode is None: mode = 'bilinear'
-    if pad_mode is None: pad_mode=PadMode.Zeros if isinstance(x, (TensorPoint, TensorBBox)) else PadMode.Reflection
-    x0 = x[0] if isinstance(x, tuple) else x
-    return x0,mode,pad_mode
 
 # %% #583c0e30
 @patch
@@ -592,8 +585,7 @@ def flip_batch(x: TensorImage|TensorMask|TensorPoint|TensorBBox,
     align_corners=True, # PyTorch `F.grid_sample` align_corners
     batch=False # Apply identical flip to entire batch
 ):
-    x0,mode,pad_mode = _get_default(x, mode, pad_mode)
-    mat=flip_mat(x0, p=p, draw=draw, batch=batch)
+    mat = flip_mat(x, p=p, draw=draw, batch=batch)
     return x.affine_coord(mat=mat[:,:2], sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #0979aa4f
@@ -634,7 +626,7 @@ class DeterministicFlip(Flip):
 # %% #80222ddc
 def dihedral_mat(
     x:Tensor, # Input `Tensor`
-    p:float=0.5, # Probability of staying unchanged
+    p:float=0.5, # Probability of applying the drawn transformation
     draw:int|MutableSequence|Callable=None, # Custom dihedrals instead of random
     batch:bool=False # Apply identical dihedral to entire batch
 ):
@@ -646,7 +638,7 @@ def dihedral_mat(
     xs = tensor([1,-1,1,-1,-1,1,1,-1], device=x.device).gather(0, idx)
     ys = tensor([1,1,-1,1,-1,-1,1,-1], device=x.device).gather(0, idx)
     m0 = tensor([1,1,1,0,1,0,0,0], device=x.device).gather(0, idx)
-    m1 = tensor([0,0,0,1,0,1,1,1], device=x.device).gather(0, idx)
+    m1 = 1-m0
     return affine_mat(xs*m0,  xs*m1,  t0(xs),  # chkstyle: ignore-node
                       ys*m1,  ys*m0,  t0(xs)).float()
 
@@ -661,8 +653,7 @@ def dihedral_batch(x: TensorImage|TensorMask|TensorPoint|TensorBBox,
     batch=False, # Apply identical dihedral to entire batch
     align_corners=True # PyTorch `F.grid_sample` align_corners
 ):
-    x0,mode,pad_mode = _get_default(x, mode, pad_mode)
-    mat = _prepare_mat(x, dihedral_mat(x0, p=p, draw=draw, batch=batch))
+    mat = _prepare_mat(x, dihedral_mat(x, p=p, draw=draw, batch=batch))
     return x.affine_coord(mat=mat, sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #a2c35d51
@@ -688,7 +679,7 @@ class DeterministicDihedral(Dihedral):
         pad_mode=PadMode.Reflection, # A `PadMode`
         align_corners=None # PyTorch `F.grid_sample` align_corners
     ):
-        "Flip the batch every other call"
+        "Cycle through all eight transformations, starting with the identity"
         super().__init__(p=1., draw=DeterministicDraw(list(range(8))), size=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #abb5081d
@@ -715,8 +706,7 @@ def rotate(x: TensorImage|TensorMask|TensorPoint|TensorBBox,
     align_corners:bool=True, # PyTorch `F.grid_sample` align_corners
     **kwargs
 ):
-    x0,mode,pad_mode = _get_default(x, mode, pad_mode)
-    mat = _prepare_mat(x, rotate_mat(x0, **kwargs))
+    mat = _prepare_mat(x, rotate_mat(x, **kwargs))
     return x.affine_coord(mat=mat, sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #6de3f169
@@ -768,8 +758,7 @@ def zoom(x: TensorImage|TensorMask|TensorPoint|TensorBBox,
     align_corners:bool=True, # PyTorch `F.grid_sample` align_corners
     **kwargs
 ):
-    x0,mode,pad_mode = _get_default(x, mode, pad_mode)
-    return x.affine_coord(mat=zoom_mat(x0, **kwargs)[:,:2], sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
+    return x.affine_coord(mat=zoom_mat(x, **kwargs)[:,:2], sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #10be7308
 class Zoom(AffineCoordTfm):
@@ -854,9 +843,8 @@ def warp(x:TensorImage|TensorMask|TensorPoint|TensorBBox,
     align_corners:bool=True, # PyTorch `F.grid_sample` align_corners
     **kwargs
 ):
-    x0,mode,pad_mode = _get_default(x, mode, pad_mode)
     coord_tfm = _WarpCoord(**kwargs)
-    coord_tfm.before_call(x0)
+    coord_tfm.before_call(x)
     return x.affine_coord(coord_tfm=coord_tfm, sz=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #a11ca7c1

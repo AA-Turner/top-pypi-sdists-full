@@ -306,11 +306,47 @@ def served_int8_launch(
     if block_sparse is not None:
         # One launch over the whole step: the walk's cost is the selections', so neither the
         # mixed-step runs nor the decode routing (both priced on dense walks) apply.
+        splits = int(num_splits)
+        if (
+            splits == 1
+            and lse_out is None
+            and kw.get("learnable_sink") is None
+            and q.device.type == "cuda"
+        ):
+            from tkv.kernels.cuda.prefill.block_sparse import choose_sparse_splits, sparse_tile
+            from tkv.kernels.cuda.prefill.split_scratch import (
+                fit_prefill_splits,
+                prefill_split_bound,
+            )
+
+            st = sparse_tile(kw.get("tile"), int(k_bound or 0))
+            shape = dict(
+                num_tokens=int(q.shape[0]),
+                num_heads=int(q.shape[1]),
+                head_dim=int(head_dim),
+                device=q.device,
+            )
+            max_s = prefill_split_bound(**shape)
+            sms = torch.cuda.get_device_properties(q.device).multi_processor_count
+            splits = choose_sparse_splits(
+                total_q=int(q.shape[0]),
+                num_q_heads=int(q.shape[1]),
+                num_kv_heads=int(kw["num_kv_heads"]),
+                walk_keys=int(block_sparse.ids.shape[1]) * int(block_sparse.block_size),
+                sms=sms,
+                tile_m=int(st.get("tile_m", 128)),
+                tile_n=int(st.get("tile_n", 64)),
+                ctas_per_sm=2 if int(st.get("tile_m", 128)) <= 64 else 1,
+                max_splits=min(4, max_s) if max_s > 0 else 4,
+                k_bound=int(k_bound or 0),
+            )
+            if splits > 1:
+                splits = fit_prefill_splits(splits, **shape)
         return ti8.turbo_attn_int8_paged_varlen(
             q, kv_cache, block_table, cu_q, cu_k, k_bit_width=k_bit_width,
             v_bit_width=v_bit_width, vq_mode_k=vq_mode_k, vq_mode_v=vq_mode_v,
-            num_splits=num_splits, max_seqlen_k_bound=k_bound, out=out, lse_out=lse_out,
-            block_sparse=block_sparse, **kw,
+            num_splits=splits, max_seqlen_k_bound=k_bound, out=out, lse_out=lse_out,
+            partials="arena", block_sparse=block_sparse, **kw,
         )  # fmt: skip
     requant = ti8.requant_side(k_bit_width, vq_mode_k) or ti8.requant_side(v_bit_width, vq_mode_v)
     common = dict(

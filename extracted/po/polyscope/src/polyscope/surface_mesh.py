@@ -4,9 +4,22 @@ import sys
 import polyscope_bindings as psb
 
 from polyscope.core import glm3
+from polyscope.curve_network import CurveNetwork
 from polyscope.enums import to_enum, from_enum
-from polyscope.structure import Structure
+from polyscope.floating_quantities import IntegerLabelQuantity
+from polyscope.managed_buffer import ManagedBuffer
+from polyscope.quantity import (
+    ScalarQuantity,
+    ColorQuantity,
+    VectorQuantity,
+    ParameterizationQuantity,
+    _register_quantity_type,
+)
+from polyscope.structure import Structure, _register_structure_type
 from polyscope.common import (
+    as_numpy_array,
+    as_validated_array,
+    validate_input,
     QuantityArgsBase,
     process_quantity_args,
     ScalarQuantityArgs,
@@ -23,12 +36,11 @@ from polyscope.common import (
     process_texture_map_args,
     process_parameterization_args,
     check_all_args_processed,
-    check_is_scalar_image,
-    check_is_image3,
+    process_integer_label_args,
 )
 
 import numpy as np
-from numpy.typing import NDArray, ArrayLike
+from numpy.typing import ArrayLike
 from collections.abc import Sequence
 
 if sys.version_info >= (3, 11):
@@ -37,6 +49,112 @@ else:
     from typing_extensions import Unpack
 
 RaggedList = Sequence[Sequence[int]]
+
+
+class SurfaceMeshScalarQuantity(ScalarQuantity):
+    pass
+
+
+class SurfaceMeshTextureScalarQuantity(SurfaceMeshScalarQuantity):
+    def update_data(self, values: ArrayLike) -> None:
+        """Update 2D texture scalar values from a numpy-like or CUDA-resident array of shape (dimY, dimX)."""
+        dimX, dimY, _ = self.values.get_texture_size()
+        is_gpu = validate_input(values, (dimY, dimX), name="texture scalar quantity values")
+        if is_gpu:
+            self.values.update_data_from_device(values)
+        else:
+            self.bound_instance.update_data(as_numpy_array(values, dtype=np.float32).flatten())
+
+    def set_filter_mode(self, val: Literal["linear", "nearest"] | str) -> None:
+        self.bound_instance.set_filter_mode(to_enum(psb.FilterMode, val))
+
+    def get_filter_mode(self) -> str:
+        return from_enum(self.bound_instance.get_filter_mode())
+
+
+class SurfaceMeshColorQuantity(ColorQuantity):
+    pass
+
+
+class SurfaceMeshTextureColorQuantity(SurfaceMeshColorQuantity):
+    def update_data(self, values: ArrayLike) -> None:
+        """Update 2D texture color values from a numpy-like or CUDA-resident array of shape (dimY, dimX, 3)."""
+        # SurfaceTextureColorQuantity stores RGB32F (3-channel) textures, which CUDA-GL image interop does not
+        # support directly, so CUDA-resident arrays fall back through host copy.
+        dimX, dimY, _ = self.colors.get_texture_size()
+        arr = as_validated_array(values, (dimY, dimX, 3), name="texture color quantity values", dtype=np.float32)
+        self.bound_instance.update_data(arr.reshape(-1, 3))
+
+    def set_filter_mode(self, val: Literal["linear", "nearest"] | str) -> None:
+        self.bound_instance.set_filter_mode(to_enum(psb.FilterMode, val))
+
+    def get_filter_mode(self) -> str:
+        return from_enum(self.bound_instance.get_filter_mode())
+
+
+class SurfaceMeshParameterizationQuantity(ParameterizationQuantity):
+    def set_island_labels(self, labels: ArrayLike) -> None:
+        labels_arr = as_validated_array(labels, (None,), name="labels", dtype=np.float32)
+        self.bound_instance.set_island_labels(labels_arr)
+
+    def create_curve_network_from_seams(self, structure_name: str = "") -> CurveNetwork:
+        return CurveNetwork(instance=self.bound_instance.create_curve_network_from_seams(structure_name))
+
+
+class SurfaceMeshVectorQuantity(VectorQuantity):
+    pass
+
+
+class SurfaceMeshTangentVectorQuantity(SurfaceMeshVectorQuantity):
+    @property
+    def tangent_basis_x(self) -> ManagedBuffer:
+        return ManagedBuffer(self.bound_instance.tangent_basis_x)
+
+    @property
+    def tangent_basis_y(self) -> ManagedBuffer:
+        return ManagedBuffer(self.bound_instance.tangent_basis_y)
+
+    def update_tangent_basis(self, basis_x: ArrayLike, basis_y: ArrayLike) -> None:
+        """Update tangent basis directions from numpy-like or CUDA-resident (N, 3) arrays."""
+        x_gpu = validate_input(basis_x, (None, 3), name="basis_x")
+        y_gpu = validate_input(basis_y, (None, 3), name="basis_y")
+        if x_gpu and y_gpu:
+            self.tangent_basis_x.update_data_from_device(basis_x, require_same_size=True)
+            self.tangent_basis_y.update_data_from_device(basis_y, require_same_size=True)
+        else:
+            self.bound_instance.update_tangent_basis(
+                as_numpy_array(basis_x, dtype=np.float32),
+                as_numpy_array(basis_y, dtype=np.float32),
+            )
+
+
+class SurfaceMeshOneFormVectorQuantity(SurfaceMeshVectorQuantity):
+    def update_data(self, values: ArrayLike, orientations: ArrayLike | None = None) -> None:
+        """Update 1-form edge values (and optionally edge orientations)."""
+        values_arr = as_validated_array(values, (None,), name="values", dtype=np.float32)
+        if orientations is None:
+            self.bound_instance.update_data(values_arr)
+        else:
+            orientations_arr = as_validated_array(orientations, (None,), name="orientations", dtype=bool)
+            self.bound_instance.update_data(values_arr, orientations_arr)
+
+
+_register_quantity_type(psb.SurfaceVertexScalarQuantity, SurfaceMeshScalarQuantity)
+_register_quantity_type(psb.SurfaceFaceScalarQuantity, SurfaceMeshScalarQuantity)
+_register_quantity_type(psb.SurfaceEdgeScalarQuantity, SurfaceMeshScalarQuantity)
+_register_quantity_type(psb.SurfaceHalfedgeScalarQuantity, SurfaceMeshScalarQuantity)
+_register_quantity_type(psb.SurfaceCornerScalarQuantity, SurfaceMeshScalarQuantity)
+_register_quantity_type(psb.SurfaceTextureScalarQuantity, SurfaceMeshTextureScalarQuantity)
+_register_quantity_type(psb.SurfaceVertexColorQuantity, SurfaceMeshColorQuantity)
+_register_quantity_type(psb.SurfaceFaceColorQuantity, SurfaceMeshColorQuantity)
+_register_quantity_type(psb.SurfaceTextureColorQuantity, SurfaceMeshTextureColorQuantity)
+_register_quantity_type(psb.SurfaceCornerParameterizationQuantity, SurfaceMeshParameterizationQuantity)
+_register_quantity_type(psb.SurfaceVertexParameterizationQuantity, SurfaceMeshParameterizationQuantity)
+_register_quantity_type(psb.SurfaceVertexVectorQuantity, SurfaceMeshVectorQuantity)
+_register_quantity_type(psb.SurfaceFaceVectorQuantity, SurfaceMeshVectorQuantity)
+_register_quantity_type(psb.SurfaceVertexTangentVectorQuantity, SurfaceMeshTangentVectorQuantity)
+_register_quantity_type(psb.SurfaceFaceTangentVectorQuantity, SurfaceMeshTangentVectorQuantity)
+_register_quantity_type(psb.SurfaceOneFormTangentVectorQuantity, SurfaceMeshOneFormVectorQuantity)
 
 
 class SurfaceMesh(Structure):
@@ -69,13 +187,12 @@ class SurfaceMesh(Structure):
             assert vertices is not None
             assert faces is not None
 
-            vertices_arr = np.asarray(vertices)
-            self.check_shape(vertices_arr)
+            vertices_arr = as_validated_array(vertices, (None, (2, 3)), name="vertices")
 
             # Check if the faces list is a rectangular array or
             # a ragged array
             try:
-                faces_arr = np.asarray(faces, dtype=np.int32)
+                faces_arr = as_numpy_array(faces, dtype=np.int32)
                 is_rectangular_arr = True
             except ValueError:
                 # ValueError raised here by asarray() if ragged
@@ -105,13 +222,6 @@ class SurfaceMesh(Structure):
                 elif vertices_arr.shape[1] == 2:
                     self.bound_instance = psb.register_surface_mesh_list2D(name, vertices_arr, faces_ragged)
 
-    def check_shape(self, points: NDArray) -> None:
-        # Helper to validate arrays
-        if (len(points.shape) != 2) or (points.shape[1] not in (2, 3)):
-            raise ValueError(
-                "surface mesh vertex positions should have shape (N,3) or (N,2); shape is " + str(points.shape)
-            )
-
     def n_vertices(self) -> int:
         return self.bound_instance.n_vertices()
 
@@ -127,17 +237,22 @@ class SurfaceMesh(Structure):
     def n_corners(self) -> int:
         return self.bound_instance.n_corners()
 
+    @property
+    def vertex_positions(self) -> ManagedBuffer:
+        return ManagedBuffer(self.bound_instance.vertex_positions)
+
     # Update
     def update_vertex_positions(self, vertices: ArrayLike) -> None:
-        vertices_arr = np.asarray(vertices)
-        self.check_shape(vertices_arr)
-
-        if vertices_arr.shape[1] == 3:
-            self.bound_instance.update_vertex_positions(vertices_arr)
-        elif vertices_arr.shape[1] == 2:
-            self.bound_instance.update_vertex_positions2D(vertices_arr)
+        """Update vertex positions from a numpy-like or CUDA-resident array. Vertex count must stay the same."""
+        is_gpu = validate_input(vertices, (None, (2, 3)), device_shape=(None, 3), name="vertices")
+        if is_gpu:
+            self.vertex_positions.update_data_from_device(vertices, require_same_size=True)
         else:
-            raise ValueError("bad vertex shape")
+            arr = as_numpy_array(vertices, dtype=np.float32)
+            if arr.shape[1] == 3:
+                self.bound_instance.update_vertex_positions(arr)
+            else:
+                self.bound_instance.update_vertex_positions2D(arr)
 
     # Custom transparency quantity
     def set_transparency_quantity(self, quantity_name: str) -> None:
@@ -185,6 +300,13 @@ class SurfaceMesh(Structure):
     def get_smooth_shade(self) -> bool:
         return self.bound_instance.get_smooth_shade()
 
+    # Shade style
+    def set_shade_style(self, val: Literal["smooth", "flat"] | str) -> None:
+        self.bound_instance.set_shade_style(to_enum(psb.MeshShadeStyle, val))
+
+    def get_shade_style(self) -> str:
+        return from_enum(self.bound_instance.get_shade_style())
+
     # Selection Mode
     def set_selection_mode(self, val: Literal["auto", "vertices_only", "faces_only"] | str) -> None:
         self.bound_instance.set_selection_mode(to_enum(psb.MeshSelectionMode, val))
@@ -222,10 +344,24 @@ class SurfaceMesh(Structure):
     def mark_corners_as_used(self) -> None:
         self.bound_instance.mark_corners_as_used()
 
+    ## Index labels
+
+    def add_vertex_index_labels(self, name: str | None = None, **option_args: Any) -> IntegerLabelQuantity:
+        """Label every vertex with its index, as an integer label quantity attached to this mesh."""
+        q = IntegerLabelQuantity(self.bound_instance.add_vertex_index_labels(name), self)
+        process_integer_label_args(self, q, option_args)
+        return q
+
+    def add_face_index_labels(self, name: str | None = None, **option_args: Any) -> IntegerLabelQuantity:
+        """Label every face with its index, at the face centers, as an integer label quantity attached to this mesh."""
+        q = IntegerLabelQuantity(self.bound_instance.add_face_index_labels(name), self)
+        process_integer_label_args(self, q, option_args)
+        return q
+
     ## Permutations and bases
 
     def set_edge_permutation(self, perm: ArrayLike, expected_size: int | None = None) -> None:
-        perm_arr = np.asarray(perm)
+        perm_arr = as_numpy_array(perm)
         if len(perm_arr.shape) != 1 or perm_arr.shape[0] != self.n_edges():
             raise ValueError("'perm' should be an array with one entry per edge")
         if expected_size is None:
@@ -233,7 +369,7 @@ class SurfaceMesh(Structure):
         self.bound_instance.set_edge_permutation(perm_arr, expected_size)
 
     def set_corner_permutation(self, perm: ArrayLike, expected_size: int | None = None) -> None:
-        perm_arr = np.asarray(perm)
+        perm_arr = as_numpy_array(perm)
         if len(perm_arr.shape) != 1 or perm_arr.shape[0] != self.n_corners():
             raise ValueError("'perm' should be an array with one entry per corner")
         if expected_size is None:
@@ -241,7 +377,7 @@ class SurfaceMesh(Structure):
         self.bound_instance.set_corner_permutation(perm_arr, expected_size)
 
     def set_halfedge_permutation(self, perm: ArrayLike, expected_size: int | None = None) -> None:
-        perm_arr = np.asarray(perm)
+        perm_arr = as_numpy_array(perm)
         if len(perm_arr.shape) != 1 or perm_arr.shape[0] != self.n_halfedges():
             raise ValueError("'perm' should be an array with one entry per halfedge")
         if expected_size is None:
@@ -271,6 +407,30 @@ class SurfaceMesh(Structure):
     ## Quantities
 
     # Scalar
+    @overload
+    def add_scalar_quantity(
+        self,
+        name: str,
+        values: ArrayLike,
+        defined_on: Literal["texture"],
+        datatype: Literal["standard", "symmetric", "magnitude", "categorical"] | str = "standard",
+        param_name: str | None = None,
+        image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
+        **scalar_args: Unpack[ScalarQuantityArgs],
+    ) -> SurfaceMeshTextureScalarQuantity: ...
+
+    @overload
+    def add_scalar_quantity(
+        self,
+        name: str,
+        values: ArrayLike,
+        defined_on: Literal["vertices", "faces", "edges", "halfedges", "corners"] | str = "vertices",
+        datatype: Literal["standard", "symmetric", "magnitude", "categorical"] | str = "standard",
+        param_name: str | None = None,
+        image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
+        **scalar_args: Unpack[ScalarQuantityArgs],
+    ) -> SurfaceMeshScalarQuantity: ...
+
     def add_scalar_quantity(
         self,
         name: str,
@@ -280,54 +440,45 @@ class SurfaceMesh(Structure):
         param_name: str | None = None,
         image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
         **scalar_args: Unpack[ScalarQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if defined_on != "texture" and len(values_arr.shape) != 1:
-            raise ValueError("'values' should be a length-N array")
-
+    ) -> SurfaceMeshScalarQuantity:
+        dt_enum = to_enum(psb.DataType, datatype)
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-            q = self.bound_instance.add_vertex_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
-
+            values_arr = as_validated_array(values, (self.n_vertices(),), name="values")
+            raw_q = self.bound_instance.add_vertex_scalar_quantity(name, values_arr, dt_enum)
+            q: SurfaceMeshScalarQuantity = SurfaceMeshScalarQuantity(raw_q, self)
         elif defined_on == "faces":
-            if values_arr.shape[0] != self.n_faces():
-                raise ValueError("'values' should be a length n_faces array")
-            q = self.bound_instance.add_face_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
-
+            values_arr = as_validated_array(values, (self.n_faces(),), name="values")
+            raw_q = self.bound_instance.add_face_scalar_quantity(name, values_arr, dt_enum)
+            q = SurfaceMeshScalarQuantity(raw_q, self)
         elif defined_on == "edges":
-            if values_arr.shape[0] != self.n_edges():
-                raise ValueError("'values' should be a length n_edges array")
-            q = self.bound_instance.add_edge_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
-
+            values_arr = as_validated_array(values, (self.n_edges(),), name="values")
+            raw_q = self.bound_instance.add_edge_scalar_quantity(name, values_arr, dt_enum)
+            q = SurfaceMeshScalarQuantity(raw_q, self)
         elif defined_on == "halfedges":
-            if values_arr.shape[0] != self.n_halfedges():
-                raise ValueError("'values' should be a length n_halfedges array")
-            q = self.bound_instance.add_halfedge_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
-
+            values_arr = as_validated_array(values, (self.n_halfedges(),), name="values")
+            raw_q = self.bound_instance.add_halfedge_scalar_quantity(name, values_arr, dt_enum)
+            q = SurfaceMeshScalarQuantity(raw_q, self)
         elif defined_on == "corners":
-            if values_arr.shape[0] != self.n_corners():
-                raise ValueError("'values' should be a length n_corners array")
-            q = self.bound_instance.add_corner_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
-
+            values_arr = as_validated_array(values, (self.n_corners(),), name="values")
+            raw_q = self.bound_instance.add_corner_scalar_quantity(name, values_arr, dt_enum)
+            q = SurfaceMeshScalarQuantity(raw_q, self)
         elif defined_on == "texture":
-            check_is_scalar_image(values_arr)
-            dimY = values_arr.shape[0]
-            dimX = values_arr.shape[1]
+            values_arr = as_validated_array(values, (None, None), name="values")
+            dimY, dimX = values_arr.shape
             if not isinstance(param_name, str):
                 raise ValueError(
                     "when adding a quantity defined in a texture, you must pass 'param_name' as a string giving the name of a parameterization quantity on this structure, which provides the UV coords"
                 )
-            q = self.bound_instance.add_texture_scalar_quantity(
+            raw_q = self.bound_instance.add_texture_scalar_quantity(
                 name,
                 param_name,
                 dimX,
                 dimY,
                 values_arr.flatten(),
                 to_enum(psb.ImageOrigin, image_origin),
-                to_enum(psb.DataType, datatype),
+                dt_enum,
             )
-
+            q = SurfaceMeshTextureScalarQuantity(raw_q, self)
         else:
             raise ValueError(
                 "bad `defined_on` value {}, should be one of ['vertices', 'faces', 'edges', 'halfedges', 'corners', 'texture']".format(
@@ -341,8 +492,31 @@ class SurfaceMesh(Structure):
         process_scalar_args(self, q, cast(ScalarArgsBase, scalar_args))
         process_texture_map_args(self, q, scalar_args)
         check_all_args_processed(self, q, scalar_args)
+        return q
 
     # Color
+    @overload
+    def add_color_quantity(
+        self,
+        name: str,
+        values: ArrayLike,
+        defined_on: Literal["texture"],
+        param_name: str | None = None,
+        image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
+        **color_args: Unpack[ColorQuantityArgs],
+    ) -> SurfaceMeshTextureColorQuantity: ...
+
+    @overload
+    def add_color_quantity(
+        self,
+        name: str,
+        values: ArrayLike,
+        defined_on: Literal["vertices", "faces"] | str = "vertices",
+        param_name: str | None = None,
+        image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
+        **color_args: Unpack[ColorQuantityArgs],
+    ) -> SurfaceMeshColorQuantity: ...
+
     def add_color_quantity(
         self,
         name: str,
@@ -351,28 +525,23 @@ class SurfaceMesh(Structure):
         param_name: str | None = None,
         image_origin: Literal["lower_left", "upper_left"] | str = "upper_left",
         **color_args: Unpack[ColorQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if defined_on != "texture" and (len(values_arr.shape) != 2 or values_arr.shape[1] != 3):
-            raise ValueError("'values' should be an Nx3 array")
-
+    ) -> SurfaceMeshColorQuantity:
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-            q = self.bound_instance.add_vertex_color_quantity(name, values_arr)
+            values_arr = as_validated_array(values, (self.n_vertices(), 3), name="values")
+            raw_q = self.bound_instance.add_vertex_color_quantity(name, values_arr)
+            q: SurfaceMeshColorQuantity = SurfaceMeshColorQuantity(raw_q, self)
         elif defined_on == "faces":
-            if values_arr.shape[0] != self.n_faces():
-                raise ValueError("'values' should be a length n_faces array")
-            q = self.bound_instance.add_face_color_quantity(name, values_arr)
+            values_arr = as_validated_array(values, (self.n_faces(), 3), name="values")
+            raw_q = self.bound_instance.add_face_color_quantity(name, values_arr)
+            q = SurfaceMeshColorQuantity(raw_q, self)
         elif defined_on == "texture":
-            check_is_image3(values_arr)
-            dimY = values_arr.shape[0]
-            dimX = values_arr.shape[1]
+            values_arr = as_validated_array(values, (None, None, 3), name="values")
+            dimY, dimX = values_arr.shape[:2]
             if not isinstance(param_name, str):
                 raise ValueError(
                     "when adding a quantity defined in a texture, you must pass 'param_name' as a string giving the name of a parameterization quantity on this structure, which provides the UV coords"
                 )
-            q = self.bound_instance.add_texture_color_quantity(
+            raw_q = self.bound_instance.add_texture_color_quantity(
                 name,
                 param_name,
                 dimX,
@@ -380,6 +549,7 @@ class SurfaceMesh(Structure):
                 values_arr.reshape(-1, 3),
                 to_enum(psb.ImageOrigin, image_origin),
             )
+            q = SurfaceMeshTextureColorQuantity(raw_q, self)
         else:
             raise ValueError(
                 "bad `defined_on` value {}, should be one of ['vertices', 'faces', 'texture']".format(defined_on)
@@ -391,6 +561,7 @@ class SurfaceMesh(Structure):
         process_color_args(self, q, cast(ColorArgsBase, color_args))
         process_texture_map_args(self, q, color_args)
         check_all_args_processed(self, q, color_args)
+        return q
 
     # Distance
     # [deprecated], this is just a special set of options for a scalar quantity now
@@ -405,21 +576,17 @@ class SurfaceMesh(Structure):
         stripe_size: float | None = None,
         stripe_size_relative: bool = True,
         cmap: Any = None,
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 1:
-            raise ValueError("'values' should be a length-N array")
-
+    ) -> SurfaceMeshScalarQuantity:
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-
+            values_arr = as_validated_array(values, (self.n_vertices(),), name="values")
             if signed:
-                q = self.bound_instance.add_vertex_signed_distance_quantity(name, values_arr)
+                raw_q = self.bound_instance.add_vertex_signed_distance_quantity(name, values_arr)
             else:
-                q = self.bound_instance.add_vertex_distance_quantity(name, values_arr)
+                raw_q = self.bound_instance.add_vertex_distance_quantity(name, values_arr)
         else:
             raise ValueError("bad `defined_on` value {}, should be one of ['vertices']".format(defined_on))
+
+        q = SurfaceMeshScalarQuantity(raw_q, self)
 
         # Support optional params
         if enabled is not None:
@@ -430,6 +597,7 @@ class SurfaceMesh(Structure):
             q.set_map_range(vminmax)
         if cmap is not None:
             q.set_color_map(cmap)
+        return q
 
     # Parameterization
     def add_parameterization_quantity(
@@ -439,30 +607,26 @@ class SurfaceMesh(Structure):
         defined_on: Literal["vertices", "corners"] | str = "vertices",
         coords_type: Literal["unit", "world"] | str = "unit",
         **parameterization_args: Unpack[ParameterizationQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 2 or values_arr.shape[1] != 2:
-            raise ValueError("'values' should be an (Nx2) array")
-
-        # parse the coords type in to an enum
+    ) -> SurfaceMeshParameterizationQuantity:
         coords_type_enum = to_enum(psb.ParamCoordsType, coords_type)
 
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-            q = self.bound_instance.add_vertex_parameterization_quantity(name, values_arr, coords_type_enum)
+            values_arr = as_validated_array(values, (self.n_vertices(), 2), name="values")
+            raw_q = self.bound_instance.add_vertex_parameterization_quantity(name, values_arr, coords_type_enum)
         elif defined_on == "corners":
-            if values_arr.shape[0] != self.n_corners():
-                raise ValueError("'values' should be a length n_faces array")
-            q = self.bound_instance.add_corner_parameterization_quantity(name, values_arr, coords_type_enum)
+            values_arr = as_validated_array(values, (self.n_corners(), 2), name="values")
+            raw_q = self.bound_instance.add_corner_parameterization_quantity(name, values_arr, coords_type_enum)
         else:
             raise ValueError("bad `defined_on` value {}, should be one of ['vertices', 'corners']".format(defined_on))
+
+        q = SurfaceMeshParameterizationQuantity(raw_q, self)
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, parameterization_args))
         process_parameterization_args(self, q, cast(ParameterizationArgsBase, parameterization_args))
         check_all_args_processed(self, q, parameterization_args)
+        return q
 
     # Vector
     def add_vector_quantity(
@@ -472,43 +636,31 @@ class SurfaceMesh(Structure):
         defined_on: Literal["vertices", "faces"] | str = "vertices",
         vectortype: Literal["standard", "ambient"] | str = "standard",
         **vector_args: Unpack[VectorQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 2 or values_arr.shape[1] not in [2, 3]:
-            raise ValueError("'values' should be an Nx3 array (or Nx2 for 2D)")
-
+    ) -> SurfaceMeshVectorQuantity:
+        vec_type = to_enum(psb.VectorType, vectortype)
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-
+            values_arr = as_validated_array(values, (self.n_vertices(), (2, 3)), name="values")
             if values_arr.shape[1] == 2:
-                q = self.bound_instance.add_vertex_vector_quantity2D(
-                    name, values_arr, to_enum(psb.VectorType, vectortype)
-                )
-            elif values_arr.shape[1] == 3:
-                q = self.bound_instance.add_vertex_vector_quantity(
-                    name, values_arr, to_enum(psb.VectorType, vectortype)
-                )
-
+                raw_q = self.bound_instance.add_vertex_vector_quantity2D(name, values_arr, vec_type)
+            else:
+                raw_q = self.bound_instance.add_vertex_vector_quantity(name, values_arr, vec_type)
         elif defined_on == "faces":
-            if values_arr.shape[0] != self.n_faces():
-                raise ValueError("'values' should be a length n_faces array")
-
+            values_arr = as_validated_array(values, (self.n_faces(), (2, 3)), name="values")
             if values_arr.shape[1] == 2:
-                q = self.bound_instance.add_face_vector_quantity2D(
-                    name, values_arr, to_enum(psb.VectorType, vectortype)
-                )
-            elif values_arr.shape[1] == 3:
-                q = self.bound_instance.add_face_vector_quantity(name, values_arr, to_enum(psb.VectorType, vectortype))
-
+                raw_q = self.bound_instance.add_face_vector_quantity2D(name, values_arr, vec_type)
+            else:
+                raw_q = self.bound_instance.add_face_vector_quantity(name, values_arr, vec_type)
         else:
             raise ValueError("bad `defined_on` value {}, should be one of ['vertices', 'faces']".format(defined_on))
+
+        q = SurfaceMeshVectorQuantity(raw_q, self)
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, vector_args))
         process_vector_args(self, q, cast(VectorArgsBase, vector_args))
         check_all_args_processed(self, q, vector_args)
+        return q
 
     def add_tangent_vector_quantity(
         self,
@@ -520,67 +672,46 @@ class SurfaceMesh(Structure):
         defined_on: Literal["vertices", "faces"] | str = "vertices",
         vectortype: Literal["standard", "ambient"] | str = "standard",
         **vector_args: Unpack[VectorQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        basisX_arr = np.asarray(basisX)
-        basisY_arr = np.asarray(basisY)
-        if len(values_arr.shape) != 2 or values_arr.shape[1] != 2:
-            raise ValueError("'values' should be an Nx2 array")
-        if len(basisX_arr.shape) != 2 or basisX_arr.shape[1] != 3:
-            raise ValueError("'basisX' should be an Nx3 array")
-        if len(basisY_arr.shape) != 2 or basisY_arr.shape[1] != 3:
-            raise ValueError("'basisY' should be an Nx3 array")
-
+    ) -> SurfaceMeshTangentVectorQuantity:
         if defined_on == "vertices":
-            if values_arr.shape[0] != self.n_vertices():
-                raise ValueError("'values' should be a length n_vertices array")
-            if basisX_arr.shape[0] != self.n_vertices():
-                raise ValueError("'basisX' should be a length n_vertices array")
-            if basisY_arr.shape[0] != self.n_vertices():
-                raise ValueError("'basisY' should be a length n_vertices array")
-
-            q = self.bound_instance.add_vertex_tangent_vector_quantity(
-                name, values_arr, basisX_arr, basisY_arr, n_sym, to_enum(psb.VectorType, vectortype)
-            )
-
+            n_elem = self.n_vertices()
+            add_fn = self.bound_instance.add_vertex_tangent_vector_quantity
         elif defined_on == "faces":
-            if values_arr.shape[0] != self.n_faces():
-                raise ValueError("'values' should be a length n_faces array")
-            if basisX_arr.shape[0] != self.n_faces():
-                raise ValueError("'basisX' should be a length n_faces array")
-            if basisY_arr.shape[0] != self.n_faces():
-                raise ValueError("'basisY' should be a length n_faces array")
-
-            q = self.bound_instance.add_face_tangent_vector_quantity(
-                name, values_arr, basisX_arr, basisY_arr, n_sym, to_enum(psb.VectorType, vectortype)
-            )
-
+            n_elem = self.n_faces()
+            add_fn = self.bound_instance.add_face_tangent_vector_quantity
         else:
             raise ValueError("bad `defined_on` value {}, should be one of ['vertices', 'faces']".format(defined_on))
 
+        values_arr = as_validated_array(values, (n_elem, 2), name="values")
+        basisX_arr = as_validated_array(basisX, (n_elem, 3), name="basisX")
+        basisY_arr = as_validated_array(basisY, (n_elem, 3), name="basisY")
+        raw_q = add_fn(name, values_arr, basisX_arr, basisY_arr, n_sym, to_enum(psb.VectorType, vectortype))
+
+        q = SurfaceMeshTangentVectorQuantity(raw_q, self)
+
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, vector_args))
         process_vector_args(self, q, cast(VectorArgsBase, vector_args))
         check_all_args_processed(self, q, vector_args)
+        return q
 
     def add_one_form_vector_quantity(
         self, name: str, values: ArrayLike, orientations: ArrayLike, **vector_args: Any
-    ) -> None:
-        values_arr = np.asarray(values)
-        orientations_arr = np.asarray(orientations)
-        if len(values_arr.shape) != 1 or values_arr.shape[0] != self.n_edges():
-            raise ValueError("'values' should be length n_edges array")
-        if len(orientations_arr.shape) != 1 or orientations_arr.shape[0] != self.n_edges():
-            raise ValueError("'orientations' should be length n_edges array")
+    ) -> SurfaceMeshOneFormVectorQuantity:
+        values_arr = as_validated_array(values, (self.n_edges(),), name="values")
+        orientations_arr = as_validated_array(orientations, (self.n_edges(),), name="orientations")
 
-        q = self.bound_instance.add_one_form_tangent_vector_quantity(name, values_arr, orientations_arr)
+        q = SurfaceMeshOneFormVectorQuantity(
+            self.bound_instance.add_one_form_tangent_vector_quantity(name, values_arr, orientations_arr), self
+        )
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, vector_args))
         process_vector_args(self, q, cast(VectorArgsBase, vector_args))
         check_all_args_processed(self, q, vector_args)
+        return q
 
 
 def register_surface_mesh(
@@ -591,6 +722,7 @@ def register_surface_mesh(
     color: ArrayLike | None = None,
     edge_color: ArrayLike | None = None,
     smooth_shade: bool | None = None,
+    shade_style: Literal["smooth", "flat"] | str | None = None,
     edge_width: float | None = None,
     material: str | None = None,
     back_face_policy: Literal["identical", "different", "custom", "cull"] | str | None = None,
@@ -615,6 +747,8 @@ def register_surface_mesh(
         p.set_edge_width(edge_width)
     if smooth_shade is not None:
         p.set_smooth_shade(smooth_shade)
+    if shade_style is not None:
+        p.set_shade_style(shade_style)
     if material is not None:
         p.set_material(material)
     if back_face_policy is not None:
@@ -646,3 +780,6 @@ def get_surface_mesh(name: str) -> SurfaceMesh:
 def has_surface_mesh(name: str) -> bool:
     """Check if a surface mesh exists by name"""
     return psb.has_surface_mesh(name)
+
+
+_register_structure_type(psb.SurfaceMesh, "Surface Mesh", lambda inst: SurfaceMesh(instance=inst))

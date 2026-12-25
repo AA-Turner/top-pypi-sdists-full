@@ -87,6 +87,7 @@ from cayu.budgets.billing import (
     BillingIdentity,
     BillingIdentityState,
     ResolvedBillingIdentity,
+    completed_billing_identity,
     copy_billing_identity,
     resolved_billing_identity,
 )
@@ -340,8 +341,6 @@ def _execution_identity_payload(
 class _PublishableBudgetReservationAuthority:
     reservation_id: str
     record: BudgetReservationRecord
-    settlement_fallback: BudgetSettlementFallback
-    billing_identity: BillingIdentity | None
 
 
 def _new_publishable_budget_reservation_authority(
@@ -441,16 +440,21 @@ def _new_publishable_budget_reservation_authority(
         expiration is not None and expiration.billing_identity != conservative.billing_identity
     ):
         raise RuntimeError("Budget publication changed fallback billing authority.")
+    settlement_fallback = BudgetSettlementFallback(
+        settled_at=conservative.settled_at,
+        reconciliation_reason=conservative.reason or raw_fallback.reconciliation_reason,
+        release_reason=release.reason or raw_fallback.release_reason,
+        expiration_reason=(None if expiration is None else expiration.reason),
+    )
+    ledger_billing_identity = copy_billing_identity(conservative.billing_identity)
     return _PublishableBudgetReservationAuthority(
         reservation_id=reservation_id,
-        record=record,
-        settlement_fallback=BudgetSettlementFallback(
-            settled_at=conservative.settled_at,
-            reconciliation_reason=conservative.reason or raw_fallback.reconciliation_reason,
-            release_reason=release.reason or raw_fallback.release_reason,
-            expiration_reason=(None if expiration is None else expiration.reason),
+        record=record.model_copy(
+            update={
+                "settlement_fallback": settlement_fallback,
+                "billing_identity": ledger_billing_identity,
+            }
         ),
-        billing_identity=copy_billing_identity(conservative.billing_identity),
     )
 
 
@@ -746,9 +750,44 @@ def _released_before_dispatch_under_another_reason(record: BudgetReservationReco
     )
 
 
-def _validate_ledger_reservation_against_recovery_context(
+async def _reserved_billing_identity(
+    session_store: SessionStore,
+    record: BudgetReservationRecord,
+) -> BillingIdentity:
+    """Check the reconciled identity against its pre-dispatch reservation event."""
+
+    after: int | None = None
+    while True:
+        query = EventQuery(
+            session_id=record.session_id,
+            event_type=EventType.BUDGET_RESERVED,
+            model_step_id=record.model_step_id,
+            budget_limit_id=record.budget_limit_id,
+            after_sequence=after,
+        )
+        rows = await session_store.query_events(query)
+        for row in rows:
+            payload = row.event.payload
+            if (
+                payload.get("reservation_id") == record.reservation_id
+                and payload.get("model_attempt_id") == record.model_attempt_id
+                and payload.get("accepted") is True
+            ):
+                try:
+                    reserved = BillingIdentity.model_validate(payload.get("billing_identity"))
+                    completed_billing_identity(reserved, record.billing_identity)
+                except (TypeError, ValueError):
+                    raise RuntimeError("Budget ledger changed its reservation authority.") from None
+                return reserved
+        if len(rows) < query.limit:
+            raise RuntimeError("Budget ledger changed its reservation authority.")
+        after = rows[-1].sequence
+
+
+async def _validate_ledger_reservation_against_recovery_context(
     record: BudgetReservationRecord,
     *,
+    session_store: SessionStore,
     context: BudgetReservationRecoveryContext,
     dispatch_id: str,
 ) -> BudgetReservationRecord:
@@ -762,7 +801,23 @@ def _validate_ledger_reservation_against_recovery_context(
         raise RuntimeError("Budget ledger changed its reservation authority.") from None
     if record.dispatch_id not in {None, dispatch_id}:
         raise RuntimeError("Budget ledger changed its reservation authority.")
-    if budget_reservation_authority_sha256(record) != context.reservation_authority_sha256:
+    if budget_reservation_authority_sha256(record) == context.reservation_authority_sha256:
+        return record
+    if record.status != "reconciled" or record.billing_identity is None:
+        raise RuntimeError("Budget ledger changed its reservation authority.")
+
+    # Reconciliation may add completion evidence and narrow pricing contexts.
+    # Keep the ledger's request fields in the digest: JSON true and 1 compare
+    # equal in Python but are distinct reservation authority.
+    reserved = await _reserved_billing_identity(session_store, record)
+    request_identity = record.billing_identity.model_copy(
+        update={
+            "completion_evidence": reserved.completion_evidence,
+            "pricing_contexts": reserved.pricing_contexts,
+        }
+    )
+    original = record.model_copy(update={"billing_identity": request_identity})
+    if budget_reservation_authority_sha256(original) != context.reservation_authority_sha256:
         raise RuntimeError("Budget ledger changed its reservation authority.")
     return record
 
@@ -905,7 +960,7 @@ def add_budget_failure_note(
     authoritative_failure: BaseException,
     *,
     operation: str,
-    accounting_failure: Exception,
+    accounting_failure: BaseException,
 ) -> None:
     note = (
         f"Budget {operation} also failed: {type(accounting_failure).__name__}: {accounting_failure}"
@@ -1144,6 +1199,48 @@ def _reconciliation_pricing_evidence(
     )
 
 
+def _publication_safe_model_completion_reconciliation(
+    event: Event,
+    reservation: BudgetStepReservation,
+    *,
+    prepare_event: Callable[[Event], Event],
+    settled_at: datetime,
+) -> BudgetReconciliation:
+    exact = _model_completion_reconciliation(
+        event,
+        reservation,
+        settled_at=settled_at,
+    )
+    try:
+        return _publication_safe_reconciliation(
+            prepare_event,
+            reservation=reservation,
+            reconciliation=exact,
+        )
+    except ValueError as exact_error:
+        fallback = budget_reconciliation_preview(
+            _accounting_reservation_record(reservation),
+            actual_amount=reservation.record.reserved_amount,
+            settlement_kind="conservative",
+            reason=reservation.record.settlement_fallback.reconciliation_reason,
+            occurred_at=settled_at,
+            billing_identity=exact.billing_identity,
+        )
+        try:
+            return _publication_safe_reconciliation(
+                prepare_event,
+                reservation=reservation,
+                reconciliation=fallback,
+            )
+        except Exception as fallback_error:
+            add_exception_note_safely(
+                exact_error,
+                "The prevalidated conservative model-budget publication fallback "
+                f"also failed: {type(fallback_error).__name__}.",
+            )
+            raise exact_error from fallback_error
+
+
 def _model_completion_with_budget_settlement_evidence(
     event: Event,
     reservations: tuple[BudgetStepReservation, ...],
@@ -1164,46 +1261,19 @@ def _model_completion_with_budget_settlement_evidence(
     if not reservations and event.type == EventType.MODEL_COMPLETED:
         return prepared_event
 
-    reconciliations: list[BudgetReconciliation] = []
-    for reservation in reservations:
-        exact = _model_completion_reconciliation(
+    reconciliations = tuple(
+        _publication_safe_model_completion_reconciliation(
             event,
             reservation,
+            prepare_event=prepare_event,
             settled_at=settled_at,
         )
-        try:
-            reconciliation = _publication_safe_reconciliation(
-                prepare_event,
-                reservation=reservation,
-                reconciliation=exact,
-            )
-        except ValueError as exact_error:
-            fallback = budget_reconciliation_preview(
-                _accounting_reservation_record(reservation),
-                actual_amount=reservation.record.reserved_amount,
-                settlement_kind="conservative",
-                reason=reservation.record.settlement_fallback.reconciliation_reason,
-                occurred_at=settled_at,
-                billing_identity=exact.billing_identity,
-            )
-            try:
-                reconciliation = _publication_safe_reconciliation(
-                    prepare_event,
-                    reservation=reservation,
-                    reconciliation=fallback,
-                )
-            except Exception as fallback_error:
-                add_exception_note_safely(
-                    exact_error,
-                    "The prevalidated conservative model-budget publication fallback "
-                    f"also failed: {type(fallback_error).__name__}.",
-                )
-                raise exact_error from fallback_error
-        reconciliations.append(reconciliation)
+        for reservation in reservations
+    )
 
     return _model_completion_with_reconciliation_evidence(
         prepared_event,
-        reconciliations=tuple(reconciliations),
+        reconciliations=reconciliations,
         reservation_ids=tuple(reservation.record.reservation_id for reservation in reservations),
         prepare_event=prepare_event,
     )
@@ -2071,8 +2141,9 @@ class RunLimitController:
             raw_record = await self._budget_ledger.load_reservation(reservation_id)
             if raw_record is None:
                 raise KeyError(f"Budget reservation not found: {reservation_id}")
-            record = _validate_ledger_reservation_against_recovery_context(
+            record = await _validate_ledger_reservation_against_recovery_context(
                 raw_record,
+                session_store=self._session_store,
                 context=context,
                 dispatch_id=authority.model_attempt_id,
             )
@@ -2258,8 +2329,9 @@ class RunLimitController:
             raw_record = await self._budget_ledger.load_reservation(reservation_id)
             if raw_record is None:
                 raise KeyError(f"Budget reservation not found: {reservation_id}")
-            record = _validate_ledger_reservation_against_recovery_context(
+            record = await _validate_ledger_reservation_against_recovery_context(
                 raw_record,
+                session_store=self._session_store,
                 context=context,
                 dispatch_id=model_attempt_identity.model_attempt_id,
             )
@@ -3240,7 +3312,7 @@ class RunLimitController:
                     reservation_ttl_seconds=self.reservation_ttl_seconds,
                     binding=binding,
                 )
-                ledger_billing_identity = copy_billing_identity(authority.billing_identity)
+                ledger_billing_identity = copy_billing_identity(authority.record.billing_identity)
                 try:
                     if (
                         expected_billing_identity is None
@@ -3260,7 +3332,7 @@ class RunLimitController:
                                 settlement_event_payload,
                                 "settlement_event_payload",
                             ),
-                            settlement_fallback=authority.settlement_fallback,
+                            settlement_fallback=authority.record.settlement_fallback,
                             effective_at=reservation_effective_at,
                         )
                     else:
@@ -3277,7 +3349,7 @@ class RunLimitController:
                                 settlement_event_payload,
                                 "settlement_event_payload",
                             ),
-                            settlement_fallback=authority.settlement_fallback,
+                            settlement_fallback=authority.record.settlement_fallback,
                             requested_amount=expected_requested_amount,
                             billing_identity=ledger_billing_identity,
                             effective_at=reservation_effective_at,
@@ -3298,8 +3370,8 @@ class RunLimitController:
                     model=effective_model,
                     environment_name=environment_name,
                     settlement_event_payload=settlement_event_payload,
-                    settlement_fallback=authority.settlement_fallback,
-                    billing_identity=authority.billing_identity,
+                    settlement_fallback=authority.record.settlement_fallback,
+                    billing_identity=authority.record.billing_identity,
                     expected_requested_amount=expected_requested_amount,
                 )
                 reservation: BudgetStepReservation | None = None
@@ -3902,8 +3974,9 @@ class RunLimitController:
                 raw_record = await self._budget_ledger.load_reservation(reservation_id)
                 if raw_record is None:
                     raise KeyError(f"Budget reservation not found: {reservation_id}")
-                record = _validate_ledger_reservation_against_recovery_context(
+                record = await _validate_ledger_reservation_against_recovery_context(
                     raw_record,
+                    session_store=self._session_store,
                     context=context,
                     dispatch_id=dispatch_id,
                 )
@@ -4053,8 +4126,9 @@ class RunLimitController:
                     "Model-completion budget reservation has no durable terminal authority: "
                     f"{reservation_id}"
                 )
-            record = _validate_ledger_reservation_against_recovery_context(
+            record = await _validate_ledger_reservation_against_recovery_context(
                 raw_record,
+                session_store=self._session_store,
                 context=context,
                 dispatch_id=dispatch_id,
             )
@@ -4128,8 +4202,9 @@ class RunLimitController:
             raw_record = await self._budget_ledger.load_reservation(reservation_id)
             if raw_record is None:
                 raise KeyError(f"Budget reservation not found: {reservation_id}")
-            record = _validate_ledger_reservation_against_recovery_context(
+            record = await _validate_ledger_reservation_against_recovery_context(
                 raw_record,
+                session_store=self._session_store,
                 context=context,
                 dispatch_id=dispatch_id,
             )
@@ -4428,16 +4503,12 @@ class RunLimitController:
         for reservation in reservations:
             record = reservation.record
             if record.status == "active":
-                expected = _model_completion_reconciliation(
-                    prepared_event,
-                    reservation,
-                    settled_at=settled_at,
-                )
                 reconciliations.append(
-                    _publication_safe_reconciliation(
-                        self._event_writer.prepare,
-                        reservation=reservation,
-                        reconciliation=expected,
+                    _publication_safe_model_completion_reconciliation(
+                        prepared_event,
+                        reservation,
+                        prepare_event=self._event_writer.prepare,
+                        settled_at=settled_at,
                     )
                 )
                 continue
@@ -4556,8 +4627,9 @@ class RunLimitController:
             record = await self._budget_ledger.load_reservation(context.reservation_id)
             if record is None:
                 raise KeyError(f"Budget reservation not found: {context.reservation_id}")
-            record = _validate_ledger_reservation_against_recovery_context(
+            record = await _validate_ledger_reservation_against_recovery_context(
                 record,
+                session_store=self._session_store,
                 context=context,
                 dispatch_id=dispatch_id,
             )
@@ -4887,7 +4959,7 @@ class RunLimitController:
                 raise failure
             result = operation_task.result()
             if (heartbeat_failure := await cancel_and_join(heartbeat_task)) is not None:
-                raise heartbeat_failure
+                return result, heartbeat_failure
             try:
                 await self.renew_reservations(reservations)
             except BudgetReservationLeaseLost as exc:
@@ -5179,6 +5251,13 @@ class RunLimitController:
             agent_name=agent_name,
             environment_name=environment_name,
         )
+
+        if settlement_failure is not None and lease_failure is not None:
+            add_budget_failure_note(
+                settlement_failure,
+                operation="reservation renewal",
+                accounting_failure=lease_failure,
+            )
 
         if settlement_cancellation is not None:
             propagated_cancellation = (
@@ -5790,7 +5869,7 @@ class RunLimitController:
                     reservation_ttl_seconds=self.reservation_ttl_seconds,
                     binding=binding,
                 )
-                ledger_billing_identity = copy_billing_identity(authority.billing_identity)
+                ledger_billing_identity = copy_billing_identity(authority.record.billing_identity)
                 try:
                     if (
                         allowance is None
@@ -5808,7 +5887,7 @@ class RunLimitController:
                             model_attempt_identity=ledger_model_attempt_identity,
                             environment_name=environment_name,
                             settlement_event_payload=ledger_settlement_event_payload,
-                            settlement_fallback=authority.settlement_fallback,
+                            settlement_fallback=authority.record.settlement_fallback,
                             effective_at=reservation_effective_at,
                         )
                     else:
@@ -5822,7 +5901,7 @@ class RunLimitController:
                             model_attempt_identity=ledger_model_attempt_identity,
                             environment_name=environment_name,
                             settlement_event_payload=ledger_settlement_event_payload,
-                            settlement_fallback=authority.settlement_fallback,
+                            settlement_fallback=authority.record.settlement_fallback,
                             requested_amount=expected_requested_amount,
                             billing_identity=ledger_billing_identity,
                             effective_at=reservation_effective_at,
@@ -5843,8 +5922,8 @@ class RunLimitController:
                     model=model,
                     environment_name=environment_name,
                     settlement_event_payload=expected_settlement_event_payload,
-                    settlement_fallback=authority.settlement_fallback,
-                    billing_identity=authority.billing_identity,
+                    settlement_fallback=authority.record.settlement_fallback,
+                    billing_identity=authority.record.billing_identity,
                     expected_requested_amount=expected_requested_amount,
                 )
                 reservation: BudgetStepReservation | None = None

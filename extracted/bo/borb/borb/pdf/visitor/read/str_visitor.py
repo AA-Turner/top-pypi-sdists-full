@@ -1,14 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Visitor class for reading and parsing string objects in a PDF byte stream.
-
-`StrVisitor` extends `ReadVisitor` to identify and process string objects
-within a PDF, converting them into Python strings. Using the visitor pattern,
-`StrVisitor` traverses PDF nodes, extracting and decoding string values
-according to the PDF specification, allowing for structured handling of
-text content in the document.
-"""
+"""Read parenthesized PDF strings."""
 
 import typing
 
@@ -17,15 +9,7 @@ from borb.pdf.visitor.read.read_visitor import ReadVisitor
 
 
 class StrVisitor(ReadVisitor):
-    """
-    Visitor class for reading and parsing string objects in a PDF byte stream.
-
-    `StrVisitor` extends `ReadVisitor` to identify and process string objects
-    within a PDF, converting them into Python strings. Using the visitor pattern,
-    `StrVisitor` traverses PDF nodes, extracting and decoding string values
-    according to the PDF specification, allowing for structured handling of
-    text content in the document.
-    """
+    """Read parenthesized PDF strings."""
 
     __STR_CLOSE_BRACKET = b")"
     __STR_OPEN_BRACKET = b"("
@@ -45,17 +29,11 @@ class StrVisitor(ReadVisitor):
     def visit(
         self, node: typing.Union[int, PDFType]
     ) -> typing.Optional[typing.Tuple[PDFType, int]]:
-        """
-        Traverse the PDF document tree using the visitor pattern.
+        """Read a parenthesized PDF string from a byte offset.
 
-        This method is called when a node does not have a specialized handler.
-        Subclasses can override this method to provide default behavior or logging
-        for unsupported nodes. If any operation is performed on the node (e.g.,
-        writing or persisting), the method returns `True`. Otherwise, it returns
-        `False` to indicate that the visitor did not process the node.
+        Return the parsed string as Latin-1 text.
 
-        :param node:    the node (PDFType) to be processed
-        :return:        True if the visitor processed the node False otherwise
+        Return the parsed value and next byte offset, or None if not recognized.
         """
         if not isinstance(node, int):
             return None
@@ -101,11 +79,29 @@ class StrVisitor(ReadVisitor):
                     j += 2
                     continue
 
-                # \ddd                  Character code ddd (octal)
-                try:
-                    tmp: bytes = self.get_bytes()[j : j + 3]
-                except:
-                    pass
+                if nxt_ch in (b"\r", b"\n"):
+                    j += 3 if self.get_bytes()[j + 1 : j + 3] == b"\r\n" else 2
+                    continue
+                # A literal byte may be encoded as one to three octal digits.
+                if nxt_ch and nxt_ch in b"01234567":
+                    end = j + 2
+                    while (
+                        end < min(j + 4, len(self.get_bytes()))
+                        and self.get_bytes()[end] in b"01234567"
+                    ):
+                        end += 1
+                    retval += bytes([int(self.get_bytes()[j + 1 : end], 8) & 255])
+                    j = end
+                    continue
+                # For an unknown escape, ignore the backslash.
+                j += 1
+                continue
+            if not ch:
+                return None
+            if ch == b"\r":
+                retval += b"\n"
+                j += 2 if self.get_bytes()[j : j + 2] == b"\r\n" else 1
+                continue
 
             # update nesting depth
             if ch == b"(":
@@ -123,4 +119,13 @@ class StrVisitor(ReadVisitor):
             j += 1
 
         # return
+        from borb.pdf.visitor.read.facade.document_level_facade_visitor import (
+            DocumentLevelFacadeVisitor,
+        )
+
+        facade = self.get_parent()
+        if isinstance(facade, DocumentLevelFacadeVisitor):
+            plaintext = facade.decrypt_string(retval)
+            if plaintext is not None:
+                retval = plaintext
         return retval.decode(encoding="latin-1"), j + 1

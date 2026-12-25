@@ -33,7 +33,9 @@ from ....foundation.tls.tls import ssl_context
 from ...agent_session import AGENT_SESSION_HEADER
 from ...keep_secrets import can_server_keep_over, get_compared_fields, get_keep_reason, note_answer, note_hidden
 from ...own_credentials import to_redacted_json
+from ...routes import is_metrics_post
 from ....foundation.keep_secrets import KEEP_SECRETS_HEADER, format_keep_reason
+from .metrics_post import GZIP_REFUSED, MetricsPosts, add_async_ack
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
 from ...settings.settings import Settings, stamp_token_device
@@ -218,6 +220,7 @@ class Transport(_TransportParts):
         #: Called with each write's path before it is sent, never raising: a run-token write opens its uploader slot
         #: first (D19b). Its client sets it.
         self.write_watch: Callable[[str], None] | None = None
+        self.metrics_posts = MetricsPosts()
 
     # -- lifecycle ----------------------------------------------------------
     def _build_http_client(self) -> httpx.Client:
@@ -299,6 +302,10 @@ class Transport(_TransportParts):
             raw_body = bytes(content)
         else:
             raw_body = b"" if json_body is None else self._encode_json_body(method, path, json_body)
+        is_metrics = json_body is not None and is_metrics_post(method, path)
+        packed = self.metrics_posts.pack(self, raw_body) if is_metrics else None
+        if is_metrics:
+            extra_headers = add_async_ack(extra_headers)
         # Client identity: what this transport was built with, unless the caller bound a
         # per-request override. Read per request: the hosted MCP memoizes one transport per
         # token for many callers, so a construction-time identity would report the SERVER's
@@ -313,16 +320,25 @@ class Transport(_TransportParts):
         )
         retry = idempotent if idempotent is not None else method.upper() in {"GET", "PUT"}
         try:
+            send = dict(params=params, timeout=timeout, retry=retry)
             resp, attempt, started = self._send_with_retries(
-                method, path, headers=headers, params=params, timeout=timeout, retry=retry,
-                content=raw_body if json_body is not None or content is not None else None,
+                method, path, **send,
+                headers=headers if packed is None else {**headers, "Content-Encoding": "gzip"},
+                content=packed or (raw_body if json_body is not None or content is not None else None),
             )
+            if packed is not None and resp.status_code in GZIP_REFUSED:
+                refused = resp.status_code  # nothing was stored: the same body plain gets the real answer
+                resp, attempt, started = self._send_with_retries(method, path, **send, headers=headers, content=raw_body)
+                if resp.status_code != refused:
+                    self.metrics_posts.note_gzip_refused()
+            if is_metrics and resp.status_code == 202:
+                self.metrics_posts.has_late_answers = True
             return self._settle_response(
                 resp, method, path, attempt=attempt, started=started, override=override,
                 client_identity=client_identity, headers=headers, is_redirect_expected=is_redirect_expected,
             )
         except errors.RosError as exc:
-            # The bytes that left, as the server measures its key cap (T9.1, E12).
+            # The body as the server measures its key cap (T9.1, E12): opened, when it left as gzip.
             exc.sent_body_bytes = len(raw_body)
             raise
 

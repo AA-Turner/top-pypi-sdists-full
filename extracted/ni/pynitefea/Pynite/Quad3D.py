@@ -625,11 +625,42 @@ class Quad3D:
                 # matrix
                 ke_exp[m, n] = ke[i, j]
 
-        # Add the drilling degree of freedom's weak spring
-        ke_exp[5, 5] = ke_rz
-        ke_exp[11, 11] = ke_rz
-        ke_exp[17, 17] = ke_rz
-        ke_exp[23, 23] = ke_rz
+        # Derivatives of the bilinear shape functions with respect to local x
+        # (row 0) and y (row 1), evaluated at the element's center
+        # (xi = eta = 0). These are used below to find the element's in-plane
+        # rotation for the drilling degree of freedom's weak spring.
+        dH = inv(self.J(0, 0)) @ (1/4*np.array([[-1,  1, 1, -1],
+                                                [-1, -1, 1,  1]]))
+
+        # Row vector that relates the element's 24 local nodal displacements
+        # to the in-plane rotation at the element's center, omega, where
+        # omega = 1/2*(dv/dx - du/dy). Omega is a rotation about the local z
+        # axis (the same axis as the drilling degree of freedom), computed
+        # from the in-plane translations u and v. Each of the element's four
+        # nodes (i, j, m, n) contributes through its u and v terms; all other
+        # terms are zero.
+        omega_row = np.zeros(24)
+        for node in range(4):  # 0 = i, 1 = j, 2 = m, 3 = n
+            omega_row[6*node + 0] = -0.5*dH[1, node]  # This node's u weight: -1/2*dN/dy
+            omega_row[6*node + 1] =  0.5*dH[0, node]  # This node's v weight: +1/2*dN/dx
+
+        # Add the drilling degree of freedom's weak spring. Rather than
+        # restraining each node's drilling rotation (theta_z) directly, which
+        # resists rigid body rotation of the element and leaves it out of
+        # equilibrium (Issue #102), the spring acts on the difference between
+        # each node's theta_z and the element's in-plane rotation, omega
+        # (a simplified form of the Hughes & Brezzi drilling formulation,
+        # with omega taken at the element's center). This difference is zero
+        # under rigid body rotation, so the spring only resists a node
+        # spinning differently from the material around it.
+        for node in range(4):  # 0 = i, 1 = j, 2 = m, 3 = n
+
+            # Row vector giving (theta_z - omega) for this node
+            drill_row = -omega_row
+            drill_row[6*node + 5] = 1.0
+
+            # Add the spring's stiffness: ke_rz*(theta_z - omega)^2 strain energy
+            ke_exp += ke_rz*np.outer(drill_row, drill_row)
 
         # Invert the local +y bending sign convention to match Pynite's
         ke_exp[[4, 10, 16, 22], :] *= -1
@@ -768,6 +799,10 @@ class Quad3D:
                     # Sum the pressures
                     p -= factor*pressure[0]
 
+        # With no pressure in this load combination, the fixed end reactions are all zero
+        if p == 0:
+            return np.zeros((24, 1))
+
         fer = (Hw(-gp, -gp).T*p*det(self.J(-gp, -gp))
              + Hw( gp, -gp).T*p*det(self.J( gp, -gp))
              + Hw( gp,  gp).T*p*det(self.J( gp,  gp))
@@ -817,7 +852,7 @@ class Quad3D:
         """
 
         # Calculate and return the global force vector
-        return inv(self.T()) @ self.f(combo_name)
+        return self.T().T @ self.f(combo_name)
 
     def D(self, combo_name:str='Combo 1') -> NDArray[float64]:
         '''
@@ -875,7 +910,7 @@ class Quad3D:
         T = self.T()
 
         # Calculate and return the stiffness matrix in global coordinates
-        return inv(T) @ self.ke() @ T
+        return T.T @ self.ke() @ T
 
     # Global fixed end reaction vector
     def FER(self, combo_name:str='Combo 1') -> NDArray[float64]:
@@ -890,7 +925,7 @@ class Quad3D:
         '''
         
         # Calculate and return the fixed end reaction vector
-        return inv(self.T()) @ self.fer(combo_name)
+        return self.T().T @ self.fer(combo_name)
   
     def T(self) -> NDArray[float64]:
         """

@@ -43,6 +43,7 @@ mod rdf11_store;
 mod regex_policy;
 mod revision;
 mod rule_delta;
+mod shape_selection;
 mod shapes_policy;
 mod shapes_source;
 mod sparql;
@@ -54,7 +55,7 @@ mod vocabulary;
 #[cfg(test)]
 mod structural_tests;
 
-pub use compile::CompiledShapes;
+pub use compile::{CompileOptions, CompiledShapes};
 pub use execute::{Options, RuleExpansion, ValidationOutcome, ValidationReport};
 pub use functions::evaluate_query;
 pub use graph::{
@@ -70,6 +71,7 @@ pub use query_graph::QueryGraph;
 pub use regex_policy::{RegexClass, RegexClasses, RegexLexicalResolver, RegexPolicy};
 pub use revision::fingerprint as engine_fingerprint;
 pub use shapes_source::IndexedShapesSource;
+pub use turbo_rdf_io::RdfSyntax;
 pub use value::comparison::{
     ComparisonFailure, ComparisonOperator, ComparisonRole, ComparisonSignal, CoreComparisonPolicy,
     FiniteNumber, NumericComparisonContext, NumericKind, NumericOperand, NumericValue,

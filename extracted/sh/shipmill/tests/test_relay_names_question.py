@@ -8,13 +8,12 @@ from typing import Any
 
 import pytest
 
-from shipmill import answer, question_family
-from shipmill.agent_marker import marked
-from shipmill.answer import Comment, Item, Kind, Request
-from shipmill.model import CommentRef, Labels
-from shipmill.model import Kind as ItemKind
+from shipmill import question_family
+from shipmill.domain.measures import thread_answers
+from shipmill.domain.measures.decision_tally import Talk, tally
+from shipmill.domain.measures.retro_weeks import weeks
+from shipmill.model import CommentRef
 
-from . import questions
 from . import threads as thread_texts
 from .test_pr_gate import (
     DIRECTION,
@@ -30,13 +29,14 @@ from .test_pr_gate import (
 )
 from .test_pr_gate import asked as pr_asked
 from .test_pr_gate import comment as pr_comment
-from .test_retro import ASKED, END, after
-from .test_retro import BOT as RETRO_BOT
-from .test_retro import bot as retro_bot
-from .test_retro import comment as retro_comment
-from .test_retro import question as retro_question
-from .test_retro import read as retro_read
-from .test_retro import relayed as retro_relayed
+from .test_retro_gather import ASKED, END, after
+from .test_retro_gather import BOT as RETRO_BOT
+from .test_retro_gather import bot as retro_bot
+from .test_retro_gather import comment as retro_comment
+from .test_retro_gather import question as retro_question
+from .test_retro_gather import read as retro_read
+from .test_retro_gather import relayed as retro_relayed
+from .test_retro_gather import thread as retro_thread
 
 QUESTION_ID = "7619865470"
 OTHER_ID = "7619863372"
@@ -154,61 +154,20 @@ def test_2625_newest_answer_at_skips_a_relay_naming_another_question() -> None:
     assert rt_.newest_answer_at(later, bots, {"romamo"}, QUESTION_ID, read={}) == (0, "1")
     assert rt_.newest_answer_at(later, bots, {"romamo"}, OTHER_ID, read={}) == (1, "")  # own=yes: no option
     assert rt_.newest_answer_at(later, bots, {"romamo"}, read={}) == (1, "")  # as before
-    assert rt_.answer_at(later[1:], bots, {"romamo"}, QUESTION_ID, read={}) is None
+    assert thread_answers.answer_at(later[1:], bots, {"romamo"}, QUESTION_ID, read={}) is None
 
 
 def test_2625_the_retro_counts_the_answer_the_gate_counts() -> None:
     """S-030-18: the first answer to a question, a relay naming another comment skipped as the gate skips it"""
-    rt = gate.retro()
     question = {**retro_bot(retro_question(), ASKED), "url": url("5", "issues")}
     for named, recommended in (("6", 1), ("5", 0)):
         relayed = retro_bot(retro_relayed(option=2, question=named), after(1))
         reply = {**retro_comment("1", after(2)), thread_texts.READ: {"question": CommentRef(5), "option": 1}}
-        threads = [retro_read({"kind": "issue", "number": 7, "comments": [question, relayed, reply]})]
+        talks = [Talk("issue", 7, retro_read(retro_thread(7, question, relayed, reply))["comments"]["nodes"])]
         bots, maintainers = frozenset({f"{RETRO_BOT}[bot]"}), frozenset({"amy"})
-        counts = rt.decision_counts(threads, rt.weeks(END, 7, 1), ["contract-change"], bots, maintainers).counts
-        assert counts[0]["contract-change"]["answered"] == 1
-        assert counts[0]["contract-change"]["recommended"] == recommended
+        [zones] = tally(talks, weeks(END, 7, 1), ["contract-change"], bots, maintainers).zones
+        asked = zones["contract-change"].asked
+        assert (asked.answered, asked.recommended) == (1, recommended)
 
 
 # decision answer writes the line naming the open question
-
-APP = "shipmill-demo[bot]"
-QUESTION = questions.question(
-    "which way?", ("Take every recommendation: it lands", "Keep it open: nothing lands"), to="amy"
-)
-
-
-def opened(question_id: str) -> Item:
-    asked = Comment(APP, "NONE", marked(QUESTION), "2026-11-20T10:01:00Z", question_id)
-    return Item(7, ItemKind.PULL, True, Labels.of(["needs-decision"]), "", "2026-11-20T10:00:00Z", (asked,))
-
-
-def test_2625_decision_answer_names_the_question_it_answers() -> None:
-    request = Request(Kind.QUESTION, 7, "1", "amy", note="checked")
-    body = answer.compose(opened(QUESTION_ID), request, APP, frozenset({"amy"}), frozenset).body
-    assert body.splitlines() == [
-        f"Decision by `@amy` on comment {QUESTION_ID}: option 1.",
-        f"<!-- shipmill:relay by=amy question={QUESTION_ID} option=1 -->",
-        "",
-        "Relayed by Claude Code.",
-        "Option 1. Take every recommendation",
-        "Note: checked",
-    ]
-    assert names(QUESTION_ID) not in body  # question= replaces the hidden line
-    relay = question_family.relay(marked(body), "o/r")
-    assert relay is not None and (relay.question, relay.option, relay.refused) == (int(QUESTION_ID), 1, None)
-    # shipmill gh's relay hold (D-120) still reads it as a relay
-    assert question_family.is_relay(marked(body))
-
-
-def test_2625_decision_answer_without_the_questions_id_writes_no_line() -> None:
-    request = Request(Kind.QUESTION, 7, "1", "amy")
-    body = answer.compose(opened(""), request, APP, frozenset({"amy"}), frozenset).body
-    assert body.splitlines() == [
-        "Decision by `@amy`: option 1.",
-        "<!-- shipmill:relay by=amy option=1 -->",
-        "",
-        "Relayed by Claude Code.",
-        "Option 1. Take every recommendation",
-    ]

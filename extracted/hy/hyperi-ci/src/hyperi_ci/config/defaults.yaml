@@ -107,8 +107,8 @@ quality:
   gitleaks: blocking
   semgrep: warn              # Semgrep SAST (cross-language) - runs once at dispatch, like gitleaks
   # Each shipped dependency's licence against config/licensing.yaml. A
-  # mapping also takes `overrides` (name, licence, reason, version) for a
-  # dependency the tools cannot settle, and `vendored` (path, licence + reason
+  # mapping also takes `overrides` (name, license, reason, version) for a
+  # dependency the tools cannot settle, and `vendored` (path, license + reason
   # for files with no SPDX header) for source copied into the tree.
   dep_licenses: warn
   # The ASCII-only rule, enforced at last (issue #169). `warn` first per the
@@ -230,6 +230,9 @@ quality:
     # `cargo clippy --examples` with the test relaxations, never above `clippy`.
     # Ships `warn` per the ratchet, and goes blocking once the fleet is clean.
     clippy_examples: warn
+    # clippy again on beta Rust, so the next stable's lints show early. Opt in
+    # with `warn`, which it never runs above. Scheduled runs on a free runner only.
+    clippy_beta: disabled
     # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
     # `warn` per the ratchet, and goes blocking once the fleet is clean.
     cargo_lock: warn

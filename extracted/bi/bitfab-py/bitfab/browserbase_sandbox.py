@@ -147,6 +147,7 @@ def browserbase_sandbox(
     skip_bodies_from: Collection[str] = (),
     request_body_key: str | bytes | None = None,
     capture_timeout: float | None = None,
+    inside_trace_only: bool = False,
 ) -> BrowserbaseSandbox:
     """The Browserbase sandbox: replays a whole traced turn of an agent that drives Browserbase through its hosted MCP server, against the web as it was recorded.
 
@@ -221,6 +222,11 @@ def browserbase_sandbox(
             its responses, in all, shorter or longer than the defaults. The
             time the step's own browser action takes does not count.
             ``None`` waits up to 10 seconds to connect and 8 for each read.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
 
     Raises:
         ValueError: For an unknown mode, an empty ``request_body_key``, a
@@ -263,6 +269,7 @@ def browserbase_sandbox(
         handle=_counts_call,
         start=_starts_empty,
         mode=mode,
+        inside_trace_only=inside_trace_only,
         is_write=_is_write,
         accessed_object=_session_of,
         options=BrowserbaseSandboxOptions(

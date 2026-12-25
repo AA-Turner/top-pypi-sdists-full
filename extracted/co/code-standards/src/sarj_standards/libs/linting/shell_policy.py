@@ -9,8 +9,12 @@ if TYPE_CHECKING:
 SHELLCHECK_ARGS: Final = (
     "--norc",
     "--extended-analysis=true",
-    "--enable=check-extra-masked-returns,check-set-e-suppressed",
-    "--severity=info",
+    (
+        "--enable=avoid-negated-conditions,avoid-nullary-conditions,check-extra-masked-returns,check-set-e-suppressed,"
+        "deprecate-which,quote-safe-variables,useless-use-of-cat"
+    ),
+    "--severity=style",
+    "--exclude=SC2001",
     "--source-path=SCRIPTDIR",
     "--format=json1",
 )

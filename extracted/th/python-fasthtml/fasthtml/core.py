@@ -64,7 +64,7 @@ from fastcore.xml import *
 from fastcore.meta import use_kwargs_dict,delegates,splice_sig
 from fastcore.style import S
 
-from types import UnionType, SimpleNamespace as ns, GenericAlias
+from types import UnionType, SimpleNamespace as ns
 from typing import get_args, get_origin, Union, Mapping, List, Any, Callable
 from datetime import datetime,date
 from dataclasses import dataclass
@@ -77,7 +77,6 @@ from warnings import warn
 from dateutil import parser as dtparse
 from uuid import uuid4, UUID
 from base64 import b64encode,b64decode
-from email.utils import format_datetime
 
 from .starlette import *
 from starlette.testclient import TestClient
@@ -149,7 +148,7 @@ def _param_name(arg):
 def _check_anno(arg, anno):
     "Check for common annotation issues; returns warning string or None"
     if anno is empty and _param_name(arg) not in _special_names: return f"`{arg}` has no type annotation and is not a recognised special name, so is ignored."
-    if isinstance(anno, type) and not get_origin(anno) and issubclass(anno, (list, tuple)) and not _is_body(anno): return f"`{arg}` uses bare `{anno.__name__}` annotation, so is ignored (use e.g. `{anno.__name__}[str]` instead)."
+    if isinstance(anno, type) and issubclass(anno, (list, tuple)) and not _is_body(anno): return f"`{arg}` uses bare `{anno.__name__}` annotation, so is ignored (use e.g. `{anno.__name__}[str]` instead)."
 
 # %% #0afb520c
 def _fix_anno(t, o):
@@ -313,14 +312,14 @@ class _Params:
     async def resolve(self, p:Parameter):
         "Resolve a handler parameter from its annotation, a special name, or a request field."
         arg,anno = p.name,p.annotation
-        if isinstance(anno, type) and not isinstance(anno, GenericAlias):
+        if (msg := _check_anno(arg, anno)): return warn(msg)
+        if anno is empty: return await self.named(_param_name(arg))
+        if isinstance(anno, type):
             for typ,name in self.aliases:
                 if issubclass(anno, typ): return await self.named(name)
             if _is_body(anno):
                 if _param_name(arg)=='session': return await self.named('session')
                 return await _from_body(self.conn, anno, self.data)
-        if (msg := _check_anno(arg, anno)): return warn(msg)
-        if anno is empty: return await self.named(_param_name(arg))
         return self.field(p)
 
     async def bind(self, params):
@@ -1039,21 +1038,12 @@ class APIRouter:
 for o in all_meths: setattr(APIRouter, o, partialmethod(APIRouter.__call__, methods=o))
 
 # %% #e518de83
-def cookie(key: str, value="", max_age=None, expires=None, path="/", domain=None, secure=False, httponly=False, samesite="lax",):
-    "Create a 'set-cookie' `HttpHeader`"
-    cookie = cookies.SimpleCookie()
-    cookie[key] = value
-    if max_age is not None: cookie[key]["max-age"] = max_age
-    if expires is not None: cookie[key]["expires"] = format_datetime(expires, usegmt=True) if isinstance(expires, datetime) else expires
-    if path is not None: cookie[key]["path"] = path
-    if domain is not None: cookie[key]["domain"] = domain
-    if secure: cookie[key]["secure"] = True
-    if httponly: cookie[key]["httponly"] = True
-    if samesite is not None:
-        assert samesite.lower() in [ "strict", "lax", "none", ], "must be 'strict', 'lax' or 'none'"
-        cookie[key]["samesite"] = samesite
-    cookie_val = cookie.output(header="").strip()
-    return HttpHeader("set-cookie", cookie_val)
+@delegates(Response.set_cookie)
+def cookie(key:str, value='', *args, **kwargs):
+    "Create a `Set-Cookie` response header using Starlette's cookie options."
+    r = Response()
+    r.set_cookie(key, value, *args, **kwargs)
+    return HttpHeader('set-cookie', r.headers['set-cookie'])
 
 # %% #8816f277
 def reg_re_param(m, s):

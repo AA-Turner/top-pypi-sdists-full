@@ -15,9 +15,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TextIO
 
+from bitfab.cloud_replay_cli import HINT as CLOUD_HINT
 from bitfab.function_signature import (
     describe_registered_function,
     register_functions,
+    runs_elsewhere_than_this_process,
 )
 from bitfab.livekit_cloud import import_cloud_sessions, livekit_integration
 from bitfab.livekit_scenarios_file import is_yaml_path, read_livekit_scenarios
@@ -37,6 +39,7 @@ from bitfab.replay import (
     experiment_group_required_message,
     experiment_group_skip_conflict_message,
     is_code_change_type,
+    nothing_to_replay_reason,
     report_replay_progress,
     serialize_replay_item,
     serialize_replay_result,
@@ -325,6 +328,7 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Replay production traces",
         epilog=(
+            f"{CLOUD_HINT} "
             "Under primitive='process' a child launches only when the machine "
             "has memory for it. Tune with BITFAB_REPLAY_MEMORY_THROTTLE=off, "
             "BITFAB_REPLAY_CHILD_MEMORY_MB, BITFAB_REPLAY_MEMORY_FLOOR_MB."
@@ -1163,6 +1167,8 @@ def _seed_scenarios_next_step(
 def _send_seeded_signature(
     name: str, registration: ReplayRegistration, stderr: TextIO
 ) -> None:
+    if runs_elsewhere_than_this_process(registration.fn) is not None:
+        return
     [outcome] = register_functions(
         [(name, registration.trace_function_key, registration.fn, registration.client)]
     )
@@ -1994,9 +2000,11 @@ def run_replay_cli(
     # is the shape an unseeded corpus takes: --limit 10 against a trace function
     # with no traces reads as a clean run rather than as no run.
     if not result["items"]:
+        reason = nothing_to_replay_reason(registration.fn)
         raise ValueError(
             f'No traces matched "{registration.trace_function_key}", so nothing '
             "was replayed. Seed cases with --seed, or capture a trace first."
+            + (f" {reason}" if reason is not None else "")
         )
     if args.fail_on_error:
         _exit_if_items_errored(result, args.dry_run, stderr)

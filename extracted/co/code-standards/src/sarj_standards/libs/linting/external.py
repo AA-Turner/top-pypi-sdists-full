@@ -23,9 +23,12 @@ import threading
 from time import monotonic
 import tokenize
 import tomllib
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, NamedTuple, Protocol
 import zipfile
 
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 from pathspec import PathSpec
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StrictInt, StringConstraints
 from sarj_rule_contracts import RuleEngine, RuleSelection
@@ -57,6 +60,7 @@ from sarj_standards.libs.typed_containers import is_object_list, is_object_mappi
 from sarj_standards.libs.yaml_boundary import parse_yaml
 
 from . import mobile_tools, oxlint, security_tools, stylelint
+from .cpu_wait import CpuWaitClock
 from .execution_plan import RuffProjectPlan, ShellCheckFamilyPlan
 from .process import (
     OutputLimitError as OutputLimitError,
@@ -138,7 +142,7 @@ _SECURITY_BATCH_SIZE = 250
 _MAX_OXLINT_PROJECTS = 128
 _MAX_PYTHON_PROJECTS = 32
 _SHELLCHECK_BATCH_SIZE = 250
-_SHELLCHECK_VERSION: Final = "0.11.0"
+_SHELLCHECK_VERSION: Final = "0.12.0"
 _SHELLCHECK_VERSION_RE: Final = re.compile(r"^version:\s*(?P<version>\S+)\s*$", re.MULTILINE)
 _BASEDPYRIGHT_BASELINE_SHRINK_RE: Final = re.compile(
     r"updated [^\r\n]+ with (?:1 error|(?:0|[2-9]|[1-9][0-9]+) errors) "
@@ -152,7 +156,28 @@ _DEPTRY_ANNOTATION_RE: Final = re.compile(
     r"^::warning file=(?P<file>.*?),line=(?P<line>[1-9][0-9]*)"
     r"(?:,col=(?P<column>[1-9][0-9]*))?,title=(?P<code>DEP00[123])::(?P<message>.*)$"
 )
+_DEPTRY_IMPORT_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "google-api-core": "google",
+        "google-auth": "google",
+        "google-genai": "google",
+        "grpcio": "grpc",
+        "pillow": "PIL",
+        "proto-plus": "proto",
+        "protobuf": "google",
+        "pydantic-ai-slim": "pydantic_ai",
+        "pyjwt": "jwt",
+        "python-dateutil": "dateutil",
+        "python-docx": "docx",
+        "python-dotenv": "dotenv",
+        "pyyaml": "yaml|_yaml",
+    }
+)
+_DEPTRY_NAMESPACE_PREFIXES: Final[Mapping[str, str]] = MappingProxyType(
+    {"google-cloud-": "google", "livekit-": "livekit", "opentelemetry-": "opentelemetry"}
+)
 _ANALYSIS_DEADLINE = timedelta(seconds=300)
+_SAMPLES_PER_LIMIT: Final = 60
 _NODE_OPTIONS: Final = "--max-old-space-size=4096"
 _LARGE_NODE_OPTIONS: Final = "--max-old-space-size=8192"
 _LARGE_HOST_MEMORY: Final = 12 * 1024**3
@@ -498,13 +523,13 @@ def analyze_external(
     )
     if parallel:
         with ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="react-doctor",
+            max_workers=2,
+            thread_name_prefix="external",
             initializer=initialize_process_cancellation,
             initargs=(current_cancellation(),),
         ) as worker:
             react_doctor = worker.submit(react_doctor_reports)
-            reports = [*source_reports(), *react_doctor.result()]
+            reports = [*source_reports(worker=worker), *react_doctor.result()]
     else:
         reports = [*source_reports(), *react_doctor_reports()]
     if policy is None:
@@ -543,9 +568,11 @@ def _source_reports(
     security_selection: RuleSelection | None,
     python_type_check: bool,
     typescript: bool,
+    worker: ThreadPoolExecutor | None = None,
 ) -> list[ToolReport]:
     typescript_enabled = typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)
-    typescript_reports = _typescript_reports(
+    typescript_reports = partial(
+        _typescript_reports,
         routed.typescript,
         contained,
         root=root,
@@ -555,6 +582,11 @@ def _source_reports(
         enabled=typescript_enabled,
         request=_oxlint_request(rule_ids, upstream_rules),
         pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
+    )
+    collect_typescript = (
+        partial(tuple[ToolReport, ...], typescript_reports())
+        if worker is None
+        else worker.submit(typescript_reports).result
     )
     reports: list[ToolReport] = []
     reports.extend(
@@ -633,6 +665,7 @@ def _source_reports(
             policy=policy,
         )
     )
+    typescript_results = collect_typescript()
     reports.extend(
         _quality_reports(root, capabilities=capabilities, policy=policy, trust=normalized_trust, runner=execute)
     )
@@ -640,7 +673,7 @@ def _source_reports(
         from .devops_schema import analyze_source_schemas  # ruff: ignore[import-outside-top-level] -- schema validation is a selected local runtime adapter.
 
         reports.extend(analyze_source_schemas(root=root, paths=tuple(routed.text)))
-    reports.extend(typescript_reports)
+    reports.extend(typescript_results)
     reports.extend(
         _stylesheet_reports(
             routed.css,
@@ -805,19 +838,18 @@ def _typescript_reports(
             ToolReport("oxlint", Completion.FAILED, issues=(ExecutionIssue("oxlint", "project-limit", message),))
         )
         commands = ()
-    deadline = monotonic() + _ANALYSIS_DEADLINE.total_seconds()
+    limited = _SharedTimeLimit(runner)
     environment = {**_analysis_environment(), "NODE_OPTIONS": _node_options()}
     for command in commands:
         with _SUPPRESSIONS_LOCK:
             report = _invoke_oxlint(
                 command,
                 root=root,
-                runner=runner,
+                runner=limited,
                 local_tools=local_tools,
                 trust=trust,
                 request=request,
                 environment=environment,
-                deadline=deadline,
             )
         if pass_on_unpruned_suppressions:
             report = replace(
@@ -833,16 +865,41 @@ def _typescript_reports(
     return reports
 
 
+class _SharedTimeLimit:
+    def __init__(self, runner: ProcessExecutor) -> None:
+        started = monotonic()
+        self._runner = runner
+        self._deadline = started + _ANALYSIS_DEADLINE.total_seconds()
+        self._ceiling = started + _TIMEOUT.total_seconds()
+        self.start_project()
+
+    @property
+    def capabilities(self) -> ProcessCapabilities:
+        return self._runner.capabilities
+
+    def start_project(self) -> bool:
+        now = monotonic()
+        self._timeout_seconds = max(0.0, min(self._deadline, self._ceiling) - now)
+        return self._timeout_seconds > 0
+
+    def run(self, request: ProcessRequest) -> ProcessOutput:
+        max_wall_seconds = max(self._timeout_seconds, self._ceiling - monotonic())
+        output = self._runner.run(
+            replace(request, timeout_seconds=self._timeout_seconds, max_wall_seconds=max_wall_seconds)
+        )
+        self._deadline += output.cpu_wait_seconds
+        return output
+
+
 def _invoke_oxlint(
     command: Command,
     *,
     root: Path,
-    runner: ProcessExecutor,
+    runner: _SharedTimeLimit,
     local_tools: bool,
     trust: TrustMode,
     request: oxlint.OxlintRequest,
     environment: Mapping[str, str],
-    deadline: float,
 ) -> ToolReport:
     invocation = InvocationId(f"oxlint:{command.cwd.relative_to(root).as_posix() or '.'}")
     file_count = len(oxlint.command_files(command))
@@ -852,7 +909,7 @@ def _invoke_oxlint(
     if local_tools and (issue := _missing_local_binary_issue("oxlint", command.cwd, root)) is not None:
         return _oxlint_failure(issue, invocation, file_count)
     started = monotonic()
-    if started >= deadline:
+    if not runner.start_project():
         message = f"Oxlint aggregate analysis exceeded {_ANALYSIS_DEADLINE.total_seconds():g} seconds"
         return _oxlint_failure(ExecutionIssue("oxlint", "aggregate-timeout", message), invocation, file_count)
     try:
@@ -866,7 +923,6 @@ def _invoke_oxlint(
             runner=runner,
             environment=environment,
             request=request,
-            timeout_seconds=deadline - started,
         )
     except (OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
         message = redact_message(f"{type(exc).__name__}: {exc}", root)
@@ -1018,12 +1074,38 @@ def _checkov_reports(
     return tuple(reports)
 
 
-def _security_runner(runner: ProcessExecutor, request: ProcessRequest, *, name: str) -> ProcessOutput:
+_OFFLINE_PROBE_TIMEOUT: Final = timedelta(seconds=30)
+_OFFLINE_MISS: Final = re.compile(
+    r"(?i)no solution found when resolving tool dependencies"
+    r"|network (?:was|connectivity is) disabled|uv is set to offline mode"
+)
+
+
+def _security_runner(
+    runner: ProcessExecutor, request: ProcessRequest, *, name: security_tools.SecurityTool
+) -> ProcessOutput:
     output = runner.run(replace(request, timeout_seconds=min(request.timeout_seconds, 300)))
+    if output.returncode > 0 and not output.stdout.strip() and security_tool_is_absent(name, request.cwd, runner):
+        msg = (
+            f"{name} {security_tools.VERSIONS[name]} is not installed here, so it judged nothing; "
+            f"install it, then run the same command again: {security_tools.install_command(name)}"
+        )
+        raise OSError(msg)
     if name == "zizmor" and output.returncode != 0:
-        msg = f"zizmor audit failed with exit {output.returncode}"
+        msg = f"zizmor audit failed with exit {output.returncode}: {output.stderr.strip()}".removesuffix(": ")
         raise OSError(msg)
     return output
+
+
+def security_tool_is_absent(name: security_tools.SecurityTool, root: Path, runner: ProcessExecutor) -> bool:
+    probe = process_request(
+        security_tools.offline_probe(name), cwd=root, timeout_seconds=_OFFLINE_PROBE_TIMEOUT.total_seconds()
+    )
+    try:
+        output = runner.run(probe)
+    except OSError, subprocess.SubprocessError:
+        return False
+    return output.returncode > 0 and _OFFLINE_MISS.search(output.stderr) is not None
 
 
 def _mobile_source_reports(
@@ -1435,7 +1517,7 @@ def _selected_react_doctor_projects(
     return _ReactDoctorSelection(project, projects)
 
 
-def _react_doctor_root(root: Path, *, adopted: manifest.Manifest | None = None) -> Path | None:
+def _react_doctor_root(root: Path, *, adopted: manifest.Manifest | None) -> Path | None:
     if adopted is None:
         adopted = manifest.load(root)
     candidate = root if adopted is None else (root / adopted.typescript_dest).resolve()
@@ -2367,7 +2449,7 @@ def _nearest_configured_python_project(
     root: Path,
     *,
     names: Sequence[str],
-    has_tool: Callable[[Path, Sequence[str]], bool] = _pyproject_has_tool,
+    has_tool: Callable[[Path, Sequence[str]], bool],
 ) -> Path | None:
     current = start
     while current.is_relative_to(root):
@@ -2542,6 +2624,11 @@ def _run_process(request: ProcessRequest) -> ProcessOutput:
         raise OSError(msg)
     exceeded = threading.Event()
     captures: list[bytes | None] = [None, None]
+    cpu_wait = (
+        None
+        if request.max_wall_seconds is None
+        else CpuWaitClock.start(process.pid, request.timeout_seconds / _SAMPLES_PER_LIMIT, monotonic())
+    )
     threads = (
         threading.Thread(
             target=_capture_stream,
@@ -2558,7 +2645,7 @@ def _run_process(request: ProcessRequest) -> ProcessOutput:
     )
     try:
         _start_capture_threads(threads)
-        returncode = _wait_for_process(process, threads, exceeded, request)
+        returncode = _wait_for_process(process, threads, exceeded, request, cpu_wait)
     except BaseException as error:
         try:
             if process.returncode is None:
@@ -2582,6 +2669,7 @@ def _run_process(request: ProcessRequest) -> ProcessOutput:
         returncode,
         stdout_bytes.decode("utf-8", errors="replace"),
         stderr_bytes.decode("utf-8", errors="replace"),
+        0.0 if cpu_wait is None else cpu_wait.waited_seconds,
     )
 
 
@@ -2615,13 +2703,14 @@ def _wait_for_process(
     threads: Sequence[threading.Thread],
     exceeded: threading.Event,
     request: ProcessRequest,
+    cpu_wait: CpuWaitClock | None,
 ) -> int:
     started = monotonic()
-    deadline = started + request.timeout_seconds
-    if request.deadline is not None:
-        deadline = min(deadline, request.deadline)
+    deadline = _process_deadline(request, started, 0.0)
     while not exceeded.is_set():
         raise_if_cancelled(request.cancellation)
+        if cpu_wait is not None:
+            deadline = _process_deadline(request, started, cpu_wait.refresh(monotonic()))
         if _leader_exited(process) is not False and all(not thread.is_alive() for thread in threads):
             if exceeded.is_set():
                 break
@@ -2634,6 +2723,13 @@ def _wait_for_process(
         _output_limit_reached = exceeded.wait(0.01)
     message = f"analyzer output exceeded the {request.max_stdout_bytes} byte stdout or {request.max_stderr_bytes} byte stderr limit"
     raise OutputLimitError(message)
+
+
+def _process_deadline(request: ProcessRequest, started: float, waited_seconds: float) -> float:
+    deadline = started + request.timeout_seconds + waited_seconds
+    if request.max_wall_seconds is not None:
+        deadline = min(deadline, started + request.max_wall_seconds)
+    return deadline if request.deadline is None else min(deadline, request.deadline)
 
 
 def _leader_exited(process: subprocess.Popen[bytes]) -> bool | None:
@@ -2768,10 +2864,10 @@ def _invoke_unchecked(
     root: Path,
     runner: ProcessExecutor,
     parser: ProtocolParser,
-    execution_parser: RuleExecutionParser | None = None,
-    validator: ProtocolValidator | None = None,
-    file_count: int | None = None,
-    input_bytes: bytes | None = None,
+    execution_parser: RuleExecutionParser | None,
+    validator: ProtocolValidator | None,
+    file_count: int | None,
+    input_bytes: bytes | None,
 ) -> ToolReport:
     output = runner.run(process_request(argv, cwd=cwd, input_bytes=input_bytes, max_input_bytes=_MAX_STDOUT_BYTES))
     if output.returncode not in {0, 1}:
@@ -3236,7 +3332,7 @@ def _react_doctor_location(
     return Location(relative_path, position=start)
 
 
-def _ruff_argv(files: Sequence[str], *, config: Path | None = None) -> tuple[str, ...]:
+def _ruff_argv(files: Sequence[str], *, config: Path | None) -> tuple[str, ...]:
     return ("ruff", "check", "--output-format", "json", *ruff_config_arguments(config), "--", *files)
 
 
@@ -3262,17 +3358,63 @@ def _deptry_argv(project: Path, scoped_files: Sequence[str]) -> tuple[str, ...]:
     config_args = ("--config", str(project / "pyproject.toml")) if (project / "pyproject.toml").is_file() else ()
     first_party = _deptry_first_party_modules(project)
     first_party_args = tuple(value for module in first_party for value in ("--known-first-party", module))
+    executable = _project_analyzer(project, "deptry")
+    reads_installed_metadata = executable != "deptry"
+    import_names = "" if reads_installed_metadata else _deptry_import_names(project)
     return (
-        _project_analyzer(project, "deptry"),
+        executable,
         *_deptry_scan_roots(project, scoped_files),
         *config_args,
         *first_party_args,
+        *(("--package-module-name-map", import_names) if import_names else ()),
         "--ignore",
         "DEP004,DEP005",
         "--github-output",
         "--github-warning-errors",
         "DEP001,DEP002,DEP003",
         "--no-ansi",
+    )
+
+
+def _deptry_import_names(project: Path) -> str:
+    try:
+        parsed: object = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    document = manifest.as_table(parsed)
+    declared = manifest.table_field(document, "project")
+    groups = (
+        manifest.list_field(declared, "dependencies"),
+        *manifest.table_field(declared, "optional-dependencies").values(),
+        *manifest.table_field(document, "dependency-groups").values(),
+    )
+    settings = manifest.table_field(manifest.table_field(document, "tool"), "deptry")
+    overrides = settings.get("package_module_name_map", {})
+    if not is_object_mapping(overrides):
+        return ""
+    known: dict[str, str] = {}
+    for specification in (item for group in groups if is_object_list(group) for item in group):
+        if not isinstance(specification, str):
+            continue
+        with contextlib.suppress(InvalidRequirement):
+            name = Requirement(specification).name
+            if (module := _deptry_import_name(name)) is not None:
+                known[name] = module
+    if not known:
+        return ""
+    for name, modules in overrides.items():
+        names = modules if is_object_list(modules) else [modules]
+        known[str(name)] = "|".join(str(module) for module in names)
+    return ",".join(f"{name}={modules}" for name, modules in sorted(known.items()))
+
+
+def _deptry_import_name(distribution: str) -> str | None:
+    name = canonicalize_name(distribution)
+    if (module := _DEPTRY_IMPORT_NAMES.get(name)) is not None:
+        return module
+    guessed = name.replace("-", "_")
+    return next(
+        (f"{root}|{guessed}" for prefix, root in _DEPTRY_NAMESPACE_PREFIXES.items() if name.startswith(prefix)), None
     )
 
 
@@ -3394,8 +3536,8 @@ def _prepare_inputs(
     files: Sequence[str],
     root: Path,
     *,
-    policy: Policy | None = None,
-    grouped: GroupedPaths | None = None,
+    policy: Policy | None,
+    grouped: GroupedPaths | None,
 ) -> _PreparedInputs:
     repository = root.resolve()
     contained = tuple(_contained_path(item, repository) for item in files)

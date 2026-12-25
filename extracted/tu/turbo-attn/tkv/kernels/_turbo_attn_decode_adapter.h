@@ -78,7 +78,15 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
                       tint(hd) + tbool(true) + tint(m.reduce_nchunk) + tint(kTqRoundedFloatStore));
     case kTqMtpReduceLse:
         return kernel("tq_splitk_reduce_kernel_split_mtp",
-                      tint(hd) + tint(m.reduce_nwarps) + tbool(true));
+                      tint(hd) + tint(m.abi >= 9 ? 1 : m.reduce_nwarps) + tbool(true));
+    case kTqMtpReduce4:
+        return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(4) + tbool(false));
+    case kTqMtpReduce4Lse:
+        return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(4) + tbool(true));
+    case kTqMtpReduce8:
+        return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(8) + tbool(false));
+    case kTqMtpReduce8Lse:
+        return kernel("tq_splitk_reduce_kernel_split_mtp", tint(hd) + tint(8) + tbool(true));
     case kTqReduceWarp:
         return kernel("tq_splitk_reduce_kernel_warp",
                       tint(hd) + tbool(lse) + tint(hd / 32) + tint(m.warp_reduce_max_splits));
@@ -103,33 +111,42 @@ std::string role_prefix(const TqDecodeMeta& m, int role)
     case kTqOscarWide:
         return kernel("tq_oscar_rotate_rows_wide_kernel", tint(hd));
     case kTqMtpAttendCodec:
-    case kTqMtpAttendBypass: {
-        const std::string loader = role == kTqMtpAttendCodec
+    case kTqMtpAttendBypass:
+    case kTqMtpAttendCodecSwa:
+    case kTqMtpAttendBypassSwa: {
+        const bool is_codec = role == kTqMtpAttendCodec || role == kTqMtpAttendCodecSwa;
+        const bool is_swa = role == kTqMtpAttendCodecSwa || role == kTqMtpAttendBypassSwa;
+        const std::string loader = is_codec
             ? ident("TkvDecodeLoader")
             : ident("BypassDecodeLoaderT") + "I"
                   + (m.io_fp16 ? ident("__half") : ident("__nv_bfloat16")) + "E";
         const std::string policy =
             ident("OutputPolicy_MTP") + "I" + tint(m.block_m) + tint(m.mtp_row_tile) + "E";
-        return kernel(role == kTqMtpAttendCodec && m.c_streamk ? "tq_verify_streamk_gqa_kernel"
-                                                               : "tq_decode_unified_splitk_mtp_kernel",
-                      loader + rp + policy);
+        return kernel(is_codec && m.c_streamk ? "tq_verify_streamk_gqa_kernel"
+                                              : "tq_decode_unified_splitk_mtp_kernel",
+                      loader + (is_swa ? ident("RangePolicy_SWA") : rp) + policy);
     }
     case kTqMtpAgingSum:
         return kernel("tq_verify_wide_aging_sum", rp + tint(m.block_m));
+    case kTqMtpAgingSumSwa:
+        return kernel("tq_verify_wide_aging_sum", ident("RangePolicy_SWA") + tint(m.block_m));
     case kTqMtpReduce:
         return kernel("tq_splitk_reduce_kernel_split_mtp",
-                      tint(hd) + tint(m.reduce_nwarps) + tbool(lse));
+                      tint(hd) + tint(m.abi >= 9 ? 1 : m.reduce_nwarps) + tbool(lse));
     case kTqAttendMla:
         return kernel(m.sl_streamk ? "tq_decode_streamk_kernel" : "tq_decode_unified_splitk_kernel",
                       ident("MlaDecodeLoader") + rp);
     case kTqAttendLatentMqa:
         return kernel("tq_decode_unified_splitk_kernel", ident("BypassLatentMqaDecodeLoader") + rp);
     case kTqMtpAttendMla:
+    case kTqMtpAttendMlaSwa: {
+        const std::string mla_rp = role == kTqMtpAttendMlaSwa ? ident("RangePolicy_SWA") : rp;
         if (m.sl_streamk)
-            return kernel("tq_decode_streamk_kernel", ident("MlaDecodeLoader") + rp);
+            return kernel("tq_decode_streamk_kernel", ident("MlaDecodeLoader") + mla_rp);
         return kernel("tq_decode_unified_splitk_mtp_kernel",
-                      ident("MlaDecodeLoader") + rp + ident("OutputPolicy_MTP") + "I"
+                      ident("MlaDecodeLoader") + mla_rp + ident("OutputPolicy_MTP") + "I"
                           + tint(m.block_m) + tint(m.mtp_row_tile) + "E");
+    }
     }
     return {};
 }
@@ -147,6 +164,14 @@ bool role_needed(const TqDecodeMeta& m, int role)
     case kTqReduceSplitChunkedLse: return m.abi >= 5 && role_needed(m, kTqReduceSplitChunked);
     case kTqReduceMlaRoundedFloatLse: return m.abi >= 5 && role_needed(m, kTqReduceMlaRoundedFloat);
     case kTqMtpReduceLse: return m.abi >= 5 && role_needed(m, kTqMtpReduce);
+    case kTqMtpReduce4:
+    case kTqMtpReduce8:
+    case kTqMtpReduce4Lse:
+    case kTqMtpReduce8Lse: return m.abi >= 9 && mtp;
+    case kTqMtpAttendCodecSwa: return m.abi >= 10 && role_needed(m, kTqMtpAttendCodec);
+    case kTqMtpAttendBypassSwa: return m.abi >= 10 && role_needed(m, kTqMtpAttendBypass);
+    case kTqMtpAgingSumSwa: return m.abi >= 10 && role_needed(m, kTqMtpAgingSum);
+    case kTqMtpAttendMlaSwa: return m.abi >= 10 && role_needed(m, kTqMtpAttendMla);
     case kTqReduceWarp:
     case kTqReduceWarpChunked: return !mtp && (m.codec != 0 || m.bypass != 0);
     case kTqReduceSplitRot:
@@ -267,14 +292,15 @@ struct Module : tq_host::Variant {
         c10::optional<torch::Tensor> oscar_q_opt,                                         \
         c10::optional<torch::Tensor> oscar_out_opt, int vec_dequant,                      \
         c10::optional<torch::Tensor> ring_q_opt, c10::optional<torch::Tensor> ring_s_opt, \
-        c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries, int norm_stride
+        c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries,          \
+        int norm_stride, int reduce_nwarps
 #define TQ_MTP_CODEC_ARGS                                                                  \
     q, kv_cache, k_centroids, v_centroids, page_indices, page_indptr, last_page_len,       \
         num_kv_heads, page_size, k_packed_off, k_norm_off, v_packed_off, v_norm_off,       \
         k_packed_dim, v_packed_dim, num_splits, out_opt, sliding_window,                   \
         aging_scores_out_opt, aging_window_start, w_track, lse_out_opt, attn_sink_opt,     \
         q_prescale_opt, oscar_q_opt, oscar_out_opt, vec_dequant, ring_q_opt, ring_s_opt,   \
-        ring_tag_opt, ring_w, ring_entries, norm_stride
+        ring_tag_opt, ring_w, ring_entries, norm_stride, reduce_nwarps
 #define TQ_MTP_BYPASS_PARAMS                                                              \
     torch::Tensor q, torch::Tensor kv_cache, torch::Tensor page_indices,                  \
         torch::Tensor page_indptr, torch::Tensor last_page_len, int num_kv_heads,         \
@@ -282,11 +308,11 @@ struct Module : tq_host::Variant {
         c10::optional<torch::Tensor> out_opt, int sliding_window,                         \
         c10::optional<torch::Tensor> lse_out_opt,                                         \
         c10::optional<torch::Tensor> attn_sink_opt,                                       \
-        c10::optional<torch::Tensor> q_prescale_opt, float q_scale
+        c10::optional<torch::Tensor> q_prescale_opt, float q_scale, int reduce_nwarps
 #define TQ_MTP_BYPASS_ARGS                                                                \
     q, kv_cache, page_indices, page_indptr, last_page_len, num_kv_heads, page_size, k_off, \
         v_off, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt,           \
-        q_prescale_opt, q_scale
+        q_prescale_opt, q_scale, reduce_nwarps
 
 #define TQ_MLA_PARAMS                                                                    \
     torch::Tensor q, torch::Tensor kv_cache, torch::Tensor k_centroids,                  \

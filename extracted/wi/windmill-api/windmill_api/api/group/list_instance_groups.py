@@ -53,6 +53,10 @@ def sync_detailed(
 ) -> Response[List["ListInstanceGroupsResponse200Item"]]:
     """list instance groups
 
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group; a workspace admin
+    also gets the name and summary of the remaining groups.
+
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
@@ -76,6 +80,10 @@ def sync(
 ) -> Optional[List["ListInstanceGroupsResponse200Item"]]:
     """list instance groups
 
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group; a workspace admin
+    also gets the name and summary of the remaining groups.
+
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
@@ -94,6 +102,10 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
 ) -> Response[List["ListInstanceGroupsResponse200Item"]]:
     """list instance groups
+
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group; a workspace admin
+    also gets the name and summary of the remaining groups.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,6 +127,10 @@ async def asyncio(
     client: Union[AuthenticatedClient, Client],
 ) -> Optional[List["ListInstanceGroupsResponse200Item"]]:
     """list instance groups
+
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group; a workspace admin
+    also gets the name and summary of the remaining groups.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

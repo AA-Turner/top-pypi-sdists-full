@@ -1,31 +1,15 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Visitor class for reading and parsing string objects in a PDF byte stream.
-
-`HexStrVisitor` extends `ReadVisitor` to identify and process string objects
-within a PDF, converting them into Python strings. Using the visitor pattern,
-`HexStrVisitor` traverses PDF nodes, extracting and decoding string values
-according to the PDF specification, allowing for structured handling of
-text content in the document.
-"""
+"""Read hexadecimal string tokens without decoding their payloads."""
 
 import typing
 
-from borb.pdf.primitives import PDFType
+from borb.pdf.primitives import PDFType, hexstr
 from borb.pdf.visitor.read.read_visitor import ReadVisitor
 
 
 class HexStrVisitor(ReadVisitor):
-    """
-    Visitor class for reading and parsing string objects in a PDF byte stream.
-
-    `HexStrVisitor` extends `ReadVisitor` to identify and process string objects
-    within a PDF, converting them into Python strings. Using the visitor pattern,
-    `HexStrVisitor` traverses PDF nodes, extracting and decoding string values
-    according to the PDF specification, allowing for structured handling of
-    text content in the document.
-    """
+    """Read hexadecimal string tokens without decoding their payloads."""
 
     __STR_CLOSE_BRACKET = b">"
     __STR_OPEN_BRACKET = b"<"
@@ -44,29 +28,36 @@ class HexStrVisitor(ReadVisitor):
     def visit(
         self, node: typing.Union[int, PDFType]
     ) -> typing.Optional[typing.Tuple[PDFType, int]]:
-        """
-        Traverse the PDF document tree using the visitor pattern.
+        """Read the digit text inside a PDF hexadecimal string.
 
-        This method is called when a node does not have a specialized handler.
-        Subclasses can override this method to provide default behavior or logging
-        for unsupported nodes. If any operation is performed on the node (e.g.,
-        writing or persisting), the method returns `True`. Otherwise, it returns
-        `False` to indicate that the visitor did not process the node.
+        Return the hex digits as a Python string, not the decoded payload bytes.
+        Ignore PDF whitespace and preserve the hexadecimal string type.
 
-        :param node:    the node (PDFType) to be processed
-        :return:        True if the visitor processed the node False otherwise
+        Return the parsed value and next byte offset, or None if not recognized.
         """
         if not isinstance(node, int):
             return None
         if self.get_bytes()[node : node + 1] != HexStrVisitor.__STR_OPEN_BRACKET:
             return None
 
-        i: int = node
-        j: int = self.get_bytes().find(HexStrVisitor.__STR_CLOSE_BRACKET, node)
-        if any(
-            [x not in b"0123456789abcdefABCDEF" for x in self.get_bytes()[i + 1 : j]]
-        ):
+        end = self.get_bytes().find(HexStrVisitor.__STR_CLOSE_BRACKET, node)
+        if end == -1:
             return None
+        digits = self.get_bytes()[node + 1 : end].translate(None, b"\x00\t\n\f\r ")
+        if any(digit not in b"0123456789abcdefABCDEF" for digit in digits):
+            return None
+        value = hexstr(digits.decode("ascii"))
 
-        # return
-        return self.get_bytes()[i + 1 : j].decode(), j + 1
+        from borb.pdf.visitor.read.facade.document_level_facade_visitor import (
+            DocumentLevelFacadeVisitor,
+        )
+
+        facade = self.get_parent()
+        if (
+            isinstance(facade, DocumentLevelFacadeVisitor)
+            and facade.is_decrypting_object()
+        ):
+            plaintext = facade.decrypt_string(value.to_bytes())
+            if plaintext is not None:
+                value = hexstr(plaintext.hex().upper())
+        return value, end + 1

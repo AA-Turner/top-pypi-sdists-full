@@ -89,10 +89,10 @@ main (int argc, char **argv)
 
   /* { n, d, di, l, oversample }: square and not, a delay span that is
      and is not a multiple of the gather, one and four lags per chip. */
-  const dp__dd_geom_t geoms[NGEOM] = { { 64, 128, 20, 32, 4 },
-                                       { 64, 128, 20, 32, 1 },
-                                       { 50, 50, 17, 17, 4 },
-                                       { 64, 96, 37, 40, 1 } };
+  const dp__dd_geom_t geoms[NGEOM] = { { 64, 128, 20, 32, 4, 0 },
+                                       { 64, 128, 20, 32, 1, 0 },
+                                       { 50, 50, 17, 17, 4, 0 },
+                                       { 64, 96, 37, 40, 1, 0 } };
   uint32_t            st           = 12345;
   double              worst        = 0;
   int                 nonfinite    = 0;
@@ -138,7 +138,7 @@ main (int argc, char **argv)
                 = calloc (wl ? wl : 1, sizeof (float _Complex));
             size_t rowsn = DI;
             dp__dd_map_run (m, NULL, 0, X, wi ? rates : NULL, wi ? 3 : 1,
-                            &tile, 1, work, out, fold, &rowsn);
+                            &tile, 1, work, out, 0, fold, &rowsn);
             if (dump_f)
               printf ("geom %zu sched %d weights %d: %016llx\n", gi, sched, wi,
                       (unsigned long long)case_hash);

@@ -3,24 +3,19 @@ text, as the item cache reads it for `items show G-n`: each reader of a plan pai
 plan_pair, plan_goal and is_plan, and through them its plan and goal rows; `goal-plan answer`'s
 accept; github.py's read_plan_state; chains' goal_plan) reads a pair a person typed as prose"""
 
-from types import ModuleType
 from typing import Any
 
 import pytest
 
-from shipmill import answer
 from shipmill.agent_marker import marked
-from shipmill.errors import ReleaseError
+from shipmill.domain.items import plan_answers
 from shipmill.github import read_plan_state
-from shipmill.scripts import chains
 from shipmill.state import intake
 
 from . import plans, verdicts
 from .test_accepted_plan_work import PlanReads
-from .test_answer import MAINTAINERS, FakeHub, goal_plan, item
 from .test_intake_plans import BOT, Fake, due, issue, plan, plan_states, triaged
 from .test_intake_plans import ist as ist  # noqa: F401  (the fixture)
-from .test_plans import POSTED as POSTED_PLAN
 
 APP = {"__typename": "Bot", "login": "shipmill-app"}
 OWNER = {"__typename": "User", "login": "maintainer"}
@@ -52,17 +47,17 @@ def test_s160_6_intake_reads_a_plan_pair_in_shipmills_own_body_alone(
     node = plan_node(author, association, body)
     found = intake.plan_pair(node, bot_login)
     assert (None if found is None else found.goal) == goal
-    assert intake.plan_goal(node, bot_login) == goal
+    assert plan_answers.plan_goal(node, bot_login) == goal
 
 
 def test_s160_6_a_maintainers_goal_plan_issue_with_the_pair_is_a_request_not_a_plan() -> None:
     typed = plan_node(OWNER, "OWNER", OWN)
-    assert not intake.is_plan(typed, BOT)
-    assert intake.is_plan(plan_node(APP, "NONE", OWN), BOT)
-    assert intake.is_plan(plan_node(APP, "NONE", "No pair at all\n"), BOT)  # the App opened it
+    assert not plan_answers.is_plan(typed, BOT)
+    assert plan_answers.is_plan(plan_node(APP, "NONE", OWN), BOT)
+    assert plan_answers.is_plan(plan_node(APP, "NONE", "No pair at all\n"), BOT)  # the App opened it
 
 
-def test_s160_6_intakes_plan_and_goal_rows_count_no_pair_a_person_typed(ist: ModuleType) -> None:
+def test_s160_6_intakes_plan_and_goal_rows_count_no_pair_a_person_typed() -> None:
     typed = issue(
         25,
         title="Plan for G-1",
@@ -72,20 +67,9 @@ def test_s160_6_intakes_plan_and_goal_rows_count_no_pair_a_person_typed(ist: Mod
         body=plan(25, "G-1")["body"],
     )
     served = issue(5, triaged(verdicts.verdict("feature", serves=("G-1",))))
-    assert due(ist, Fake([typed, served], plans=[typed]))["G-1"] == ("PLAN_DUE", "requested in #25")
-    assert plan_states(ist, Fake(plans=[typed])) == {}
-    assert set(plan_states(ist, Fake(plans=[plan(20, "G-1")]))) == {20}
-
-
-def test_s160_6_goal_plan_answer_accepts_no_pair_a_person_typed() -> None:
-    typed = item(["goal-plan"], body=POSTED_PLAN, author="amy")
-    hub = FakeHub(typed)
-    with pytest.raises(ReleaseError, match="no plan pair of shipmill's own"):
-        answer.run(goal_plan("accept"), hub, MAINTAINERS, lambda: frozenset(), print)
-    assert hub.written == []
-    own = FakeHub(item(["goal-plan"], body=POSTED_PLAN))
-    answer.run(goal_plan("accept"), own, MAINTAINERS, lambda: frozenset(), print)
-    assert len(own.written) == 1
+    assert due(Fake([typed, served], plans=[typed]))["G-1"] == ("PLAN_DUE", "requested in #25")
+    assert plan_states(Fake(plans=[typed])) == {}
+    assert set(plan_states(Fake(plans=[plan(20, "G-1")]))) == {20}
 
 
 @pytest.mark.parametrize(
@@ -100,11 +84,3 @@ def test_s160_6_read_plan_state_reads_no_pair_a_person_typed(
     author: dict[str, str], association: str, state: str | None
 ) -> None:
     assert read_plan_state(PlanReads((), author=author, association=association), "o/demo", 5) == state
-
-
-def test_s160_6_chains_reads_an_unlabelled_issues_pair_in_shipmills_own_body_alone() -> None:
-    unlabelled: dict[str, Any] = {"labels": {"nodes": []}}
-    body = OWN
-    assert chains.goal_plan(unlabelled, body, True)
-    assert not chains.goal_plan(unlabelled, body, False)  # a pair a person typed is prose
-    assert chains.goal_plan({"labels": {"nodes": [{"name": "goal-plan"}]}}, "Plan G-1\n", False)

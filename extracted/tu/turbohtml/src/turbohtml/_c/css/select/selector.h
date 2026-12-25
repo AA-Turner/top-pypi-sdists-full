@@ -14,6 +14,9 @@
 #include "core/node_map.h"
 #include "dom/tree.h"
 
+#define QUERY_MEMO_LIMIT ((size_t)1 << 21)
+#define QUERY_WORK_ALLOWANCE(tree) (((size_t)1 << 23) + (size_t)th_tree_node_count(tree) * 64)
+
 enum sel_attr_op { OP_EXISTS, OP_EQ, OP_INCLUDE, OP_DASH, OP_PREFIX, OP_SUFFIX, OP_SUBSTR };
 
 /* The functional pseudo-classes hold a nested selector list built from sel_complex,
@@ -92,6 +95,10 @@ typedef struct {
 typedef struct {
     sel_simple *simples;
     int count;
+    /* a compound a sibling walk keys its records by, left of a ~ or leading a :has() argument with one: its number
+       among such compounds of the selector, nested lists included, where the sibling records keep its walks
+       (sel_memo.records); 0 for every other compound */
+    uint32_t number;
     char combinator; /* ' ', '>', '+', '~': the combinator joining the compound on the left */
 } sel_compound;
 
@@ -116,6 +123,8 @@ typedef struct {
    compound's own test it holds by the distance from the scope element alone, an exact one with only +, at least its
    compound count less one with a ~ */
 #define SEL_ALT_SCOPE_OFFSET 16
+#define SEL_ALT_REL_SCOPE 32
+#define SEL_ALT_REL_BOUNDED 64
 
 /* sel_complex.scope_reach of a :has() argument whose :scope tells apart elements at any distance from the anchor */
 #define SEL_SCOPE_REACH_ANY INT_MAX
@@ -134,6 +143,7 @@ struct sel_complex {
 
 typedef struct {
     Py_UCS4 *source; /* an owned copy of the selector text the slices point into */
+    Py_ssize_t source_len;
     sel_complex *alts;
     int count;
     uint16_t subject_atom; /* 0 before index preparation, UINT16_MAX without a common subject tag */
@@ -141,14 +151,13 @@ typedef struct {
     int quirks;         /* the tree was parsed in quirks mode: class/ID match case-insensitively */
     int has_relational; /* the selector contains a :has() somewhere: a match may want the subtree memo */
     int nests_has;      /* a :has() sits inside another :has(): a single match wants the sibling table */
-    int reads_legend;   /* a :disabled, :enabled, :read-only or :read-write somewhere: a match wants the legend memo */
+    int reads_legend;   /* :dir() or a :disabled-family test needs the legend memo */
     int reads_dir;      /* a :dir() somewhere: a walk over many nodes wants one context for its dir=auto answers */
     th_tree *tree;      /* the tree the selector runs on; :empty and :dir(auto) read text spans through it */
     /* 1 when a match walks ancestors, as far as the tree nests: a descendant combinator, :lang() or :dir() somewhere;
        2 when a match walks ancestors from each ancestor such a walk passes, a square of how far the tree nests */
     int climbs;
-    /* the most compounds a match recurses through: one complex selector's compounds plus the longest chain of a
-       functional pseudo-class list nested in them (sel_alts_chain) */
+    /* Maximum stack estimate in KiB, including nested pseudo-classes (sel_alts_chain). */
     Py_ssize_t chain;
 } sel_compiled;
 
@@ -158,9 +167,9 @@ typedef struct {
 
 /* One memoized bit: key names the question (a :has() argument, or the compound a general
    sibling combinator looks for) and node is the element it was answered for, or for a class
-   or attribute test on a long value, the value buffer. seq, the element's seq or
-   th_node_values_seq for a value, picks the home slot and lets the table rehash without
-   reading node. key == NULL marks an empty slot. */
+   or attribute test on a long value, the value buffer. seq, the element's seq or for a value
+   th_node_values_seq mixed with the buffer address, picks the home slot and lets the table
+   rehash without reading node. key == NULL marks an empty slot. */
 typedef struct {
     const void *key;
     const void *node;
@@ -172,17 +181,22 @@ typedef struct {
    (sel_ctx.value_memo); a shorter value costs less to read than a probe. */
 #define SEL_VALUE_MEMO_MIN 256
 
-/* How the last general-sibling walk for one compound ended: the compound it looked for,
-   the node it started from and its match status. */
+/* How a sibling walk ended: the node it started from and its match status; a :has() walk also keeps the sibling it
+   matched (stop). */
 typedef struct {
-    const void *key;
     const th_node *node;
+    const th_node *stop;
     int status;
 } sel_sibling_record;
 
-/* One record per combinator position (mod this count), so the nested walks of a chain such
-   as a ~ b ~ c keep their own. */
+/* The last walks for one key, the compound a walk looked for (or the :has() argument): one per parent, the most
+   recent first, so the walks of a run nested in a run of the same key keep the outer run's record. */
 #define SEL_SIBLING_RECORDS 4
+
+typedef struct {
+    const void *key;
+    sel_sibling_record walks[SEL_SIBLING_RECORDS];
+} sel_sibling_records;
 
 /* A per-query open-addressing memo of (key, node) answers that hold for the whole query,
    so a driver walking many candidates computes each answer once. The :has() memo turns the
@@ -198,22 +212,51 @@ typedef struct {
     sel_memo_slot *slots;
     size_t mask; /* capacity - 1 (capacity a power of two); 0 while slots == NULL */
     size_t count;
-    int failed;   /* growth failed or hit limit: fall back to the direct walk */
+    int failed;   /* growth stopped: the matcher walks directly, or a renewing store starts the table over */
     size_t limit; /* the largest capacity the table may grow to; 0 for no bound */
+    size_t work_left;
+    int work_limited;
+    /* the entries the table holds from stores other than renewing ones, and those of them that renewing stores
+       dropped when they started the table over (sel_memo_renew) */
+    size_t lasting;
+    size_t dropped;
+    /* A query in document order reaches the node the last walk for a key started from before any entry of the
+       table, so the sibling walks stop there: the records of each key the selector walks for, which keep a long run
+       linear without an entry per sibling and key. Indexed by the key's sel_compound.number, so a walk finds them
+       without a hash; record_capacity slots, NULL until the first walk records. */
+    sel_sibling_records *records;
+    size_t record_capacity;
 } sel_memo;
+
+/* SEL_MEMO_RESTARTED: a renewing store started over a table that other stores had filled, so it grows again while
+   the query still reports the memo allowance. */
+enum { SEL_MEMO_LIMIT_REACHED = 2, SEL_MEMO_RESTARTED = 3 };
 
 typedef struct {
     sel_memo table;
-    /* A query in document order reaches the node the last walk started from before any
-       entry of the table, so the sibling walks stop there. */
-    sel_sibling_record last_walks[SEL_SIBLING_RECORDS];
 } sel_sibling_memo;
 
+/* The cascade's count of one 'of S' clause: map takes each element sibling it counted to its 1-based order in the
+   counting direction, and counts holds at that order twice the number of earlier siblings that match S without
+   :scope, plus one when the sibling itself does. */
 typedef struct {
+    th_node_map map;
+    uint32_t *counts;
+} sel_nth_counts;
+
+typedef struct sel_nth_memo {
     th_node *node;
     th_node *scope;
     const sel_simple *simple;
     int index;
+    sel_nth_counts *positions;
+    struct sel_nth_memo *slots;
+    size_t capacity;
+    size_t count;
+    size_t position_count;
+    uint64_t work_limit;
+    uint64_t work_spent;
+    int over;
 } sel_nth_memo;
 
 typedef struct {
@@ -236,13 +279,12 @@ typedef struct {
 /* Single-element matching has no query walk to reuse, so the other memo pointers can be NULL. The
    sibling memo assumes one scope element for its whole life: a driver that rebinds scope
    per candidate passes it only for a selector without :scope. The legend memo is set by every
-   driver, and by a single test only for a selector that reads a :disabled-family pseudo-class
+   driver, and by a single test only for :dir() or a :disabled-family pseudo-class
    (sel_compiled.reads_legend). It holds the :disabled answers that are facts of the tree alone
    (which legends are their fieldset's first, and whether a fieldset above a node disables it), so
    it can share a table with the other two and outlive a scope, for as long as the tree is not
    mutated. It also holds the first strong direction of the nodes a :dir() walk entered, the same
-   kind of fact; when a context has no legend memo, the first such walk points legend_memo at a
-   per-thread table. The value memo is never NULL: it holds what a class, ~= or *= test found
+   kind of fact. The value memo is never NULL: it holds what a class, ~= or *= test found
    in a long attribute value, a fact of the value alone, so a driver can share it across scopes
    and hand it the table it gives the legend memo. */
 typedef struct {
@@ -256,6 +298,9 @@ typedef struct {
     sel_memo *legend_memo;
     sel_position_memo *position_memo;
     sel_memo *value_memo;
+    /* when not NULL, :scope outside a :has() matches every element in it rather than scope alone (a driver whose
+       scope elements nest, for a selector of selector_scope_above_subject) */
+    const th_node_map *scope_roots;
 } sel_ctx;
 
 typedef struct {
@@ -267,8 +312,10 @@ typedef struct {
     int depth;              /* nesting level of the functional-pseudo lists being parsed */
     Py_ssize_t err_pos;     /* the position the failing token starts at, for the error message */
     const char *err_reason; /* a human-readable reason for the failure */
-    Py_ssize_t compounds;   /* every compound parsed, nested lists included: no chain is longer than this */
+    Py_ssize_t compounds;   /* every compound parsed, nested lists included */
     int scoped;             /* a :scope was parsed, nested lists included */
+    int max_depth;
+    uint32_t sibling_keys; /* the compounds numbered for sibling records (sel_compound.number) so far */
 } sel_parser;
 
 /* The deepest functional-pseudo nesting (:is()/:where()/:has()/:not(), and the 'of S'
@@ -316,6 +363,11 @@ void sel_specificity(const sel_complex *complex, int *spec_a, int *spec_b, int *
 int selector_uses_has_memo(const sel_compiled *compiled);
 /* Whether the selector writes :scope anywhere, so a match depends on the scope element. */
 int selector_uses_scope(const sel_compiled *compiled);
+/* Whether every :scope the selector writes outside a :has() is its alternative's only one, a simple of a compound left
+   of the subject that a descendant or child combinator joins to the next compound: the element it matches is then an
+   ancestor of the subject, so the union of the matches under nested scope elements equals one match with all of them
+   as sel_ctx.scope_roots. */
+int selector_scope_above_subject(const sel_compiled *compiled);
 void sel_memo_free(sel_memo *memo);
 /* An answer about one of node's long attribute value buffers, kept in a value memo under a key that names the
    question; every element sharing the buffer finds it. */
@@ -356,13 +408,14 @@ typedef struct {
 
 typedef struct sel_deep_kept sel_deep_kept;
 
-typedef struct {
+typedef struct sel_deep_memo {
     sel_deep_key *keys; /* open addressing by key, NULL until the first store */
     size_t mask;        /* capacity - 1 */
     size_t count;       /* keys stored */
     sel_deep_key *last; /* the slot of the key looked up last, valid until the table grows */
     size_t bytes;       /* bytes of pages and page directories allocated */
     size_t limit;       /* the most bytes of pages and directories a caller sets */
+    struct sel_deep_memo *budget;
     int failed;         /* past the limit or out of memory: the matcher walks directly */
     int subject_scope;  /* the driver binds :scope to the element it tests, copied into kept when it is allocated */
     sel_deep_run *runs; /* open addressing by key and parent, NULL until a walk keeps a record */
@@ -435,11 +488,24 @@ static inline sel_compiled *sel_deep_enter(sel_compiled *compiled, sel_deep_quer
     return compiled->climbs != 0 && sel_climbs_deep(compiled) ? sel_deep_wrap(compiled, deep) : compiled;
 }
 
-static inline void sel_deep_leave(sel_deep_query *deep) {
+/* Why a deep memo stopped answering (sel_deep_memo.over): its compound tests passed the allowance, or its count maps
+   passed the byte limit. */
+enum { SEL_DEEP_OVER_WALK = 1, SEL_DEEP_OVER_MEMO = 2 };
+
+/* Free the stand-in's memo; nonzero, with a ValueError set, when it stopped answering. */
+static inline int sel_deep_leave(sel_deep_query *deep) {
     if (deep->compiled.alts != NULL) {
+        const int over = deep->memo.over;
         sel_deep_memo_free(&deep->memo);
+        if (over) {
+            PyErr_SetString(PyExc_ValueError, over == SEL_DEEP_OVER_MEMO ? "selector query exceeds memo allowance"
+                                                                         : "selector query exceeds walk allowance");
+        }
+        return over;
     }
+    return 0;
 }
+int sel_text_state(const Py_UCS4 *text, Py_ssize_t len);
 void sel_free_alts(sel_complex *alts, int count);
 int sel_parse_alts(sel_parser *parser, sel_complex **out_alts, int *out_count, int nested, int relative, int forgiving);
 

@@ -16,7 +16,7 @@ the email he named are covered by his ask.
 The readers of each road's grammar stay where they are (shellgate: the shell's; browsergate: the browser's and the page's; agentdesktop:
 the desktop's; readgate: paths), and so do the runners of a pressed card (perform); none of them decides on its own.
 """
-import collections, json, os, shlex, sys
+import collections, json, os, re, shlex, sys, time
 from pathlib import Path
 from loguru import logger
 
@@ -80,20 +80,22 @@ def check(store, tid: int, sid: str, cmd: str = '', cwd: str = '', shell: str = 
     if run:
         if browsergate.names(cmd, agentdesktop.EXE): return agentdesktop.check(store, tid, sid, cmd, brain)
         return browsergate.check(store, tid, sid, cmd, brain, cwd)
-    no, reads, out_, acts = steps or judged(store, tid, cmd, cwd, paths, write, replaces, launched)
+    no, reads, out_, acts = steps or judged(store, tid, cmd, cwd, paths, write, replaces, launched, shell)
     if no: return deny(no)
     return shellgate.check(store, tid, sid, cmd, shell, cwd, about=about, reads=[*reads, *out_], argv=argv, waits=waits, steps=acts, call_id=call_id)
 
 
-def judged(store, tid, cmd: str = '', cwd: str = '', paths: list = None, write: bool = False, replaces: bool = False, launched: bool = False) -> tuple:
+def judged(store, tid, cmd: str = '', cwd: str = '', paths: list = None, write: bool = False, replaces: bool = False, launched: bool = False, shell: str = '') -> tuple:
     """THE GATE'S SEQUENCE, WRITTEN ONCE - every road's call is read by it, once: (no, reads, outside, acts). `no`: why it never runs (the
     browser's own debugging door, a path behind the wall) - else what it reads outside the task's folders, what it asks to run outside its
     sandbox, and its steps by the shell's grammar. Whether those wait for his press is presspolicy's to say (check; the ACP answer)."""
-    from . import browsergate, readgate, sandbox, shellgate
+    from . import browsergate, outgoing, readgate, sandbox, shellgate
     if cmd and (no := browsergate.devtools(cmd)): return no, [], [], []
     reads, never = readgate.judge(store, tid, paths, cwd, write, replaces=replaces) if paths is not None else readgate.of_command(store, tid, cmd, cwd)
     if never: return wall(never, instead(never)), [], [], []
-    return '', reads, outside(tid, cmd, cwd), shellgate.acts(cmd, cwd, shellgate.began(store, tid), gated=not launched and sandbox.on()) if cmd else []
+    step = re.sub(r'(?<!\\)\\\r?\n', ' ', cmd) if shell == 'Bash' else cmd          # ...a line Bash continues is one line: `push origin \\` + `main` pushes main
+    return '', reads, outside(tid, cmd, cwd), [*([] if launched else outgoing.acts(store, tid, cmd, cwd)), *shellgate.acts(step, cwd, **shellgate.its(store, tid), gated=not launched and sandbox.on(),
+                                                                    bare_git=not launched and os.name == 'nt' and shell == 'Bash')] if cmd else []
 
 
 # ── A COMMAND ITS SANDBOX REFUSED (agents.sandbox_fact: no network, no port, none of his sign-in - read off the sandbox's own error codes) is
@@ -169,9 +171,10 @@ def _target(a: dict, cwd: str) -> tuple:
     at, to = shellgate.folder(cwd, a.get('to') or ''), str(a.get('to') or '')
     repo = shellgate.repo_of(at) if to in ('',) or to.startswith('@') else to if to != '?' else ''
     refs = [r for r in a['refs'] if r]
-    dst = refs[-1].lstrip('+').split(':')[-1] if refs else ''
-    if dst in ('', 'HEAD') and at: dst = landing.head_branch(at)
-    return repo, dst.removeprefix('refs/heads/')
+    if len(refs) > 1: return '', ''  # one branch cannot represent an entire set of destinations
+    dst = refs[0].lstrip('+').split(':')[-1] if refs else ''
+    if dst in ('', 'HEAD', '@') and at: dst = landing.head_branch(at)
+    return repo, dst.removeprefix('refs/').removeprefix('heads/')
 
 
 def key(a: dict, cwd: str = '', line: str = '') -> str:
@@ -219,6 +222,93 @@ def as_him_keys(cmd: str, cwd: str = '') -> list:
     import hashlib
     held = hashlib.sha256(json.dumps([[str(p), t] for p, t in scripts(cmd, cwd)]).encode()).hexdigest()
     return [f'{AS_HIM}{cwd}|{cmd}', f'{AS_HIM_FILES}{cwd}|{cmd}|{held}']
+
+
+LIKE = 'like|'
+# ONE YES A DEPLOY (the owner, 2026-12-24, over a commit, a branch, a pull request, a merge and a push each asked on their own, twice: "even in asks
+# first. It should just be once per deploy or anything. 15 approvals is useless"). What gets a deploy ready runs unasked; the first step that ships
+# is his one card, and his yes to it is every step of that deploy: the same repo, until his next line. Read by each line's own grammar - a line that
+# runs anything but these is judged as before, and git as him runs no hook or program of the agent's (shellgate.his_git)
+_GIT_WORK = frozenset('add commit push fetch pull merge merge-tree commit-tree cherry-pick'.split())
+_GH_WORK = {'pr': frozenset('create view ready checks status list diff merge'.split()), 'run': frozenset('view list watch'.split())}
+_AROUND = frozenset('if else exit throw echo write-output write-host'.split())
+# ...an option that writes a file or runs a program, a name set for git to read, and a merge past the repo's own checks are none of that work
+_NOT_WORK = re.compile(r'(-c|--(config-env|exec-path|exec|output|upload-pack|receive-pack|ext-diff|textconv|open-files-in-pager|admin)(=.*)?|-O.*|.*[<>].*)$')
+_SETS = re.compile(r'\$\{?env:|(?:^|[;&|({]\s*|\s)(?:export\s+)?[A-Za-z_]\w*=(?!=)', re.M)
+def _code_host_line(cmd: str) -> bool:
+    "Does a line run git's and gh's own work on a repo, and nothing else?"
+    from . import shellgate as sg, shellparse as sp
+    got = False
+    # ...what is quoted is words, but for a "$(...)" or a backtick, which runs; a redirect writes a file, unless it is to nowhere
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: m[0] if m[0][0] == '"' and ('$(' in m[0] or '`' in m[0] and re.search('[<>]', m[0])) else "''", cmd)
+    if _SETS.search(bare) or re.search('[<>]', re.sub(r'2>&1|[12]?>\s*(?:\$null|/dev/null)(?![\w/.])', '', bare)): return False
+    for c in sp.walk(sg.shell_text(cmd)):
+        argv = [str(x) for x in c]; tool, ws = sg._words(argv)
+        # ...a bracket holds a comparison of what git printed, never a program (`if (x.exe)`) nor a call (`$f.Delete()`)
+        if any(a and not a.strip('(') and not re.match(r'(\$\w+|-not|\d+|\(+)$', (argv[i + 1:] or [''])[0]) for i, a in enumerate(argv)): return False
+        if tool in _AROUND: continue
+        if any(' ' not in a and _NOT_WORK.match(a) for a in argv[1:]): return False
+        if tool == 'git' and ws and (ws[0] in _GIT_WORK or sg.GIT_READS.get(ws[0], '') is None): got = True
+        elif tool == 'gh' and len(ws) > 1 and ws[1] in _GH_WORK.get(ws[0], ()): got = True
+        else: return False
+    return got
+
+
+def _his_last(store, tid) -> int:
+    "His last line on the task, in his own words: a check-back or a mail Taskuary opens a turn with is not him moving on."
+    from .general import BRIEF_ACTOR, USER_TYPE
+    return max((c['CommentId'] for c in store.list_comments(tid, internal=True) if c.get('ActorType') == USER_TYPE and c.get('Actor') != BRIEF_ACTOR), default=0)
+
+
+def deploy_step(store, tid, cmd: str, cwd: str, shell: str = '', steps: list = None) -> dict:
+    """{'repo', 'line', 'ships'} for a line that only works on one repo he connected, {} for any other - read once, as its card is filed: a press reads
+    the card, and never runs git to learn what it is a press of. `steps`: its steps as the gate read them already."""
+    from . import floor, shellgate as sg
+    his = {str(s.get('Address') or '').strip().lower() for s in sg._srcs(store)} - {''}
+    if not his or not cmd or not _code_host_line(cmd) or floor.secret(cmd, cwd, shell): return {}
+    if steps is None: steps = sg.acts(cmd, cwd, **sg.its(store, tid))
+    if any(a.get('kind') not in ('branch', 'commit', 'ship') and a.get('what') != 'open a pull request' for a in steps): return {}
+    def repo(a):
+        to = str(a.get('to') or '')
+        return (sg.repo_of(sg.folder(cwd, to)) if not to or to.startswith('@') else to if to != '?' else '').lower()
+    repos = {repo(a) for a in steps} or {sg.repo_of(cwd).lower()}
+    return {'repo': r, 'line': _his_last(store, tid), 'ships': any(a.get('kind') == 'ship' for a in steps)} if len(repos) == 1 and (r := repos.pop()) in his else {}
+
+
+def deploy(store, tid, p: dict) -> tuple:
+    "(does card `p` only work on a repo of his, the key of the deploy it is a step of - '' where it ships nothing yet)."
+    from . import shellgate as sg
+    if p.get('action') in ('open_pr', 'merge_pr'):
+        r = str(p.get('repo') or '').strip().lower()
+        d = {'repo': r, 'ships': p['action'] == 'merge_pr'} if r and r in {str(s.get('Address') or '').strip().lower() for s in sg._srcs(store)} else {}
+    else: d = p.get('deploy') or {} if p.get('action') == 'shell_act' and not p.get('reads') and not p.get('system_offer') else {}
+    if not d: return False, ''
+    return True, f"{LIKE}deploy|{d['repo']}|{d['line'] if 'line' in d else _his_last(store, tid)}" if d['ships'] else ''
+
+
+_ALIKE = frozenset({'remote_run', 'unknown', 'overwrite_outside', 'outside_sandbox', 'outside_folders'})
+def like_key(store, tid, p: dict) -> list:
+    """[the KIND of thing card `p` is] - what his one yes covers for the rest of a chat (the owner, 2026-12-24: "all approvals for this chat should be
+    once and that's it"): a line run as him or out of its sandbox, a look at one other computer, a change to one skill, one deploy. [] for what is his
+    press each time: what sends, pays or destroys, changes another computer, reads a secret, opens a folder or writes through a connection."""
+    from . import floor, shellgate, systemaccess
+    from .proposals import ADDS, SKILL_CHANGE
+    if p.get('action') == SKILL_CHANGE: return [f"{LIKE}skill|{(p.get(ADDS) or {}).get('slug')}"]
+    if (k := deploy(store, tid, p)[1]): return [k]
+    cmd, cwd, ks = str(p.get('command') or ''), str(p.get('cwd') or ''), sorted(k for k in p.get('kinds') or [] if pp.outcome(k) != pp.RUN)
+    if p.get('action') != 'shell_act' or not cmd or p.get('reads') or 'kinds' not in p or not set(ks) <= _ALIKE or floor.secret(cmd, cwd, p.get('shell') or ''): return []
+    if p.get('system_offer'): return []           # ...its card asks him which: this once, or reading that whole system until he ends it (systemaccess)
+    far = sorted({h.lower() for _, h, _ in shellgate.elsewhere(cmd)})
+    if far or 'remote_run' in ks:
+        does = systemaccess.effects(store, tid, cmd, cwd, p.get('shell') or '')
+        if len(far) != 1 or not far[0] or does is None or not pp.system_eligible(does): return []
+    return [f"{LIKE}{'+'.join(ks)}|{far[0] if far else ''}"]
+
+
+def like_yes(store, tid, p: dict, rid=None) -> list:
+    "like_key, where the press was HIS: a card pressed for him (yolo.stamp) covers nothing more; one the look held, and he then pressed, does."
+    said = json.loads((store.get_review(int(rid)) or {}).get('Auto') or 'null') if str(rid or '').isdigit() else None
+    return [] if (said or {}).get('yes') else like_key(store, tid, p)
 
 
 def words(a: dict, cwd: str = '') -> str:
@@ -269,7 +359,7 @@ def tool_of(tc: dict) -> dict:
     elif len(argv) > 2 and _name(argv[0]) in ('bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd') and argv[-2].lower() in ('-c', '-lc', '-command', '/c'): cmd = argv[-1]
     else: cmd = ' '.join(argv)
     sh = _name(argv[0]) if argv else ''
-    shell = 'PowerShell' if sh in ('powershell', 'pwsh') or (not sh and re.search(r'powershell|pwsh', name + str(cmd), re.I)) else 'Bash'
+    shell = 'PowerShell' if sh in ('powershell', 'pwsh') or (not sh and name != 'Bash' and re.search(r'powershell|pwsh', name + str(cmd), re.I)) else 'Bash'
     if not server and tc.get('kind') == 'fetch': name = 'WebFetch' if raw.get('url') else 'WebSearch'
     return {'name': name or str(tc.get('title') or ''), 'server': server, 'tool': tool, 'command': str(cmd), 'kind': str(tc.get('kind') or ''),
             'argv': argv, 'shell': shell}
@@ -412,7 +502,7 @@ def rules(tc: dict, ctx: dict) -> tuple:
     if w and not paths:
         return REFUSED, unjudged('the file edit has no destination')
     elif not t['command'] and paths is None: return ALLOWED, ''           # ...a press in the browser or on the desktop is held where it runs
-    else: steps = judged(store, tid, t['command'], cwd, paths, w, over)
+    else: steps = judged(store, tid, t['command'], cwd, paths, w, over, shell=t['shell'])
     no, reads, out_, acts = steps
     if no: return REFUSED, no
     if store is None or not str(tid or '').isdigit():
@@ -506,12 +596,14 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
     """The ACPClient `permit` callback for one turn: decide, answer with the matching option, and say it in the trace. `held` gets
     Taskuary's own words for each call it did not allow (id -> words). `told`: the turn's own list of what the agent is to hear of each no
     ({'words', 'tell'}) - said as the words it goes on with where the no ended its turn, else by the one road (`tell`)."""
-    from . import acp
+    from . import acp, relay
+    relay.runs(ctx.get('sid'), ctx.get('task_id'))              # ...a turn begins on this conversation: its AI calls are this task's
     def permit(params):
         """ITS PLACE IN THE TASK'S LINE FIRST (agenttools.in_line - the one wait every door's call takes): the CLI's own command, edit or outside
         tool asked for while a card of its task waits waits at this permission until that card is settled, then is decided on its own -
         Taskuary's own tools take their place themselves (agenttools.call)."""
         import contextlib
+        from . import events
         from .agenttools import ahead, in_line
         tc, store, tid = params.get('toolCall') or {}, ctx.get('store'), ctx.get('task_id')
         t, iid = tool_of(tc), str((params.get('toolCall') or {}).get('toolCallId') or '')
@@ -519,6 +611,7 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
         what = f"`{t['command'][:200]}`" if t['command'] else t['name'] or 'That step'
         from .shellgate import same_call
         own = lambda c: same_call(c, str(ctx.get('sid') or ''), t['command'])        # ...its own standing card, made again: waited AT, not behind
+        top = events.top(store, tid)                # ...what comes in on the task from here on came while this call waited
         def ends(st, out, gone=None):
             "decide's answer, the line let go once it is given - a wait for his press (Later) run to its end first."
             if isinstance(out, acp.Later) and gone is None: return acp.Later(lambda gone: ends(st, out, gone))
@@ -526,7 +619,7 @@ def answerer(ctx: dict, trace=None, held: dict = None, told: list = None):
         def after(gone, was=()):
             st = contextlib.ExitStack()
             if (no := st.enter_context(in_line(store, tid, gone, what, own=own, behind=was))):
-                with st: return acp.pick(params.get('options'), False) if no.over else _no(params, iid, held, told, ctx, no.words)
+                with st: return acp.pick(params.get('options'), False) if no.over else _no(params, iid, held, told, ctx, no.words, own=True, moved=(no.rids, top))
             return ends(st, decide(params), gone)
         st, was = contextlib.ExitStack(), ahead(store, tid, own)
         if st.enter_context(in_line(store, tid, lambda: False, what, wait=False, own=own)) is None:
@@ -587,20 +680,36 @@ def _settled(rid, gone, params, iid, t, held, told, ctx, trace, why) -> dict:
     return _no(params, iid, held, told, ctx, words)
 
 
-def _no(params, iid, held, told, ctx, words: str, own: bool = False) -> dict:
+def _no(params, iid, held, told, ctx, words: str, own: bool = False, moved: tuple = None) -> dict:
     """A call answered no - his Dismiss, his press that did it for the agent, or Taskuary's own refusal (`own`) - as ONE answer on every adapter:
     the reject that lets its turn go on (acp.pick: "No, continue without running it" before a cancel), its words the call's own (`held`: its
     step reads them, chatlog.step - a failed step with its reason) and the turn's (_heard). Never a second road into the turn beside the answer.
     WHERE THAT ANSWER CAN ONLY END ITS TURN (codex-acp's only reject cancels: a file change, a command asked outside its sandbox) only his own No
-    ends it, told at the next turn; any other no - Taskuary's, or his press that did the act (press_state) - rides ON the answer (acp.SAID) and
-    the same turn goes on from its words (acp.prompt - the owner, 2026-12-14: a routine ended at a refused step, "not acceptable..")."""
+    to that very step ends it, told at the next turn; any other no - Taskuary's, his press that did the act (press_state), a step let go because a
+    card was settled or set aside before it ran - rides ON the answer (acp.SAID) and the same turn goes on from its words (acp.prompt - the owner,
+    2026-12-14: a routine ended at a refused step, "not acceptable.."; 2026-12-24: his line past a waiting card ended the turn). `moved`: (the
+    cards it waited at, the newest event as it began to wait) - what moved the chat past them goes on with it (_moved_by)."""
     from . import acp, chatlog
     out = acp.pick(params.get('options'), False)
     if held is not None: held[iid] = words
     chatlog.answer(iid, words)
-    if (own or press_state(words)) and acp.ends(out): return acp.carrying(out, words)
+    if (own or press_state(words)) and acp.ends(out): return acp.carrying(out, _moved_by(ctx, words, *moved) if moved else words)
     _heard(told, ctx, words)
     return out
+
+
+def _moved_by(ctx, words: str, rids, top: int) -> str:
+    """`words`, with his line or the message that moved the chat past the cards `rids`, whole: the call held at the card is answered with it, but that
+    call dies with the turn this answer ends, and his words with it. Said once a session, however many calls waited."""
+    from . import events, proposals
+    store, tid = ctx['store'], int(ctx['task_id'])
+    if not any(proposals.greyed_by_input(store.get_review(r)) for r in rids or ()): return words
+    end = time.time() + 3                    # ...written a beat after its card is set aside (general.take_line)
+    while not (rows := events.came_in(store, tid, top)) and time.time() < end: time.sleep(.05)
+    given = ctx.setdefault('moved_by', set()); rows = [e for e in rows if e['id'] not in given]
+    if not rows: return words
+    given.update(ids := [e['id'] for e in rows]); events.commit(store, tid, ids=ids)
+    return f"{words}\n\n{events.render(rows, fresh=True).removeprefix(events.HEAD).strip()}"
 
 
 def _heard(told, ctx, words: str) -> None:
@@ -619,11 +728,14 @@ def _heard(told, ctx, words: str) -> None:
 
 def _pressed(token, gone, params, iid, t, held, told, ctx, trace) -> dict:
     "The ACP answer to a call held for his press, once he pressed (or the turn ended first: refused, and the card stays deferred)."
-    from . import acp
+    from . import acp, events, presswait, proposals
+    store, rid = ctx.get('store'), presswait.card_of(token)
+    top = events.top(store, ctx['task_id']) if rid else 0
     ok, words = waited(params.get('toolCall') or {}, ctx, token=token, gone=gone)
+    aside = bool(rid) and ok is False and proposals.passed(store.get_review(rid))             # ...set aside: never his no
     if trace: trace('permission', t['name'] or 'tool', {'tool_call_id': iid, 'answer': 'unanswered' if ok is None else 'approved' if ok else 'dismissed', 'why': words})
     if ok and held is not None: held.pop(iid, None)
-    return _no(params, iid, held, told, ctx, words) if ok is False else acp.pick(params.get('options'), bool(ok))
+    return _no(params, iid, held, told, ctx, words, own=aside, moved=([rid], top) if aside else None) if ok is False else acp.pick(params.get('options'), bool(ok))
 
 
 # ── ONE DECISION AND ONE WAIT FOR A CLI'S OWN CALL, EVERY ROAD: the ACP permit above and Claude's PreToolUse hook (hooks.browser) each only
@@ -644,6 +756,9 @@ def decided(tc: dict, ctx: dict, judge=None) -> tuple:
     try: answer, why = (judge or tool_call)(tc, ctx)
     finally: presswait.RAISED.reset(tok)
     if answer == ALLOWED: wrote(tc, ctx)
+    from . import outgoing
+    raw = _raw(tc)
+    outgoing.called(ctx.get('task_id'), tool_of(tc)['command'], str(raw.get('cwd') or ctx.get('cwd') or ''), str(tc.get('toolCallId') or ''), bool(raw.get('run_in_background')))
     return answer, why, raised
 
 

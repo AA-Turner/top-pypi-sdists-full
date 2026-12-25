@@ -106,7 +106,7 @@ def _note_outcome(directory: str, reason: str) -> None:
 
 
 def entry_id(plan: Plan) -> str:
-    "Return the identifier for a planned build."
+    """Return the build plan entry's identifier."""
     return f"{plan.generation}/{plan.module_name}-{plan.key}"
 
 

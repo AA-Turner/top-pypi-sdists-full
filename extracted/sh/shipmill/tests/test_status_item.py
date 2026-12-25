@@ -2,24 +2,22 @@
 triaged line's verdict, as triage_state.py writes it and the picture lists it; and the picture's
 Fake, which other tests read through"""
 
-import importlib.util
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from shipmill.domain import triage_rows
+from shipmill.domain.items import triage_rows, triage_text
 from shipmill.errors import ReleaseError
-from shipmill.gate import skills_dir
+from shipmill.state import triage as triage_names
 from shipmill.status import TRIAGE_VERDICTS, Issue, parse_issues, report
 from tests.test_status_picture import REPO, VERSION_JSON, facts
-from tests.triage_out import answer_triage_out
+from tests.triage_out import answer_triage_out, answering
 
-from . import threads, verdicts
+from . import threads, verdicts, watch_out
 
 ITEM = re.compile(r"repos/[^/]+/[^/]+/issues/(\d+)")  # #1469: the item's own state, read first
 OPEN, CLOSED = {4, 9}, {7}  # the Fake's open issue and pull request, and a closed issue
@@ -48,13 +46,7 @@ def spec_thread(*comments: dict[str, object], files: list[str] | None = None) ->
 
 
 def triage_state() -> ModuleType:
-    path = skills_dir() / "github-issue-triage" / "scripts" / "triage_state.py"
-    spec = importlib.util.spec_from_file_location("triage_state_088", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # its dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
+    return triage_names
 
 
 class Fake:
@@ -85,10 +77,12 @@ class Fake:
             data = {"data": {"repository": {"issueOrPullRequest": self.item}}}
             return subprocess.CompletedProcess(cmd, 0, json.dumps(data), "")
         if cmd[1].endswith("watch_state.py") and "--host" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            return watch_out.answering(subprocess.CompletedProcess(cmd, 0, "", ""))
         if cmd[1].endswith("watch_state.py"):
             rows = [{"state": "PRS_OPEN", "subject": REPO, "detail": "#9", "agent": False}, VERSION_JSON]
-            return subprocess.CompletedProcess(cmd, 0, "".join(json.dumps(r) + "\n" for r in rows), "")
+            return watch_out.answering(
+                subprocess.CompletedProcess(cmd, 0, "".join(json.dumps(r) + "\n" for r in rows), "")
+            )
         if cmd[1].endswith("triage_state.py"):
             line = {
                 "number": 4,
@@ -98,7 +92,7 @@ class Fake:
                 "verdict": "opportunity",
                 "proposal": True,
             }
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(line) + "\n", "")
+            return answering(subprocess.CompletedProcess(cmd, 0, json.dumps(line) + "\n", ""))
         if cmd[:3] == ["gh", "pr", "list"]:
             pull = {"number": 9, "isDraft": False, "mergeStateStatus": "UNSTABLE", "baseRefName": "main", "labels": []}
             if "statusCheckRollup" in cmd[cmd.index("--json") + 1]:  # S-094-10: the checks of every pull request
@@ -126,7 +120,8 @@ class Fake:
 
 
 def said(body: str) -> dict[str, object]:
-    return {"body": body, "createdAt": "2026-11-01T10:00:00Z"}
+    author = {"__typename": "User", "login": "amy"}
+    return {"body": body, "createdAt": "2026-11-01T10:00:00Z", "author": author, "authorAssociation": "OWNER"}
 
 
 @pytest.mark.parametrize(
@@ -145,15 +140,13 @@ def said(body: str) -> dict[str, object]:
 def test_s088_7_a_triaged_line_carries_its_verdict_only_when_the_skills_write_it(
     bodies: list[str], verdict: str | None
 ) -> None:
-    ts = triage_state()
-    assert ts.triage_verdict({"comments": {"nodes": [said(b) for b in bodies]}}, "Triage:") == verdict
-    assert set(ts.TRIAGE_VERDICTS) == TRIAGE_VERDICTS
+    assert triage_text.triage_verdict({"comments": {"nodes": [said(b) for b in bodies]}}, "Triage:") == verdict
+    assert set(triage_text.TRIAGE_VERDICTS) == TRIAGE_VERDICTS
 
 
 def test_s088_7_triage_state_prints_the_verdict_on_a_triaged_line_only() -> None:
-    ts = triage_state()
     issue = {"comments": {"nodes": [said(verdicts.verdict("opportunity", ". x"))]}}
-    assert ts.triage_verdict(issue, "Triage:") == "opportunity"
+    assert triage_text.triage_verdict(issue, "Triage:") == "opportunity"
     source = Path(str(triage_rows.__file__)).read_text(encoding="utf-8")  # the read's lines (S-169-18)
     assert 'if state == "TRIAGED":  # spec 088' in source
 

@@ -63,7 +63,7 @@ from sarj_standards.libs.adoption.configs import (
 from sarj_standards.libs.diagnostics import baseline as diagnostic_baseline
 from sarj_standards.libs.json_boundary import parse_json, parse_json_documents, parse_unique_json
 from sarj_standards.libs.linting import directive_formatter, native_byte_bridge, oxlint, oxlint_directives
-from sarj_standards.libs.release import metadata_verification, retirement
+from sarj_standards.libs.release import base_movement, metadata_verification, retirement
 from sarj_standards.libs.release.verification_process import BaseWatch
 from sarj_standards.libs.repository import ledger as rule_ledger, rule_catalog_artifact
 from sarj_standards.libs.result import Failure, Result, Success
@@ -80,7 +80,7 @@ _BINARY_PROBE_BYTES = 8_192
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Collection, Generator, Sequence
 
     from pydantic import JsonValue
 
@@ -100,6 +100,7 @@ WORKFLOW_RUNNERS = frozenset(
 )
 MAX_CONCURRENT_CONSUMERS = 16
 BASE_WATCH_POLL_SECONDS = 10
+MAX_REPORTED_UPGRADE_INPUTS = 5
 MAX_CONSUMER_TIMINGS = 32
 CONSUMER_TIMING = re.compile(r"^\[verify\] pnpm [A-Za-z0-9@:/._ -]{1,160}: [0-9]+(?:\.[0-9]+)?s \(exit [0-9]{1,3}\)$")
 SUPPORTS_VERIFICATION_PROCESS_GROUPS = os.name == "posix"
@@ -116,8 +117,6 @@ MANAGED_TRAILER = "Standards-Rollout: managed/v1"
 MANAGED_TREE_TRAILER_PREFIX = "Standards-Rollout-Tree: "
 PR_MARKER_PREFIX = "<!-- sarj-standards-rollout:managed/v1"
 DESIRED_MARKER_PREFIX = "<!-- sarj-standards-rollout:desired"
-REPOSITORY_VERSION_PIN = re.compile(r"^(STANDARDS_VERSION[ \t]*:?=[ \t]*)\S+[ \t]*$", re.MULTILINE)
-PYRIGHT_COMMAND = re.compile(r"(?m)^(?P<indent>[ \t]*)cd python && uv run pyright[ \t]*$")
 VERIFICATION_FAILED_MARKER = "<!-- sarj-standards-rollout:verification-failed -->"
 VERIFICATION_FAILED_DETAIL = "consumer verification failed"
 VERIFICATION_RETRY_DETAIL = f"{VERIFICATION_FAILED_DETAIL}; reconcile will retry this managed PR"
@@ -126,7 +125,6 @@ VERIFICATION_UNCHANGED_DETAIL = (
     "reconcile retries once one of them changes"
 )
 CONTROLLER_MARKER_PREFIX = "<!-- sarj-standards-rollout:controller"
-RETIRED_SARJ_RULES = ("@sarj/prefer-single-sentence-comment", "@sarj/prefer-string-literal-union")
 SOURCE_SUFFIXES = frozenset(
     {".py", ".pyi", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".sql"}
 )
@@ -752,10 +750,22 @@ def desired_version(body: str) -> str:
         raise RolloutError(msg) from exc
 
 
+ROLLOUT_DOWNGRADE_DETAIL = "refusing rollout downgrade"
+
+
 def reject_rollout_downgrade(current: str, requested: str) -> None:
     if Version(validate_version(current)) > Version(validate_version(requested)):
-        msg = f"refusing rollout downgrade from Standards {current} to {requested}"
+        msg = f"{ROLLOUT_DOWNGRADE_DETAIL} from Standards {current} to {requested}"
         raise RolloutError(msg)
+
+
+def includes_release(adopted: str | None, requested: str) -> bool:
+    if adopted is None:
+        return False
+    try:
+        return Version(adopted) >= Version(requested)
+    except InvalidVersion:
+        return False
 
 
 def stdout(result: subprocess.CompletedProcess[str]) -> str:
@@ -1118,11 +1128,16 @@ def _live_base_provenance(consumer: Consumer, runner: CommandRunner, *, parent_s
             return None
 
 
+def pull_body_describes_head(pull: Mapping[str, object]) -> bool:
+    return f"Head: `{pull.get('headRefOid')}`" in str(pull.get("body", ""))
+
+
 def failed_verification_outcome(consumer: Consumer, pull: Mapping[str, object], runner: CommandRunner) -> Outcome:
     marker = controller_marker()
     unchanged = (
         marker is not None
         and marker in str(pull.get("body", ""))
+        and pull_body_describes_head(pull)
         and open_pull_commit_provenance(consumer, pull, runner) is None
     )
     detail = VERIFICATION_UNCHANGED_DETAIL if unchanged else VERIFICATION_RETRY_DETAIL
@@ -1130,10 +1145,22 @@ def failed_verification_outcome(consumer: Consumer, pull: Mapping[str, object], 
 
 
 def status_one(consumer: Consumer, version: str, runner: CommandRunner) -> Outcome:
+    outcome = _managed_status(consumer, version, runner)
+    unneeded_pull = outcome.url and (
+        outcome.state is OutcomeState.MISSING
+        or outcome.detail == VERIFICATION_RETRY_DETAIL
+        or outcome.detail.startswith(ROLLOUT_DOWNGRADE_DETAIL)
+    )
+    if unneeded_pull and includes_release(manifest_version(base_manifest(consumer, runner) or ""), version):
+        return Outcome(consumer, AlreadyCurrent())
+    return outcome
+
+
+def _managed_status(consumer: Consumer, version: str, runner: CommandRunner) -> Outcome:
     pull = pull_request(consumer, version, runner)
     if pull is None:
         adopted = manifest_version(base_manifest(consumer, runner) or "")
-        if adopted == version:
+        if includes_release(adopted, version):
             return Outcome(consumer, AlreadyCurrent())
         if (declined := closed_rollout_decline(consumer, version, runner)) is not None:
             return declined
@@ -1165,6 +1192,14 @@ def status_one(consumer: Consumer, version: str, runner: CommandRunner) -> Outco
         return failed_verification_outcome(consumer, pull, runner)
     if pull.get("mergedAt") is None and (provenance := open_pull_commit_provenance(consumer, pull, runner)) is not None:
         return provenance
+    if pull.get("mergedAt") is None and not pull_body_describes_head(pull):
+        return Outcome(
+            consumer,
+            RolloutMissing(
+                "managed rollout PR body describes an older head; reconcile will rewrite it",
+                url=known_pull_request_url(str(pull.get("url", ""))),
+            ),
+        )
     url = pull_request_url(str(pull.get("url", "")))
     result = RolloutMerged(url) if pull.get("mergedAt") else PullRequestOpen(url)
     return Outcome(consumer, result)
@@ -1229,15 +1264,14 @@ def committed_paths(
     repo: Path, base: str, runner: CommandRunner, *, deletions: frozenset[str] = MANAGED_DELETIONS
 ) -> tuple[str, ...]:
     comparison = f"origin/{base}...HEAD"
-    renamed = stdout(runner.run(("git", "diff", "--name-only", "--diff-filter=R", comparison), cwd=repo))
-    deleted = stdout(runner.run(("git", "diff", "--name-only", "--diff-filter=D", comparison), cwd=repo))
-    unsafe_deletions = tuple(path for path in deleted.splitlines() if path not in deletions)
-    if renamed or unsafe_deletions:
-        affected = renamed or ", ".join(unsafe_deletions)
-        msg = f"rollout branch may not delete or rename files: {affected}"
+    diff = ("git", "diff", "--no-renames", "--name-only", "-z")
+    deleted = runner.run((*diff, "--diff-filter=D", comparison), cwd=repo).stdout or ""
+    unsafe_deletions = tuple(path for path in deleted.split("\0") if path and path not in deletions)
+    if unsafe_deletions:
+        msg = f"rollout branch may not delete or rename files: {', '.join(unsafe_deletions)}"
         raise RolloutError(msg)
-    result = runner.run(("git", "diff", "--name-only", "-z", "--diff-filter=ACMD", comparison), cwd=repo)
-    return tuple(path for path in (result.stdout or "").split("\0") if path)
+    changed = runner.run((*diff, comparison), cwd=repo).stdout or ""
+    return tuple(path for path in changed.split("\0") if path)
 
 
 def reject_git_metadata(
@@ -1283,13 +1317,27 @@ def native_bootstrap_rewrites(
 ) -> dict[str, retirement.NativePinRewrite]:
     expected: dict[str, retirement.NativePinRewrite] = {}
     for relative, original in _tracked_native_bootstrap_blobs(repo, base_sha, paths, runner).items():
-        rewrite = (
-            launcher.rewrite_native_bootstrap_pin if Path(relative).suffix == ".sh" else _rewrite_native_action_pin
-        )
-        rewritten = rewrite(original.contents, version=version)
+        match Path(relative).suffix:
+            case ".sh":
+                rewritten = launcher.rewrite_native_bootstrap_pin(original.contents, version=version)
+            case ".py":
+                rewritten = _rewrite_source_pins(original.contents, version=version)
+            case _:
+                rewritten = _rewrite_native_action_pin(original.contents, version=version)
         if rewritten is not None:
             expected[relative] = retirement.NativePinRewrite(rewritten, original.mode)
     return expected
+
+
+def _rewrite_source_pins(source: bytes, *, version: str) -> bytes | None:
+    installed = adoption_manifest.installed_versions()
+    if installed.get("code-standards") != version:
+        return None
+    try:
+        update = adoption_doctor.rewrite_version_pins(source.decode("utf-8"), installed)
+    except UnicodeError:
+        return None
+    return update.contents.encode("utf-8") if update.packages else None
 
 
 def _rewrite_native_action_pin(source: bytes, *, version: str) -> bytes | None:
@@ -1667,7 +1715,7 @@ def _tracked_native_bootstrap_blobs(
     selected = tuple(
         path
         for path in paths
-        if Path(path).suffix == ".sh"
+        if Path(path).suffix in {".py", ".sh"}
         or (path.startswith(".github/actions/") and Path(path).name in {"action.yml", "action.yaml"})
     )
     return _tracked_text_blobs(repo, revision, selected, runner)
@@ -1808,33 +1856,87 @@ def managed_tree_provenance_matches(message: object, tree_sha: object) -> bool:
     return message.startswith(BOT_COMMIT_PREFIX) and MANAGED_TRAILER in message and declared_trees == [tree_sha]
 
 
+def base_movement_restart_reason(
+    consumer: Consumer,
+    expected_sha: str,
+    live_sha: str,
+    runner: CommandRunner,
+    *,
+    upgrade_paths: Collection[str],
+) -> Result[str | None, str]:
+    comparison = runner.run(
+        (
+            "gh",
+            "api",
+            f"repos/{consumer.repository}/compare/{expected_sha}...{live_sha}",
+            "--jq",
+            base_movement.COMPARE_PROJECTION,
+        ),
+        check=False,
+    )
+    if comparison.returncode != 0:
+        return Failure("the changes between both bases could not be read")
+    match base_movement.forward_changed_paths(comparison.stdout):
+        case Failure(error):
+            return Success(error)
+        case Success(moved):
+            touched = base_movement.paths_requiring_restart(
+                moved, upgrade_paths=upgrade_paths, upgrade_names=MANAGED_ROLLOUT_NAMES | {MANIFEST}
+            )
+            return Success(
+                f"it changed upgrade inputs: {', '.join(touched[:MAX_REPORTED_UPGRADE_INPUTS])}" if touched else None
+            )
+
+
+def _assert_base_movement_is_unrelated(
+    consumer: Consumer,
+    expected_sha: str,
+    live_sha: str,
+    runner: CommandRunner,
+    *,
+    phase: str,
+    upgrade_paths: Collection[str],
+) -> None:
+    if live_sha == expected_sha:
+        return
+    match base_movement_restart_reason(consumer, expected_sha, live_sha, runner, upgrade_paths=upgrade_paths):
+        case Success(reason) | Failure(reason):
+            restart_reason = reason
+    if restart_reason is None:
+        progress(consumer, f"keeping base {expected_sha}: {live_sha} changed no upgrade input")
+        return
+    msg = (
+        f"{consumer.name}: consumer base moved from {expected_sha} to {live_sha} {phase} verification; "
+        f"{restart_reason}; reconcile will retry from the refreshed base"
+    )
+    raise ConsumerBaseMovedError(msg)
+
+
 def assert_consumer_base_unchanged(
     repo: Path,
     consumer: Consumer,
     expected_sha: str,
     runner: CommandRunner,
+    *,
+    upgrade_paths: Collection[str],
 ) -> None:
     runner.run(("git", "fetch", "origin", consumer.branch), cwd=repo)
     live_sha = stdout(runner.run(("git", "rev-parse", "FETCH_HEAD"), cwd=repo))
     if re.fullmatch(r"[0-9a-f]{40}", live_sha) is None:
         msg = f"{consumer.name}: refreshed consumer base did not resolve to a full commit SHA"
         raise RolloutError(msg)
-    if live_sha != expected_sha:
-        msg = (
-            f"{consumer.name}: consumer base moved from {expected_sha} to {live_sha} during verification; "
-            "reconcile will retry from the refreshed base"
-        )
-        raise ConsumerBaseMovedError(msg)
+    _assert_base_movement_is_unrelated(
+        consumer, expected_sha, live_sha, runner, phase="during", upgrade_paths=upgrade_paths
+    )
 
 
-def assert_consumer_base_current(consumer: Consumer, expected_sha: str, runner: CommandRunner) -> None:
+def assert_consumer_base_current(
+    consumer: Consumer, expected_sha: str, runner: CommandRunner, *, upgrade_paths: Collection[str]
+) -> None:
     current_sha = _require_success(live_consumer_base_sha(consumer, runner))
-    if current_sha != expected_sha:
-        msg = (
-            f"{consumer.name}: consumer base moved from {expected_sha} to {current_sha} before verification; "
-            "reconcile will retry from the refreshed base"
-        )
-        raise ConsumerBaseMovedError(msg)
+    _assert_base_movement_is_unrelated(
+        consumer, expected_sha, current_sha, runner, phase="before", upgrade_paths=upgrade_paths
+    )
 
 
 def unauthenticated_environment() -> dict[str, str]:
@@ -1902,7 +2004,7 @@ class PreservedBaselines:
 
 
 def refresh_preserved_provenance(
-    repo: Path, expected: Mapping[Path, adoption_transaction.FileSnapshot]
+    repo: Path, expected: Mapping[Path, adoption_transaction.FileSnapshot], *, reviewed_next: bytes | None = None
 ) -> PreservedBaselines:
     if not expected:
         return PreservedBaselines(expected)
@@ -1915,14 +2017,19 @@ def refresh_preserved_provenance(
     for path, before in expected.items():
         after = current[path]
         if after != before and not (
-            before.contents is not None
-            and after.contents is not None
-            and (before.mode, before.group) == (after.mode, after.group)
+            after.contents is not None
+            and (before.contents is None or (before.mode, before.group) == (after.mode, after.group))
             and (
-                (path == diagnostic and diagnostic_baseline.provenance_only_change(before.contents, after.contents))
+                (
+                    path == diagnostic
+                    and before.contents is not None
+                    and diagnostic_baseline.provenance_only_change(before.contents, after.contents)
+                )
                 or (
                     path == repo / repository_baseline.PATH
-                    and repository_baseline.compatible_policy_change(repo, before.contents, after.contents)
+                    and repository_baseline.compatible_policy_change(
+                        repo, before.contents, after.contents, reviewed=reviewed_next
+                    )
                 )
             )
         ):
@@ -1958,6 +2065,8 @@ def repository_baseline_migration(
     before: bytes | None,
     previous_manifest: bytes | None = None,
     retired: frozenset[str] = frozenset(),
+    *,
+    reviewed_next: bytes | None = None,
 ) -> dict[Path, bytes]:
     path = repo / repository_baseline.PATH
     after = repository_baseline.read_optional(repo)
@@ -1966,6 +2075,13 @@ def repository_baseline_migration(
             msg = "rollout removed the repository baseline"
             raise RolloutError(msg)
         return {}
+    try:
+        before = repository_baseline.upgrade_source(
+            before, reviewed_next, target_policy_version=parse_repository_baseline(after).policy_version
+        )
+    except (TypeError, ValueError) as exc:
+        msg = f"invalid repository baseline or {repository_baseline.NEXT_PATH}: {exc}"
+        raise RolloutError(msg) from exc
     if before is None:
         msg = "rollout may not create a repository baseline"
         raise RolloutError(msg)
@@ -2198,89 +2314,30 @@ def _declared_corepack_manager(repo: Path) -> str | None:
     return None
 
 
-def synchronize_repository_pin(repo: Path, version: str) -> bool:
-    makefile = repo / "Makefile"
-    if not makefile.is_file():
-        return False
-    original = makefile.read_text(encoding="utf-8")
-    matches = tuple(REPOSITORY_VERSION_PIN.finditer(original))
-    if not matches:
-        return False
-    if len(matches) != 1:
-        msg = "repository Makefile must contain at most one STANDARDS_VERSION pin"
-        raise RolloutError(msg)
-    updated = REPOSITORY_VERSION_PIN.sub(rf"\g<1>{validate_version(version)}", original)
-    if updated == original:
-        return False
-    makefile.write_text(updated, encoding="utf-8")
-    return True
-
-
-def synchronize_repository_checker(repo: Path) -> bool:
-    makefile = repo / "Makefile"
-    project = repo / "python/pyproject.toml"
-    if not makefile.is_file() or not project.is_file():
-        return False
-    if "basedpyright" not in project.read_text(encoding="utf-8"):
-        return False
-    original = makefile.read_text(encoding="utf-8")
-    updated, count = PYRIGHT_COMMAND.subn(r"\g<indent>cd python && uv run basedpyright", original)
-    if count > 1:
-        msg = "repository Makefile contains multiple ambiguous Python typecheck commands"
-        raise RolloutError(msg)
-    if updated == original:
-        return False
-    makefile.write_text(updated, encoding="utf-8")
-    return True
-
-
-def remove_retired_lint_suppressions(repo: Path, runner: CommandRunner) -> frozenset[str]:
-    matched = runner.run(
-        ("git", "grep", "-lzE", "(eslint|oxlint)-disable", "--", "*.js", "*.jsx", "*.ts", "*.tsx"),
-        cwd=repo,
-        check=False,
-    )
-    if matched.returncode not in {0, 1}:
-        msg = "could not enumerate retired lint suppressions"
-        raise RolloutError(msg)
-    changed: set[str] = set()
-    for relative in (item for item in (matched.stdout or "").split("\0") if item):
-        path = repo / relative
-        original = path.read_text(encoding="utf-8")
-        lines: list[str] = []
-        for line in original.splitlines(keepends=True):
-            updated = line
-            if "eslint-disable" in updated or "oxlint-disable" in updated:
-                for selector in RETIRED_SARJ_RULES:
-                    updated = updated.replace(f", {selector}", "").replace(f"{selector}, ", "").replace(selector, "")
-            lines.append(updated)
-        rendered = "".join(lines)
-        if rendered != original:
-            path.write_text(rendered, encoding="utf-8")
-            changed.add(relative)
-    return frozenset(changed)
-
-
 def verification_output(result: subprocess.CompletedProcess[str]) -> str:
     return "\n".join(value.strip() for value in (result.stdout, result.stderr) if value)
 
 
 def verification_detail(result: subprocess.CompletedProcess[str]) -> str:
-    limit = 4000
-    rendered = verification_output(result)
-    if len(rendered) > limit and result.stdout and result.stderr:
-        stdout, stderr = result.stdout.strip(), result.stderr.strip()
-        if stdout and stderr:
-            stdout_tail = stdout[-max(limit // 2, limit - len(stderr) - 1) :]
-            rendered = stdout_tail + "\n" + stderr[-(limit - len(stdout_tail) - 1) :]
-    return rendered[-limit:] or f"verification command exited {result.returncode}"
+    return _both_stream_tails(result.stdout, result.stderr) or f"verification command exited {result.returncode}"
 
 
 def process_failure_detail(error: subprocess.CalledProcessError) -> str:
     stdout: object = error.stdout  # pyright: ignore[reportAny] - subprocess exception boundary
     stderr: object = error.stderr  # pyright: ignore[reportAny] - subprocess exception boundary
-    values = [value.strip() for value in (stdout, stderr) if isinstance(value, str) and value]
-    return ("\n".join(values)[-_FAILURE_PREVIEW_CHARS:] or str(error)).strip()
+    cause, restored, _drift_left_by_the_restore = (stderr if isinstance(stderr, str) else "").partition(
+        adoption_transaction.UPDATE_RESTORED
+    )
+    return _both_stream_tails(stdout if isinstance(stdout, str) else "", cause + restored) or str(error).strip()
+
+
+def _both_stream_tails(stdout: str, stderr: str) -> str:
+    stdout, stderr = (stdout or "").strip(), (stderr or "").strip()
+    if not stdout or not stderr:
+        return (stdout or stderr)[-_FAILURE_PREVIEW_CHARS:]
+    room = _FAILURE_PREVIEW_CHARS - 1
+    stdout_tail = stdout[-max(_FAILURE_PREVIEW_CHARS // 2, room - len(stderr)) :]
+    return f"{stdout_tail}\n{stderr[-(room - len(stdout_tail)) :]}"
 
 
 def prepare_branch(
@@ -2423,7 +2480,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
     dry_run: bool,
     preserve_baselines: bool,
     report: Callable[[str], None],
-    enable_repository_rules: Sequence[str] = (),
+    enable_repository_rules: Sequence[str],
 ) -> Outcome:
     report("checking current adoption")
     existing = status_one(consumer, version, runner)
@@ -2453,6 +2510,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         if re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
             msg = f"{consumer.name}: cloned base did not resolve to a full commit SHA"
             raise RolloutError(msg)
+        reviewed_next = repository_baseline.read_next(repo)
         preserved = snapshot_consumer_baselines(repo, consumer, preserve_baselines=preserve_baselines)
         required_body_sections = _require_success(rollout_body_sections(repo))
         preparation = prepare_branch(repo, version, base_sha, runner)
@@ -2480,6 +2538,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
             unauthenticated_environment(),
         )
         pin_workflow_paths = allowed_rollout_workflows(repo)
+        pin_scripts = planned_pin_scripts(repo)
         allowed_paths = managed_rollout_paths(repo, pin_workflow_paths)
         retired_rewrites = _require_success(_expected_retirement_rewrites(repo, allowed_paths, version))
         migration = expected_typescript_migration(repo, allowed_paths, target_version=version)
@@ -2488,7 +2547,9 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         failures: list[str] = []
         directive_rewrites = _NO_DIRECTIVE_REWRITES
         report("updating bundle and dependencies")
-        with consumer_work_runner(consumer, runner, base_sha, phase="preparation") as candidate_runner:
+        with consumer_work_runner(
+            consumer, runner, base_sha, phase="preparation", upgrade_paths=allowed_paths
+        ) as candidate_runner:
             try:
                 update_consumer_bundle(
                     repo,
@@ -2503,7 +2564,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
             except subprocess.CalledProcessError as exc:
                 msg = f"{consumer.name}: update failed before a coherent rollout patch was prepared:\n"
                 raise RolloutError(msg + process_failure_detail(exc)) from exc
-            refreshed_baselines = refresh_preserved_provenance(repo, preserved)
+            refreshed_baselines = refresh_preserved_provenance(repo, preserved, reviewed_next=reviewed_next)
             preserved = refreshed_baselines.snapshots
             migration_postimages = _prove_update_migration(
                 repo,
@@ -2516,9 +2577,13 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
                 base_sha=base_sha,
             )
             repository_baselines = repository_baseline_migration(
-                repo, previous_repository_baseline, previous_repository_manifest, retired_fingerprints
+                repo,
+                previous_repository_baseline,
+                previous_repository_manifest,
+                retired_fingerprints,
+                reviewed_next=reviewed_next,
             )
-            assert_consumer_base_current(consumer, base_sha, runner)
+            assert_consumer_base_current(consumer, base_sha, runner, upgrade_paths=allowed_paths)
             report("bootstrapping consumer and checking baseline state")
             baseline_rules = rollout_baseline_rules(
                 consumer,
@@ -2582,7 +2647,8 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         retired_paths = _require_success(_validate_rollout_retirements(repo, retired_rewrites))
         directive_paths = _require_success(validate_rollout_directives(repo, directive_rewrites, runner))
         migration_paths = validate_typescript_migration(repo, migration_postimages, directive_rewrites, deletions)
-        native_pin_rewrites = native_bootstrap_rewrites(repo, base_sha, worktree_paths, runner, version=version)
+        pin_paths = provable_pin_paths(worktree_paths, pin_scripts=pin_scripts, retired_paths=retired_paths)
+        native_pin_rewrites = native_bootstrap_rewrites(repo, base_sha, pin_paths, runner, version=version)
         native_paths = _require_success(validate_rollout_native_pins(repo, native_pin_rewrites, runner))
         retired_baselines = frozenset(
             path for path in retired_paths if not preserve_baselines and "baseline" in path.lower()
@@ -2602,7 +2668,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         if bootstrap is not None:
             failures.append("consumer bootstrap failed:\n" + verification_detail(bootstrap))
         else:
-            assert_consumer_base_current(consumer, base_sha, runner)
+            assert_consumer_base_current(consumer, base_sha, runner, upgrade_paths=allowed_paths)
             report("verifying candidate patch")
             verification_failure_detail = _verify_rollout_patch(
                 consumer,
@@ -2649,7 +2715,14 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         report("validating and pushing managed head")
         assert_preserved_baselines(repo, preserved)
         pushed_head_sha = push_rollout_head(
-            repo, consumer, preparation, base_sha, runner, version=version, environment=unauthenticated
+            repo,
+            consumer,
+            preparation,
+            base_sha,
+            runner,
+            version=version,
+            environment=unauthenticated,
+            upgrade_paths=allowed_paths.union(branch_paths),
         )
     report("publishing pull request")
     return _publish_rollout_pull(
@@ -2735,6 +2808,7 @@ def push_rollout_head(
     *,
     version: str,
     environment: Mapping[str, str],
+    upgrade_paths: Collection[str],
 ) -> str:
     declined = closed_rollout_decline(consumer, version, runner)
     if declined is not None:
@@ -2748,7 +2822,7 @@ def push_rollout_head(
         ):
             msg = f"{consumer.name}: {declined.detail}: {declined.url}"
             raise RolloutError(msg)
-    assert_consumer_base_unchanged(repo, consumer, base_sha, runner)
+    assert_consumer_base_unchanged(repo, consumer, base_sha, runner, upgrade_paths=upgrade_paths)
     head_sha = stdout(runner.run(("git", "rev-parse", "HEAD"), cwd=repo))
     if re.fullmatch(r"[0-9a-f]{40}", head_sha) is None:
         msg = f"{consumer.name}: managed rollout head did not resolve to a full commit SHA"
@@ -3366,9 +3440,9 @@ def _apply_consumers(
     runner: CommandRunner,
     *,
     dry_run: bool,
-    preserve_baselines: bool = False,
-    jobs: int = 1,
-    enable_repository_rules: Sequence[str] = (),
+    preserve_baselines: bool,
+    jobs: int,
+    enable_repository_rules: Sequence[str],
 ) -> tuple[Outcome, ...]:
     return map_consumers(
         consumers,
@@ -3517,7 +3591,9 @@ def _publish_rollout_pull(
                 url=known_pull_request_url(refreshed_url),
             ),
         )
-    if (provenance := open_pull_commit_provenance(consumer, refreshed_pull, runner)) is not None:
+    if (
+        provenance := _published_provenance(consumer, refreshed_pull, runner, verified=not verification_failure)
+    ) is not None:
         return provenance
     url = pull_request_url(refreshed_url)
     if consumer.auto_merge and not verification_failure:
@@ -3528,6 +3604,15 @@ def _publish_rollout_pull(
             RolloutBlocked(f"{VERIFICATION_FAILED_DETAIL}; PR opened for remediation", url=known_pull_request_url(url)),
         )
     return Outcome(consumer, PullRequestOpen(pull_request_url(url)))
+
+
+def _published_provenance(
+    consumer: Consumer, pull: Mapping[str, object], runner: CommandRunner, *, verified: bool
+) -> Outcome | None:
+    provenance = open_pull_commit_provenance(consumer, pull, runner)
+    if provenance is not None and provenance.state is OutcomeState.MISSING and not verified:
+        return None
+    return provenance
 
 
 def _enable_auto_merge(consumer: Consumer, runner: CommandRunner, url: PullRequestUrl, *, pushed_head_sha: str) -> None:
@@ -3824,7 +3909,9 @@ def _verify_rollout_patch(
         started = monotonic()
         verification: subprocess.CompletedProcess[str] | None = None
         try:
-            with consumer_verification_runner(consumer, runner, base_sha) as verification_runner:
+            with consumer_verification_runner(
+                consumer, runner, base_sha, upgrade_paths=allowed_paths
+            ) as verification_runner:
                 verification = run_consumer_verification(
                     consumer,
                     repo,
@@ -3869,14 +3956,16 @@ def _verify_rollout_patch(
 
 
 @contextmanager
-def consumer_verification_runner(consumer: Consumer, runner: CommandRunner, base_sha: str) -> Generator[CommandRunner]:
-    with consumer_work_runner(consumer, runner, base_sha, phase="verification") as watched:
+def consumer_verification_runner(
+    consumer: Consumer, runner: CommandRunner, base_sha: str, *, upgrade_paths: Collection[str]
+) -> Generator[CommandRunner]:
+    with consumer_work_runner(consumer, runner, base_sha, phase="verification", upgrade_paths=upgrade_paths) as watched:
         yield watched
 
 
 @contextmanager
 def consumer_work_runner(
-    consumer: Consumer, runner: CommandRunner, base_sha: str, *, phase: str
+    consumer: Consumer, runner: CommandRunner, base_sha: str, *, phase: str, upgrade_paths: Collection[str]
 ) -> Generator[CommandRunner]:
     if not isinstance(runner, SubprocessRunner) or not SUPPORTS_VERIFICATION_PROCESS_GROUPS:
         yield runner
@@ -3884,7 +3973,7 @@ def consumer_work_runner(
     poll_runner = replace(runner, command_timeout=min(runner.command_timeout, 10))
     watched = BaseWatch(
         base_sha,
-        partial(_read_watched_consumer_base, consumer, poll_runner),
+        partial(_read_watched_consumer_base, consumer, poll_runner, base_sha, upgrade_paths=upgrade_paths),
         runner.command_timeout,
         poll_interval=BASE_WATCH_POLL_SECONDS,
         phase=phase,
@@ -3910,14 +3999,26 @@ def _movement_detail(consumer: Consumer, base_sha: str, watched: BaseWatch, phas
     )
 
 
-def _read_watched_consumer_base(consumer: Consumer, runner: CommandRunner) -> str | None:
+def _read_watched_consumer_base(
+    consumer: Consumer, runner: CommandRunner, base_sha: str, *, upgrade_paths: Collection[str]
+) -> str | None:
     try:
-        base = live_consumer_base_sha(consumer, runner)
-    except (OSError, RolloutError) as exc:
-        base = Failure(str(exc))
-    match base:
-        case Success(sha):
-            return sha
+        match live_consumer_base_sha(consumer, runner):
+            case Failure():
+                return None
+            case Success(live_sha) if live_sha == base_sha:
+                return base_sha
+            case Success(live_sha):
+                movement = base_movement_restart_reason(
+                    consumer, base_sha, live_sha, runner, upgrade_paths=upgrade_paths
+                )
+    except OSError, RolloutError:
+        return None
+    match movement:
+        case Success(None):
+            return base_sha
+        case Success():
+            return live_sha
         case Failure():
             return None
 
@@ -3989,7 +4090,7 @@ def _update_consumer_baselines(
     *,
     environment: Mapping[str, str],
     failures: list[str],
-    preserve_baselines: bool = False,
+    preserve_baselines: bool,
 ) -> dict[Path, bytes]:
     if bootstrap is None and consumer.baseline_update and not preserve_baselines:
         baseline_update = runner.run(
@@ -4035,50 +4136,20 @@ def allowed_rollout_workflows(repo: Path) -> frozenset[str]:
     )
 
 
-class TargetCommitPolicyWorkflow(NamedTuple):
-    root: Path
-    contents: bytes
+def planned_pin_scripts(repo: Path) -> frozenset[str]:
+    return frozenset(
+        update.path.relative_to(repo).as_posix()
+        for update in adoption_doctor.plan_version_pin_updates(repo)
+        if update.path.suffix == ".py"
+    )
 
 
-def commit_policy_workflow_bytes(repo: Path) -> bytes | None:
-    workflow = repo / COMMIT_POLICY_WORKFLOW_PATH
-    if workflow.is_symlink() or not workflow.is_file():
-        return None
-    try:
-        contents = workflow.read_bytes()
-        contents.decode("utf-8")
-    except OSError, UnicodeError:
-        return None
-    return contents if b"\r" not in contents else None
-
-
-def attest_commit_policy_workflow(
-    repo: Path, doctor: subprocess.CompletedProcess[str], before: bytes | None
-) -> TargetCommitPolicyWorkflow | None:
-    if before is None or commit_policy_workflow_bytes(repo) != before:
-        return None
-    match json_result(doctor):
-        case Failure():
-            return None
-        case Success(report):
-            if not is_object(report) or report.get("root") != str(repo.resolve()):
-                return None
-    schema = report.get("schema")
-    findings = report.get("findings")
-    if not isinstance(schema, int) or isinstance(schema, bool) or schema != 1 or not is_array(findings):
-        return None
-    matching: list[dict[str, object]] = []
-    for finding in findings:
-        if not is_object(finding) or not all(isinstance(finding.get(key), str) for key in ("id", "level", "where")):
-            return None
-        if finding["id"] == "doctor.ci.commit-policy":
-            matching.append(finding)
-    if len(matching) != 1:
-        return None
-    finding = matching[0]
-    if finding["level"] != "ok" or finding["where"] != COMMIT_POLICY_WORKFLOW_PATH:
-        return None
-    return TargetCommitPolicyWorkflow(repo.resolve(), before)
+def provable_pin_paths(
+    paths: Sequence[str], *, pin_scripts: frozenset[str], retired_paths: frozenset[str]
+) -> tuple[str, ...]:
+    return tuple(
+        path for path in paths if path not in retired_paths and (Path(path).suffix != ".py" or path in pin_scripts)
+    )
 
 
 def canonical_commit_policy_workflow_paths(repo: Path, paths: Sequence[str]) -> frozenset[str]:

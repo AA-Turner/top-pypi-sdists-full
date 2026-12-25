@@ -33,11 +33,11 @@ def test_hyphenated_toml_key_fills_when_absent_on_cli(tmp_path):
 
 
 def test_underscore_toml_key_fills_when_absent_on_cli(tmp_path):
-    """Underscore TOML keys keep working unchanged."""
+    """Underscore spellings of a real option key keep working unchanged."""
     parser = ArgumentParser()
-    parser.add_argument("--foo-bar")
-    args = _parse_with_config(parser, 'foo_bar = "fromtoml"\n', [], tmp_path)
-    assert args.foo_bar == "fromtoml"
+    parser.add_argument("--private-ns", default="ignored-ns")
+    args = _parse_with_config(parser, 'private_ns = "fromtoml"\n', [], tmp_path)
+    assert args.private_ns == "fromtoml"
 
 
 def test_cli_overrides_hyphenated_toml_string_key(tmp_path):
@@ -81,9 +81,9 @@ def test_store_true_default_true_cli_wins(tmp_path):
     detection recognizes it as supplied and keeps the CLI value.
     """
     parser = ArgumentParser()
-    parser.add_argument("--deep", action="store_true", default=True)
-    args = _parse_with_config(parser, "deep = false\n", ["--deep"], tmp_path)
-    assert args.deep is True
+    parser.add_argument("--fuzzy-search", action="store_true", default=True)
+    args = _parse_with_config(parser, "fuzzy_search = false\n", ["--fuzzy-search"], tmp_path)
+    assert args.fuzzy_search is True
 
 
 def test_no_hyphenated_attribute_is_set(tmp_path):
@@ -93,3 +93,45 @@ def test_no_hyphenated_attribute_is_set(tmp_path):
     args = _parse_with_config(parser, 'bom-dir = "/fromtoml"\n', [], tmp_path)
     assert not hasattr(args, "bom-dir")
     assert args.bom_dir == "/fromtoml"
+
+
+def test_a_crypto_table_lands_unflattened_and_validates(tmp_path):
+    """The [crypto] project context table is kept whole on the crypto dest
+    the way [tools] is, and its validator reads every key it carries."""
+    from depscan.cli_options import build_parser
+    from depscan.lib.crypto_settings import validate
+
+    toml_text = (
+        "[crypto]\n"
+        "data_lifetime_years = 25\n"
+        'impact = "high"\n'
+        'owner = "platform-team"\n'
+        "internet_facing = true\n"
+        "\n"
+        "[[crypto.non_upgradable]]\n"
+        'path = "legacy/"\n'
+        'reason = "vendor frozen firmware"\n'
+    )
+    args = _parse_with_config(build_parser(), toml_text, [], tmp_path)
+    assert args.crypto["impact"] == "high"
+    normalized = validate(args.crypto)
+    assert normalized["data_lifetime_years"] == 25
+    assert normalized["non_upgradable"][0]["subject"] == "legacy/"
+    assert normalized["non_upgradable"][0]["reason"] == "vendor frozen firmware"
+
+
+def test_a_spec_version_key_is_warned_about_and_ignored(tmp_path, caplog):
+    """dep-scan writes CycloneDX 1.7 only; an older depscan.toml's
+    spec-version key sets nothing, and the scan says so."""
+    import logging
+
+    from depscan.cli_options import build_parser
+
+    for key in ("spec-version", "spec_version"):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            args = _parse_with_config(build_parser(), f'{key} = "1.6"\n', [], tmp_path)
+        assert getattr(args, "spec_version", None) is None
+        assert f"The key '{key}'" in caplog.text
+        assert "is ignored" in caplog.text
+        assert "cdx-convert" in caplog.text

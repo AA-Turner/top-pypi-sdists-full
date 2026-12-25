@@ -1,16 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Move a store's scalar Lloyd and vq2 tables onto the fp16 grid, without captures.
+"""Round a store's scalar Lloyd and VQ2 tables to fp16 without refitting.
 
-A store fitted before the fp16 grid (``calibrate_online.CENTROID_GRID``) holds
-fp32 tables, which the tensor-core decode bodies stage as three fp16 terms.
-This rounds every Lloyd cell's entries to fp16, recomputes its boundaries as
-the fp32 midpoints of the rounded entries and records ``centroid_grid`` in
-each entry's calibration meta. It is the capture-free path; a refit from
-captures (``refit_from_capture``) runs Lloyd on the grid instead. The cells'
-recorded MSEs are the fp32 fit's. A rounded store is a new artifact and
-serves only after its model re-qualifies.
-
-    python -m tkv.calibration.fp16_grid_store IN.json OUT.json
+Run python -m tkv.calibration.fp16_grid_store IN.json OUT.json to recompute Lloyd
+boundaries as fp32 midpoints of the rounded centroids and record centroid_grid metadata.
+Recorded MSEs describe the original fp32 fit. Requalify the model before serving the output.
 """
 
 from __future__ import annotations

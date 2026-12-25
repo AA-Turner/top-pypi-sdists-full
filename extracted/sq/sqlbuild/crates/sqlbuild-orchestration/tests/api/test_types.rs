@@ -4,6 +4,7 @@ use crate::warehouse_metadata::models::{
 };
 use chrono::{DateTime, Utc};
 use dagnet_server::groups::models::RunStatus;
+use dagnet_server::runs::types::EndedRange;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::models::ControlStore;
 use futures_util::future::BoxFuture;
@@ -21,7 +22,7 @@ pub(crate) struct NodeFactsFinishTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     /// The scope of a person's retry the worker finishes in place of the member's first attempt.
-    pub(crate) retry: Option<crate::run_core::runs::models::RetryMemberScope>,
+    pub(crate) retry: Option<dagnet_server::runs::models::RetryMemberScope>,
     /// Pairs of node facts the server takes as the worker derives them: all of them.
     pub(crate) expected_pairs: usize,
 }
@@ -64,6 +65,36 @@ pub(crate) struct WorkerDeadlineTestCase {
     pub(crate) budget: std::time::Duration,
     pub(crate) expected_kind: sqlbuild_recall::store::errors::StoreErrorKind,
     pub(crate) expected_arrival: bool,
+}
+
+pub(crate) struct RecallListingWindowsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) run_log_days: Option<u16>,
+    pub(crate) expected_listed: &'static [&'static str],
+}
+
+pub(crate) struct RecallSliceCoverageTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) retention_days: i64,
+    pub(crate) pass_offset_seconds: i64,
+    pub(crate) pass_interval_seconds: i64,
+    pub(crate) run_step_seconds: usize,
+    pub(crate) expected_unread: &'static [&'static str],
+}
+
+pub(crate) struct RecallWindowBoundsTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) listed_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) since: chrono::DateTime<chrono::Utc>,
+    pub(crate) expected_ranges: Vec<EndedRange>,
+}
+
+pub(crate) struct RecallListingPagesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) backend: Backend,
+    pub(crate) runs: usize,
+    pub(crate) expected_pages: usize,
 }
 
 pub(crate) struct RecallListingWorkTestCase {
@@ -492,7 +523,7 @@ pub(crate) struct OlderNodeReport {
 pub(crate) struct OlderNodeFinished {
     kind: String,
     node_key: String,
-    outcome: crate::run_core::runs::models::NodeOutcome,
+    outcome: dagnet_server::runs::models::NodeOutcome,
     rows_affected: Option<i64>,
     error_code: Option<String>,
     skipped_because_of: Option<String>,
@@ -676,21 +707,6 @@ pub(crate) struct OlderChangedBuildTestCase {
     /// Reads the five lists in order: never built, loads, Python assets, changed, downstream.
     pub(crate) read: fn(serde_json::Value) -> [Vec<String>; 5],
     pub(crate) expected_lists: [&'static [&'static str]; 5],
-}
-
-pub(crate) struct HeldTargetTestCase {
-    pub(crate) description: &'static str,
-    pub(crate) watched: bool,
-    /// A refresh is due and one is scheduled, as when signals arrived while the target was watched.
-    pub(crate) pending: (bool, bool),
-    /// Whether the target is still held after the signal, and whether the signal refreshed it.
-    pub(crate) expected_held_and_refreshed: (bool, bool),
-}
-
-pub(crate) struct PushedStatesTestCase {
-    pub(crate) description: &'static str,
-    pub(crate) built: usize,
-    pub(crate) expected_pushed: Option<usize>,
 }
 
 pub(crate) struct PoolCapHealthTestCase {
@@ -1258,4 +1274,17 @@ pub(crate) struct ReissuedCredentialTestCase {
     pub(crate) backend: Backend,
     /// Whether a report on the earlier launch's credential is refused as unauthenticated, whether the same report on the relaunch's credential is applied, and whether the run's observation shows the interruption while the run waits to start and once it started.
     pub(crate) expected_outcome: (bool, bool, bool, bool),
+}
+
+pub(crate) struct HeldTargetTestCase {
+    pub(crate) description: &'static str,
+    /// Whether someone still watches the target when its change signal arrives.
+    pub(crate) watched: bool,
+    pub(crate) expected_refreshed: bool,
+}
+
+pub(crate) struct PushedStatesTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) built: usize,
+    pub(crate) expected_pushed: Option<usize>,
 }

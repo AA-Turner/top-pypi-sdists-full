@@ -100,8 +100,10 @@ class MemoryManager:
         raw_beliefs = await self.librarian.get_ace_lessons(
             query=query,
             keywords=final_keywords,
-            suggested_archetype=archetype
-        )
+            suggested_archetype=archetype,
+            tenant_id=tenant_id,
+            template_id=template_id if intent.get("own_lessons_only") else None
+        ) if tenant_id else []          # no tenant known: nobody's lessons, rather than everybody's
         beliefs = self._filter_beliefs_by_safety(raw_beliefs, safety_constraints)
 
         # ─── 5. LEELA (Episodes) — Lineage-Scoped Vector Parallel Recall ───

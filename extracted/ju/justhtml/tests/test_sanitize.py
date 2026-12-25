@@ -156,6 +156,7 @@ class TestSanitizePlumbing(unittest.TestCase):
     def test_urlproxy_rejects_fragment_or_duplicate_proxy_param(self) -> None:
         for proxy_url in (
             "/proxy#fragment",
+            "/proxy#",
             "/proxy?url=https://evil.example/x",
             "/proxy?next=/ok&url=",
             "/proxy?u%72l=https://evil.example/x",
@@ -207,6 +208,9 @@ class TestSanitizePlumbing(unittest.TestCase):
         assert _is_noncanonical_numeric_ipv4_host("1..2.3") is False
         assert _is_noncanonical_numeric_ipv4_host(".".join(["9" * 5000] * 4)) is True
         assert _is_legacy_ipv4_number("") is False
+        assert _is_legacy_ipv4_number("0x") is True
+        assert _is_noncanonical_numeric_ipv4_host("192.0.2.1.") is True
+        assert _is_noncanonical_numeric_ipv4_host("example.test.") is False
 
     def test_urlproxy_does_not_rewrite_safe_url_to_active_href(self) -> None:
         with self.assertRaises(ValueError):
@@ -233,6 +237,10 @@ class TestSanitizePlumbing(unittest.TestCase):
         out = JustHTML('<img src="https://example.com/x">', fragment=True, policy=policy).to_html(pretty=False)
         assert out == '<img src="/proxy?url%26next=https%3A%2F%2Fexample.com%2Fx">'
 
+    def test_urlproxy_checks_duplicate_parameters_after_unicode_normalization(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must not already contain"):
+            UrlProxy(url="/proxy?%EF%BF%BD=existing", param="\ud800")
+
     def test_urlproxy_replaces_lone_surrogates_in_url_values(self) -> None:
         policy = SanitizationPolicy(
             allowed_tags=["img"],
@@ -244,6 +252,57 @@ class TestSanitizePlumbing(unittest.TestCase):
         )
         out = JustHTML('<img src="/caf\ud800">', fragment=True, policy=policy).to_html(pretty=False)
         assert out == '<img src="/proxy?url=%2Fcaf%EF%BF%BD">'
+
+    def test_url_policy_uses_canonical_rule_names_and_copies_inputs(self) -> None:
+        schemes = {"HTTPS"}
+        hosts = {"EXAMPLE.COM"}
+        rule = UrlRule(allowed_schemes=schemes, allowed_hosts=hosts, resolve_protocol_relative="HTTPS")
+        rules = {("A", "HREF"): rule}
+        policy = SanitizationPolicy(
+            allowed_tags=["a"], allowed_attributes={"a": ["href"]}, url_policy=UrlPolicy(allow_rules=rules)
+        )
+        hosts.clear()
+        schemes.clear()
+        rules.clear()
+        assert rule.resolve_protocol_relative == "https"
+        for value in ("https://example.com/", "//example.com/"):
+            doc = JustHTML(f'<a href="{value}">ok</a>', fragment=True, policy=policy)
+            assert doc.to_html(pretty=False) == '<a href="https://example.com/">ok</a>'
+
+    def test_url_policy_validates_rule_keys(self) -> None:
+        for key in ("ab", ("a",), ("", "href"), ("a", 1)):
+            with self.subTest(key=key), self.assertRaises(TypeError):
+                UrlPolicy(allow_rules={key: UrlRule()})
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            UrlPolicy(allow_rules={("a", "href"): UrlRule(), ("A", "HREF"): UrlRule(handling="strip")})
+
+    def test_url_configuration_rejects_mistyped_options(self) -> None:
+        for options in (
+            {"allowed_schemes": "https"},
+            {"allowed_hosts": "example.com"},
+            {"allow_relative": "false"},
+            {"allow_fragment": "false"},
+        ):
+            with self.subTest(options=options), self.assertRaises(TypeError):
+                UrlRule(**options)
+        for options in (
+            {"allowed_schemes": ["https:"]},
+            {"resolve_protocol_relative": "https://"},
+            {"allowed_hosts": [""]},
+            {"allowed_hosts": [None]},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                UrlRule(**options)
+        with self.assertRaises(TypeError):
+            UrlPolicy(default_allow_relative="false")
+        with self.assertRaises(TypeError):
+            UrlPolicy(url_filter="filter")
+        with self.assertRaises(TypeError):
+            UrlProxy(url=None)
+        with self.assertRaises(TypeError):
+            UrlProxy(url="/proxy", param=None)
+        with self.assertRaises(ValueError):
+            UrlProxy(url="/proxy", param="  ")
 
     def test_urlrule_and_policy_normalize_inputs(self) -> None:
         rule = UrlRule(allowed_schemes=["https"], allowed_hosts=["example.com"])
@@ -333,6 +392,44 @@ class TestSanitizePlumbing(unittest.TestCase):
         )
         assert policy.allowed_tags == {"div"}
         assert policy.allowed_attributes["div"] == {"id", "class"}
+
+    def test_policy_rejects_scalar_collections_and_invalid_names(self) -> None:
+        for name, value in (
+            ("allowed_tags", b"div"),
+            ("drop_content_tags", "script"),
+            ("force_link_rel", "noopener"),
+            ("allowed_css_properties", "color"),
+            ("allowed_attributes", {"p": b"id"}),
+            ("allowed_attributes", {None: ["id"]}),
+            ("allowed_attributes", {"p": {None: ["one"]}}),
+            ("allowed_tags", [None]),
+            ("url_policy", None),
+        ):
+            options = {"allowed_tags": ["div"], "allowed_attributes": {}, name: value}
+            with self.subTest(name=name, value=value), self.assertRaises(TypeError):
+                SanitizationPolicy(**options)
+        with self.assertRaises(TypeError):
+            AllowlistAttrs("*", allowed_attributes=[])
+        with self.assertRaises(TypeError):
+            Regex(b"letters")
+
+    def test_attribute_value_rules_consume_supplied_values_once(self) -> None:
+        policy = SanitizationPolicy(allowed_tags=["p"], allowed_attributes={"p": {"id": iter(["note"])}})
+        source = '<p id="note">ok</p>'
+        assert JustHTML(source, fragment=True, policy=policy).to_html() == source
+
+    def test_css_policy_rejects_unusable_property_names(self) -> None:
+        for properties in ({" "}, {"font size": True}, {"color:": ["red"]}):
+            with self.assertRaises(ValueError):
+                AllowStyleAttrs("*", allowed_css_properties=properties)
+
+    def test_force_link_rel_merges_individual_tokens(self) -> None:
+        policy = SanitizationPolicy(
+            allowed_tags=["a"], allowed_attributes={"a": ["rel"]}, force_link_rel=["NOOPENER  noreferrer", "noopener"]
+        )
+        assert policy.force_link_rel == {"noopener", "noreferrer"}
+        doc = JustHTML('<a rel="noopener">ok</a>', fragment=True, policy=policy)
+        assert doc.to_html() == '<a rel="noopener noreferrer">ok</a>'
 
     def test_policy_normalizes_drop_content_tags(self) -> None:
         policy = SanitizationPolicy(
@@ -2642,6 +2739,7 @@ class TestSanitizeDom(unittest.TestCase):
             ("127.0.0.1", "https://0177.0.0.1/x"),
             ("127.0.0.1", "https://0x7f.1/x"),
             ("127.0.0.1", "https://127.1/x"),
+            ("192.0.2.1.", "https://192.0.2.1./x"),
         )
 
         for allowed_host, value in cases:
@@ -4557,6 +4655,24 @@ class TestSanitizeUnsafe(unittest.TestCase):
         out = JustHTML("<svg><p><img src=x onerror=1></p></svg>", fragment=True, policy=policy).to_html(pretty=False)
 
         assert out == '<p><img src="x"></p>'
+
+    def test_sanitize_foreign_document_tags(self) -> None:
+        cases = (
+            ('<svg><body class="c" onload="x">t', '<body class="c">t</body>'),
+            ("<body class=y><svg><body class=x id=z onload=x>t", '<body class="y" id="z">t</body>'),
+            ("<math><mi><body class=x onload=x><frameset>", '<body class="x"></body>'),
+            ("<template><svg><body class=x></template>", "<body></body>"),
+            ("<svg><head>x", "<body>x</body>"),
+        )
+        for transforms in (None, [Sanitize()]):
+            for source, body in cases:
+                with self.subTest(source=source, transforms=transforms):
+                    doc = JustHTML(source, sanitize=transforms is None, transforms=transforms)
+                    assert doc.to_html(pretty=False) == f"<html><head></head>{body}</html>"
+            fragment = JustHTML(
+                "<svg><body class=x>t", fragment=True, sanitize=transforms is None, transforms=transforms
+            )
+            assert fragment.to_html(pretty=False) == "t"
 
     def test_sanitize_disallowed_template_preserves_colgroup_mode_content(self) -> None:
         policy = SanitizationPolicy(

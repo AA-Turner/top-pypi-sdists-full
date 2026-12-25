@@ -16,7 +16,19 @@ from shipmill.operations import Refused
 
 from .conftest import POLICY, Repo
 from .test_app import REPO
-from .test_app_gh_merge import CODE, WITH_APP, FakeGate, FakeReads, Reader, Runner, connected, gh, sent_to_gh, verdict
+from .test_app_gh_merge import (
+    CODE,
+    WITH_APP,
+    FakeGate,
+    FakeReads,
+    Reader,
+    Runner,
+    as_gate_json,
+    connected,
+    gh,
+    sent_to_gh,
+    verdict,
+)
 from .test_credit import CreditReader, FakeCredit, approved
 from .test_decider_token import ACCESS, ASSISTED, EnvRunner, store
 from .test_decider_token import gh as decider_gh
@@ -29,8 +41,15 @@ MERGES = [["pr", "merge", "7", "--squash"]]  # the merge API's PUT is refused wi
 
 
 def queued() -> FakeGate:
-    """pr_gate.py reading #7 QUEUED, as it exits for it (spec 056)"""
-    return FakeGate(HELD, 10)
+    """pr_gate.py reading #7 QUEUED for the land window, as it exits for it (spec 056)"""
+    return held_for("WINDOW_CLOSED")
+
+
+def held_for(*codes: str) -> FakeGate:
+    """pr_gate.py reading #7 QUEUED, its --json entry's refusals of these codes"""
+    found = json.loads(as_gate_json(HELD, 10))
+    found["prs"][0]["refusals"] = [{"code": code} for code in codes]
+    return FakeGate(json.dumps(found), 10)
 
 
 @dataclass
@@ -106,6 +125,17 @@ def test_s056_8_a_queued_pr_carrying_the_label_is_not_labelled_again(repo: Repo,
     assert (runner.calls, capture.calls) == ([], [])
 
 
+@pytest.mark.parametrize("codes", [(), ("SOMETHING_NEW",)])
+def test_3260_a_queued_that_names_no_window_hold_stops_unlabelled(
+    repo: Repo, tmp_path: Path, codes: tuple[str, ...]
+) -> None:
+    """the queued label is the land window's alone (D-219): a hold the merge can't read is no verdict"""
+    capture = Capture()
+    runner, refused = merge(repo, tmp_path, MERGES[0], held_for(*codes), capture)
+    assert isinstance(refused, str) and "names no land window hold, so the merge fails closed" in refused
+    assert (runner.calls, capture.calls) == ([], [])
+
+
 def test_s056_8_a_label_that_cant_be_added_is_named_beside_the_refusal(repo: Repo, tmp_path: Path) -> None:
     capture = Capture(code=1)
     runner, refused = merge(repo, tmp_path, MERGES[0], queued(), capture)
@@ -176,7 +206,7 @@ def fork_first() -> FakeGate:
     """pr_gate.py --json reading #7 QUEUED behind fork #5's approved PR (D-218), its one refusal
     FORK_FIRST, as gate_object prints it"""
     held = verdict("QUEUED")
-    refusal = {"code": "FORK_FIRST", "rule": "D-218", "message": FORK_LINE.removeprefix("  queued: ")}
+    refusal = {"code": "FORK_FIRST", "rule": "D-219", "message": FORK_LINE.removeprefix("  queued: ")}
     entry = {"number": 7, "verdict": "QUEUED", "exit": 10, "head": None, "lines": [held, FORK_LINE]}
     entry["refusals"] = [{**refusal, "fix": None, "next": "gate"}]
     return FakeGate(json.dumps({"ok": False, "operation": "pr-gate", "exit": 10, "prs": [entry]}), 10)

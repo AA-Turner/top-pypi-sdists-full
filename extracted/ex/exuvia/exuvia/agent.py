@@ -826,7 +826,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_catalogs",
         "read_only": True,
         "handler": "_tool_list_catalogs",
-        "description": "List available data catalog plugins (public S3, Hugging Face, BigQuery, Iceberg REST, project catalogs) with auth status and `-- attach:` usage.",
+        "description": "List available data catalog plugins (public S3, Hugging Face, BigQuery, Google Sheets, Iceberg REST, project catalogs) with auth status and `-- attach:` usage.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -850,7 +850,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "id": {"type": "string", "description": "catalog id"},
-                "schema": {"type": "string", "description": "schema, dataset, or HF repo"},
+                "schema": {"type": "string", "description": "schema, dataset, HF repo, or a Google spreadsheet's link or ID"},
                 "table": {"type": "string", "description": "table, template, or HF file path"},
                 "limit": {"type": "integer", "description": "sample rows (1-100, default 20)"},
             },
@@ -900,7 +900,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "editor_only": True,
         "handler": "_tool_list_resources",
-        "description": "List hub-managed secrets and Postgres/Oracle connections with access status (`granted`/`pending`/null). Editors only.",
+        "description": "List hub-managed secrets and Postgres/Oracle/ClickHouse connections with access status (`granted`/`pending`/null). Editors only.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -2247,7 +2247,7 @@ class Agent:
         else:
             msg = (
                 f"Requested access to {after['name']} ({after['kind']}). A hub admin approves it in "
-                "Admin → Secrets and databases; editors can track it in Settings → Environment."
+                f"Admin → {'Secrets' if after['kind'] == 'secret' else 'Databases'}; editors can track it in Settings → Environment."
             )
         return True, json.dumps({**after, "message": msg}), {}
 

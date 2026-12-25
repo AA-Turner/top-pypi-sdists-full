@@ -23,6 +23,7 @@
 #include "dom/ownership.h"
 #include "core/vec.h"
 #include "core/work_steps.h"
+#include "core/hash.h"
 #include "core/stack.h"
 
 #include "tokenizer/binding.h" /* Py_BEGIN_CRITICAL_SECTION shim for the GIL/pre-3.13 build */
@@ -794,6 +795,8 @@ typedef struct {
     const Py_UCS4 *name;
     Py_ssize_t len;
     th_node *node;
+    int is_id;
+    int qualified; /* Attribute declarations use the target namespace or no namespace. */
 } named_node;
 
 typedef struct {
@@ -945,8 +948,9 @@ typedef struct th_schema {
                                memo */
     Py_ssize_t choice_limit; /* leaves a choice built during validation may hold: 0 until a wide merge computes it, -1
                                 once a merge ran past it */
-    Py_ssize_t event_work;   /* merge steps and memoized derivatives of the event in progress, against the limit
-                                rng_event_spend() takes from the choice limit */
+    int64_t validation_work;
+    Py_ssize_t event_work; /* merge steps and memoized derivatives of the event in progress, against the limit
+                              rng_event_spend() takes from the choice limit */
     /* the schema tree's attribute scope; a compile and every validate() call bring their own, so a schema shared
        across threads stays read-only */
     attr_scope *tree_ns;
@@ -956,11 +960,14 @@ typedef struct th_schema {
     /* each schema element node's sqnames position, by its th_node seq; a parsed schema numbers its nodes uniquely */
     int32_t *sqname_by_seq;
     /* every pattern facet and RELAX NG pattern param in document order, and the distinct ones sorted by text for
-       regex_full_match to search */
+       compilation and lazy definitions to search */
+    struct facetset *pending_patterns;
     struct rpattern *regex_patterns, **regex_sorted;
     size_t regex_count, regex_cap, regex_distinct;
-    size_t regex_states;            /* states in all compiled patterns, drawn from the one RX_MAX_STATES budget */
-    size_t regex_max_states;        /* states in the largest compiled pattern, sizing the match buffers */
+    size_t regex_states;     /* states in all compiled patterns, drawn from the one RX_MAX_STATES budget */
+    size_t regex_max_states; /* states in the largest compiled pattern, sizing the match buffers */
+    int64_t regex_share;
+    th_node *instance_root;
     struct rscratch *regex_scratch; /* match buffers of one validate() call, built on its first pattern check */
     /* the buffer one validate() call normalizes whitespace into, and the characters it holds; see dt_normalize_ws */
     Py_UCS4 *ws_buffer;
@@ -968,10 +975,10 @@ typedef struct th_schema {
     /* the buffer one validate() call copies a long number into to convert it; see dt_value_double */
     char *number_buffer;
     Py_ssize_t number_cap;
-    /* XSD position sets of one validate() call that no matcher holds, and the length they were made for */
-    struct posset_spare *posset_spares;
-    Py_ssize_t posset_size;
+    /* Position sets released by the matcher, grouped by the power of two they can hold. */
+    struct posset_spare *posset_spares[sizeof(size_t) * CHAR_BIT];
     /* the xs:any particle that consumed each child of the complex element a validate() call matches */
+    int64_t xsd_steps;
     th_node **wild_claims;
     size_t wild_claim_cap;
     /* the resolved names of the children of the complex element a validate() call matches, by position */
@@ -980,7 +987,14 @@ typedef struct th_schema {
        with many attributes builds */
     struct edecl *edecl_items;
     Py_ssize_t edecl_cap;
+    struct edecl *wild_items;
+    Py_ssize_t wild_cap;
+    /* the declarations of one content model sorted by node, refilled for each element that a substitution group
+       member may stand in for; see xsd_substitute_decl */
+    th_node **sorted_decls;
+    Py_ssize_t sorted_cap;
     named_vec attr_names;
+    named_vec identities;
     struct xfacet_entry *facet_entries;
     size_t facet_count, facet_cap;
     /* every xs:all group's members indexed by name, sorted by the group's node pointer */
@@ -992,6 +1006,8 @@ typedef struct th_schema {
     /* per sqnames entry of an XSD schema, at the same index: what xsd_cache_facets classified the element as */
     struct xnode *xnodes;
     int decls_resolved; /* xsd_resolve_decls has filled each element and attribute xnode's want */
+    /* every type definition an XSD validation can meet, built-in ones first; see xsd_build_types */
+    struct xtype *types;
     /* the xmlns declarations in scope on the instance walk of one validate() call */
     nsscope ns;
     int complex_extension; /* a complexContent extension exists, so the compile-time xs:all extension check has work to
@@ -1032,11 +1048,18 @@ PyObject *turbohtml_coverage_schema_stack_guard(PyObject *Py_UNUSED(module), PyO
 /* A synthetic floor makes these exits testable independently of the compiler's frame sizes. */
 #define SCHEMA_STACK_LOW(schema, guard)                                                                                \
     schema_stack_below((schema), (schema)->stack_floor | ((uintptr_t)(coverage_stack_guard == (guard)) * UINTPTR_MAX))
+#define SCHEMA_ENTRY_FLOOR(guard) (th_stack_floor() | ((uintptr_t)(coverage_stack_guard == (guard)) * UINTPTR_MAX))
 #else
 #define SCHEMA_STACK_LOW(schema, guard) schema_stack_low(schema)
+#define SCHEMA_ENTRY_FLOOR(guard) th_stack_floor()
 #endif
 
-enum { SCHEMA_STACK_RELAXNG_TEXT = 1, SCHEMA_STACK_XSD_SIMPLE_TYPE = 2 };
+#define SCHEMA_STACK_MESSAGE                                                                                           \
+    "schema validation needs more C stack than this thread has left; run it on a thread with a larger stack, or "      \
+    "use a shallower schema"
+
+enum { SCHEMA_STACK_RELAXNG_TEXT = 1, SCHEMA_STACK_XSD_SIMPLE_TYPE = 2, SCHEMA_STACK_ENTRY = 3 };
+enum { SCHEMA_STACK_RELAXNG_ADOPT = 4, SCHEMA_STACK_RELAXNG_PLACE = 5 };
 
 /* Look up a schema element node's precomputed qname. schema_build_qname_cache enters every
    element node of the schema tree before any classification runs, and is_schema_el only ever
@@ -1192,8 +1215,14 @@ static int schema_build_qname_cache(th_schema *schema) {
 
 static int named_push(th_schema *schema, named_vec *vec, const Py_UCS4 *name, Py_ssize_t len, th_node *node) {
     if (vec->len == vec->cap) {
-        Py_ssize_t cap = vec->cap ? vec->cap * 2 : TH_INITIAL_CAPACITY(8);
-        named_node *items = arena_alloc(&schema->mem, (size_t)cap * sizeof(named_node));
+        size_t cap, bytes;
+        const int fits = th_grow_cap((size_t)vec->len + 1, (size_t)vec->cap, TH_INITIAL_CAPACITY(8), sizeof(named_node),
+                                     &cap, &bytes);
+        if (!fits) {                   /* GCOVR_EXCL_BR_LINE: size overflow */
+            schema->mem.no_memory = 1; /* GCOVR_EXCL_LINE */
+            return -1;                 /* GCOVR_EXCL_LINE */
+        }
+        named_node *items = arena_alloc(&schema->mem, bytes);
         if (items == NULL) { /* GCOVR_EXCL_BR_LINE: arena OOM is unforceable */
             return -1;       /* GCOVR_EXCL_LINE */
         }
@@ -1201,10 +1230,11 @@ static int named_push(th_schema *schema, named_vec *vec, const Py_UCS4 *name, Py
             memcpy(items, vec->items, (size_t)vec->len * sizeof(named_node));
         }
         vec->items = items;
-        vec->cap = cap;
+        vec->cap = (Py_ssize_t)cap;
     }
     vec->items[vec->len].name = name;
     vec->items[vec->len].len = len;
+    vec->items[vec->len].qualified = 0;
     vec->items[vec->len].node = node;
     vec->len++;
     return 0;
@@ -1254,9 +1284,16 @@ static int named_index(th_schema *schema, named_vec *vec) {
         named_node *item = &vec->items[index];
         size_t slot = (size_t)named_hash(item->name, item->len) & (cap - 1);
         while (slots[slot] != NULL) {
+            TH_WORK_STEP();
+            if (slots[slot]->qualified == item->qualified &&
+                u_eq_u(slots[slot]->name, slots[slot]->len, item->name, item->len)) {
+                break;
+            }
             slot = (slot + 1) & (cap - 1);
         }
-        slots[slot] = item;
+        if (slots[slot] == NULL) {
+            slots[slot] = item;
+        }
     }
     vec->slots = slots;
     vec->slot_cap = cap;
@@ -1272,6 +1309,7 @@ static th_node *named_find(const named_vec *vec, const Py_UCS4 *name, Py_ssize_t
 
 /* The XSD cycle checks key per-definition state by index, so they need the slot, not only its node. */
 static Py_ssize_t named_find_index(const named_vec *vec, const Py_UCS4 *name, Py_ssize_t len) {
+    TH_WORK_STEPS_ADD(len);
     if (vec->slots == NULL) {
         for (Py_ssize_t index = 0; index < vec->len; index++) {
             if (u_eq_u(vec->items[index].name, vec->items[index].len, name, len)) {
@@ -1604,6 +1642,10 @@ PyObject *turbohtml_schema_compile(PyObject *module, PyObject *args) {
         return NULL; /* GCOVR_EXCL_LINE */
     }
     /* GCOVR_EXCL_BR_STOP */
+    if (th_resource_check_argument(base_url, "base_url") < 0 ||
+        th_resource_check_argument(include_root, "include_root") < 0) {
+        return NULL;
+    }
     th_tree *tree = parse_schema_source(source);
     if (tree == NULL) {
         return NULL;
@@ -1652,9 +1694,7 @@ PyObject *turbohtml_schema_compile(PyObject *module, PyObject *args) {
     return capsule;
 }
 
-TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObject *args, PyObject *kwargs),
-            (module, args, kwargs), (PyObject * module, PyObject *args, PyObject *kwargs),
-            node_argument(PyModule_GetState(module), args, kwargs, 1, "node"), NULL) {
+static TH_NOINLINE PyObject *schema_validate(PyObject *module, PyObject *args, PyObject *kwargs) {
     PyObject *capsule, *node_obj;
     int collect_errors = 1;
     static char *keywords[] = {"schema", "node", "collect_errors", NULL};
@@ -1662,18 +1702,23 @@ TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObjec
                                      args, kwargs, "OO|$p", keywords, &capsule, &node_obj, &collect_errors)) {
         return NULL; /* GCOVR_EXCL_LINE */
     }
-    th_schema *schema = PyCapsule_GetPointer(capsule, CAPSULE_NAME);
-    if (schema == NULL) { /* GCOVR_EXCL_BR_LINE: the shim always passes the capsule it compiled */
-        return NULL;      /* GCOVR_EXCL_LINE */
-    }
-    th_tree *tree;
-    th_node *node;
-    if (turbohtml_node_borrow(module, node_obj, &tree, &node) < 0) {
+    if (!PyCapsule_IsValid(capsule, CAPSULE_NAME)) {
+        PyErr_SetString(PyExc_TypeError, "schema must be a compiled schema from _schema_compile");
         return NULL;
     }
+    th_schema *schema = PyCapsule_GetPointer(capsule, CAPSULE_NAME);
+    th_tree *tree = NULL;
+    th_node *node = NULL;
+    if (is_node(node_obj, PyModule_GetState(module))) {
+        (void)turbohtml_node_borrow(module, node_obj, &tree, &node); /* only a non-node fails to borrow */
+    }
     /* Both validators read the root's tag name and attributes, which only an element has. */
-    if (node->type != TH_NODE_DOCUMENT && node->type != TH_NODE_ELEMENT) {
-        PyErr_SetString(PyExc_TypeError, "schema validation requires a Document or an Element");
+    if (node == NULL || (node->type != TH_NODE_DOCUMENT && node->type != TH_NODE_ELEMENT)) {
+        PyObject *type_name = PyType_GetName(Py_TYPE(node_obj));
+        if (type_name != NULL) { /* GCOVR_EXCL_BR_LINE: only allocation fails */
+            PyErr_Format(PyExc_TypeError, "schema validation requires a Document or an Element, not %U", type_name);
+            Py_DECREF(type_name);
+        }
         return NULL;
     }
     PyObject *errors = PyList_New(0);
@@ -1685,13 +1730,18 @@ TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObjec
     local.mem = (arena){0};
     local.ns = (nsscope){0};
     local.regex_scratch = NULL;
+    local.validation_work = 0;
     local.ws_buffer = NULL;
     local.ws_cap = 0;
     local.number_buffer = NULL;
     local.number_cap = 0;
-    local.posset_spares = NULL;
+    memset(local.posset_spares, 0, sizeof(local.posset_spares));
     local.edecl_items = NULL;
     local.edecl_cap = 0;
+    local.wild_items = NULL;
+    local.wild_cap = 0;
+    local.sorted_decls = NULL;
+    local.sorted_cap = 0;
     local.attr_names = (named_vec){0};
     attr_scope tree_ns = {.tree = local.tree, .mem = &local.mem};
     local.tree_ns = &tree_ns;
@@ -1710,6 +1760,7 @@ TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObjec
     }
     valctx ctx = {errors, tree, &local, {NULL, 0, 0}, 0, collect_errors, 0};
     th_node *root = node->type == TH_NODE_DOCUMENT ? document_root(tree) : node;
+    local.instance_root = root;
     Py_BEGIN_CRITICAL_SECTION(turbohtml_node_handle(node_obj));
     if (root == NULL) { /* GCOVR_EXCL_BR_LINE: parse_xml rejects a rootless document, so the shim never passes one */
         report(&ctx, node, "structure", "document has no root element"); /* GCOVR_EXCL_LINE */
@@ -1736,16 +1787,14 @@ TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObjec
             PyErr_SetString(PyExc_ValueError, "RELAX NG content model too ambiguous to validate");
         } else {
             PyErr_Format(PyExc_ValueError,
-                         "schema patterns need more than %d NFA steps on top of %d per character matched to validate "
+                         "schema patterns need more than %d NFA steps beyond the document allowance to validate "
                          "this document; lower their repeat counts",
-                         RX_BUDGET_BASE, RX_BUDGET_PER_CHAR);
+                         RX_BUDGET_BASE);
         }
     }
     if (local.stack_exhausted) {
         ctx.failed = 1;
-        PyErr_SetString(PyExc_RecursionError,
-                        "schema validation needs more C stack than this thread has left; run it on a thread with a "
-                        "larger stack, or use a shallower schema");
+        PyErr_SetString(PyExc_RecursionError, SCHEMA_STACK_MESSAGE);
     }
     if (ctx.failed) {
         Py_DECREF(errors);
@@ -1753,6 +1802,22 @@ TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObjec
     }
     int valid = ctx.error_count == 0;
     return Py_BuildValue("(ON)", valid ? Py_True : Py_False, errors);
+}
+
+/* The validation's frame holds a copy of the schema and, where the compiler inlines the validators' roots into it,
+   6 KiB in a gcc release build, all taken before its first walk compares a frame with the floor. CPython 3.13 and
+   older bound no C stack, so a caller deep in C recursion on a small thread stack can arrive with less than that
+   left; the entry asks on a small frame first. */
+TH_NODE_API(, PyObject *, turbohtml_schema_validate, (PyObject * module, PyObject *args, PyObject *kwargs),
+            (module, args, kwargs), (PyObject * module, PyObject *args, PyObject *kwargs),
+            node_argument(PyModule_GetState(module), args, kwargs, 1, "node"), NULL) {
+#ifdef TH_STACK_FLOOR
+    if (TH_FRAME_ADDRESS() < SCHEMA_ENTRY_FLOOR(SCHEMA_STACK_ENTRY)) {
+        PyErr_SetString(PyExc_RecursionError, SCHEMA_STACK_MESSAGE);
+        return NULL;
+    }
+#endif
+    return schema_validate(module, args, kwargs);
 }
 
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION

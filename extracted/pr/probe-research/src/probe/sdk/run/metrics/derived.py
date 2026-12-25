@@ -3,6 +3,7 @@ server-side reads of its metrics."""
 
 from __future__ import annotations
 import json
+from collections.abc import Iterable, Iterator
 from typing import Any
 from ....models import (
     DerivedProvenance,
@@ -11,6 +12,8 @@ from ....models import (
 from probe.sdk.routes import WriteOp, path_for
 from probe.sdk.guard import iter_callers
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ...values.unstorable import StorablePoints
+from .encode import EncodedPoints
 
 #: Points one metrics POST carries at most: the server's MAX_METRIC_POINTS_PER_REQUEST, read off the generated
 #: `MetricBatch` so the two never drift. A bigger batch fails its validation, so a call is split, never dropped (S12).
@@ -49,10 +52,44 @@ def _metric_batch_body(
     return body
 
 
-def _send_metric_points(
-    run: Any, points: list[MetricPointIn], *, provenance: DerivedProvenance | None = None, is_strict: bool | None
-):
-    """Write `points` as metrics POSTs of at most `MAX_POINTS_PER_REQUEST` points and `MAX_BODY_BYTES`, in order.
+def _build_model_bodies(points: list[MetricPointIn], provenance: DerivedProvenance | None = None) -> Iterator[dict]:
+    """The metrics bodies of `points`, each at most `MAX_POINTS_PER_REQUEST` points and `MAX_BODY_BYTES`, in order."""
+    for start in range(0, len(points), MAX_POINTS_PER_REQUEST):
+        yield from _split_by_bytes(
+            _metric_batch_body(points[start : start + MAX_POINTS_PER_REQUEST], provenance=provenance)
+        )
+
+
+def _build_encoded_bodies(encoded: EncodedPoints) -> Iterator[dict]:
+    """`_build_model_bodies` for a `log()` row: the same cuts, and dumped to measure only when near the limit."""
+    points = encoded.to_points()
+    if _is_one_request(encoded):
+        yield {"points": points}
+        return
+    for start in range(0, len(points), MAX_POINTS_PER_REQUEST):
+        for body in _split_by_bytes({"points": points[start : start + MAX_POINTS_PER_REQUEST]}):
+            yield {"points": StorablePoints(body["points"])}
+
+
+def _log_row(run: Any, encoded: EncodedPoints, *, is_strict: bool | None) -> bool:
+    """Write a `log()` row to the process's row file (`delivery/sinks/rows.py`); False when it must go as a POST of its
+    own: the file is off or not open, or the row is more than one request may carry."""
+    rows = run._client._delivery.rows
+    if not rows.is_ready(is_strict=is_strict) or not _is_one_request(encoded):
+        return False
+    rows.write_row(
+        path_for(WriteOp.METRICS, run.id), run._stamp_writer({}), encoded,
+        queue_instead=lambda: _send_metric_bodies(run, _build_encoded_bodies(encoded), is_strict=is_strict),
+    )
+    return True
+
+
+def _is_one_request(encoded: EncodedPoints) -> bool:
+    return encoded.count <= MAX_POINTS_PER_REQUEST and encoded.get_max_json_chars() <= MAX_BODY_BYTES
+
+
+def _send_metric_bodies(run: Any, bodies: Iterable[dict], *, is_strict: bool | None):
+    """Write `bodies` (one write's points, cut to what a request may carry) as metrics POSTs, in order.
 
     Each POST is an ordinary metric op (its own op id, retried and dead-lettered alone); the server keeps one point
     per series and step, so a resent part is never stored twice. Under `is_strict` a failed part raises and the
@@ -60,10 +97,7 @@ def _send_metric_points(
     several, None when any was queued (harbor.py reads None as "spooled"), else the answers merged."""
     answers = [  # the route inline: test_queued_routes_are_keyed reads it from here
         run._client.write("POST", path_for(WriteOp.METRICS, run.id), run._stamp_writer(body), strict=is_strict)
-        for start in range(0, len(points), MAX_POINTS_PER_REQUEST)
-        for body in _split_by_bytes(
-            _metric_batch_body(points[start : start + MAX_POINTS_PER_REQUEST], provenance=provenance)
-        )
+        for body in bodies
     ]
     if len(answers) <= 1:
         return answers[0] if answers else None
@@ -236,14 +270,8 @@ class DerivedMetricsMixin:
             )
             for key, value in numeric.items()
         ]
-        return _send_metric_points(
-            self,
-            points,
-            provenance=_derived_provenance(
-                producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind
-            ),
-            is_strict=strict,
-        )
+        provenance = _derived_provenance(producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind)
+        return _send_metric_bodies(self, _build_model_bodies(points, provenance), is_strict=strict)
 
     def log_derived_series(
         self,
@@ -284,8 +312,8 @@ class DerivedMetricsMixin:
         if not rows:
             return None
         provenance = _derived_provenance(producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind)
-        return _send_metric_points(self, _keep_first_steps(key, rows, provenance), provenance=provenance,
-                                   is_strict=strict)
+        rows = _keep_first_steps(key, rows, provenance)
+        return _send_metric_bodies(self, _build_model_bodies(rows, provenance), is_strict=strict)
 
     # -- expression views (read-time computed panels, research-os 0088) -----
     def views(self) -> list[dict]:

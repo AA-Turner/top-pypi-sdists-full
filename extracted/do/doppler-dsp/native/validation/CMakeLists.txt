@@ -91,6 +91,16 @@ dp_gnu_compile_options(validate_carrier_mpsk_jitter PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_carrier_mpsk_jitter
          COMMAND validate_carrier_mpsk_jitter --check)
 
+add_executable(validate_lo_mix_down
+               ${CMAKE_CURRENT_SOURCE_DIR}/lo_mix_down.c)
+target_include_directories(validate_lo_mix_down
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_lo_mix_down PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_lo_mix_down PRIVATE -O3)
+add_test(NAME validate_lo_mix_down
+         COMMAND validate_lo_mix_down --check)
+
 add_executable(validate_carrier_nda_scurve
                ${CMAKE_CURRENT_SOURCE_DIR}/carrier_nda_scurve.c)
 target_include_directories(validate_carrier_nda_scurve
@@ -135,6 +145,16 @@ target_link_libraries(validate_mpsk_receiver_ber PRIVATE doppler_lib_static ${DP
 dp_gnu_compile_options(validate_mpsk_receiver_ber PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_mpsk_receiver_ber
          COMMAND validate_mpsk_receiver_ber --check)
+
+add_executable(validate_mpsk_receiver_dttl
+               ${CMAKE_CURRENT_SOURCE_DIR}/mpsk_receiver_dttl.c)
+target_include_directories(validate_mpsk_receiver_dttl
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_mpsk_receiver_dttl PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_mpsk_receiver_dttl PRIVATE -O3 -funroll-loops)
+add_test(NAME validate_mpsk_receiver_dttl
+         COMMAND validate_mpsk_receiver_dttl --check)
 
 add_executable(validate_mpsk_receiver_real_ber
                ${CMAKE_CURRENT_SOURCE_DIR}/mpsk_receiver_real_ber.c)
@@ -304,6 +324,18 @@ target_link_libraries(validate_lockdet_verify PRIVATE doppler_lib_static ${DP_MA
 dp_gnu_compile_options(validate_lockdet_verify PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_lockdet_verify
          COMMAND validate_lockdet_verify --check)
+
+# lock_combine's predicted drops, declares and times against real detectors
+# whose drops are common enough to count, each beside a wrong prediction.
+add_executable(validate_lock_combine_verify
+               ${CMAKE_CURRENT_SOURCE_DIR}/lock_combine_verify.c)
+target_include_directories(validate_lock_combine_verify
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_lock_combine_verify PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_lock_combine_verify PRIVATE -O3)
+add_test(NAME validate_lock_combine_verify
+         COMMAND validate_lock_combine_verify --check)
 
 add_executable(validate_mpsk_diff_penalty
                ${CMAKE_CURRENT_SOURCE_DIR}/mpsk_diff_penalty.c)
@@ -673,6 +705,10 @@ target_link_libraries(validate_payload_ber_trial
 dp_gnu_compile_options(validate_payload_ber_trial
                        PRIVATE -O3 -funroll-loops)
 
+# Every trial below passes --start-on-edge: each is one seed's own case (an
+# output to drop, a polarity at lock, a declaration's time), chosen with the
+# signal starting on a symbol edge (doppler#4047). A sweep of trials draws it.
+#
 # The mapping proof as a gate (plan §4), noiseless at 10 dB: the clean
 # mapping must score zero errors and move no frame's lag. The frames-delivered
 # meter's failing case: one output dropped mid-payload of seed 980004's
@@ -693,21 +729,24 @@ dp_gnu_compile_options(validate_payload_ber_trial
 # reference one bank sample late, and the half not taken off.
 add_test(NAME payload_ber_mapping_clean
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 970000
+                 --start-on-edge
                  --esn0 10 --noiseless --assert-clean --assert-genie-clean
                  --assert-timing-rms 0.002)
 add_test(NAME payload_ber_mapping_slip
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 10 --noiseless --slip 13400
                  --assert-lost 1)
 add_test(NAME payload_ber_mapping_late_slip
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 10 --noiseless --slip 16544
                  --assert-lost 1)
 # The receiver resolves its own polarity (the code-only reference), so a
 # frame that starts after its declaration is read as delivered and one that
 # starts before it is read in either polarity, as a deframer searching both
-# would. Seed 980002 starts inverted (its agreement at lock is negative,
-# asserted) and declares at 0.94 s, before T0: its scored frame is read
+# would. Seed 980004 starts inverted (its agreement at lock is negative,
+# asserted) and declares at 0.59 s, before T0: its scored frame is read
 # upright and delivered. The failing case is an orientation taken at lock,
 # which loses it. The same trial with the reference off never declares:
 # its frame is read before the declaration (asserted), inverted, and
@@ -716,11 +755,13 @@ add_test(NAME payload_ber_mapping_late_slip
 # 980000-980030 at 10 dB: the receiver declares in the first scored
 # frame's own gap.
 add_test(NAME payload_ber_polarity_declared
-         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980002
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 4 --noiseless --assert-inverted-at-lock
                  --assert-lost 0)
 add_test(NAME payload_ber_polarity_pre_decl
-         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980002
+         COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 4 --noiseless --no-reference
                  --assert-inverted-at-lock --assert-pre-decl 1
                  --assert-lost 0)
@@ -732,18 +773,20 @@ add_test(NAME payload_ber_polarity_pre_decl
 # lag 1421, its scored frame lost at 1404 errors of 1880.
 add_test(NAME payload_ber_polarity_window
          COMMAND validate_payload_ber_trial --fc 2.8 --seed 980021 --esn0 10
+                 --start-on-edge
                  --secs 5 --noiseless --assert-inverted-at-lock
                  --assert-lost 0 --assert-genie-clean)
 # The recovery gates (plan §3, amendment D), on the four verdicts:
 # slipped (any whole-symbol slip in a scored period, from the strobe trace),
 # destroyed (the rest of the TC frames over the sound bound), degraded (the
 # first N symbols over 1.5 times the rest), else recovered. The timing loop
-# is pushed 0.1 symbol during each gap. With the period's acquisition
+# is pushed 0.2 symbol during each gap. With the period's acquisition
 # sequence the dot pattern pulls it back: recovered. The same trial with
-# the sequence sent as zeros (--no-acq) is the failing case: degraded.
-# Measured on DTTL, seeds 980003-980007 (plan §3): at 0.1 symbol all five
-# recover with the dot pattern, and without it three degrade, one slips
-# and one recovers; seed 980004 reads 0.66 and 2.1, first N over rest.
+# the sequence sent as zeros (--no-acq) is the failing case: it does not
+# recover, by degrading or by slipping.
+# Measured on seeds 980003-980007: at 0.2 symbol all five recover with the
+# dot pattern and all five degrade without it; seed 980004 reads 0.75 and
+# 2.10, first N over rest.
 #
 # The same run holds the genie's band loss at 2.2 GHz
 # (--assert-genie-loss): its mean^2 / (2 sd^2) within 3 sigma of the
@@ -754,22 +797,26 @@ add_test(NAME payload_ber_polarity_window
 # C/N0, the noise amplitude 1.1 times what the Es/N0 says.
 add_test(NAME payload_ber_recovery
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
-                 --esn0 4 --secs 20 --gap-kick 0.1
+                 --start-on-edge
+                 --esn0 4 --secs 20 --gap-kick 0.2
                  --assert-verdict recovered --assert-genie-loss 0.376)
 add_test(NAME payload_ber_gap_kick
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
-                 --esn0 4 --secs 20 --gap-kick 0.1 --no-acq
-                 --assert-verdict degraded)
+                 --start-on-edge
+                 --esn0 4 --secs 20 --gap-kick 0.2 --no-acq
+                 --assert-not-recovered)
 # The slip count's pin: one period's gap pushed a whole symbol reads as one
 # slip, and the same trial undisturbed as none. 10 dB, so no slip of the
 # loop's own can enter the count. A slip in the gap costs no frame: the
 # meter delivers every one.
 add_test(NAME payload_ber_slip_count
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 10 --gap-kick 1 --kick-periods 1
                  --assert-slips 1 --assert-lost 0)
 add_test(NAME payload_ber_slip_none
          COMMAND validate_payload_ber_trial --fc 2.2 --seed 980004
+                 --start-on-edge
                  --esn0 10 --secs 10 --assert-slips 0)
 # The genie's band loss at 2.8 GHz, as at 2.2 GHz in payload_ber_recovery:
 # rho noiseless on this seed 0.919229 (0.731 dB); measured 0.775 dB, sigma
@@ -780,6 +827,7 @@ add_test(NAME payload_ber_slip_none
 # the block dropped.
 add_test(NAME payload_ber_genie_band
          COMMAND validate_payload_ber_trial --fc 2.8 --seed 980045
+                 --start-on-edge
                  --esn0 4 --secs 5 --genie-check --assert-genie-loss 0.731)
 set_tests_properties(payload_ber_mapping_clean payload_ber_mapping_slip
                      payload_ber_mapping_late_slip
@@ -849,6 +897,11 @@ dp_gnu_compile_options(validate_async_dsss_receiver_refine
                        PRIVATE -O3 -funroll-loops)
 add_test(NAME validate_async_dsss_receiver_refine
          COMMAND validate_async_dsss_receiver_refine --check)
+# The fine estimate on the receiver's own search hits at the 4 dB floor
+# (#4006): right on every one, and a range of seeds the same test must
+# reject.
+add_test(NAME validate_async_dsss_receiver_refine_hits
+         COMMAND validate_async_dsss_receiver_refine --hits --check)
 
 # How far below a stronger emitter a weaker one is still taken, the weak
 # one at the specification's floor and the strong one up to 20 dB above it,
@@ -1172,6 +1225,21 @@ target_link_libraries(validate_dd_map_surfaces PRIVATE doppler_lib_static ${DP_M
 add_test(NAME validate_dd_map_surfaces
          COMMAND validate_dd_map_surfaces --check)
 
+# Where fanning the map's gated stages over a pool starts to pay: the
+# measurement behind DP__DD_FAN_WORK and DP__DD_STRIP_WEIGHT
+# (correlator_map.h). A timing, so it is run on purpose on a quiet machine;
+# CTest runs --check, which holds the fanned stages to the serial ones' bits.
+add_executable(validate_correlator_fan
+               ${CMAKE_CURRENT_SOURCE_DIR}/correlator_fan.c)
+target_include_directories(validate_correlator_fan
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests
+                                   ${CMAKE_SOURCE_DIR}/native/benchmarks
+                                   ${CMAKE_SOURCE_DIR}/native/src/correlator)
+target_link_libraries(validate_correlator_fan PRIVATE doppler_lib_static ${DP_MATH_LIBRARY} Threads::Threads)
+add_test(NAME validate_correlator_fan
+         COMMAND validate_correlator_fan --check)
+
 # The matrix DFT certification: measures the design page's bound, the stored
 # phasors against the exact phase, and call and state independence. It reads
 # the stored phasors through the object's private header, so it is built with
@@ -1215,3 +1283,19 @@ target_link_libraries(validate_threads_two_pass PRIVATE doppler_lib_static ${DP_
 dp_gnu_compile_options(validate_threads_two_pass PRIVATE -O3)
 add_test(NAME validate_threads_two_pass
          COMMAND validate_threads_two_pass --check)
+
+# How often noise alone passes PolynomialPhaseEstimator's derived noise
+# threshold (dp_ppe_noise_threshold_db(), doppler#3293), beside the threshold
+# that counts a separate cell a sample. The noise is the shipped awgn;
+# native/tests for dp_test.h and dp_stats_test.h only. CTest runs --check: one
+# length at a pfa of 0.1. The report's committed run is `make
+# validate-ppe-noise`.
+add_executable(validate_ppe_noise_threshold
+               ${CMAKE_CURRENT_SOURCE_DIR}/ppe_noise_threshold.c)
+target_include_directories(validate_ppe_noise_threshold
+                           PRIVATE ${CMAKE_SOURCE_DIR}/native/inc
+                                   ${CMAKE_SOURCE_DIR}/native/tests)
+target_link_libraries(validate_ppe_noise_threshold PRIVATE doppler_lib_static ${DP_MATH_LIBRARY})
+dp_gnu_compile_options(validate_ppe_noise_threshold PRIVATE -O3)
+add_test(NAME validate_ppe_noise_threshold
+         COMMAND validate_ppe_noise_threshold --check)

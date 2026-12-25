@@ -43,6 +43,7 @@ from .sdk.fluent.fluent import span as span
 from .sdk.fluent.fluent import update_config as update_config
 from .sdk.reads.reads import Reader as Reader
 from .sdk.run.commands.commands import CommandKind as CommandKind
+from .sdk.run.job_env.job_env import job_env as job_env
 from .sdk.run.media.audio import Audio as Audio
 from .sdk.run.media.image import Image as Image
 from .sdk.run.metrics.spans import SpanHandle as SpanHandle
@@ -87,6 +88,7 @@ __all__ = [
     "expr",
     "finish",
     "init",
+    "job_env",
     "log",
     "log_artifact",
     "log_hw",

@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.lead_purchase_item_found_via import LeadPurchaseItemFoundVia
+from ..models.lead_purchase_item_verified_by import LeadPurchaseItemVerifiedBy
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="LeadPurchaseItem")
@@ -27,6 +28,10 @@ class LeadPurchaseItem:
         is_role (bool):
         source (str): Where the lead came from (a licensed vendor or the house store's own source).
         found_via (LeadPurchaseItemFoundVia):
+        supplier_check (str | Unset): The supplier's own check of the address on a lead found live (`valid`, `risky`,
+            `catch_all`, `unchecked` …); empty on a store lead. Only a plain `valid` skips the second paid check.
+        verified_by (LeadPurchaseItemVerifiedBy | Unset): Who said the delivered address is valid: `supplier` (its own
+            plain "valid") or `second_check` (our paid check, run on every doubtful address). Empty on a store lead.
         acquired_at (datetime.datetime | None | Unset):
     """
 
@@ -39,6 +44,8 @@ class LeadPurchaseItem:
     is_role: bool
     source: str
     found_via: LeadPurchaseItemFoundVia
+    supplier_check: str | Unset = UNSET
+    verified_by: LeadPurchaseItemVerifiedBy | Unset = UNSET
     acquired_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -60,6 +67,12 @@ class LeadPurchaseItem:
         source = self.source
 
         found_via = self.found_via.value
+
+        supplier_check = self.supplier_check
+
+        verified_by: str | Unset = UNSET
+        if not isinstance(self.verified_by, Unset):
+            verified_by = self.verified_by.value
 
         acquired_at: None | str | Unset
         if isinstance(self.acquired_at, Unset):
@@ -84,6 +97,10 @@ class LeadPurchaseItem:
                 "found_via": found_via,
             }
         )
+        if supplier_check is not UNSET:
+            field_dict["supplier_check"] = supplier_check
+        if verified_by is not UNSET:
+            field_dict["verified_by"] = verified_by
         if acquired_at is not UNSET:
             field_dict["acquired_at"] = acquired_at
 
@@ -109,6 +126,15 @@ class LeadPurchaseItem:
         source = d.pop("source")
 
         found_via = LeadPurchaseItemFoundVia(d.pop("found_via"))
+
+        supplier_check = d.pop("supplier_check", UNSET)
+
+        _verified_by = d.pop("verified_by", UNSET)
+        verified_by: LeadPurchaseItemVerifiedBy | Unset
+        if isinstance(_verified_by, Unset):
+            verified_by = UNSET
+        else:
+            verified_by = LeadPurchaseItemVerifiedBy(_verified_by)
 
         def _parse_acquired_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -137,6 +163,8 @@ class LeadPurchaseItem:
             is_role=is_role,
             source=source,
             found_via=found_via,
+            supplier_check=supplier_check,
+            verified_by=verified_by,
             acquired_at=acquired_at,
         )
 

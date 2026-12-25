@@ -1563,7 +1563,12 @@ class PdfDocument:
         """
 
     def flatten_forms(self) -> None:
-        """Flatten forms."""
+        """
+        Draw the form fields' values into the page content and remove the fields.
+
+        The pages change when the document is written: read the result from
+        `to_bytes()` or the saved file, not from this object.
+        """
 
     def flatten_forms_on_page(self, page: int) -> None:
         """Flatten page forms."""

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.container_logs_cause import ContainerLogsCause
@@ -25,12 +27,15 @@ class ContainerLogs:
             offers a support ticket, never a guess.
         previous (bool): True when this is each pod's last crashed run.
         pods (list[ContainerLogsPodsItem]):
+        since_seconds (int | None | Unset): The window read after clamping (1..3600), or null when the whole tail was
+            read.
     """
 
     lines: int
     cause: ContainerLogsCause
     previous: bool
     pods: list[ContainerLogsPodsItem]
+    since_seconds: int | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +50,12 @@ class ContainerLogs:
             pods_item = pods_item_data.to_dict()
             pods.append(pods_item)
 
+        since_seconds: int | None | Unset
+        if isinstance(self.since_seconds, Unset):
+            since_seconds = UNSET
+        else:
+            since_seconds = self.since_seconds
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +66,8 @@ class ContainerLogs:
                 "pods": pods,
             }
         )
+        if since_seconds is not UNSET:
+            field_dict["since_seconds"] = since_seconds
 
         return field_dict
 
@@ -77,11 +90,21 @@ class ContainerLogs:
 
             pods.append(pods_item)
 
+        def _parse_since_seconds(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        since_seconds = _parse_since_seconds(d.pop("since_seconds", UNSET))
+
         container_logs = cls(
             lines=lines,
             cause=cause,
             previous=previous,
             pods=pods,
+            since_seconds=since_seconds,
         )
 
         container_logs.additional_properties = d

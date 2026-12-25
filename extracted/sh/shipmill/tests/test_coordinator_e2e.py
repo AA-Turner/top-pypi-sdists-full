@@ -27,19 +27,29 @@ import pytest
 
 from shipmill.agent_marker import MARKER, PAIR, carries
 from shipmill.app_gh import filed_body, named_repo, product_refusal
+from shipmill.app_login import UrllibWeb
 from shipmill.cli import main
-from shipmill.credit import Origin
+from shipmill.commands import state_upstream
+from shipmill.domain.items.link import LinkKind
+from shipmill.domain.items.origin import Origin
+from shipmill.forge import upstream_reads
+from shipmill.forge.chain_reads import items_query
+from shipmill.forge.writer import AppReach
+from shipmill.views import View
 
+from . import verdicts, watch_out
 from . import writes as wt
-from .conftest import guarded_home
+from .conftest import at_origin_head, guarded_home
 from .in_process import gh_answering, triage_run
+from .linking import ADD, BLOCKERS, ITEM, PARENT, Linked, asked
+from .replay import Replay
 from .test_app import APP_ID, GRANTED, REPO, FakeSigner
 from .test_app_gh import WITH_APP, checkout
 from .test_app_token import FAKE_GH as RECORDING_GH
 from .test_app_token import executable
-from .test_chains import UVX, edited, gh_call
 from .test_chains_e2e import gh_answer
 from .test_product_token import ASKED, ProductApi
+from .write_world import Answered, landed
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "github-issue-triage" / "scripts"
@@ -47,10 +57,14 @@ WATCH = ROOT / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
 COMMENTS = ROOT / "skills" / "github-issue-triage" / "references" / "comments.md"
 HOME = REPO  # romamo/demo: the product's home repo, whose gate is the coordinator
 A, B = "romamo/api", "romamo/web"  # the two components, under the App's one romamo installation
+PIN = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+UVX = ["uvx", f"shipmill=={PIN}"]
 SLUG = "demo-agent"  # the App's bot, as GraphQL spells its login
 BOT = f"{SLUG}[bot]"
-COMPONENT = WITH_APP + f'\n[product]\nhome = "{HOME}"\n'
-COORDINATOR = WITH_APP + f'\n[product]\nrepos = ["{A}", "{B}"]\n'
+TOP = 'name = "demo"\nmode = "off"\n\n'  # what every config names (spec 166, R-2)
+COMPONENT = TOP + WITH_APP + f'\n[product]\nhome = "{HOME}"\n'
+COORDINATOR = TOP + WITH_APP + f'\n[product]\nrepos = ["{A}", "{B}"]\n'
+CONFIGS = {HOME: COORDINATOR, A: COMPONENT, B: COMPONENT}
 SESSION = dict(GRANTED)  # a session's one-repo token asks these
 
 
@@ -61,20 +75,6 @@ def load(name: str, path: Path) -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def scripts() -> tuple[ModuleType, ModuleType, ModuleType]:
-    """chains.py, upstream_state.py, and watch_state.py, as the skills run them"""
-    sys.path.insert(0, str(SCRIPTS))  # they import each other, as when run from their folder
-    try:
-        return (
-            load("chains_coordinator_e2e", SCRIPTS / "chains.py"),
-            load("upstream_state_coordinator_e2e", SCRIPTS / "upstream_state.py"),
-            load("watch_state_coordinator_e2e", WATCH),
-        )
-    finally:
-        sys.path.remove(str(SCRIPTS))
 
 
 # -- the forge ------------------------------------------------------------------------------
@@ -136,8 +136,8 @@ class Forge:
     upstream_state.py, the gh commands `shipmill gh` runs (recorded with their token), and
     triage_state.py through the stand-in gh"""
 
-    def __init__(self, tmp: Path, ch: ModuleType, us: ModuleType) -> None:
-        self.tmp, self.ch, self.us = tmp, ch, us
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
         self.tickets: dict[str, Ticket] = {}
         self.minute = 0
         self.calls: list[Call] = []  # every gh command `shipmill gh` ran
@@ -212,19 +212,21 @@ class Forge:
 
         return read
 
+    def answered(self, argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
+        """A GraphQL call of `link` with the App's token, recorded like every other"""
+        self.calls.append(Call(env["GH_TOKEN"], env.get("GH_REPO"), tuple(argv[1:])))
+        response = self.graphql(*asked(argv[1:]))
+        return 1 if response.get("errors") else 0, json.dumps(response)
+
     def command(self, repo: str, args: list[str]) -> int:
         if args[:2] == ["api", "graphql"]:
-            response = self.graphql(*gh_call(args))
+            response = self.graphql(*asked(args))
             print(json.dumps(response))
             return 1 if response.get("errors") else 0
-        if args[:3] == ["api", "-X", "PATCH"]:  # chains.py's body edit (spec 050)
-            if args[4] == "-f":  # an agent's record: shipmill gh handed gh the body inline, marked
-                owner, name, _, at = args[3].removeprefix("repos/").split("/")
-                assert len(args) == 6 and args[5].startswith("body="), args
-                self.find(owner, name, int(at)).body = args[5].removeprefix("body=")
-            else:  # a person's: the args as chains.py gave them
-                _, variables = gh_call(args)
-                self.find(*variables["ref"]).body = edited(variables)
+        if args[:3] == ["api", "-X", "PATCH"]:  # a body edit (spec 050)
+            owner, name, _, at = args[3].removeprefix("repos/").split("/")  # shipmill gh hands the body inline, marked
+            assert len(args) == 6 and args[4] == "-f" and args[5].startswith("body="), args
+            self.find(owner, name, int(at)).body = args[5].removeprefix("body=")
             print("{}")
             return 0
         if args[0] == "api":  # a REST read, such as a file's contents
@@ -267,14 +269,14 @@ class Forge:
         }
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        ch, us = self.ch, self.us
         page = {"pageInfo": {"hasNextPage": False, "endCursor": None}}
-        if query == ch.RESOLVE:
+        if query == ITEM:
             t = self.find(variables["owner"], variables["name"], variables["number"])
             node = {
                 "__typename": "Issue",
                 "id": t.id,
                 "number": t.number,
+                "state": t.state,
                 "body": t.body,
                 "createdAt": "2026-01-01T00:00:00Z",
                 "lastEditedAt": None,
@@ -283,21 +285,21 @@ class Forge:
                 "labels": {"nodes": [{"name": n} for n in t.labels]},
                 "comments": {"nodes": [c.node() for c in t.comments]},  # its waits (S-160-23)
             }
-            return {"data": {"repository": {"issueOrPullRequest": node}}}
-        if query == ch.BLOCKED_BY:
-            nodes = [{"id": self.tickets[r].id} for r in self.by_id(variables["id"]).blocked_by]
+            return {"data": {"repository": {"nameWithOwner": t.repo, "issueOrPullRequest": node}}}
+        if query == BLOCKERS:
+            nodes = [self.native(r) for r in self.by_id(variables["id"]).blocked_by]
             return {"data": {"node": {"blockedBy": {**page, "nodes": nodes}}}}
-        if query == ch.PARENT:
+        if query == PARENT:
             child = self.by_id(variables["id"])
             parent = next((t for t in self.tickets.values() if child.ref in t.subs), None)
-            return {"data": {"node": {"parent": None if parent is None else {"id": parent.id}}}}
-        if query == ch.ADD_BLOCKED_BY:
-            self.by_id(variables["issue"]).blocked_by.append(self.by_id(variables["blocking"]).ref)
-            return {"data": {"addBlockedBy": {"issue": {"id": variables["issue"]}}}}
-        if query == ch.ADD_SUB_ISSUE:
-            self.by_id(variables["issue"]).subs.append(self.by_id(variables["sub"]).ref)
-            return {"data": {"addSubIssue": {"issue": {"id": variables["issue"]}}}}
-        if query == us.REPORTS:
+            return {"data": {"node": {"parent": None if parent is None else self.native(parent.ref)}}}
+        if query == ADD[LinkKind.WAITS_ON]:
+            self.by_id(variables["one"]).blocked_by.append(self.by_id(variables["other"]).ref)
+            return {"data": {"addBlockedBy": {"issue": {"id": variables["one"]}}}}
+        if query == ADD[LinkKind.CHILD]:
+            self.by_id(variables["one"]).subs.append(self.by_id(variables["other"]).ref)
+            return {"data": {"addSubIssue": {"issue": {"id": variables["one"]}}}}
+        if query == upstream_reads.REPORTS:
             repo = f"{variables['owner']}/{variables['name']}".lower()
             found: list[dict[str, Any]] = [
                 {"number": t.number, "author": self.author(t), "authorAssociation": t.association}
@@ -305,7 +307,7 @@ class Forge:
                 if t.repo.lower() == repo and t.state == "OPEN" and "upstream" in t.labels
             ]
             return {"data": {"repository": {"issues": {**page, "nodes": found}}}}
-        if query == us.REPORT:
+        if query == upstream_reads.REPORT:
             t = self.find(variables["owner"], variables["name"], variables["number"])
             issue = {
                 "number": t.number,
@@ -319,9 +321,9 @@ class Forge:
             }
             return {"data": {"repository": {"issue": issue}}}
         count = sum(1 for key in variables if key.startswith("o"))
-        if query == ch.items_query(count):  # chains.py link's cycle walk (spec 041)
+        if query == items_query(count):  # chains.py link's cycle walk (spec 041)
             return {"data": {f"i{i}": {"issueOrPullRequest": self.item(variables, i)} for i in range(count)}}
-        assert query == us.children_query(count), f"an unexpected query: {query[:80]}"
+        assert query == upstream_reads.children_query(count), f"an unexpected query: {query[:80]}"
         data = {}
         for i in range(count):
             t = self.find(variables[f"o{i}"], variables[f"n{i}"], variables[f"k{i}"])
@@ -437,7 +439,6 @@ class Product:
     home: Path  # the host's home, with the App's key at its default path
     fakes: Path
     checkouts: dict[str, Path]
-    ws: ModuleType
 
     def environ(self) -> dict[str, str]:
         return {
@@ -467,7 +468,7 @@ class Product:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             if cmd[0] == "gh":
-                response = self.forge.graphql(*gh_call(cmd[1:]))
+                response = self.forge.graphql(*asked(cmd[1:]))
                 print(json.dumps(response))
                 code = 1 if response.get("errors") else 0
             else:
@@ -482,41 +483,44 @@ class Product:
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def link(self, ch: ModuleType, repo: str, *argv: str) -> str:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = ch.main(["link", *argv], run=self.forge.graphql, checkout=self.checkouts[repo], execute=self.execute)
-        assert code == 0
-        return out.getvalue()
+    def linking(self, repo: str, *argv: str) -> Answered:
+        """`script chains link` in repo's checkout: a call with a token is the forge's to record"""
+        landed(self.checkouts[repo], CONFIGS[repo])
+        reach = AppReach(self.api, FakeSigner(), UrllibWeb())
+        here = Linked(self.checkouts[repo], self.home, Replay({"repo": repo, "viewer": BOT}), self.environ(), reach)
+        here.graphql, here.app = self.forge.graphql, self.forge.answered
+        return here.run("script", "chains", "link", *argv, "--json")
 
-    def upstream(self, us: ModuleType) -> tuple[int, dict[str, tuple[str, str]]]:
+    def link(self, repo: str, *argv: str) -> list[str]:
+        done = self.linking(repo, *argv)
+        assert done.code == 0, done.out
+        lines: list[str] = done.json["lines"]
+        return lines
+
+    def upstream(self) -> tuple[int, dict[str, tuple[str, str]]]:
         """upstream_state.py in the home repo's checkout, as the coordinator's watch runs it"""
-        top = self.checkouts[HOME]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code: int = us.main([HOME, "--json", "--bot-login", BOT], us.default_readers(HOME, top, self.execute), top)
-        rows = [json.loads(line) for line in out.getvalue().splitlines()]
-        return code, {r["ref"]: (r["state"], r["note"]) for r in rows}
+        found = state_upstream.read(HOME, self.checkouts[HOME], BOT, execute=self.execute)
+        return View.of(found).exit_code(found), {row.ref: (row.state.value, row.note) for row in found.rows}
 
     def triage(self, repo: str) -> tuple[int, dict[str, tuple[str, str]]]:
-        """triage_state.py on repo as its watch runs it: the command watch_state.py builds from
-        the checkout's config, its [product] home as --home"""
-        config = (self.checkouts[repo] / ".github" / "shipmill.toml").read_text(encoding="utf-8")
-        home = self.ws.product_home(config, self.checkouts[repo] / ".github" / "shipmill.toml")
+        """triage_state.py on repo as its watch reads it: what `state watch` asks by the
+        checkout's config, its [product] home as --home"""
+        root = self.checkouts[repo]
+        w = watch_out.watch(root, repo=repo, bot_login=BOT, trusted_only=True)
+        asked = watch_out.triage_asked(w)
+        flags = ["--bot-login", BOT, "--trusted-only", "--no-cache"]
+        flags += [] if asked.setup.home is None else ["--home", asked.setup.home]
         fake = json.loads(json.dumps(self.forge.answers()))
-        cmd = self.ws.triage_command(repo, BOT, True, home)
-        assert Path(cmd[1]).name == "triage_state.py", cmd
         # its main in this process (#3136), in its checkout, which has no docs/product.md: spec
         # 111's reads stay off
-        proc = triage_run(self.checkouts[repo], gh_answering(functools.partial(gh_answer, fake)), *cmd[2:])
+        proc = triage_run(self.checkouts[repo], gh_answering(functools.partial(gh_answer, fake)), repo, *flags)
         assert proc.returncode in (0, 1), proc.stderr
         rows = [json.loads(line) for line in proc.stdout.splitlines()]
         return proc.returncode, {f"{repo}#{r['number']}": (r["state"], r["note"]) for r in rows}
 
 
 @pytest.fixture
-def product(tmp_path: Path, scripts: tuple[ModuleType, ModuleType, ModuleType]) -> Product:
-    ch, us, ws = scripts
+def product(tmp_path: Path) -> Product:
     fakes, home = tmp_path / "fakes", tmp_path / "home"
     fakes.mkdir()
     executable(fakes / "gh", RECORDING_GH)  # on PATH for `shipmill gh` to find; the forge runs instead
@@ -527,10 +531,10 @@ def product(tmp_path: Path, scripts: tuple[ModuleType, ModuleType, ModuleType]) 
     for repo, config in ((HOME, COORDINATOR), (A, COMPONENT), (B, COMPONENT)):
         folder = tmp_path / repo.replace("/", "-")
         folder.mkdir()
-        checkouts[repo] = checkout(folder, config, origin=f"https://github.com/{repo}.git")
+        checkouts[repo] = at_origin_head(checkout(folder, config, origin=f"https://github.com/{repo}.git"))
     # the App on the home repo and both components, a session's permissions on each
     api = ProductApi(granted={A: dict(GRANTED), B: dict(GRANTED)}, now=dt.datetime.now(dt.UTC))
-    return Product(Forge(tmp_path, ch, us), api, home, fakes, checkouts, ws)
+    return Product(Forge(tmp_path), api, home, fakes, checkouts)
 
 
 def template(heading: str, start: str) -> str:
@@ -562,31 +566,27 @@ Guess: the page size the web app caps an order's lines at
 """
 
 
-def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
-    product: Product, scripts: tuple[ModuleType, ModuleType, ModuleType]
-) -> None:
-    ch, us, _ = scripts
+def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(product: Product) -> None:
     forge = product.forge
     issue = forge.open(A, "Checkout fails on a big order", "", [], "maria", False, "OWNER")
     waiting = issue.ref
-    plan = product.body("t1", "The plan:\n\n- read the order's lines in pages")
-    assert product.shipmill(A, "triage", "verdict", "1", "implement", "--plan-file", plan) == 0  # spec 150
+    said = verdicts.implement("The plan:\n\n- read the order's lines in pages", repo=A)  # by `triage verdict`
+    issue.comments.append(Note(said, forge.now(), SLUG, True, "NONE"))
 
     # 1. A's session traces it to B's code and reports it in its own repo (resolve, Phase 2)
     filed = ["issue", "create", "--label", "upstream", "--title", "Orders over 100 lines fail"]
     assert product.shipmill(A, "gh", *filed, "--body-file", product.body("report", REPORT)) == 0
     report = f"{A}#2"
     assert forge.tickets[report].labels == ["upstream"]
-    assert product.link(ch, A, waiting, "--blocked-by", report) == f"linked: {waiting} is blocked by {report}\n"
+    assert product.link(A, waiting, "--blocked-by", report) == [f"linked: {waiting} is blocked by {report}"]
     hold = f"On hold: waits on {report}, the upstream report of orders over 100 lines"
     assert product.shipmill(A, "gh", "issue", "comment", "1", "--body-file", product.body("hold", hold)) == 0
     routed = template("Upstream report", "Triage: **upstream**. Routed by").replace("{owner/home}", HOME)
     assert product.shipmill(A, "gh", "issue", "comment", "2", "--body-file", product.body("t2", routed)) == 0
     # A's session can't link to B's repo, nor write there (S-038-10, S-038-11)
     calls = len(forge.calls)
-    with pytest.raises(SystemExit) as refused:
-        product.link(ch, A, waiting, "--blocked-by", f"{B}#9")
-    assert refused.value.code == 2 and len(forge.calls) == calls
+    refused = product.linking(A, waiting, "--blocked-by", f"{B}#9")
+    assert (refused.code, refused.codes, len(forge.calls)) == (2, ["CROSS_REPO"], calls)
 
     code, rows = product.triage(A)
     assert code == 0  # nothing for A's gate to start: it waits outside
@@ -594,22 +594,22 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
     assert rows[waiting][0] == "BLOCKED" and report in rows[waiting][1]
 
     # 2. The coordinator routes it: reads B's code, files the fix in B, links it under the report
-    assert product.upstream(us) == (1, {report: ("ROUTE_DUE", "no children")})
+    assert product.upstream() == (1, {report: ("ROUTE_DUE", "no children")})
     assert product.shipmill(HOME, "gh", "--product", B, "api", f"repos/{B}/contents/src/orders.ts") == 0
     quoted = REPORT.split("\n", 1)[1]
     routed_body = f"Routed from {report}, an upstream report of the product's {A}:\n\n{quoted}"
     filed = ["issue", "create", "-R", B, "--title", "Page an order's lines past 100"]
     assert product.shipmill(HOME, "gh", "--product", B, *filed, "--body-file", product.body("routed", routed_body)) == 0
     fix = f"{B}#1"
-    assert product.link(ch, HOME, "--product", report, "--child", fix) == f"linked: {fix} is a sub-issue of {report}\n"
-    assert product.upstream(us) == (0, {report: ("ROUTED", f"children 0/1 closed {fix}:open")})
+    assert product.link(HOME, "--product", report, "--child", fix) == [f"linked: {fix} is a sub-issue of {report}"]
+    assert product.upstream() == (0, {report: ("ROUTED", f"children 0/1 closed {fix}:open")})
     # B's own session takes the routed issue up, in its own repo, like any other
     assert product.triage(B) == (1, {fix: ("NEW", "")})
     assert product.triage(A)[1][waiting][0] == "BLOCKED"
 
     # 3. B's pull request merges and closes it
     forge.close(fix, SLUG, True, pr=12)
-    assert product.upstream(us) == (1, {report: ("CLOSE_DUE", f"completed, children 1/1 closed {fix}:closed")})
+    assert product.upstream() == (1, {report: ("CLOSE_DUE", f"completed, children 1/1 closed {fix}:closed")})
 
     # 4. The coordinator closes the report as completed, with its summary (comments.md)
     line = template("Upstream report", "- {owner/repo#C}:")
@@ -624,7 +624,7 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
     assert closed.comments[-1].body.startswith(
         f"Every issue this was routed to is closed:\n\n- {fix}: completed, by {B}#12"
     )
-    assert product.upstream(us) == (0, {})
+    assert product.upstream() == (0, {})
 
     # A's issue reads UNBLOCKED in its own repo: its session reads the summary and resumes
     code, rows = product.triage(A)
@@ -637,7 +637,10 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
     session = {t for t, asked in tokens.items() if asked["permissions"] == SESSION}
     coordinator = {t for t, asked in tokens.items() if asked["permissions"] == ASKED}
     assert session | coordinator == set(tokens) and session and coordinator
-    assert all(tokens[t]["repositories"] == ["api"] for t in session)  # A's session: romamo/api alone
+    # A's session: romamo/api alone; the home's reads its own login, to tell whose text is shipmill's
+    at_home = {t for t in session if tokens[t]["repositories"] == ["demo"]}
+    assert not any(c.token in at_home for c in forge.calls)
+    assert all(tokens[t]["repositories"] == ["api"] for t in session - at_home)
     # the coordinator's: the listed repos and the home of the same owner (S-038-8, #1032)
     assert all(tokens[t]["repositories"] == ["api", "web", "demo"] for t in coordinator)
     a_calls = [c for c in forge.calls if c.token in session]
@@ -647,18 +650,20 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
     assert a_calls and all(c.target is None and named_repo(list(c.args)) in (None, A) for c in a_calls)
     for c in a_calls:
         if c.args[:2] == ("api", "graphql"):
-            query, variables = gh_call(list(c.args))
-            ids = [v for k, v in variables.items() if k in ("id", "issue", "blocking", "sub")]
-            assert ids and all(forge.by_id(str(i)).repo == A for i in ids), c
+            query, variables = asked(list(c.args))
+            ids = [v for k, v in variables.items() if k in ("id", "one", "other")]
+            assert all(forge.by_id(str(i)).repo == A for i in ids), c
+            assert ids or f"{variables['owner']}/{variables['name']}" == A, c  # an item read by its number
         elif c.args[:3] == ("api", "-X", "PATCH"):
             assert c.args[3].startswith(f"repos/{A}/issues/"), c
     # the product token: issues and reads only, never contents or a pull request
     assert {c.args[0] for c in product_calls} == {"issue", "api"}
     for c in product_calls:
-        assert product_refusal(list(c.args)) is None and c.target in (A, B)
+        assert product_refusal(list(c.args)) is None
+        assert c.target in (A, B) or (c.target is None and c.args[:2] == ("api", "graphql"))  # its query names the repo
         if c.args[:2] == ("api", "graphql"):
-            query, _ = gh_call(list(c.args))
-            assert query == ch.ADD_SUB_ISSUE or not query.lstrip().startswith("mutation"), c
+            query, _ = asked(list(c.args))
+            assert query == ADD[LinkKind.CHILD] or not query.lstrip().startswith("mutation"), c
         elif c.args[:3] == ("api", "-X", "PATCH"):  # the body edit, through REST (spec 050)
             assert c.args[3].startswith(f"repos/{A}/issues/"), c
         elif c.args[2:] == ("--jq", ".visibility"):  # the leak check's read of a repo a body names (S-081-18)
@@ -669,13 +674,13 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
             assert c.args[1] in ("create", "comment", "close"), c
 
     def mutations(calls: list[Call]) -> list[str]:
-        queries = [gh_call(list(c.args))[0] for c in calls if c.args[:2] == ("api", "graphql")]
+        queries = [asked(list(c.args))[0] for c in calls if c.args[:2] == ("api", "graphql")]
         mutated = [q for q in queries if q.lstrip().startswith("mutation")]
         return mutated + ["PATCH" for c in calls if c.args[:3] == ("api", "-X", "PATCH")]
 
     # S-160-23: each link is its relation alone, no line written beside it
-    assert mutations(a_calls) == [ch.ADD_BLOCKED_BY]  # A's link, in A
-    assert mutations(product_calls) == [ch.ADD_SUB_ISSUE]  # the coordinator's link, on A's report
+    assert mutations(a_calls) == [ADD[LinkKind.WAITS_ON]]  # A's link, in A
+    assert mutations(product_calls) == [ADD[LinkKind.CHILD]]  # the coordinator's link, on A's report
     # no body edit here any more (S-160-23), so S-050-3's read before an edit is test_agent_marker.py's
     assert not [c for c in forge.calls if c.args[:3] == ("api", "-X", "PATCH")]
     # and kept its origin: maria's issue stays hers, the report A's session filed stays an agent's
@@ -689,7 +694,7 @@ def test_s038_26_a_fault_in_one_component_is_routed_to_another_and_closed_back(
     issue_writes = [c.args[:2] for c in product_calls if c.args[0] == "issue"]
     assert issue_writes == [("issue", "create"), ("issue", "comment"), ("issue", "close")]
     # upstream_state.py read each component's reports with the product token, the home repo's with plain gh
-    read = {c.target for c in product_calls if c.args[:2] == ("api", "graphql") and us.REPORTS in c.args[3]}
+    read = {c.target for c in product_calls if c.args[:2] == ("api", "graphql") and upstream_reads.REPORTS in c.args[3]}
     assert read == {A, B}
     assert all(tokens[t]["permissions"]["contents"] == "read" for t in coordinator)
     assert all(tokens[t]["permissions"]["pull_requests"] == "read" for t in coordinator)

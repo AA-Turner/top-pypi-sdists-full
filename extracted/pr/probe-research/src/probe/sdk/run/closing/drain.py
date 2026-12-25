@@ -350,13 +350,20 @@ class CloseDrainMixin:
             return None
         self._warn_unrecoverable(accounting, recorded=True)
         self._release_run_lock()
-        if wait and is_async_ack_declared(self._client):
-            # Its writes went earlier and may have been acked before they were stored (I15d). A failed read
-            # (None) leaves the store unknown, not done: the waiter reads again.
-            self._check_stored_data(
+        return self._check_late_answers(result, should_wait=wait, wait_limit=wait_limit, stall_seconds=stall_seconds)
+
+    def _check_late_answers(
+        self, row: Any, *, should_wait: bool, wait_limit: float | None, stall_seconds: float | None,
+    ) -> Any:
+        """The close landed, and this process may have written points answered before they were stored (I15d, T21):
+        `_check_stored_data` on the run as it reads now. A failed read (None) leaves the store unknown, not done: the
+        waiter reads again. ``finish(wait=False)`` reads nothing. Returns the row it read, else ``row``: the server may
+        have held the close until the data was stored, and its answer then still said `running`."""
+        if should_wait and can_hold_unstored_data(self._client):
+            return self._check_stored_data(
                 self._read_fresh_row(wait_limit=wait_limit), wait_limit=wait_limit, stall_seconds=stall_seconds,
-            )
-        return result
+            ) or row
+        return row
 
     def _queue_close(self, status, summary, accounting, left: int, *, deferred: bool, should_beat: bool = True):
         """The close, queued behind the run's writes (FIFO). Returns a report only when the
@@ -527,9 +534,10 @@ class CloseDrainMixin:
     def _read_row_after_delivery(self, *, wait_limit: float | None = None) -> Any:
         """The run's row once its close is delivered; a `RunGone` when the server said the run is gone
         (the store wait says so); None (read again by the store wait) when the read failed and the server is known
-        to have the ingest queue, else this handle's row unread (`_make_unread_row`)."""
+        to have the ingest queue (declared, or it answered this process with a 202), else this handle's row unread (`_make_unread_row`)."""
         fresh = self._read_fresh_row(wait_limit=wait_limit)
-        if isinstance(fresh, (dict, _stored.RunGone)) or is_async_ack_declared(self._client):
+        if isinstance(fresh, (dict, _stored.RunGone)) or has_late_answers(
+                self._client) or is_async_ack_declared(self._client):
             return fresh
         return self._make_unread_row()
 
@@ -626,11 +634,14 @@ class CloseDrainMixin:
             )
         return stuck
 
-    def _queued_ops_any(self, rows) -> bool:
-        """Any op of this run still queued, blocking or not."""
-        return any(op.get("run_ref") == self.id for _, op in rows)
+    def _has_queued_write(self) -> bool:
+        """Any write of this run still queued here, blocking or not, a logged row not in line yet too."""
+        journal = self._client.journal
+        rows = list_unlanded_ops(journal.dir, self.id)  # first: they move into `ops/`
+        return bool(rows) or any(op.get("run_ref") == self.id for _, op in journal.pending())
+from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ingest_queue import is_async_ack_declared  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ingest_queue import can_hold_unstored_data, has_late_answers, is_async_ack_declared  # noqa: E402 -- pieces need each other; the front door loads this one first
 import probe.sdk.run.closing.stored as _stored  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6)
 import probe.sdk.run.launch.daemon_channel as _daemon_channel  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6b)
 from probe.sdk.run.summary import _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first

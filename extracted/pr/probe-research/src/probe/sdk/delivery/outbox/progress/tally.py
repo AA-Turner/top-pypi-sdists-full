@@ -260,13 +260,16 @@ class QueueTally:
 
     def _list_unlanded(self, queue: Any, writes: list[UnsentWrite]) -> None:
         """Writes not in the queue's folders yet, which its writer or the next drain puts in line: spilled past a busy
-        append lock (`spill/`, landed by `move_orphans`) and receipt appends a crash cut short (`intents/`, restored by
-        `recover_intents`). Given to ``writes`` as pending only, never counted: the worker's counts stay as they were
-        (an uploader slot reads `spill/` itself, `uploader_slot.record`)."""
+        append lock (`spill/`, landed by `move_orphans`), receipt appends a crash cut short (`intents/`, restored by
+        `recover_intents`) and logged rows, each one (`row_log`). Given to ``writes`` as pending only, never counted:
+        the worker's counts stay as they were (an uploader slot reads `spill/` itself, `uploader_slot.record`)."""
         ops, unreadable = read_spilled(queue.dir)
         if getattr(queue, "receipt_enabled", False):
             interrupted, bad = queue.list_interrupted_intents()
             ops, unreadable = ops + interrupted, unreadable + bad
+        rows, bad = read_unlanded_rows(queue.dir)
+        unreadable = unreadable + bad
+        ops = ops + [one.op for one in rows for _ in range(one.count)]
         self.unreadable.extend(unreadable)
         writes.extend(UnsentWrite("pending", self._get_facts(op), str(queue.dir)) for op in ops)
 
@@ -339,5 +342,6 @@ from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces n
 from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.durable.durable import read_plain_file  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.spill.spill import read_spilled  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.held import held_lanes, is_best_effort  # noqa: E402 -- pieces need each other; the front door loads this one first

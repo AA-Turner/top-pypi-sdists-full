@@ -3,7 +3,6 @@ together and take each answer where the serial run read it, so the output is the
 byte for byte, and a failed read stops the run with the message and exit code the serial run
 gave it. Run against a stand-in gh on PATH that logs when each call started and ended"""
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -16,13 +15,18 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.items import item_rules
+from shipmill.forge import triage_answers
 from shipmill.forge.triage_ahead import RevisitsAhead
-from shipmill.state import intake
+from shipmill.state import triage as triage_state
 
-from . import tag_reads
-from .test_base_red import API, BOT, HEAD, SHAS, GitHubAnswers, at, in_process, job, red_head, run_url
+from . import tag_reads, triage_rules
+from .intake_out import intake_run
+from .test_base_red import API, BOT, HEAD, SHAS, GitHubAnswers, at, in_process, job, red_head, refusal, run_url
 from .test_intake_state import issue, opportunity
 from .test_triage_state_ahead import postponed
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 TRIAGE = Path(__file__).resolve().parents[1] / "skills" / "github-issue-triage" / "scripts" / "triage_state.py"
 DELAY = 0.3  # each stand-in read's time: two reads one after another take twice it
@@ -85,13 +89,13 @@ def base_red(tmp_path: Path, github: GitHubAnswers, *args: str) -> tuple[subproc
         "FAKE_GH_CALLS": str(log),
         "FAKE_GH_DELAY": str(DELAY),
     }
-    proc = in_process(env, "demo/app", "--branch", "main", *args)  # #3136: base_red.py's main, in this process
+    proc = in_process(env, "demo/app", "--branch", "main", *args)  # #3136: the command, in this process
     return proc, spans(log)
 
 
 def failure(path: str, message: str) -> str:
-    """base_red.py's one stderr line for a read that failed"""
-    return f"base_red: gh api {path} failed: {message}\n"
+    """`script base-red`'s refusal for a read that failed"""
+    return f"gh api {path} failed: {message}"
 
 
 def test_2287_base_red_reads_the_open_items_beside_the_head(tmp_path: Path) -> None:
@@ -117,7 +121,7 @@ def test_2287_base_red_a_failed_head_read_keeps_its_message_over_the_open_items(
     github.answers[STATUS] = {"fail": "gh: boom status (HTTP 404)"}
     github.answers[ITEMS] = {"fail": "gh: boom items (HTTP 404)"}
     proc, _ = base_red(tmp_path, github, "--bot-login", BOT)
-    assert (proc.returncode, proc.stdout, proc.stderr) == (2, "", failure(STATUS, "gh: boom status (HTTP 404)"))
+    assert refusal(proc) == failure(STATUS, "gh: boom status (HTTP 404)")
 
 
 def test_2287_base_red_reads_each_failed_jobs_run_beside_the_others(tmp_path: Path) -> None:
@@ -140,8 +144,7 @@ def test_2287_base_red_the_first_failed_jobs_read_keeps_its_message(tmp_path: Pa
     github.answers[f"{API}/actions/runs/900"] = {"fail": "gh: boom 900 (HTTP 404)"}
     github.answers[f"{API}/actions/runs/910"] = {"fail": "gh: boom 910 (HTTP 404)"}
     proc, _ = base_red(tmp_path, github)
-    assert (proc.returncode, proc.stdout) == (2, "")
-    assert proc.stderr == failure(f"{API}/actions/runs/900", "gh: boom 900 (HTTP 404)")
+    assert refusal(proc) == failure(f"{API}/actions/runs/900", "gh: boom 900 (HTTP 404)")
 
 
 def culprit(github: GitHubAnswers) -> None:
@@ -175,8 +178,7 @@ def test_2287_base_red_a_walked_commits_failed_read_keeps_its_message(tmp_path: 
     github.answers[RUNS] = {"fail": "gh: boom runs (HTTP 404)"}
     github.answers[WORKFLOWS] = {"fail": "gh: boom workflows (HTTP 404)"}
     proc, _ = base_red(tmp_path, github, "--bot-login", BOT)
-    assert (proc.returncode, proc.stdout) == (2, "")
-    assert proc.stderr == failure(f"--paginate {RUNS} --jq .check_runs[]", "gh: boom runs (HTTP 404)")
+    assert refusal(proc) == failure(f"--paginate {RUNS} --jq .check_runs[]", "gh: boom runs (HTTP 404)")
 
 
 # -- intake_state.py ---------------------------------------------------------------------------
@@ -238,7 +240,7 @@ def run_intake(
     # the test's own host state (spec 155): the call ledger goes under it, never the host's
     env = {"PATH": f"{fakes}:/usr/bin:/bin", "XDG_STATE_HOME": str(tmp_path / "host-state")}
     # #3136: intake_state.py's run in this process (S-148-6), reading checkout, its gh started with env
-    proc = intake.in_process(["o/r", "--bot-login", BOT, "--json"], checkout, env)
+    proc = intake_run(checkout, env, "o/r", "--bot-login", BOT, "--json")
     assert (tmp_path / "host-state" / "shipmill" / "host" / "github" / "calls").is_dir()  # not the host's ledger
     return proc, spans(fakes / "calls.log")
 
@@ -294,12 +296,7 @@ PAGE = "?per_page=100&page=1"
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("triage_state_2287", TRIAGE)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return triage_state
 
 
 class Gh:
@@ -356,7 +353,7 @@ def in_hand() -> dict[str, Any]:
 
 def start_ahead(ahead: Any, item: dict[str, Any], steered: bool) -> None:
     """What the triage read starts for one postponed issue once its first query is in hand"""
-    started = RevisitsAhead(ahead, "o/r", in_hand(), tag_reads.stable_tag, steered)
+    started = RevisitsAhead(ahead, "o/r", in_hand(), triage_rules.stable_tag, steered)
     started.start([item], "postponed", None, history_read=False)
 
 
@@ -366,8 +363,8 @@ def classify(
     """The postponed issue's state, read one call after another, or with the run's reads
     started ahead first (as main starts them), waiting for ``started`` reads to start
     without the run asking"""
-    ahead = ts.Ahead(gh)
-    run = ahead.graphql if ahead_of else (lambda q, v: ts.gh_graphql(q, v, gh))
+    ahead = triage_rules.ahead(gh)
+    run = ahead.graphql if ahead_of else (lambda q, v: triage_answers.gh_graphql(q, v, gh))
     execute = ahead if ahead_of else gh
     revisits = tag_reads.revisits(in_hand(), run, execute, steered=direction)
     if ahead_of:
@@ -376,8 +373,8 @@ def classify(
         while len(gh.reads()) < started and time.time() < deadline:
             time.sleep(0.02)
         assert len(gh.reads()) >= started
-    stable = ts.latest_stable(in_hand()["nodes"])
-    return ts.classify_open(item, "Triage:", "postponed", {}, stable, ("o", "r"), revisits=revisits)
+    stable = triage_rules.latest_stable(in_hand()["nodes"])
+    return triage_rules.classify_open(item, "Triage:", "postponed", {}, stable, ("o", "r"), revisits=revisits)
 
 
 def test_2287_triage_pages_older_tags_and_their_compare_ahead(ts: ModuleType) -> None:
@@ -401,10 +398,10 @@ def test_2287_triage_reads_the_direction_history_ahead(ts: ModuleType) -> None:
     assert alone.reads() == ["direction"]
 
 
-def test_2287_triage_starts_no_direction_read_the_run_makes_none_of(ts: ModuleType) -> None:
+def test_2287_triage_starts_no_direction_read_the_run_makes_none_of() -> None:
     item = postponed(12, "2026-08-10T10:00:00Z", "src/a/**")
     gh = Gh(answers(), delay=0.0)
-    ahead = ts.Ahead(gh)
+    ahead = triage_rules.ahead(gh)
     start_ahead(ahead, item, steered=True)
     ahead.pool.shutdown(wait=True)
     assert "direction" not in gh.reads()
@@ -417,7 +414,6 @@ def test_2287_triage_a_failed_older_tags_page_fails_where_the_run_reads_it(
     data = answers()
     data["tags c0"] = [1, {}]
     for ahead_of in (False, True):
-        with pytest.raises(SystemExit) as exc, ts.failing():
+        with pytest.raises(item_rules.RulesFailed) as exc:
             classify(ts, Gh(data, delay=0.0), item, ahead_of=ahead_of, started=1)
-        assert exc.value.code == 2
-        assert capsys.readouterr().err == "gh: refused tags c0\n"
+        assert str(exc.value).strip() == "gh: refused tags c0"

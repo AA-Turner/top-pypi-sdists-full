@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Collection, Hashable, Iterable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Literal
@@ -75,11 +76,13 @@ from muxtower.sessions.ports import (
     SessionRecord,
     SessionSource,
     SessionSourcePort,
+    ThinkingSource,
     TurnEndSource,
 )
 from muxtower.sessions.queued import NO_QUEUE, send_queued
 from muxtower.sessions.service import SessionService
 from muxtower.sessions.shell_prefix import refuse, refuse_slash, session_prefixes
+from muxtower.sessions.thoughts import Thinking, gone
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
 from muxtower.sessions.transcripts import Transcripts
 from muxtower.sessions.turn_end import after_turn_end
@@ -139,9 +142,23 @@ PROMPT_STATES = frozenset(
 )
 
 
+def _is_told(session: Session) -> bool:
+    """What the prompt it waits on is, is known: by a rule of its screen, or from its agent (the questions, the tool).
+    Not of a bare notice that it asks something (Claude Code's `elicitation_dialog`)."""
+    asked = session.pending
+    return session.matched_rule is not None or (asked is not None and bool(asked.questions or asked.tool_name))
+
+
+NOT_TYPED = "it could not be typed into the dialog, and is still held: look at the session before you try again"
 NOT_HELD = "that held message is no longer waiting"
-HELD_IN_LOGIN = "a message held during a login cannot be sent"
+HELD_IN_LOGIN = "a message held during a login waits until that is over"
 PREVIEW_CHARS = 120  # of a held message, in its notice
+
+
+# What `SessionDirectory.owners_prompt` finds.
+TRUST_PROMPT = "a trust prompt is the owner's to answer"
+SIGN_IN = "a sign-in screen is the owner's to answer"
+UNNAMED = "muxtower can't tell what this dialog is; the owner answers it"
 
 
 def shown_is_dialog(shown: Classification | None) -> bool:
@@ -209,6 +226,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self.concierge_id: str | None = None  # set by the concierge service once its session runs
         self.team: Callable[[str], TeamRecord | None] | None = None  # set by the team service: a session's role
         self.checkout: Callable[[str], Checkout] | None = None  # set by the team service: git, per folder here
+        self.placed_in: Callable[[str], Checkout] | None = None  # likewise, for one folder: waits for git's answer
+        self.one_listing: Callable[[], AbstractContextManager[None]] = nullcontext  # likewise: bounds a list's waits
         self.writing: Callable[[str], list[AlsoWriting]] | None = None  # set by the app: `writes/`
         # Token usage (`tokens/`), set by the app: a session's context now, for its card; its detail, read here.
         self.token_context: Callable[[str], SessionContext | None] | None = None
@@ -290,7 +309,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
     def held_views(self, session_id: str) -> list[HeldInputView]:
         """Its held messages as the owner sees them (`Session.held_inputs`), as they are now."""
         with self._held_lock:
-            login = session_id in self._held_login  # what was typed then may be meant for it: never shown
+            login = session_id in self._held_login  # what was typed then may be meant for it: not shown meanwhile
             return [
                 HeldInputView(
                     id=key,
@@ -359,7 +378,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             began, found = self._listed
             if began <= asked:
                 began = time.monotonic()
-                found = self._list()
+                with self.one_listing():
+                    found = self._list()
                 self._listed = (began, found)
                 if self.listed is not None:
                     try:
@@ -390,9 +410,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             for v in kept:
                 if v.node is None and v.source in SOURCE_NAMES:
                     self.name_store.note(v.id, v.name, SOURCE_NAMES[v.source])
-        archived = self._archived_listed(linked, {v.id: v for _, v in listed if v.archived_at})
         listed_as = formers | {s.remote_id: s.id for s in locals_ if s.remote_id}
         decorated = [self._decorate(_as_listed(s, listed_as)) for s in locals_ + kept]
+        # After those: what a list may wait for folders not read yet (`one_listing`) is the live sessions' first.
+        archived = self._archived_listed(linked, {v.id: v for _, v in listed if v.archived_at})
         archived = [_as_listed(self._continuable(s), listed_as) for s in archived]
         spelling = self.folder_paths.choose(s.cwd for s in decorated + archived if self.owns_folder(s))
         self._folder_spelling = spelling
@@ -606,6 +627,27 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             return source.conversation(remote_id, after, limit).model_copy(update={"session_id": session_id})
         raise Conflict("this session has no conversation to read")
 
+    def thinking(self, session_id: str, seq: int, thought: str) -> Thinking:
+        """Blocking. A thought whole (`thoughts.py`), read where the conversation is."""
+        session = self.require(session_id, "conversation")
+        here = self.source_of(session_id) is None
+        path = self._transcript_of(session)
+        if here and not session.archived_at and (session.interrupted_at or (session.terminal_closed and not path)):
+            # Its agent not running: where its conversation is kept, as `conversation` reads it.
+            path = self.interrupted_transcript(session_id) or self.stored_locator(session_id, session.runtime)
+        if path and self.transcripts:
+            key = self.local.transcript_key(session.runtime)
+            found = self.transcripts.thinking(session_id, path, seq, thought, key)
+        elif here and self.local.linker is not None:
+            found = self.local.linker.thinking(session_id, seq, thought)
+        else:
+            remote_id = session.remote_id or session_id
+            source = self.source_of(remote_id)
+            found = source.thinking(remote_id, seq, thought) if isinstance(source, ThinkingSource) else None
+        if found is None:
+            raise gone()
+        return found
+
     def image(self, session_id: str, path: str) -> ImageFile:
         """An image its conversation shows, read here if the session runs here (`sessions/images.py`)."""
         return read_shown(path, self.conversation(session_id, 0, IMAGE_ITEMS).items, self.get(session_id).on_host)
@@ -712,7 +754,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         keys = session.capabilities.keys
         if body.key is not None and keys and body.key not in keys:
             raise Conflict(f"this session takes only these keys: {', '.join(keys)}")
-        into_dialog = into_dialog or session.state in PROMPT_STATES
+        into_dialog = into_dialog or (session.state in PROMPT_STATES and (sender is Sender.OWNER or _is_told(session)))
         source = self.source_of(session_id)
         if body.images and not session.capabilities.images:
             raise Conflict(NO_PICTURES)
@@ -760,7 +802,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
     def refuse_unowned_text(self, session: Session, text: str) -> None:
         """For text from anyone but the owner (`sessions/shell_prefix.py`): Conflict when a line of it would start
         with one of the session's shell prefixes (and so run as a shell command there), or when it would start a slash
-        command its runtime does not let agents send (`refuse_slash`)."""
+        command its runtime does not let agents send (`refuse_slash`), and whatever it says in a sign-in's terminal,
+        where no agent would read it (`Session.login_terminal`)."""
+        if session.login_terminal:
+            raise Conflict(f"{session.name} is a sign-in, no agent: only the owner types there")
         runtime = self.local.runtimes.get(session.runtime)
         where = f"{session.name} ({session.id})"
         refuse(text, session_prefixes(session, runtime), where)
@@ -859,7 +904,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
     def send_if_no_dialog(self, session_id: str, body: SendInput) -> bool:
         """Send a teammate's message only after checking the pane under the same lock as owner input."""
         with self._input_lock(session_id):
-            if self._first_waiting(session_id) is not None:
+            if self._first_waiting(session_id) is not None or self.get(session_id).login_terminal:
                 return False
             state = self.get(session_id).state
             after_error = bool(body.after_error) and state == AgentState.ERROR
@@ -895,9 +940,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if runtime is None:
             return False
         captured = self.local.tmux.capture_box(record.pane)
+        self.terminal.note_cursor(session_id, runtime, captured)
         if captured is not None and runtime.composer_empty(*captured):
             return True
-        if runtime.config.submit is not None:
+        if runtime.reads_box:
             state = runtime.box_state(captured)
             if state is BoxState.DISABLED:
                 raise InputDisabled
@@ -1207,7 +1253,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
     def _mark_login(self, session_id: str) -> None:
         with self._held_lock:
             others = any(not item.first for item in self._held.get(session_id, {}).values())
-            marked = others and session_id not in self._held_login  # a login lets go of all but a first message
+            marked = others and session_id not in self._held_login  # a first message goes by itself all the same
             if marked:
                 self._held_login.add(session_id)
         if marked:
@@ -1272,7 +1318,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if (shown and shown.login) or (session.pending and session.pending.login):
             self.firsts.dialog(session.id)
         else:
-            self._drop_held_in_login(session.id)
+            self._leave_login(session.id)
             if shown_is_dialog(shown) or at_prompt(session):
                 self.firsts.dialog(session.id)
             elif session.state == AgentState.BUSY:
@@ -1383,15 +1429,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             if self.get(session_id).state != AgentState.IDLE or not self._takes_message(session_id):
                 raise Conflict("it is at work: send it once it is idle")
 
-    def _drop_held_in_login(self, session_id: str) -> bool:
-        """Once a login ends: what was held during it is let go, with a notice (it may have been meant for the login),
-        but for a first message."""
+    def _leave_login(self, session_id: str) -> bool:
+        """Once a login ends: what was held during it waits for the owner, with a notice (it may have been meant for
+        the login, or the login was none), but for a first message, which still goes by itself. Never discarded."""
         with self._held_lock:
             if session_id not in self._held_login:
                 return False
-            kept = {key: item for key, item in self._held.pop(session_id, {}).items() if item.first}
-            if kept:
-                self._held[session_id] = kept
+            for item in self._held.get(session_id, {}).values():
+                if not item.first:
+                    item.deliver_after = False
             self._held_login.discard(session_id)
             self._login_dropped[session_id] = uuid4().hex
         self._keep_held(session_id)
@@ -1402,7 +1448,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         """`box_unseen_ok`: a first message typed though its agent's input box is not seen (`SendInput`)."""
         with self._input_lock(session_id):
             with self._held_lock:
-                item = self._held.get(session_id, {}).get(input_id)
+                waiting = self._held.get(session_id, {})
+                item = waiting.get(input_id)
+                ahead = list(waiting)[: list(waiting).index(input_id)] if item is not None else []
             if type_now and item is not None and item.first:
                 self._send_held(session_id, input_id, box_unseen_ok)
                 return
@@ -1423,8 +1471,11 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 try:
                     self._type_into_dialog(session_id, item.body)
                 except AgentEnded:  # before anything was typed
-                    self._put_back(session_id, input_id, item)
+                    self._put_back(session_id, input_id, item, ahead)
                     raise
+                except Conflict:  # some of it may be there: theirs to send again or cancel, never by itself
+                    self._put_back(session_id, input_id, replace(item, deliver_after=False), ahead)
+                    raise Conflict(NOT_TYPED) from None
                 self._clear_login_notice(session_id)
 
     def _type_into_dialog(self, session_id: str, body: SendInput) -> None:
@@ -1436,7 +1487,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             raise Conflict("could not type into the dialog") from None
 
     def deliver_held(self) -> None:
-        """Only release text explicitly held for a safe dialog. A login invalidates the whole queue."""
+        """Only release text explicitly held for a safe dialog. After a login the whole queue waits for the owner."""
         with self._held_lock:
             waiting = list(self._held)
         self._look_failed.intersection_update(waiting)
@@ -1482,7 +1533,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 return
             if shown and shown.login:
                 return
-            if self._drop_held_in_login(session_id):
+            if self._leave_login(session_id):
                 return
             automatic = self._next_automatic(session_id)
             if automatic is None or shown_is_dialog(shown) or self._at_prompt(session):
@@ -1643,20 +1694,34 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             send_steps(self.local.tmux, record.pane, steps)
         return session.state
 
-    def shows_trust_prompt(self, session_id: str) -> bool:
-        """A trust prompt (`needs_trust`: a folder, an MCP server, hooks to review) is up: as it was last read,
-        or as its screen reads now. Only the owner answers one: never an agent (MCP approve, send_message)."""
+    def owners_prompt(self, session_id: str) -> str | None:
+        """Why what is up there is only the owner's to answer, never an agent's (MCP approve, send_message): a trust
+        prompt (`needs_trust`: a folder, an MCP server, hooks to review), a sign-in screen (a rule's `login`: how to
+        sign in, the code; or a CLI's sign-in in a terminal of its own, `Session.login_terminal`), or a dialog that
+        cannot be told (`RuleConfig.unnamed`), which may be either. As it was last read, or as its screen reads now.
+
+        One exception: a question that the agent's own hook or server reports is known, though its screen alone reads as
+        a catch-all (Claude Code's with boxes to tick): an agent may answer it. Only a question: a permission, a plan, a
+        trust prompt or a sign-in over a screen that cannot be told stays the owner's, whoever reports it."""
         session = self.get(session_id)
         if session.state == AgentState.NEEDS_TRUST:
-            return True
+            return TRUST_PROMPT
+        if session.login_terminal or (session.pending and session.pending.login):
+            return SIGN_IN
         runtime = self._dialog_runtime(session)
         if runtime is None:
-            return False
+            return None
+        told = session.state == AgentState.NEEDS_ANSWER and bool(session.pending and session.pending.questions)
         try:
             text = self.screen(session_id, 0).text
         except (NotFound, Conflict, Unavailable):  # unread: as it was last read
-            return False
-        return runtime.classify(text).state == AgentState.NEEDS_TRUST
+            return UNNAMED if not told and runtime.cannot_name(session.matched_rule) else None
+        shown = runtime.classify(text)
+        if shown.state == AgentState.NEEDS_TRUST:
+            return TRUST_PROMPT
+        if shown.login:
+            return SIGN_IN
+        return UNNAMED if not told and runtime.cannot_name(shown.rule) else None
 
     def deny(self, session_id: str, expected: str | None = None) -> ApprovalResult:
         asked = self.find(session_id)

@@ -623,10 +623,7 @@ __device__ __forceinline__ void tq_decode_mma_split(
     // kWarps, whatever the walk's start: which warp folds a token, and so
     // the order the end merge combines them in, is then a function of the
     // token alone and not of where a split (or a verify launch) begins.
-    auto first_of = [&](int lo) -> int {
-        const int s0 = (lo / kSub) * kSub;
-        return s0 + ((w - (s0 / kSub) % kWarps + kWarps) % kWarps) * kSub;
-    };
+    auto first_of = [&](int lo) -> int { return first_subtile<kWarps>(lo, w); };
 
     // The live tokens are one run [max(lo, window start), hi) of the sub-tile,
     // so the mask is two clamped shifts, not a test per token.
@@ -2019,20 +2016,13 @@ __device__ __forceinline__ void tq_decode_mma_split(
     float* s_o = reinterpret_cast<float*>(smem_raw);
     #pragma unroll
     for (int gr = 0; gr < kGroups; ++gr) {
-        const int ha = gr * kHeads + 2 * qd, hb = ha + 1;
-        float ma = -1e30f, mbx = -1e30f;
-        #pragma unroll
-        for (int ww = 0; ww < kWarps; ++ww) {
-            ma = fmaxf(ma, s_m[ww][ha]);
-            mbx = fmaxf(mbx, s_m[ww][hb]);
-        }
+        auto m_of = [&](int ww, int lh) { return s_m[ww][gr * kHeads + lh]; };
+        float* dst = s_o + (w * kHPad + gr * kHeads) * kOStride;
         if constexpr (kDirect)
-            store_o_map<D>(o[gr], __expf(s_m[w][ha] - ma), __expf(s_m[w][hb] - mbx),
-                           s_o + (w * kHPad + gr * kHeads) * kOStride, kOStride,
-                           [&](int mb, int r) { return merge_pos(pair_dim(mb, r)); });
+            store_o_merge_map<D, kWarps>(o[gr], w, m_of, dst, kOStride,
+                                         [&](int mb, int r) { return merge_pos(pair_dim(mb, r)); });
         else
-            store_o<D>(o[gr], __expf(s_m[w][ha] - ma), __expf(s_m[w][hb] - mbx),
-                       s_o + (w * kHPad + gr * kHeads) * kOStride, kOStride);
+            store_o_merge<D, kWarps>(o[gr], w, m_of, dst, kOStride);
     }
     __syncthreads();
     // partial_o's lane-strided row: position i * 32 + lane holds dim
@@ -2071,14 +2061,9 @@ __device__ __forceinline__ void tq_decode_mma_split(
         for (int i = 0; i < VEC_SIZE; ++i) partial_o[o_off + h * o_stride_head + i * BDX + tx] = sum[i];
     }
     for (int h = tid; h < BDY; h += kWarps * BDX) {
-        float m = -1e30f;
-        #pragma unroll
-        for (int ww = 0; ww < kWarps; ++ww) m = fmaxf(m, s_m[ww][h]);
-        float d = 0.0f;
-        #pragma unroll
-        for (int ww = 0; ww < kWarps; ++ww) d = __fmaf_rn(s_d[ww][h], __expf(s_m[ww][h] - m), d);
-        partial_lse[lse_off + h * lse_stride_head + 0] = m;
-        partial_lse[lse_off + h * lse_stride_head + 1] = d;
+        merge_lse<kWarps>([&](int ww) { return s_m[ww][h]; },
+                          [&](int ww) { return s_d[ww][h]; },
+                          partial_lse + lse_off + h * lse_stride_head);
     }
 }
 

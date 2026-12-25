@@ -39,17 +39,7 @@ _ADMITTED_LOOKUPS = 0
 
 
 def admit_compiles_externally(lookups: int) -> None:
-    """Size pools by look-ups, not compiles: the caller now admits each compile itself.
-
-    The memory budget in :func:`plan_bake_workers` prices every task as one
-    nvcc. Most tasks of a warm or sharded bake are fleet-share look-ups that
-    wait on NFS and hold no compiler, so that price held a 12-vCPU builder to
-    ~4 threads and one busy core (served-kernel-compile, 2026-12-04: 3 h a
-    shard). A caller whose every compile already passes its own memory
-    admission (scripts/ci/tkv_bake_memory.py's ``MemoryGate`` wraps nvcc) calls
-    this, and each pool then runs up to ``lookups`` threads. ``TKV_BAKE_JOBS``
-    still wins; 0 restores the default.
-    """
+    """Size the pool for lookups when the caller controls compile admission."""
     global _ADMITTED_LOOKUPS
     _ADMITTED_LOOKUPS = max(0, int(lookups))
 

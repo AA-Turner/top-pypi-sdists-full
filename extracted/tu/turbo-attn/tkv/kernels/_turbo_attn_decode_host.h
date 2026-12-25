@@ -64,7 +64,10 @@ inline bool role_uses_pdl(int role)
     return role == kTqAttendCodec || role == kTqAttendBypass
         || role == kTqAttendMla || role == kTqAttendLatentMqa
         || role == kTqMtpAttendCodec || role == kTqMtpAttendBypass
+        || role == kTqMtpAttendCodecSwa || role == kTqMtpAttendBypassSwa
         || role == kTqMtpReduce || role == kTqMtpReduceLse
+        || role == kTqMtpReduce4 || role == kTqMtpReduce4Lse
+        || role == kTqMtpReduce8 || role == kTqMtpReduce8Lse
         || role == kTqReduceSplit || role == kTqReduceSplitLse
         || role == kTqReduceSplitChunked || role == kTqReduceSplitChunkedLse
         || role == kTqReduceWarp || role == kTqReduceWarpLse
@@ -97,6 +100,8 @@ inline int reduce_role(const Variant& v, int role, const float* lse)
     case kTqReduceSplitChunked: return kTqReduceSplitChunkedLse;
     case kTqReduceMlaRoundedFloat: return kTqReduceMlaRoundedFloatLse;
     case kTqMtpReduce: return kTqMtpReduceLse;
+    case kTqMtpReduce4: return kTqMtpReduce4Lse;
+    case kTqMtpReduce8: return kTqMtpReduce8Lse;
     default: return role;
     }
 }
@@ -110,13 +115,27 @@ inline float* final_lse_ptr(const Variant& v, float* lse)
 
 inline void set_attr(const void* kernel, cudaFuncAttribute attr, int value)
 {
-    cudaFuncSetAttribute(kernel, attr, value);
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) dev = 0;
+    struct Entry {
+        int dev;
+        const void* kernel;
+        int attr;
+        int value;
+    };
+    static thread_local Entry cache[64] = {};
+    const size_t h = ((reinterpret_cast<uintptr_t>(kernel) >> 4) ^ (size_t)attr ^ ((size_t)dev << 3)) & 63u;
+    Entry& e = cache[h];
+    if (e.kernel == kernel && e.dev == dev && e.attr == (int)attr && e.value == value) return;
+    if (cudaFuncSetAttribute(kernel, attr, value) == cudaSuccess) {
+        e = {dev, kernel, (int)attr, value};
+    }
 }
 
 // SMs of the current device (host side, once per device id).
 inline int device_sm_count()
 {
-    static int cached_dev = -1, cached_sms = 0;
+    static thread_local int cached_dev = -1, cached_sms = 0;
     int dev = 0;
     cudaGetDevice(&dev);
     if (dev != cached_dev) {
@@ -124,6 +143,18 @@ inline int device_sm_count()
         cached_dev = dev;
     }
     return cached_sms;
+}
+
+inline int device_smem_optin()
+{
+    static thread_local int cached_dev = -1, cached_optin = 0;
+    int dev = 0;
+    cudaGetDevice(&dev);
+    if (dev != cached_dev) {
+        cudaDeviceGetAttribute(&cached_optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+        cached_dev = dev;
+    }
+    return cached_optin;
 }
 
 // Without an explicit carveout the driver sizes the SM's shared-memory
@@ -135,15 +166,18 @@ inline void request_smem_residency(const void* kernel, int smem_bytes, int targe
     if (smem_bytes <= 0 || target_blocks <= 1) return;
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess) return;
-    int max_sm = 0, reserved = 0;
-    cudaDeviceGetAttribute(&max_sm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, dev);
-    cudaDeviceGetAttribute(&reserved, cudaDevAttrReservedSharedMemoryPerBlock, dev);
+    static thread_local int cached_dev = -1, max_sm = 0, reserved = 0;
+    if (dev != cached_dev) {
+        cudaDeviceGetAttribute(&max_sm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, dev);
+        cudaDeviceGetAttribute(&reserved, cudaDevAttrReservedSharedMemoryPerBlock, dev);
+        cached_dev = dev;
+    }
     if (max_sm <= 0) return;
     long long need = (long long)(smem_bytes + reserved) * target_blocks;
     int pct = (int)((need * 100 + max_sm - 1) / max_sm);
     if (pct < 1) pct = 1;
     if (pct > 100) pct = 100;
-    cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, pct);
+    set_attr(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, pct);
 }
 
 // ── argument checks shared by the entries ───────────────────────────
@@ -323,9 +357,7 @@ inline void check_plan(const torch::Tensor& pl, int batch_size, int num_splits, 
 inline bool oscar_use_wide(const TqDecodeMeta& m, int heads, int n_outer)
 {
     if (m.head_dim > 256) return false;
-    int dev = 0, sms = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
+    const int sms = device_sm_count();
     const int row_tiles = (n_outer + m.oscar_wide_tile_r - 1) / m.oscar_wide_tile_r;
     return n_outer >= 8 || (long long)(m.head_dim / m.oscar_wide_tile_c) * heads * row_tiles >= sms;
 }
@@ -638,10 +670,27 @@ inline int* streamk_counters(int need)
 // every resident CTA of the device.
 inline int streamk_grid(const void* attend, int block, int smem, int ctas)
 {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    struct OccEntry {
+        int dev;
+        const void* kern;
+        int block;
+        int smem;
+        int occ;
+    };
+    static thread_local OccEntry cache[32] = {};
+    const size_t h = ((reinterpret_cast<uintptr_t>(attend) >> 4) ^ (size_t)smem ^ ((size_t)dev << 3)) & 31u;
+    OccEntry& e = cache[h];
     int occ = 0;
-    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, attend, block, smem) != cudaSuccess) {
-        (void)cudaGetLastError();
-        occ = 1;
+    if (e.kern == attend && e.dev == dev && e.block == block && e.smem == smem) {
+        occ = e.occ;
+    } else {
+        if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, attend, block, smem) != cudaSuccess) {
+            (void)cudaGetLastError();
+            occ = 1;
+        }
+        e = {dev, attend, block, smem, occ};
     }
     const int full = (occ < 1 ? 1 : occ) * device_sm_count();
     return ctas > 0 ? (ctas < full ? ctas : full) : full;
@@ -677,10 +726,12 @@ inline torch::Tensor decode_codec(
     TORCH_CHECK(vec_dequant == 0 || vec_dequant == 1, "vec_dequant must be 0 or 1 (got ",
                 vec_dequant, ")");
     TORCH_CHECK(reduce_groups >= 1, "reduce_groups must be >= 1 (got ", reduce_groups, ")");
-    TORCH_CHECK(oscar_q_opt.has_value() == bool(m.fuse_oscar_q),
-                "oscar_q presence must match the compiled OSCAR Q variant");
-    TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
-                "oscar_out presence must match the compiled OSCAR output variant");
+    if (!(m.abi >= 9 && m.logical_head_dim == m.head_dim)) {
+        TORCH_CHECK(oscar_q_opt.has_value() == bool(m.fuse_oscar_q),
+                    "oscar_q presence must match the compiled OSCAR Q variant");
+        TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
+                    "oscar_out presence must match the compiled OSCAR output variant");
+    }
     int oscar_q_group = 1, oscar_out_group = 1;
     const void* oscar_q_ptr =
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
@@ -1085,13 +1136,22 @@ inline void mtp_reduce(const Variant& v, const torch::Tensor& partial_o,
                        const torch::Tensor& partial_lse, const torch::Tensor& red_out,
                        int num_seqs, int num_qo_heads, int num_splits, Sink sink,
                        float* lse_ptr, int lse_stride_seq, int lse_stride_tok, cudaStream_t stream,
-                       const void* out_gate = nullptr, int out_gate_stride = 0)
+                       const void* out_gate = nullptr, int out_gate_stride = 0,
+                       int reduce_nwarps = 0)
 {
     const TqDecodeMeta& m = v.m;
-    // Multi-warp MTP reduce: reduce_nwarps warps per (seq, row, head) block.
-    const int nw = m.reduce_nwarps;
+    // Multi-warp MTP reduce: from meta ABI 9 every MTP build carries {1, 4, 8} warps
+    // and selects the kernel at launch time.
+    const int nw = (m.abi >= 9 && reduce_nwarps > 0) ? reduce_nwarps : m.reduce_nwarps;
+    int base_role = kTqMtpReduce;
+    if (m.abi >= 9) {
+        TORCH_CHECK(nw == 1 || nw == 4 || nw == 8,
+                    "mtp_reduce: reduce_nwarps must be 1, 4, or 8 (got ", nw, ")");
+        if (nw == 4) base_role = kTqMtpReduce4;
+        else if (nw == 8) base_role = kTqMtpReduce8;
+    }
     const int red_smem_bytes = (2 * nw + nw * 32 * (m.head_dim / 32)) * (int)sizeof(float);
-    launch(v, reduce_role(v, kTqMtpReduce, lse_ptr), dim3(num_seqs * m.block_m * num_qo_heads),
+    launch(v, reduce_role(v, base_role, lse_ptr), dim3(num_seqs * m.block_m * num_qo_heads),
            dim3(32, nw),
            red_smem_bytes, stream, (const float*)partial_o.data_ptr<float>(),
            (const float*)partial_lse.data_ptr<float>(), red_out.data_ptr(), num_splits,
@@ -1130,6 +1190,7 @@ inline torch::Tensor decode_mtp_codec(
     c10::optional<torch::Tensor> oscar_out_opt, int vec_dequant,
     c10::optional<torch::Tensor> ring_q_opt, c10::optional<torch::Tensor> ring_s_opt,
     c10::optional<torch::Tensor> ring_tag_opt, int ring_w, int ring_entries, int norm_stride,
+    int reduce_nwarps,
     c10::optional<torch::Tensor> alibi_slopes_opt,
     c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
     c10::optional<torch::Tensor> rot_opt = c10::nullopt,
@@ -1147,10 +1208,12 @@ inline torch::Tensor decode_mtp_codec(
     int head_dim = q.size(3);
     TORCH_CHECK(num_qo_heads == num_kv_heads * m.gqa, "num_qo_heads ", num_qo_heads,
                 " != num_kv_heads ", num_kv_heads, " * TQ_GQA_RATIO ", m.gqa);
-    TORCH_CHECK(oscar_q_opt.has_value() == bool(m.fuse_oscar_q),
-                "oscar_q presence must match the compiled OSCAR Q variant");
-    TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
-                "oscar_out presence must match the compiled OSCAR output variant");
+    if (!(m.abi >= 9 && m.logical_head_dim == m.head_dim)) {
+        TORCH_CHECK(oscar_q_opt.has_value() == bool(m.fuse_oscar_q),
+                    "oscar_q presence must match the compiled OSCAR Q variant");
+        TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
+                    "oscar_out presence must match the compiled OSCAR output variant");
+    }
     int oscar_q_group = 1, oscar_out_group = 1;
     const void* oscar_q_ptr =
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
@@ -1169,7 +1232,11 @@ inline torch::Tensor decode_mtp_codec(
         ? out_opt.value()
         : torch::empty({num_seqs, M, num_qo_heads, head_dim},
                        torch::TensorOptions().dtype(torch::kBFloat16).device(q.device()));
-    const void* attend = v.k.k[kTqMtpAttendCodec];
+    const TqDecodeRole attend_role =
+        (sliding_window > 0 && m.abi >= 10) ? kTqMtpAttendCodecSwa : kTqMtpAttendCodec;
+    const TqDecodeRole aging_role =
+        (sliding_window > 0 && m.abi >= 10) ? kTqMtpAgingSumSwa : kTqMtpAgingSum;
+    const void* attend = v.k.k[attend_role];
     const bool wide = m.cm_wide != 0, verify = m.cm_verify_mma != 0;
     const int smem_bytes = m.cm_smem;
     // The stream-K verify: a persistent grid, two slots of the block's
@@ -1208,14 +1275,18 @@ inline torch::Tensor decode_mtp_codec(
                     "mma verify: cache layout is not ", kCh, "-byte chunked");
         // Every token group of the tensor-core body holds its own sub-tiles and
         // ring; say which axis to narrow rather than fail the launch.
-        cudaFuncAttributes fa{};
-        cudaFuncGetAttributes(&fa, attend);
-        int dev = 0, optin = 0;
-        cudaGetDevice(&dev);
-        cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
-        TORCH_CHECK((int)fa.sharedSizeBytes + smem_bytes <= optin, "mma verify: tile_tokens=",
+        static thread_local const void* last_verify_kern = nullptr;
+        static thread_local int last_verify_static_smem = 0;
+        if (last_verify_kern != attend) {
+            cudaFuncAttributes fa{};
+            cudaFuncGetAttributes(&fa, attend);
+            last_verify_kern = attend;
+            last_verify_static_smem = (int)fa.sharedSizeBytes;
+        }
+        const int optin = device_smem_optin();
+        TORCH_CHECK(last_verify_static_smem + smem_bytes <= optin, "mma verify: tile_tokens=",
                     m.tile_tokens, " (", m.cm_mma_warps, " token groups) at block_m=", M, " needs ",
-                    (int)fa.sharedSizeBytes + smem_bytes, " B of SMEM per CTA, over the ", optin,
+                    last_verify_static_smem + smem_bytes, " B of SMEM per CTA, over the ", optin,
                     " B this device allows; use a narrower tile_tokens");
     }
     if (smem_bytes > 48 * 1024 || wide || verify)
@@ -1283,24 +1354,24 @@ inline torch::Tensor decode_mtp_codec(
         g_epilogue_fused = gate_only != nullptr;
         const dim3 sk_grid(sk_ctas);
         if (m.alibi)
-            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+            launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
                    (int)red_out.stride(1), lse_stride_tok, alibi);
         else if (m.relbias)
-            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+            launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
                    (int)red_out.stride(1), lse_stride_tok, rb.r, rb.p, rb.e, rb.row);
         else
-            launch(v, kTqMtpAttendCodec, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
+            launch(v, attend_role, sk_grid, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, fin,
                    (int)red_out.stride(1), lse_stride_tok);
     } else if (m.alibi)
-        launch(v, kTqMtpAttendCodec, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, alibi);
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, alibi);
     else if (m.relbias)
-        launch(v, kTqMtpAttendCodec, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, rb.r, rb.p, rb.e,
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS, rb.r, rb.p, rb.e,
                rb.row);
     else
-        launch(v, kTqMtpAttendCodec, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS);
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_CODEC_ARGS);
 #undef TQ_MTP_CODEC_ARGS
     if (wide && m.emit_aging && aging_ptr != nullptr && w_track > 0)
-        launch(v, kTqMtpAgingSum, dim3(num_seqs * num_qo_heads), dim3(128), 0, stream,
+        launch(v, aging_role, dim3(num_seqs * num_qo_heads), dim3(128), 0, stream,
                (const float*)aging_rows.data_ptr<float>(), aging_ptr,
                (const int32_t*)page_indptr.data_ptr<int32_t>(),
                (const int32_t*)last_page_len.data_ptr<int32_t>(), page_size, num_qo_heads,
@@ -1311,7 +1382,8 @@ inline torch::Tensor decode_mtp_codec(
     // Under the OSCAR output fusion the reduce fills the rotation's input.
     if (!streamk) {
         mtp_reduce(v, partial_o, partial_lse, red_out, num_seqs, num_qo_heads, num_splits, sink,
-                   lse_ptr, lse_stride_seq, lse_stride_tok, stream, gate_only, gate_stride);
+                   lse_ptr, lse_stride_seq, lse_stride_tok, stream, gate_only, gate_stride,
+                   reduce_nwarps);
         g_epilogue_fused = gate_only != nullptr;
     }
     if (oscar_out_ptr != nullptr) {
@@ -1327,7 +1399,7 @@ inline torch::Tensor decode_mtp_bypass(
     int k_off, int v_off, int num_splits, c10::optional<torch::Tensor> out_opt,
     int sliding_window, c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt, c10::optional<torch::Tensor> q_prescale_opt,
-    float q_scale,
+    float q_scale, int reduce_nwarps,
     c10::optional<torch::Tensor> alibi_slopes_opt,
     c10::optional<torch::Tensor> rel_bias_r_opt, c10::optional<torch::Tensor> rel_bias_p_opt,
     c10::optional<torch::Tensor> rot_opt = c10::nullopt,
@@ -1359,7 +1431,9 @@ inline torch::Tensor decode_mtp_bypass(
     auto partial_o = torch::empty({num_seqs, num_splits, M, num_qo_heads, m.head_dim}, f32);
     auto partial_lse = torch::empty({num_seqs, num_splits, M, num_qo_heads, 2}, f32);
 
-    const void* attend = v.k.k[kTqMtpAttendBypass];
+    const TqDecodeRole attend_role =
+        (sliding_window > 0 && m.abi >= 10) ? kTqMtpAttendBypassSwa : kTqMtpAttendBypass;
+    const void* attend = v.k.k[attend_role];
     const bool wide = m.bm_wide != 0, verify = m.bm_verify_mma != 0;
     const int smem_bytes = m.bm_smem;
     if (wide || verify) {
@@ -1394,12 +1468,12 @@ inline torch::Tensor decode_mtp_bypass(
         (int)partial_lse.stride(2), (int)partial_lse.stride(3), sliding_window,                \
         (float*)nullptr, 0, 0, num_qo_heads, prescale
     if (m.alibi)
-        launch(v, kTqMtpAttendBypass, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS, alibi);
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS, alibi);
     else if (m.relbias)
-        launch(v, kTqMtpAttendBypass, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS, rb.r, rb.p, rb.e,
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS, rb.r, rb.p, rb.e,
                rb.row);
     else
-        launch(v, kTqMtpAttendBypass, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS);
+        launch(v, attend_role, grid1, block1, smem_bytes, stream, TQ_MTP_BYPASS_ARGS);
 #undef TQ_MTP_BYPASS_ARGS
 
     const RotGateArgs rg = rot_gate_args(v, rot_opt, gate_opt, num_seqs * M, num_qo_heads, head_dim);
@@ -1409,7 +1483,7 @@ inline torch::Tensor decode_mtp_bypass(
     int lse_stride_seq = 0, lse_stride_tok = 0;
     mtp_lse_out(lse_out_opt, num_seqs, M, num_qo_heads, &lse_ptr, &lse_stride_seq, &lse_stride_tok);
     mtp_reduce(v, partial_o, partial_lse, out, num_seqs, num_qo_heads, num_splits, sink, lse_ptr,
-               lse_stride_seq, lse_stride_tok, stream, gate_only, gate_stride);
+               lse_stride_seq, lse_stride_tok, stream, gate_only, gate_stride, reduce_nwarps);
     g_epilogue_fused = gate_only != nullptr;
     return out;
 }
@@ -1452,9 +1526,7 @@ inline int func_static_smem(const void* kernel)
 
 inline void check_smem_fits(int smem_bytes)
 {
-    int dev = 0, optin = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+    const int optin = device_smem_optin();
     TORCH_CHECK(optin <= 0 || smem_bytes <= optin, "decode block needs ", smem_bytes,
                 " B of dynamic SMEM; the device grants ", optin, " B per block");
 }
@@ -1814,7 +1886,9 @@ inline torch::Tensor decode_mtp_mla(
             /* q_scale = */ (float)scale,
             /* cache_bytes = */ (int64_t)kv_cache.numel(),
         };
-        return decode_mla_streamk(v, kTqMtpAttendMla, lt, q, kv_cache, page_indices, page_indptr,
+        const TqDecodeRole mla_role =
+            (sliding_window > 0 && m.abi >= 10) ? kTqMtpAttendMlaSwa : kTqMtpAttendMla;
+        return decode_mla_streamk(v, mla_role, lt, q, kv_cache, page_indices, page_indptr,
                                   last_page_len, num_kv_heads, page_size, num_splits, out_opt,
                                   sliding_window, lse_out_opt, sink, window_span);
     }
@@ -1836,7 +1910,9 @@ inline torch::Tensor decode_mtp_mla(
     auto partial_o = torch::empty({num_seqs, num_splits, M, num_qo_heads, head_dim}, f32);
     auto partial_lse = torch::empty({num_seqs, num_splits, M, num_qo_heads, 2}, f32);
 
-    const void* attend = v.k.k[kTqMtpAttendMla];
+    const TqDecodeRole attend_role =
+        (sliding_window > 0 && m.abi >= 10) ? kTqMtpAttendMlaSwa : kTqMtpAttendMla;
+    const void* attend = v.k.k[attend_role];
     const int smem_bytes = m.sl_mma ? latent_mma_smem(m.slm_codec, m.slm_fixed, m.slm_ring_rows,
                                                       m.slm_merge, token_stride)
                                     : m.slm_smem;
@@ -1856,7 +1932,7 @@ inline torch::Tensor decode_mtp_mla(
         /* cache_bytes = */ (int64_t)kv_cache.numel(),
     };
     with_mla_tensors(lt, window_span, [&](const auto& tensors) {
-        launch(v, kTqMtpAttendMla,
+        launch(v, attend_role,
                dim3(num_seqs * num_kv_heads * num_splits * m.mtp_row_groups),
                dim3(m.bdx, m.slm_block / m.bdx, m.bdz), smem_bytes, stream,
                (const void*)q.data_ptr(), (const uint8_t*)kv_cache.data_ptr<uint8_t>(), tensors,

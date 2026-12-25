@@ -1,8 +1,7 @@
 import unittest
+from datetime import datetime
 
 from pythonosc import osc_message
-
-from datetime import datetime
 
 # Datagrams sent by Reaktor 5.8 by Native Instruments (c).
 _DGRAM_KNOB_ROTATES = b"/FB\x00,f\x00\x00>xca=q"
@@ -34,6 +33,15 @@ _DGRAM_COMPLEX_ARRAY_PARAMS = (
     b"\x00\x00\x00\x03"  # 3
     b"GHI\x00"
 )  # "GHI"
+
+_DGRAM_CHAR_AND_SYMBOL_PARAMS = (
+    b"/SYNC\x00\x00\x00"
+    b",cSic\x00\x00\x00"
+    b"\x00\x00\x00x"  # "x"
+    b"sym\x00"  # symbol "sym"
+    b"\x00\x00\x00*"  # 42
+    b"\xff\xff\xff\xe9"  # "\xe9", sign-extended as by a signed C char
+)
 
 _DGRAM_UNKNOWN_PARAM_TYPE = (
     b"/SYNC\x00\x00\x00"
@@ -117,6 +125,18 @@ class TestOscMessage(unittest.TestCase):
         self.assertEqual(1, len(msg.params))
         self.assertTrue(isinstance(msg.params[0], float))
         self.assertAlmostEqual(0.5, msg.params[0])
+
+    def test_char_and_symbol_params(self):
+        msg = osc_message.OscMessage(_DGRAM_CHAR_AND_SYMBOL_PARAMS)
+        self.assertEqual("/SYNC", msg.address)
+        self.assertEqual(["x", "sym", 42, "\xe9"], msg.params)
+
+    def test_char_param_too_short(self):
+        self.assertRaises(
+            osc_message.ParseError,
+            osc_message.OscMessage,
+            b"/SYNC\x00\x00\x00,c\x00\x00\x00\x00",
+        )
 
     def test_raises_on_invalid_array(self):
         self.assertRaises(

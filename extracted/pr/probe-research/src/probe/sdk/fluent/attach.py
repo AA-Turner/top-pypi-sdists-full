@@ -67,6 +67,13 @@ def has_unjoined_run() -> bool:
     return _has_unjoined_run or _is_worker_of(os.environ.get(UNJOINED_RUN_ENV, ""))
 
 
+def is_run_named_by_token() -> bool:
+    """Whether a run token alone names this process's run: no PROBE_RUN_ID, or the one `init()` exported after it
+    joined by that token (D15)."""
+    named = os.environ.get("PROBE_RUN_ID", "").strip()
+    return not named or named == _EXPORTED_RUN_ID
+
+
 def _get_job_digest() -> str:
     """Names this job: `multiprocessing` makes one random key per job and hands it to every worker, theirs included,
     before the worker imports the script. Never the key itself."""

@@ -12,11 +12,18 @@ class DatabaseSqlResponse(UniversalBaseModel):
 
     For SELECT queries, ``columns`` and ``rows`` are populated.
     For non-SELECT statements (DDL/DML), ``statuses`` is populated.
+    With several statements all of these are the last one's, and ``notes``
+    says so.
     """
 
     columns: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
     """
     Column names (populated for SELECT queries)
+    """
+
+    notes: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    Sentences about what this response does not show, for a request that held several statements: that only the last one's result is here, and that a transaction left open was rolled back. Absent for a single statement.
     """
 
     rows: typing.Optional[typing.List[typing.Dict[str, typing.Optional[typing.Any]]]] = pydantic.Field(default=None)

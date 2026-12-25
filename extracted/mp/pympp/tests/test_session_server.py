@@ -727,6 +727,21 @@ class TestRequirePayload:
         with pytest.raises(VerificationFailedError, match=match):
             verification.require_session_credential_payload(payload)
 
+    @pytest.mark.parametrize("action", ["open", "topUp", "voucher", "close"])
+    def test_checks_the_uint96_boundary(self, action: str) -> None:
+        field = "additionalDeposit" if action == "topUp" else "cumulativeAmount"
+
+        def parse(value: str) -> Any:
+            parsed = verification.require_session_credential_payload(wire(action, **{field: value}))
+            return parsed.model_dump(by_alias=True)[field]
+
+        maximum = str(2**96 - 1)
+        assert parse(maximum) == maximum
+        # The wire spelling is kept; only significant digits count toward the limit.
+        assert parse("0" + maximum) == "0" + maximum
+        with pytest.raises(VerificationFailedError, match=f"{field} outside uint96 bounds"):
+            parse(str(2**96))
+
 
 # --------------------------------------------------------------------------------------------
 # Request state (RequestState.test.ts)
@@ -1666,16 +1681,14 @@ class TestSessionMethod:
             return "0xdef"
 
         monkeypatch.setattr(settlement, "settle", settled)
-        settlements: list[settlement.SessionSettlementContext] = []
-        handler = handler_for(
-            life,
-            settlement_schedule=SettlementSchedule(units=2),
-            on_session_settlement=settlements.append,
-        )
+        settlements: list[dict[str, Any]] = []
+        server = make_server(life, settlement_schedule=SettlementSchedule(units=2))
+        server.on("settlement.success", settlements.append)
+        handler = server.session(amount="0.0001", unit_type="request")
         result = await pay(handler, life.voucher_payload(200))
         assert isinstance(result, PaymentVerified)
         assert decode_header(result.receipt.to_payment_receipt())["txHash"] == "0xdef"
-        assert [(s.trigger, s.amount) for s in settlements] == [("scheduled", 200)]
+        assert [(s["trigger"], s["amount"]) for s in settlements] == [("scheduled", 200)]
 
     async def test_scheduled_settlement_failure_keeps_the_request_served(
         self, life: Lifecycle, monkeypatch: pytest.MonkeyPatch
@@ -1799,9 +1812,9 @@ class TestEngineHooks:
             raise AssertionError
 
         with pytest.raises(ValueError, match="respond must be callable"):
-            ServerMethod(method=definition, verify=verify, respond="204")  # type: ignore[arg-type]
+            ServerMethod(method=definition, broadcast=verify, respond="204")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="stable_binding must be callable"):
-            ServerMethod(method=definition, verify=verify, stable_binding={})  # type: ignore[arg-type]
+            ServerMethod(method=definition, broadcast=verify, stable_binding={})  # type: ignore[arg-type]
 
     def test_stable_binding_compares_scope_and_bound_fields(self) -> None:
         from mpp.server.verify import _requests_match
@@ -2350,6 +2363,65 @@ async def test_sponsored_opens_stop_before_broadcast_after_allowance() -> None:
     assert await second.store.get_channel(second.channel_id) is None
 
 
+def _with_key_authorization(raw: str) -> str:
+    """Re-sign a 0x78 envelope's transaction with an inline key authorization."""
+    from pytempo.keychain import KeyAuthorization  # pyright: ignore[reportMissingTypeStubs]
+
+    from mpp.methods.tempo import _fee_payer
+    from mpp.methods.tempo.fee_payer_envelope import encode_fee_payer_envelope
+
+    decoded, *_ = _fee_payer.decode_sponsored_envelope(raw)
+    authorization = KeyAuthorization(key_id=PAYEE.address, chain_id=CHAIN_ID)
+    tx = _fee_payer.envelope_transaction(
+        decoded, key_authorization=authorization.sign(PAYER.private_key)
+    )
+    return "0x" + encode_fee_payer_envelope(tx.sign(PAYER.private_key)).hex()
+
+
+@pytest.mark.parametrize("key_authorization", [False, True])
+@pytest.mark.parametrize("override", [None, 7])
+async def test_sponsored_session_reservations_book_the_fee_budget_of_the_transaction(
+    key_authorization: bool, override: int | None
+) -> None:
+    from mpp.methods.tempo.fee_payer_policy import get_policy
+    from mpp.methods.tempo.session.server import SessionSponsorshipLimit
+
+    overrides = {} if override is None else {"max_total_fee": override * 10**16}
+    expected = get_policy(
+        CHAIN_ID, overrides, has_key_authorization=key_authorization
+    ).max_total_fee
+    budget = MemoryStore()
+    sponsored: dict[str, Any] = {
+        "fee_payer": SPONSOR,
+        "fee_payer_policy": overrides or None,
+        "top_up_sponsorship_limit": SessionSponsorshipLimit(store=budget),
+    }
+    life = await Lifecycle().build(fee_payer=True)
+    if key_authorization:
+        life.transaction = _with_key_authorization(life.transaction)
+        nonce_hash = chain.expiring_nonce_hash(life.transaction, PAYER.address, fee_payer=True)
+        life.descriptor = replace(life.descriptor, expiring_nonce_hash=nonce_hash)
+        life.channel_id = compute_channel_id(
+            life.descriptor, chain_id=CHAIN_ID, escrow=ESCROW_ADDRESS
+        )
+    await life.open(100, **sponsored)
+
+    additional = 500
+    payload = await life.top_up_payload(additional)
+    transaction = await chain.build_top_up_transaction(
+        PAYER, life.descriptor, additional, rpc_url=RPC, fee_payer=True, client=life.rpc.client
+    )
+    if key_authorization:
+        transaction = _with_key_authorization(transaction)
+    life.rpc.logs = [top_up_log(life.descriptor, life.channel_id, additional, DEPOSIT + additional)]
+    life.rpc.states[life.channel_id] = (0, DEPOSIT + additional, 0)
+    await life.accept(payload.model_copy(update={"transaction": transaction}), **sponsored)
+
+    usages = [json.loads(value) for value in budget._data.values()]
+    fees = [entry["fee"] for usage in usages for entry in usage["entries"]]
+    assert fees == [expected, expected]
+
+
 async def test_sponsored_open_reserves_before_signed_simulation_exposure() -> None:
     from mpp.methods.tempo.session.server import SessionSponsorshipLimit
     from tests.test_session_chain import RpcError
@@ -2861,7 +2933,7 @@ async def test_session_requires_an_atomic_store() -> None:
 
 
 class TestSettlementEvents:
-    async def test_scheduled_settlement_reaches_mpp_events_after_the_callback(
+    async def test_scheduled_settlement_reaches_mpp_events(
         self, life: Lifecycle, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         await opened(life, 100, spent=100, units=1)
@@ -2879,27 +2951,16 @@ class TestSettlementEvents:
             return "0xdef"
 
         monkeypatch.setattr(settlement, "settle", settled)
-        order: list[str] = []
-
-        def callback(_context: settlement.SessionSettlementContext) -> None:
-            order.append("callback")
-            raise RuntimeError("observer failed")
-
-        server = make_server(
-            life, settlement_schedule=SettlementSchedule(units=2), on_session_settlement=callback
-        )
+        server = make_server(life, settlement_schedule=SettlementSchedule(units=2))
         events: list[dict[str, Any]] = []
         wildcard: list[str] = []
-        server.on(
-            "settlement.success", lambda payload: (order.append("event"), events.append(payload))
-        )
+        server.on("settlement.success", events.append)
         server.on("*", lambda event: wildcard.append(event.name))
         handler = server.session(amount="0.0001", unit_type="request")
 
         result = await pay(handler, life.voucher_payload(200))
 
         assert isinstance(result, PaymentVerified)
-        assert order == ["callback", "event"]
         assert events == [
             {
                 "amount": 200,

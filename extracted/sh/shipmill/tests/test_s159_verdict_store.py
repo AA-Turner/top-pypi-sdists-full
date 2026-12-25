@@ -12,20 +12,32 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from shipmill import cli, item_cache, item_list, items_show, land_window, merge_gate, model, verdict_row
+from shipmill import item_cache, item_list, merge_gate, model, verdict_row
+from shipmill.commands import window as window_command
+from shipmill.commands.items_show import verdict_inputs
 from shipmill.config import Table, loads
+from shipmill.domain.gate.verdict_inputs import cut_off
 from shipmill.errors import ReleaseError
+from shipmill.forge.gate_base import docs_since
+from shipmill.forge.maintainers import Maintainers
 from shipmill.item_cache import Cache
 from shipmill.model import BaseHead, GateRecord, ItemRef, Rollup, StoredRefusal, StoredVerdict, VerdictKey
+from shipmill.ops import item_answer
+from shipmill.policy.land_window import read as read_window
+from shipmill.policy.merge_base import BaseSettings
+from shipmill.present import json_of
 
-from . import source_tree
+from . import item_commands, source_tree
 from . import test_pr_gate as pg
-from .conftest import Repo
+from .conftest import Repo, at_origin_head
 from .test_app import REPO as APP_REPO
+from .test_land_window import FakeGraphql
+from .test_land_window import pr as merged_pull
 from .test_s158_item_cache import GIT_ENV, LOCAL, T0, Clock, Forge, pull
 from .test_s158_items_show import NOW, S149_3, Store
 
@@ -109,6 +121,7 @@ def run(
     threads: dict[int, dict[str, Any]] | None = None,
     issues: dict[int, dict[str, Any]] | None = None,
     base_runs: list[dict[str, Any]] | None = None,
+    opened: tuple[dict[str, Any], ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     """pr_gate.py in process, as test_pr_gate's run_gate runs it, with store as its verdict store
     (None: its own, which a source checkout, as the tests run from, never opens)"""
@@ -130,6 +143,7 @@ def run(
         "incidents": {},
         "behind": {},
         "gained": {},
+        "open": list(opened),
     }
     fakes = tmp_path / "fakes"
     fakes.mkdir(exist_ok=True)
@@ -147,6 +161,20 @@ def run(
     with pg.environ(env):
         code = gate.main(argv, execute=execute, cwd=str(cwd), out=out, err=err, store=store)
     return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+
+
+def test_3260_a_fork_judged_beside_another_keeps_the_inputs_it_keeps_alone(tmp_path: Path) -> None:
+    """Fork #5, refused for its title closing #13, which has a check: its kept verdict names #13 whether
+    #5 is judged alone or first as the fork beside #7, whose judgment reads it"""
+    fork = {**person(), "title": "fixes #13", "closingIssuesReferences": [], "labels": []}
+    issues = {13: {**pg.CHECKED, "updatedAt": UPDATED}}
+    alone, beside = Kept(), Kept()
+    run(tmp_path / "alone", None, {5: fork}, store=alone, issues=issues)
+    proc = run(tmp_path / "beside", None, {7: person(), 5: fork}, store=beside, issues=issues, opened=(pg.listed(5),))
+    pull = ItemRef(REPO, 5)
+    assert proc.returncode == gate.REFUSED, proc.stdout + proc.stderr
+    assert [str(ref) for ref in alone.threads(pull)] == ["demo/app#13"]
+    assert beside.rows[pull][0] == alone.rows[pull][0]
 
 
 # what a judgment read of the head's and the base's checks, agreeing with keyed()'s rollups
@@ -273,17 +301,17 @@ def judging(answers: dict[str, str]) -> Iterator[Any]:
 S159_3_READS: dict[str, tuple[dict[str, str], Callable[[], object]]] = {
     "a deployment": (
         {"deployments": "[]"},
-        lambda: gate.Incidents(REPO).holds(gate.Base(None, {}, environments=("production",)), 7),
+        lambda: gate.Incidents(REPO).holds(gate.Base(settings=BaseSettings(environments=("production",))), 7),
     ),
     "a collaborator's permission": (
         {"permission": json.dumps({"permission": "admin"})},
-        lambda: gate.Maintainers(frozenset(), REPO).admin_or_unread("roman"),
+        lambda: Maintainers(frozenset(), REPO).admin_or_unread("roman"),
     ),
     "the open shipmill-hold issues": ({"shipmill-hold": "[]"}, lambda: gate.revert_hold("act", 7, REPO)),
-    "a thread cut off at 100 comments": ({}, lambda: gate.cut_off(7, keyed(whole=False))),
+    "a thread cut off at 100 comments": ({}, lambda: cut_off(7, keyed(whole=False))),
     "a compare of 300 files": (
         {"compare": json.dumps([[f"docs/{i}.md", None, None] for i in range(300)])},
-        lambda: gate.docs_since(BASE40, pg.HEAD_SHA, 7, REPO),
+        lambda: docs_since(BASE40, pg.HEAD_SHA, 7, REPO),
     ),
 }
 
@@ -518,14 +546,16 @@ def test_s159_8_a_held_pr_is_stored_ready_and_pr_gate_still_prints_queued(tmp_pa
     ],
 )
 def test_s159_8_a_reader_applies_the_window_with_its_own_clock(now: dt.datetime, word: str) -> None:
-    window = land_window.read(Table(loads(SPACED_WINDOW, "cfg"), "cfg"))
+    window = read_window(Table(loads(SPACED_WINDOW, "cfg"), "cfg"))
     assert window is not None
     last = MONDAY.replace(minute=0) - dt.timedelta(minutes=10) if now == MONDAY else SUNDAY - dt.timedelta(days=3)
     stored = verdict(held=("rollout:high",), last_held_merge=last)
-    shown = items_show.applied(stored, window, now)
+    shown = item_answer.applied(stored, window, now)
     assert shown.word == word
     # what pr_gate.py prints at now, from `shipmill window --json` at now
-    printed = gate.parse_window(json.dumps(land_window.record(window, now, last)), "origin/main")
+    settings: Any = SimpleNamespace(land_window=window, refused=())
+    merges = FakeGraphql({"rollout:high": [merged_pull(last.isoformat())]})
+    printed = gate.parse_window(json.dumps(json_of(window_command.read(settings, merges, now))), "origin/main")
     assert printed is not None
     expected = [f"  queued: {line}" for line in printed.queued(stored.held, now)]
     assert list(shown.lines[1:]) == expected
@@ -567,8 +597,8 @@ def pull_key(**parts: Any) -> VerdictKey:
     return VerdictKey(**(found | parts))
 
 
-def inputs(store: model.VerdictStore | None, bases: Bases | None = None) -> items_show.VerdictInputs:
-    return items_show.VerdictInputs(store, bases or Bases(), lambda branch: POLICY40, RULES, (), lambda commit: None)
+def inputs(store: model.VerdictStore | None, bases: Bases | None = None) -> item_answer.VerdictInputs:
+    return item_answer.VerdictInputs(store, bases or Bases(), lambda branch: POLICY40, RULES, (), lambda commit: None)
 
 
 READY_LINES = (f"#9 READY state=OPEN mergeable=MERGEABLE base=main head={'a' * 40}", "  notify: x")
@@ -578,17 +608,25 @@ def stored_ready() -> StoredVerdict:
     return verdict(lines=READY_LINES, judged_at=NOW - dt.timedelta(minutes=4))
 
 
+def looked_up(
+    source: item_answer.ItemStore, verdicts: item_answer.VerdictInputs
+) -> tuple[item_answer.ShownVerdict | None, str | None]:
+    """The pull request's stored verdict as `items show`'s answer looks it up after its drill, and why
+    there is none"""
+    found = item_answer.drill(source, PULL_REF, dt.timedelta(days=1), bot_login=None)
+    known = item_answer.with_parents(source, found.known, found.unread, dt.timedelta(days=1))[0]
+    return item_answer.root_verdict(source, known[PULL_REF].facts, verdicts, dt.timedelta(days=1), known, NOW)
+
+
 def test_s159_9_a_matching_stored_verdict_is_printed_with_its_age(tmp_path: Path) -> None:
     store = Kept()
     store.put(PULL_REF, pull_key(), stored_ready())
     facts = Store([pull(9)])
     bases = Bases()
-    shown = items_show.show(
-        facts, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(store, bases)
-    )
+    shown, _ = looked_up(facts, inputs(store, bases))
     # the text and --json are spec 161's answer's (test_s159_9_items_show_answer_carries_...)
-    assert shown.verdict is not None and shown.verdict.word == "READY" and shown.verdict.lines == READY_LINES
-    assert shown.verdict.judged_at == NOW - dt.timedelta(minutes=4)
+    assert shown is not None and shown.word == "READY" and shown.lines == READY_LINES
+    assert shown.judged_at == NOW - dt.timedelta(minutes=4)
     assert [r for r, _ in facts.reads] == [PULL_REF] and bases.calls == [(PULL_REF, "main")]
 
 
@@ -600,14 +638,12 @@ def test_s159_9_a_warm_cache_reads_nothing_beyond_the_list_read_and_the_base_hea
     try:
         cache.put(PULL_REF, pull_key(), stored_ready())
         bases = Bases()
-        items_show.show(cache, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(cache, bases))
+        looked_up(cache, inputs(cache, bases))
         lists, reads = list(forge.list_reads), list(forge.item_reads)
-        shown = items_show.show(
-            cache, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(cache, bases)
-        )
+        shown, _ = looked_up(cache, inputs(cache, bases))
     finally:
         cache.close()
-    assert shown.verdict is not None and shown.verdict.word == "READY"
+    assert shown is not None and shown.word == "READY"
     assert forge.list_reads == lists and forge.item_reads == reads and len(lists) <= 1
     assert len(bases.calls) == 2  # one base head read a run
 
@@ -629,9 +665,9 @@ def test_s159_10_a_key_differing_in_any_part_prints_not_judged(part: str) -> Non
     store = Kept()
     store.put(PULL_REF, pull_key(**S159_10_CHANGES[part]), stored_ready())
     facts = Store([pull(9), items_show_issue(4)])
-    shown = items_show.show(facts, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(store))
-    assert shown.verdicts and shown.verdict is None
-    assert shown.verdict_error == f"not judged at {'a' * 7}: the gate hasn't judged it yet"  # #3076 F-6
+    shown, error = looked_up(facts, inputs(store))
+    assert shown is None
+    assert error == f"not judged at {'a' * 7}: the gate hasn't judged it yet"  # #3076 F-6
 
 
 def items_show_issue(number: int) -> model.ItemFacts:
@@ -642,16 +678,16 @@ def test_s159_11_json_gives_the_verdict_or_null() -> None:
     store = Kept()
     store.put(PULL_REF, pull_key(), stored_ready())
     facts = Store([pull(9)])
-    shown = items_show.show(facts, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(store))
-    assert shown.verdict is not None
-    assert shown.verdict.record() == {
+    shown, _ = looked_up(facts, inputs(store))
+    assert shown is not None
+    assert shown.record() == {
         "word": "READY",
         "lines": list(READY_LINES),
         "refusals": [],
         "judged_at": (NOW - dt.timedelta(minutes=4)).isoformat(),
     }
-    none = items_show.show(facts, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=inputs(Kept()))
-    assert none.verdict is None
+    none, _ = looked_up(facts, inputs(Kept()))
+    assert none is None
 
 
 def test_s159_9_items_show_answer_carries_the_stored_verdict_whose_key_matches(tmp_path: Path) -> None:
@@ -663,7 +699,7 @@ def test_s159_9_items_show_answer_carries_the_stored_verdict_whose_key_matches(t
     cache = Cache(tmp_path / "shipmill", forge, Clock(NOW), listed_mounts=LOCAL)
 
     def answered(store: model.VerdictStore) -> model.Detail:
-        return items_show.answer(
+        return item_answer.answer(
             cache,
             PULL_REF,
             GateRecord(),
@@ -699,7 +735,7 @@ def clone(tmp_path: Path) -> Path:
     subprocess.run(["git", "-C", str(found), "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=GIT_ENV)
     origin = "https://github.com/acme/widget.git"
     subprocess.run(["git", "-C", str(found), "remote", "add", "origin", origin], check=True)
-    return found
+    return at_origin_head(found)
 
 
 @pytest.mark.parametrize("fresh", [False, True])
@@ -723,10 +759,10 @@ def test_s159_11_items_show_starts_no_pr_gate_and_writes_no_verdict(
         return asked
 
     words = ["items", "show", "9", "--json", "--repo", str(clone), *(["--fresh"] if fresh else [])]
-    code = cli.main(
+    code = item_commands.main(
         words,
         item_reads=lambda top, login: forge,
-        item_rules=lambda top, repo, c, f: S149_3,
+        item_rules=lambda settings, top, repo, c, f: S149_3,
         now=NOW,
         item_graphql=no_graphql,
     )
@@ -755,12 +791,12 @@ def test_s159_11_the_cli_builds_its_key_as_pr_gate_does(clone: Path, tmp_path: P
         return {"data": {"repository": {"defaultBranchRef": {"name": "main", "target": target}}}}
 
     try:
-        built = cli._verdict_inputs(clone, cache, S149_3, True, graphql, source=lambda: False)
+        built = verdict_inputs(clone, cache, None, True, graphql, source=lambda: False)
         cache.put(PULL_REF, pull_key(policy=policy.strip(), rules=built.rules), stored_ready())
-        shown = items_show.show(cache, PULL_REF, GateRecord(), S149_3, NOW, dt.timedelta(days=1), verdicts=built)
+        shown, _ = looked_up(cache, built)
     finally:
         cache.close()
-    assert shown.verdict is not None and shown.verdict.word == "READY"
+    assert shown is not None and shown.word == "READY"
     assert [a["ref"] for a in asked] == ["refs/heads/main"]
     assert built.rules[0].startswith("shipmill ") and built.args == ()
 
@@ -837,7 +873,7 @@ def imports(path: Path, skip: frozenset[str] = frozenset()) -> set[str]:
 def test_s159_15_the_store_is_a_protocol_and_the_logic_imports_no_cache() -> None:
     assert getattr(model.VerdictStore, "_is_protocol", False)
     banned = {"sqlite3", "shipmill.item_cache"}
-    for path in (SRC / "model.py", SRC / "verdict_row.py", SRC / "items_show.py"):
+    for path in (SRC / "model.py", SRC / "verdict_row.py", SRC / "ops" / "item_answer.py"):
         assert not imports(path) & banned, path.name
     # pr_gate.py's judgment: everything but its entry point's adapter (`stored`) and spec 158's
     # facts write (`record_pull`)
@@ -852,13 +888,12 @@ def test_s159_16_every_column_is_verdict_rows_and_a_verdict_round_trips(cache: C
     refusal = StoredRefusal("BEHIND_BASE", "S-055-1", "the head lacks origin/main", "fix it", "you")
     found = verdict("READY", refusals=(refusal,), held=("rollout:high",), last_held_merge=T0 - dt.timedelta(hours=1))
     row = verdict_row.encode(ItemRef(REPO, 7), key(), found)
-    assert tuple(row) == verdict_row.COLUMNS
     assert verdict_row.decode(row) == (key(), found)
     cache.put(ItemRef(REPO, 7), key(), found)
     db = sqlite3.connect(tmp_path / "shipmill" / item_cache.NAME)
     columns = tuple(r[1] for r in db.execute("PRAGMA table_info(verdicts)"))
     db.close()
-    assert columns == verdict_row.COLUMNS
+    assert columns == tuple(row)
     with pytest.raises(ReleaseError):
         verdict_row.decode({**row, "word": "MAYBE"})
     with pytest.raises(ReleaseError):
@@ -877,10 +912,10 @@ def test_s159_17_model_queued_is_the_one_window_rule() -> None:
     )
     calls = {ast.unparse(c.func) for c in ast.walk(method) if isinstance(c, ast.Call)}
     assert "model.queued" in calls
-    for path in source_tree.files():  # the queued: line is built in domain/window.py alone (spec 166)
+    for path in source_tree.files():  # the queued: line is built in domain/items/window.py alone (spec 166)
         built = [
             n
             for n in source_tree.nodes(path)
             if isinstance(n, ast.JoinedStr) and "held by the land window (" in ast.unparse(n)
         ]
-        assert bool(built) == (path == SRC / "domain" / "window.py"), path.name
+        assert bool(built) == (path == SRC / "domain" / "items" / "window.py"), path.name

@@ -54,6 +54,17 @@ impl CompiledShapes {
         self.validate_view(&view, data, options, Vec::new())
     }
 
+    /// Every shape in `sh:order`, or the selected shapes in the caller's order.
+    fn entry_shapes(&self, use_shapes: &[Term]) -> Vec<usize> {
+        if use_shapes.is_empty() {
+            return self.execution_order.clone();
+        }
+        use_shapes
+            .iter()
+            .filter_map(|node| self.shapes.iter().position(|shape| &shape.node == node))
+            .collect()
+    }
+
     fn validate_view(
         &self,
         data: &(impl GraphRead + ?Sized),
@@ -62,7 +73,7 @@ impl CompiledShapes {
         warnings: Vec<String>,
     ) -> Result<ValidationReport> {
         let mut evaluation = Evaluation::new(options.max_validation_depth);
-        evaluation.strict_recursion = self.conditional_shapes;
+        evaluation.strict_recursion = self.options.conditional_shapes;
         evaluation.allowed_severities = (options.allow_infos, options.allow_warnings);
         evaluation.warnings = warnings;
         evaluation.comparison = options.comparison.clone();
@@ -71,12 +82,10 @@ impl CompiledShapes {
             .then_some((options.allow_infos, options.allow_warnings));
         evaluation.functions = self.functions.clone();
         self.activate_extensions(&options, &mut evaluation)?;
-        let mut violations = Results::report();
-        for &index in &self.execution_order {
+        let log = std::cell::RefCell::new(super::description_log::DescriptionLog::default());
+        let mut violations = Results::logged(&log);
+        for index in self.entry_shapes(&options.use_shapes) {
             let shape = &self.shapes[index];
-            if !options.use_shapes.is_empty() && !options.use_shapes.contains(&shape.node) {
-                continue;
-            }
             if shape.deactivated {
                 continue;
             }
@@ -166,12 +175,16 @@ impl CompiledShapes {
             data: display_data,
             shapes: &self.graph,
             shape_terms: Default::default(),
+            finished_shapes: Default::default(),
+            finished_data: Default::default(),
         };
+        let violations = violations.into_rows();
+        log.into_inner().replay(self, &display);
         let mut clones = ReportClones::default();
         let mut descriptions = Vec::new();
         let mut boolean_values = Vec::new();
         let mut results = report.bulk_insert();
-        for violation in violations.into_rows() {
+        for violation in violations {
             let mut description = String::new();
             self.write_result(
                 &mut results,

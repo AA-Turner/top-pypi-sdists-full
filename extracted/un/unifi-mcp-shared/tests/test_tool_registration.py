@@ -253,7 +253,7 @@ async def _start(package: str, directory, mode: str, direct: tuple[str, ...]):
     """Run the real registration dispatch against the fixture package; return the server."""
     from unifi_mcp_shared.lazy_tools import setup_lazy_loading
     from unifi_mcp_shared.server import UniFiMCPServer
-    from unifi_mcp_shared.tool_index import get_tool_index
+    from unifi_mcp_shared.tool_index import get_tool_index, policy_gates_from_manifest
 
     server = UniFiMCPServer("lazy-direct-test")
     importlib.import_module(f"{package}._runtime").server = server
@@ -276,6 +276,9 @@ async def _start(package: str, directory, mode: str, direct: tuple[str, ...]):
             }
         )
     )
+
+    # Servers read their policy gates at startup, which is what makes unloaded tools known to the dispatchers.
+    policy_gates_from_manifest(manifest)
 
     async def tool_index(args=None):
         return get_tool_index(registration_mode="lazy", manifest_path=manifest, **(args or {}))
@@ -335,9 +338,37 @@ class TestLazyDirectTools:
         assert rebooted == {"success": True, "data": {"rebooted": "cam-1"}}
         listed = await _call(server, "unifi_read", {"tool": "unifi_list_cameras", "arguments": {}})
         assert listed == {"success": True, "data": ["cam-1"]}
-        # As before, a tool runs once it is registered; nothing else was registered with it.
-        names = {tool.name for tool in await server.list_tools()}
-        assert names == _LAZY_META_TOOLS | set(self.DIRECT) | {"unifi_reboot_camera", "unifi_list_cameras"}
+        # Running a tool does not list it.
+        assert {tool.name for tool in await server.list_tools()} == set(listed_initial)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["lazy", "meta_only"])
+    async def test_running_tools_leaves_the_list_as_it_was(self, tool_package, tmp_path, mode):
+        """The list is shared by every client of the server, so one client's calls must not grow it."""
+        server = await _start(tool_package, tmp_path, mode, ())
+        listed_initial = {tool.name for tool in await server.list_tools()}
+        camera = {"camera_id": "cam-1"}
+        for _ in range(2):
+            assert (await _call(server, "unifi_read", {"tool": "unifi_get_camera", "arguments": camera}))["success"]
+            assert (await _call(server, "unifi_disrupt", {"tool": "unifi_reboot_camera", "arguments": camera}))[
+                "success"
+            ]
+            # A client that already knows the name can call the tool itself, listed or not.
+            assert (await _call(server, "unifi_list_cameras", {}))["success"]
+        assert {tool.name for tool in await server.list_tools()} == listed_initial
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("direct", [(), DIRECT])
+    @pytest.mark.parametrize("run_first", [None, "unifi_get_camera", "unifi_list_cameras"])
+    async def test_loading_a_tool_lists_that_tool(self, tool_package, tmp_path, run_first, direct):
+        """What a load lists depends on what was asked for, not on what ran before or was listed at startup."""
+        server = await _start(tool_package, tmp_path, "lazy", direct)
+        listed_initial = {tool.name for tool in await server.list_tools()}
+        if run_first:
+            await _call(server, run_first, {"camera_id": "cam-1"} if run_first == "unifi_get_camera" else {})
+        loaded = await _call(server, "unifi_load_tools", {"tools": ["unifi_list_cameras"]})
+        assert loaded["loaded"] == ["unifi_list_cameras"]
+        assert {tool.name for tool in await server.list_tools()} == listed_initial | {"unifi_list_cameras"}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("mode", ["meta_only", "eager"])

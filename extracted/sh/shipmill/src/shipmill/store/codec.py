@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from shipmill.domain.author import Association, Author
-from shipmill.domain.change import (
+from shipmill.domain.errors import ShipmillError
+from shipmill.domain.items.change import (
     Change,
     Commented,
     CommentEdited,
@@ -26,12 +27,11 @@ from shipmill.domain.change import (
     Labelled,
     Linked,
     Reopened,
+    Rewritten,
     Unlinked,
 )
-from shipmill.domain.codec import BODY, CommentRef, Malformed, Marker, MarkSpot, spelled, typed
-from shipmill.domain.errors import ShipmillError
-from shipmill.domain.goal import GoalEnd, GoalFacts
-from shipmill.domain.item import (
+from shipmill.domain.items.goal import GoalEnd, GoalFacts
+from shipmill.domain.items.item import (
     Closed,
     CloseEvent,
     ItemFacts,
@@ -44,21 +44,22 @@ from shipmill.domain.item import (
     Rollup,
     TextFacts,
 )
-from shipmill.domain.kind import Kind
-from shipmill.domain.label import TEXT_WAIT, LabelName, Labels
-from shipmill.domain.link import LinkKind
-from shipmill.domain.listing import Blocker, Listed, Listing, Source
+from shipmill.domain.items.kind import Kind
+from shipmill.domain.items.label import TEXT_WAIT, LabelName, Labels
+from shipmill.domain.items.link import LinkKind
+from shipmill.domain.items.listing import Blocker, Listed, Listing, Source
+from shipmill.domain.items.source import Known
+from shipmill.domain.items.verdict import BaseHead
+from shipmill.domain.marks.codec import BODY, CommentRef, Malformed, Marker, MarkSpot, spelled, typed
 from shipmill.domain.reference import ItemRef
-from shipmill.domain.source import Known
-from shipmill.domain.verdict import BaseHead
 from shipmill.store import verdict_row
 
 # S-158-4: raised by any change to model.ItemFacts', model.Remark's or model.GoalFacts' fields, or a table's columns;
 # 23 adds spec 159's verdicts table (S-159-7); 24 the item's comment count in its facts (#3041); 25 the
 # login and extraction version an items row's facts were extracted with (#3098, S-158-31); 26 a goal
 # row's end as its typed fields, its date and reason (spec 166 build 4, M-1); 27 an issue's +1 logins
-# and what it blocks (spec 165, S-165-4, S-165-5)
-SCHEMA = 27
+# and what it blocks (spec 165, S-165-4, S-165-5); 28 a hash of each ask a question names (S-160-18, S-171-46)
+SCHEMA = 28
 # S-158-31: the version of how a read's facts are extracted (the triage read's issue_facts and
 # pull_facts, the markers they keep), raised by a change to it SCHEMA's fingerprint can't see; a
 # row of another version is read again, the file kept for the version that wrote it; 2 pages an
@@ -188,7 +189,7 @@ MALFORMED = "malformed"  # a marks row's kind for a malformed line, which no mar
 class Text:
     """Spec 160 part 3: one texts row with its marks rows: a comment's databaseId (None for the
     body, or where the read gave none), its native facts, whether it is shipmill's own, and its
-    markers and malformed lines"""
+    markers, malformed lines and a hash of each ask it names"""
 
     id: int | None
     author: Author
@@ -197,6 +198,7 @@ class Text:
     own: bool
     marks: tuple[Marker, ...]
     malformed: tuple[Malformed, ...]
+    asks: tuple[str, ...] = ()
 
     @property
     def body(self) -> TextFacts:
@@ -204,7 +206,7 @@ class Text:
 
     @property
     def remark(self) -> Remark:
-        return Remark(self.author, self.at, self.own, self.id, self.edited, self.marks, self.malformed)
+        return Remark(self.author, self.at, self.own, self.id, self.edited, self.marks, self.malformed, self.asks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,7 +234,7 @@ def text_rows(facts: ItemFacts) -> tuple[list[tuple[object, ...]], list[tuple[ob
         b = facts.body
         places.append((BODY_SEQ, Text(None, b.author, b.at, b.edited, b.own, b.marks, b.malformed)))
     for n, c in enumerate(facts.comments, start=1):
-        places.append((n, Text(c.id, c.author, c.at, c.edited, c.agent, c.marks, c.malformed)))
+        places.append((n, Text(c.id, c.author, c.at, c.edited, c.agent, c.marks, c.malformed, c.asks)))
     for seq, text in places:
         name = BODY if seq == BODY_SEQ else None if text.id is None else str(text.id)
         author = text.author
@@ -248,6 +250,7 @@ def text_rows(facts: ItemFacts) -> tuple[list[tuple[object, ...]], list[tuple[ob
                 at,
                 None if text.edited is None else stamp(text.edited),
                 int(text.own),
+                json.dumps(text.asks),
             )
         )
         for mark in text.marks:
@@ -287,6 +290,12 @@ def texts_of(
         at = moment(row["at"], "text time")
         edited = None if row["edited"] is None else moment(row["edited"], "text edited time")
         own = bool_of(bool(row["shipmill"]) if row["shipmill"] in (0, 1) else row["shipmill"], "shipmill")
+        asked = json.loads(row["asks"])
+        if not isinstance(asked, list) or not all(isinstance(ask, str) for ask in asked):
+            raise ShipmillError(f"the item cache's texts row {item} {seq} holds asks {asked!r}")
+        asks = tuple(asked)
+        if body and asks:
+            raise ShipmillError(f"the item cache's texts row {item} {seq} is a body that names asks")
         markers: list[Marker] = []
         malformed: list[Malformed] = []
         for mark in sorted(by_text.pop(seq, []), key=lambda m: int(m["line"])):
@@ -300,7 +309,7 @@ def texts_of(
                 continue
             spot = MarkSpot(int(mark["line"]), bool(mark["head"]), author, at)
             markers.append(typed(str(mark["kind"]), keys, repo, spot))
-        found[seq] = Text(comment, author, at, edited, own, tuple(markers), tuple(malformed))
+        found[seq] = Text(comment, author, at, edited, own, tuple(markers), tuple(malformed), asks)
     if by_text:
         raise ShipmillError(f"the item cache holds marks rows of {item} with no text: {sorted(by_text)}")
     return found
@@ -459,10 +468,12 @@ TABLES = (
     # the direction), keyed by the query or command, as read; no item's facts
     "CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, read_at TEXT NOT NULL, answer TEXT NOT NULL)",
     # Spec 160 part 3 (S-160-19): an item's body and comments, their native facts and never their
-    # text, and their markers, typed on read through model.MARKS; seq orders an item's texts (the
-    # body 0, its comments from 1), and text is a comment's databaseId or body
+    # text, a hash of each ask a question names (S-160-18), and their markers, typed on
+    # read through model.MARKS; seq orders an item's texts (the body 0, its comments from 1), and text is
+    # a comment's databaseId or body
     "CREATE TABLE IF NOT EXISTS texts (item TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT, login TEXT NOT NULL,"
     " association TEXT NOT NULL, bot INTEGER NOT NULL, at TEXT NOT NULL, edited TEXT, shipmill INTEGER NOT NULL,"
+    " asks TEXT NOT NULL,"
     " PRIMARY KEY (item, seq))",
     "CREATE TABLE IF NOT EXISTS marks (item TEXT NOT NULL, seq INTEGER NOT NULL, line INTEGER NOT NULL,"
     " kind TEXT NOT NULL, keys TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, head INTEGER NOT NULL,"
@@ -684,8 +695,8 @@ def insert(db: sqlite3.Connection, encoded: Encoded, identity: Mapping[str, obje
     db.execute(f"INSERT OR REPLACE INTO items ({columns}) VALUES ({', '.join('?' for _ in row)})", tuple(row.values()))
     db.executemany("INSERT INTO links (src, dst, kind, seq, dst_ref) VALUES (?, ?, ?, ?, ?)", encoded.links)
     db.executemany(
-        "INSERT INTO texts (item, seq, text, login, association, bot, at, edited, shipmill)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO texts (item, seq, text, login, association, bot, at, edited, shipmill, asks)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         encoded.texts,
     )
     db.executemany(
@@ -728,10 +739,10 @@ def follow(listing: Listing, repo: str, changes: Sequence[Change]) -> Listing | 
             if own:
                 items.pop(change.ref.number, None)
             items = {n: closed_blocker(i, change.ref, change.at) for n, i in items.items()}
-        elif isinstance(change, (Commented, CommentEdited)) and own:
+        elif isinstance(change, (Commented, CommentEdited, Rewritten)) and own:
             waiting = items.get(change.ref.number)
             if waiting is not None and TEXT_WAIT in waiting.labels:
-                return None  # a text-wait issue's blockers are its records, which a comment may move
+                return None  # a text-wait issue's blockers are its records, which a comment or its body may move
         elif isinstance(change, Labelled) and own and change.ref.number in items:
             if TEXT_WAIT in Labels((*change.added, *change.removed)):
                 return None  # text-wait moves what records the item's wait (with_lines)

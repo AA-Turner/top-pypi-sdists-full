@@ -9,18 +9,23 @@ from typing import Any
 
 import pytest
 
-from shipmill import factory, refused
-from shipmill.cli import _app_install, _parser, _refused_or_none, _status, main
+from shipmill import refused
+from shipmill.cli import _app_install, _refused_or_none, main
+from shipmill.commands.factory import config_of, refused_keys
 from shipmill.doctor import REFUSED, Check, doctor
+from shipmill.domain.errors import ShipmillError
 from shipmill.refused import MIN_SOAK_DAYS, PLUGIN_UPDATE, Refusal
 from shipmill.status import Verdict, report
 
-from . import test_app, test_app_install
+from . import test_app_install
 from .conftest import POLICY, Repo, at_day
-from .test_decide_cli import FakePulls, commit
+from .moved_commands import answer
+from .test_decide_cli import classified, commit
 from .test_milestone_status import on_github
 from .test_refused import AGENTS, soaked
-from .test_status_picture import NOW, Fake, facts, host, lines, repo_with_release
+from .test_s169_status import Reads, checkout, shipmill
+from .test_s169_status import host as new_host
+from .test_status_picture import facts, lines
 
 PLUGIN = "plugin_update = true\n"
 BOTH = (MIN_SOAK_DAYS, PLUGIN_UPDATE)
@@ -103,27 +108,20 @@ def test_s052_9_the_rows_read_as_the_catalogue_says() -> None:
 
 
 @pytest.mark.parametrize(("config", "without", "refusals"), CASES)
-def test_s052_9_status_reads_the_refused_keys_of_the_checkouts_config(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], config: str, without: str, refusals: tuple[Refusal, ...]
+def test_s052_9_status_refuses_a_removed_key_of_its_config_with_exit_2(
+    tmp_path: Path, config: str, without: str, refusals: tuple[Refusal, ...]
 ) -> None:
-    root = repo_with_release(tmp_path / "repo")
-    (root / ".github").mkdir()
-
-    def picture(text: str) -> tuple[int, str]:
-        (root / ".github" / "shipmill.toml").write_text(text, encoding="utf-8")
-        args = _parser().parse_args(["--repo", str(root), "status"])
-        api, signer = test_app.FakeApi(), test_app.FakeSigner()
-        code = _status(root, args, Fake(0), api, signer, host, home=tmp_path / "home", platform="linux", now=NOW)
-        return code, capsys.readouterr().out
-
-    code, plain = picture(without)
-    assert "  FAIL " not in plain
-    found, shown = picture(config)
-    assert found == code
-    rows = fail_rows(refusals)
-    printed = shown.splitlines()
-    at = printed.index(rows[0])
-    assert printed[at : at + len(rows)] == rows
+    """Spec 169 slice 20: status reads its settings once through `policy.load`, which refuses a key it
+    doesn't know, the catalogue's removed keys among them, before any read (D-224); a config without one
+    prints no FAIL row"""
+    plain = shipmill(new_host(tmp_path, Reads()), "--repo", str(checkout(tmp_path / "plain", without)), "status")
+    assert plain.code in (0, 1) and all(line != "  FAIL" for line in plain.out.splitlines())
+    reads = Reads()
+    refused = shipmill(new_host(tmp_path, reads), "--repo", str(checkout(tmp_path / "set", config)), "status")
+    assert refused.code == 2 and refused.answer["ok"] is False
+    message = json.dumps(refused.answer["refusals"])
+    assert any(r.key in message for r in refusals)
+    assert reads.asked == [] and reads.gh == []
 
 
 # -- S-052-11: the "refused" list of each --json object ------------------------------------------
@@ -136,25 +134,8 @@ def printed(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     return found
 
 
-def decide_levels(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> dict[str, Any]:
-    assert main(["--repo", str(repo.root), "decide", "levels", "--json"]) == 0
-    return printed(capsys)
-
-
 def decide_classify(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> dict[str, Any]:
-    argv = ["--repo", str(repo.root), "decide", "classify", "--files", "src/x.py", "--json"]
-    assert main(argv, pulls=FakePulls()) == 0  # the levels, and the refusals, of the config at origin/HEAD
-    return printed(capsys)
-
-
-def autonomy(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> dict[str, Any]:
-    assert main(["--repo", str(repo.root), "autonomy", "--json"], github=repo.github) == 0
-    return printed(capsys)
-
-
-def roles(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> dict[str, Any]:
-    assert main(["--repo", str(repo.root), "roles", "--json"], login=host) == 0
-    return printed(capsys)
+    return answer(classified(repo, "--files", "src/x.py"))  # the config at origin/HEAD
 
 
 def milestones(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> dict[str, Any]:
@@ -173,7 +154,7 @@ def app_install(repo: Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path) 
     return printed(capsys)
 
 
-COMMANDS: list[Runner] = [decide_levels, decide_classify, autonomy, roles, milestones, app_install]
+COMMANDS: list[Runner] = [decide_classify, milestones, app_install]
 
 
 @pytest.mark.parametrize("command", COMMANDS, ids=lambda c: c.__name__)
@@ -188,7 +169,7 @@ def test_s052_11_each_json_object_lists_the_refused_keys_and_none_without_one(
     refusals: tuple[Refusal, ...],
 ) -> None:
     on_github(repo)  # milestones reads a GitHub origin; the others don't mind
-    commit(repo, without)  # decide classify and autonomy read the config at origin/HEAD
+    commit(repo, without)
     plain = command(repo, capsys, tmp_path)
     assert plain["refused"] == []
     commit(repo, config)
@@ -215,22 +196,34 @@ def test_s052_11_a_refusal_is_its_key_spec_what_it_turns_off_and_fix() -> None:
 
 
 @pytest.mark.parametrize(("config", "without", "refusals"), CASES)
-def test_s052_11_factory_and_gate_json_list_the_checkouts_refused_keys(
+def test_s052_11_gate_json_lists_the_checkouts_refused_keys(
     repo: Repo, config: str, without: str, refusals: tuple[Refusal, ...]
 ) -> None:
     repo.write(repo.policy_file, without)
     assert _refused_or_none(repo.root) == ()
-    assert json.loads(factory.as_json([], _refused_or_none(repo.root))) == {"checks": [], "refused": []}
     repo.write(repo.policy_file, config)
     assert _refused_or_none(repo.root) == refusals
-    found = json.loads(factory.as_json([], _refused_or_none(repo.root)))
-    assert found == {"checks": [], "refused": [r.record() for r in refusals]}
+
+
+@pytest.mark.parametrize(("config", "without", "refusals"), CASES)
+def test_s052_11_factory_names_a_removed_key_in_the_error_of_the_checks_that_need_the_config(
+    repo: Repo, config: str, without: str, refusals: tuple[Refusal, ...]
+) -> None:
+    """A removed key is one `policy.load` doesn't know (D-220), so the config can't be read: its key is in
+    the checks' error, and `refused` holds only what the settings refused"""
+    repo.write(repo.policy_file, without)
+    assert refused_keys(lambda: config_of(repo.root)) == ()
+    repo.write(repo.policy_file, config)
+    assert refused_keys(lambda: config_of(repo.root)) == ()
+    with pytest.raises(ShipmillError, match="|".join(r.key for r in refusals)):
+        config_of(repo.root)
 
 
 def test_s052_11_factory_and_gate_json_list_none_for_a_config_they_cant_read(repo: Repo) -> None:
     # their own record names the config they can't read: the list is empty, never an exit 2 before it
     repo.write(repo.policy_file, "[lanes.stable\n")
     assert _refused_or_none(repo.root) == ()
+    assert refused_keys(lambda: config_of(repo.root)) == ()
     assert _refused_or_none(repo.root / "no-such-checkout") == ()
 
 

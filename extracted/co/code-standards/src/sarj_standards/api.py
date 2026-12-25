@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
@@ -309,6 +309,7 @@ class Standards:
         prepared_only: bool = False,
         python_type_check: bool = True,
         typescript: bool = True,
+        repository_wide: bool = True,
     ) -> AnalysisReport:
         try:
             normalized_paths = _path_inputs(paths) if paths is not None else None
@@ -331,6 +332,7 @@ class Standards:
             prepared_only=prepared_only,
             python_type_check=python_type_check,
             typescript=typescript,
+            repository_wide=repository_wide,
         )
 
     def _analyze(
@@ -352,6 +354,7 @@ class Standards:
         prepared_only: bool,
         python_type_check: bool,
         typescript: bool,
+        repository_wide: bool,
     ) -> AnalysisReport:
         try:
             analysis_jobs(jobs)
@@ -424,7 +427,7 @@ class Standards:
                 native = _with_library_policy(
                     self.root, native, active_selected, selection_policy, python_paths=selected_groups.python
                 )
-            if rule_selection is None and normalized_mode is AnalysisMode.POLICY:
+            if repository_wide and rule_selection is None and normalized_mode is AnalysisMode.POLICY:
                 native = _with_repository_analysis(self.root, native, staged=staged, parallel=external and jobs > 1)
             prepared = _prepared_reports(self.root, adopted, prepared_devops, prepared_targets, trust=normalized_trust)
             return (*native.tools, *prepared)
@@ -449,6 +452,15 @@ class Standards:
             self.root, selected, active_selected, selected_groups, rule_selection, upstream_rules=upstream_rules
         )
         coverage.extend(_prepared_coverage(adopted, prepared_devops))
+        coverage.extend(
+            _skipped_repository_policy(
+                self.root,
+                paths,
+                repository_wide=repository_wide,
+                mode=normalized_mode,
+                rule_selection=rule_selection,
+            )
+        )
         if not external:
             combined = report_from_tools(self.root, native_analysis())
             changed_scope = _analysis_changed_scope(
@@ -459,12 +471,16 @@ class Standards:
                 combined = _with_warning_severity(combined, _warning_rule_keys(normalized_mode, rule_selection))
             return _validated_initial_import(
                 _with_coverage(
-                    _without_baselined_diagnostics(
-                        combined,
-                        baseline_budget.counts,
-                        changed_scope=changed_scope,
-                        provenance=baseline_budget.provenance,
-                        base_analysis=base_analysis,
+                    _with_stale_baseline(
+                        _without_baselined_diagnostics(
+                            combined,
+                            baseline_budget.counts,
+                            changed_scope=changed_scope,
+                            provenance=baseline_budget.provenance,
+                            base_analysis=base_analysis,
+                        ),
+                        baseline_budget,
+                        adopted,
                     ),
                     coverage,
                 ),
@@ -515,7 +531,12 @@ class Standards:
             ),
             policy=selection_policy,
             repository=_staged_repository_group(
-                self.root, staged=staged, jobs=jobs, mode=normalized_mode, rule_selection=rule_selection
+                self.root,
+                staged=staged,
+                jobs=jobs,
+                mode=normalized_mode,
+                rule_selection=rule_selection,
+                repository_wide=repository_wide,
             ),
         )
         changed_scope = _analysis_changed_scope(
@@ -525,6 +546,7 @@ class Standards:
             staged=staged,
             shell_format=paths is None and not staged,
             trusted=normalized_trust is TrustMode.TRUSTED,
+            sources=active_selected,
         )
         combined = _with_shell_format_severity(combined, paths=paths, staged=staged, changed_scope=changed_scope)
         combined = _with_warning_severity(
@@ -536,12 +558,16 @@ class Standards:
         )
         return _validated_initial_import(
             _with_coverage(
-                _without_baselined_diagnostics(
-                    combined,
-                    baseline_budget.counts,
-                    changed_scope=changed_scope,
-                    provenance=baseline_budget.provenance,
-                    base_analysis=base_analysis,
+                _with_stale_baseline(
+                    _without_baselined_diagnostics(
+                        combined,
+                        baseline_budget.counts,
+                        changed_scope=changed_scope,
+                        provenance=baseline_budget.provenance,
+                        base_analysis=base_analysis,
+                    ),
+                    baseline_budget,
+                    adopted,
                 ),
                 coverage,
             ),
@@ -578,7 +604,11 @@ class Standards:
                 exit_code=_INVALID_EXIT,
             )
         changes = tuple(Change("update", "applied safe fixes", path) for path in result.changed)
-        return _operation_result(result.status, changes)
+        findings = tuple(
+            Finding("fix.terraform.refused", "error", autofix.REFUSED_MODULE, str(path))
+            for path in result.refused_modules
+        )
+        return _operation_result(result.status, changes, findings=findings)
 
     def doctor(self) -> Result:
         diagnosed = diagnose(self.root)
@@ -826,7 +856,7 @@ def _prepared_reports(
     receipts: Sequence[Path],
     targets: Sequence[str],
     *,
-    trust: TrustMode = TrustMode.SAFE,
+    trust: TrustMode,
 ) -> tuple[ToolReport, ...]:
     if not receipts and not targets:
         return ()
@@ -846,6 +876,19 @@ def _prepared_coverage(adopted: Manifest | None, receipts: Sequence[Path]) -> tu
             len(adopted.prepared_targets),
             CoverageDisposition.NOT_REQUESTED,
         ),
+    )
+
+
+def _with_stale_baseline(
+    report: AnalysisReport, budget: diagnostic_baseline.Budget, adopted: Manifest | None
+) -> AnalysisReport:
+    if adopted is None or (expected := diagnostic_baseline.newer_catalog_digest(budget)) is None:
+        return report
+    problem = diagnostic_baseline.STALE_DIGEST.format(expected=expected, name=adopted.diagnostic_baseline)
+    return report_from_tools(
+        report.root,
+        (*report.tools, *_failed_analysis(report.root, "stale-baseline-digest", problem).tools),
+        coverage=report.coverage,
     )
 
 
@@ -886,6 +929,7 @@ def _analysis_changed_scope(
     staged: bool,
     shell_format: bool = False,
     trusted: bool = False,
+    sources: Sequence[str] = (),
 ) -> diagnostic_baseline.ChangedLineScope | None:
     paths = frozenset(
         item.location.path
@@ -893,13 +937,28 @@ def _analysis_changed_scope(
         if (budget.counts and diagnostic_baseline.is_baselineable(item))
         or (item.source == "shfmt" and item.rule_id == "format" and (shell_format or item.location.region is not None))
     )
-    scope = diagnostic_baseline.changed_line_scope(root, staged=staged, paths=paths) if paths else None
-    if trusted and isinstance(scope, diagnostic_baseline.KnownChangedLines) and scope.paths and budget.counts:
-        from .libs.linting import format_only  # ruff: ignore[import-outside-top-level] -- native proof is only needed when changed source intersects an accepted diagnostic budget.
-
-        equivalent = format_only.equivalent_paths(root, scope.paths, staged=staged)
-        scope = replace(scope, paths=scope.paths - equivalent)
+    if not paths:
+        return None
+    proved = trusted and bool(budget.counts)
+    overlap = proved and staged and not initial_import.locks_index()
+    reported = paths.intersection(Path(source).relative_to(root).as_posix() for source in sources if overlap)
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="format-proof") as worker:
+        early = worker.submit(_format_only_paths, root, reported, staged=staged)
+        scope = diagnostic_baseline.changed_line_scope(root, staged=staged, paths=paths)
+        if proved and isinstance(scope, diagnostic_baseline.KnownChangedLines):
+            equivalent = (
+                early.result() if scope.paths == reported else _format_only_paths(root, scope.paths, staged=staged)
+            )
+            scope = replace(scope, paths=scope.paths - equivalent)
     return scope
+
+
+def _format_only_paths(root: Path, paths: frozenset[str], *, staged: bool) -> frozenset[str]:
+    if not paths:
+        return frozenset()
+    from .libs.linting import format_only  # ruff: ignore[import-outside-top-level] -- native proof is only needed when changed source intersects an accepted diagnostic budget.
+
+    return format_only.equivalent_paths(root, paths, staged=staged)
 
 
 def _with_shell_format_severity(
@@ -1036,7 +1095,6 @@ def _without_baselined_diagnostics(
 ) -> AnalysisReport:
     if not counts:
         return report
-    remaining = dict(counts)
     compatibility = ComplexityBaselineResolver(report.root, provenance) if provenance is not None else None
     existing = (
         _base_findings(report, counts, changed_scope, base_analysis)
@@ -1044,26 +1102,24 @@ def _without_baselined_diagnostics(
         else Counter[str]()
     )
 
+    findings = _acceptable_findings(report, changed_scope)
+    earlier = _positions_at_base(findings, existing)
+
+    def own_rows(diagnostic: Diagnostic) -> Iterator[str]:
+        if diagnostic.fingerprint is not None:
+            yield diagnostic.fingerprint
+        if compatibility is not None and (row := compatibility.resolve(diagnostic)) is not None:
+            yield row
+
+    accepted = earlier | diagnostic_baseline.accepted_positions(
+        findings, counts, earlier=earlier, own_rows=own_rows, alternates=baseline_alternates
+    )
+    hidden = Counter(id(findings[position]) for position in accepted)
+
     def active(diagnostic: Diagnostic) -> bool:
-        if not diagnostic_baseline.is_baselineable(diagnostic):
+        if hidden[id(diagnostic)] < 1:
             return True
-        if diagnostic_baseline.touches_changed_lines(diagnostic, changed_scope):
-            return True
-        fingerprint = diagnostic.fingerprint
-        at_base = fingerprint is not None and existing[fingerprint] > 0
-        if fingerprint is not None and at_base:
-            existing[fingerprint] -= 1
-        budget = 0 if fingerprint is None else remaining.get(fingerprint, 0)
-        if budget < 1:
-            alternate = next((value for value in baseline_alternates(diagnostic) if remaining.get(value, 0) > 0), None)
-            if alternate is not None:
-                fingerprint, budget = alternate, remaining[alternate]
-        if budget < 1 and compatibility is not None:
-            fingerprint = compatibility.resolve(diagnostic)
-            budget = 0 if fingerprint is None else remaining.get(fingerprint, 0)
-        if budget < 1 or fingerprint is None:
-            return not at_base
-        remaining[fingerprint] = budget - 1
+        hidden[id(diagnostic)] -= 1
         return False
 
     def filter_tool(item: ToolReport) -> ToolReport:
@@ -1080,6 +1136,29 @@ def _without_baselined_diagnostics(
     if compatibility is not None and compatibility.issues:
         tools = (*tools, ToolReport("sarj-standards", Completion.FAILED, issues=tuple(compatibility.issues)))
     return report_from_tools(report.root, tools, coverage=report.coverage)
+
+
+def _acceptable_findings(
+    report: AnalysisReport, changed_scope: diagnostic_baseline.ChangedLineScope | None
+) -> tuple[Diagnostic, ...]:
+    return tuple(
+        item
+        for tool in report.tools
+        if not tool.policy_failed
+        for item in tool.diagnostics
+        if diagnostic_baseline.is_baselineable(item)
+        and not diagnostic_baseline.touches_changed_lines(item, changed_scope)
+    )
+
+
+def _positions_at_base(findings: Sequence[Diagnostic], existing: Counter[str]) -> frozenset[int]:
+    unmatched = existing.copy()
+    positions: set[int] = set()
+    for position, item in enumerate(findings):
+        if item.fingerprint is not None and unmatched[item.fingerprint] > 0:
+            unmatched[item.fingerprint] -= 1
+            positions.add(position)
+    return frozenset(positions)
 
 
 def _base_findings(
@@ -1168,7 +1247,7 @@ def _grouped_analysis(
     jobs: int,
     sql_pass: EmbeddedSQLPass,
     policy: Policy,
-    repository: Callable[[], tuple[ToolReport, ...]] | None = None,
+    repository: Callable[[], tuple[ToolReport, ...]] | None,
 ) -> AnalysisReport:
     def external_then_sql() -> tuple[ToolReport, ...]:
         reports = external()
@@ -1292,9 +1371,15 @@ def _with_library_policy(
 
 
 def _staged_repository_group(
-    root: Path, *, staged: bool, jobs: int, mode: AnalysisMode, rule_selection: RuleSelection | None
+    root: Path,
+    *,
+    staged: bool,
+    jobs: int,
+    mode: AnalysisMode,
+    rule_selection: RuleSelection | None,
+    repository_wide: bool,
 ) -> Callable[[], tuple[ToolReport, ...]] | None:
-    if staged and jobs > 1 and mode is AnalysisMode.POLICY and rule_selection is None:
+    if repository_wide and staged and jobs > 1 and mode is AnalysisMode.POLICY and rule_selection is None:
         from .libs.linting import repository_process  # ruff: ignore[import-outside-top-level] -- only parallel staged checks can use repository checks that started early.
 
         return partial(_repository_reports, repository_process.staged_analysis(root))
@@ -1312,6 +1397,30 @@ def _with_repository_analysis(
 
     repository = _repository_reports(partial(analyze_repository, root, staged=staged))
     return report_from_tools(root, (*native.tools, *repository), coverage=native.coverage) if repository else native
+
+
+def _skipped_repository_policy(
+    root: Path,
+    named: Sequence[str] | None,
+    *,
+    repository_wide: bool,
+    mode: AnalysisMode,
+    rule_selection: RuleSelection | None,
+) -> tuple[CoverageNotice, ...]:
+    from .libs.linting.repo_standards import (  # ruff: ignore[import-outside-top-level] -- load libs.linting.repo_standards only when this selected operation executes.
+        is_adopted,
+    )
+
+    if (
+        repository_wide
+        or rule_selection is not None
+        or mode is not AnalysisMode.POLICY
+        or not named
+        or not is_adopted(root)
+    ):
+        return ()
+    reason = "repository policy was not checked because only files were named; name no files to check it"
+    return (CoverageNotice("repo-standards", reason, len(named), CoverageDisposition.NOT_REQUESTED),)
 
 
 def _repository_reports(analyze: Callable[[], ToolReport | None]) -> tuple[ToolReport, ...]:
@@ -1415,7 +1524,6 @@ def _analysis_baseline(
             root / adopted.diagnostic_baseline,
             require_v2=True,
             expected_bundle_version=__version__,
-            expected_catalog_digest=diagnostic_baseline.bundled_catalog_digest(),
         )
         if normalized_mode is AnalysisMode.POLICY and adopted is not None and adopted.diagnostic_baseline is not None
         else diagnostic_baseline.Budget({}, None)
@@ -1576,7 +1684,7 @@ def _engine_for_diagnostic(item: Diagnostic) -> RuleEngine | None:
     }.get(item.source)
 
 
-def _policy_report(root: Path, selected: Sequence[str], *, python_paths: Sequence[str] = ()) -> ToolReport:
+def _policy_report(root: Path, selected: Sequence[str], *, python_paths: Sequence[str]) -> ToolReport:
     findings = check_selected_library_policy(root, selected, python_paths=python_paths)
     documents: dict[Path, SourceDocument] = {}
     diagnostics: list[Diagnostic] = []

@@ -5,7 +5,7 @@ import contextlib
 import logging
 import pathlib
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from types import FunctionType
 from typing import TYPE_CHECKING, Any, cast
 
@@ -13,7 +13,7 @@ import networkx
 
 import angr
 from angr import ailment
-from angr.ailment import Address, BinaryOpKind
+from angr.ailment import Address, AILBlockViewer, BinaryOpKind
 from angr.ailment.block import Block
 from angr.analyses.decompiler.counters.call_counter import AILBlockCallCounter
 from angr.analyses.decompiler.peephole_optimizations.base import (
@@ -24,10 +24,12 @@ from angr.sim_type import SimStruct, SimType, SimTypeArray, SimUnion, TypeRef
 from angr.utils.ail import BlockDefs, GraphVVarDefs, is_phi_assignment
 
 from .seq_to_blocks import SequenceToBlocks
+from .sequence_walker import SequenceWalker
 from .structurer_nodes import (
     BaseNode,
     CascadingConditionNode,
     CodeNode,
+    ConditionalBreakNode,
     ConditionNode,
     IncompleteSwitchCaseNode,
     LoopNode,
@@ -39,6 +41,7 @@ from .structurer_nodes import (
 if TYPE_CHECKING:
     from archinfo import Arch
 
+    from angr.knowledge_plugins.cfg import IndirectJump
     from angr.sim_variable import SimVariable
 
 pdb = __import__("pdb")
@@ -602,6 +605,185 @@ def switch_extract_bitwiseand_jumptable_info(last_stmt: ailment.Stmt.Jump) -> tu
     return None
 
 
+def _collect_loads(expr: ailment.Expr.Expression, loads: list[ailment.Expr.Load]) -> None:
+    if isinstance(expr, ailment.Expr.Load):
+        loads.append(expr)
+        _collect_loads(expr.addr, loads)
+    elif isinstance(expr, ailment.Expr.Convert):
+        _collect_loads(expr.operand, loads)
+    elif isinstance(expr, ailment.Expr.BinaryOp):
+        _collect_loads(expr.operands[0], loads)
+        _collect_loads(expr.operands[1], loads)
+
+
+def _split_table_load_addr(addr: ailment.Expr.Expression) -> tuple[int, int, ailment.Expr.Expression] | None:
+    """
+    Split a table load address ``K + E * s`` (or ``K + (E << n)``, or ``K + E`` for byte tables) into (K, s, E).
+    """
+    if not (isinstance(addr, ailment.Expr.BinaryOp) and addr.op == BinaryOpKind.Add):
+        return None
+    scaled, base = addr.operands
+    if isinstance(scaled, ailment.Expr.Const):
+        scaled, base = base, scaled
+    if not (isinstance(base, ailment.Expr.Const) and isinstance(base.value, int)):
+        return None
+    if isinstance(scaled, ailment.Expr.BinaryOp) and scaled.op in {BinaryOpKind.Mul, BinaryOpKind.Shl}:
+        index, factor = scaled.operands
+        if scaled.op == BinaryOpKind.Mul and isinstance(index, ailment.Expr.Const):
+            index, factor = factor, index
+        if not (isinstance(factor, ailment.Expr.Const) and isinstance(factor.value, int)):
+            return None
+        stride = factor.value if scaled.op == BinaryOpKind.Mul else 1 << factor.value
+        return base.value, stride, index
+    return base.value, 1, scaled
+
+
+def switch_jumptable_first_index(
+    target: ailment.Expr.Expression,
+    table_addr: int,
+    entry_size: int,
+    is_mapped: Callable[[int], bool],
+    max_index: int = 0x10000,
+) -> tuple[int, ailment.Expr.Expression] | None:
+    """
+    Locate the jump table load in an indirect jump target and return the table index of ``table_addr`` relative to the
+    load's scaled base, together with the load's index expression.
+
+    The table load is the load of ``entry_size`` bytes, strided by ``entry_size``, whose base is the closest one at or
+    below ``table_addr``. Second-level tables (whose index is itself loaded from a table) are not numbered by the
+    switch index, so they yield None.
+
+    :param target:      The target expression of the indirect jump.
+    :param table_addr:  Address of the first entry of the jump table record.
+    :param entry_size:  Size of each entry of the jump table record.
+    :param is_mapped:   Tells whether an address is mapped; identifies loads from other tables.
+    :param max_index:   The largest acceptable index.
+    :return:            A tuple of (table index of table_addr, index expression), or None.
+    """
+    loads: list[ailment.Expr.Load] = []
+    _collect_loads(target, loads)
+
+    best: tuple[int, int, ailment.Expr.Expression] | None = None
+    for load in loads:
+        split = _split_table_load_addr(load.addr)
+        if split is None:
+            continue
+        base, stride, index = split
+        if stride != load.size or stride != entry_size or table_addr < base or (table_addr - base) % stride != 0:
+            continue
+        if best is None or table_addr - base < best[0]:
+            best = table_addr - base, stride, index
+    if best is None:
+        return None
+
+    distance, stride, index = best
+    first = distance // stride
+    if first > max_index:
+        return None
+    inner_loads: list[ailment.Expr.Load] = []
+    _collect_loads(index, inner_loads)
+    for inner in inner_loads:
+        split = _split_table_load_addr(inner.addr)
+        if split is not None and is_mapped(split[0]):
+            return None
+    return first, index
+
+
+def _strip_extensions(expr: ailment.Expr.Expression) -> ailment.Expr.Expression:
+    while isinstance(expr, ailment.Expr.Convert) and expr.from_bits <= expr.to_bits:
+        expr = expr.operand
+    return expr
+
+
+def switch_jumptable_first_case(
+    jump_table: IndirectJump,
+    jump_target: ailment.Expr.Expression | None,
+    cmp_expr,
+    cmp_lb: int,
+    cmp_ub: int | None,
+    is_mapped: Callable[[int], bool],
+) -> int:
+    """
+    Determine the case number of the first entry of a jump table record. The record may start above index 0 of its
+    table (e.g., when the index is bounded from below), so the entry's index relative to the scaled base of the table
+    load in the jump target is added to the lower bound of the bounds check. Falls back to the lower bound.
+
+    :param jump_table:  The indirect jump record.
+    :param jump_target: The target expression of the indirect jump, if known.
+    :param cmp_expr:    The switch expression of the bounds check.
+    :param cmp_lb:      The lower bound of the bounds check.
+    :param cmp_ub:      The upper bound of the bounds check, if known.
+    :param is_mapped:   Tells whether an address is mapped.
+    :return:            The case number of jump_table.jumptable_entries[0].
+    """
+    table_addr = jump_table.jumptable_addr
+    entry_size = jump_table.jumptable_entry_size
+    entries = jump_table.jumptable_entries
+    if table_addr is None or entry_size is None or not entries or jump_target is None:
+        return cmp_lb
+    r = switch_jumptable_first_index(jump_target, table_addr, entry_size, is_mapped)
+    if r is None:
+        return cmp_lb
+    first, index_expr = r
+    if cmp_lb == 0:
+        return first
+    # the table index is cmp_expr - cmp_lb, or cmp_expr itself when the offset is folded into the table base
+    if isinstance(cmp_expr, ailment.Expr.Expression) and _strip_extensions(index_expr).likes(
+        _strip_extensions(cmp_expr)
+    ):
+        return first
+    last = first + len(entries) - 1
+    if cmp_ub is not None and cmp_lb + last > cmp_ub >= last:
+        return first
+    return cmp_lb + first
+
+
+def find_dispatch_jump_target(node, block_addr: int) -> ailment.Expr.Expression | None:
+    """
+    Find the target of the indirect jump that ends the AIL block at block_addr inside a (possibly structured) node.
+    """
+    if isinstance(node, Block):
+        if node.addr == block_addr and node.statements:
+            last_stmt = node.statements[-1]
+            if isinstance(last_stmt, ailment.Stmt.Jump) and not isinstance(last_stmt.target, ailment.Expr.Const):
+                return last_stmt.target
+        return None
+    if isinstance(node, IncompleteSwitchCaseNode):
+        return find_dispatch_jump_target(node.head, block_addr)
+    if isinstance(node, (SequenceNode, MultiNode)):
+        for child in reversed(node.nodes):
+            r = find_dispatch_jump_target(child, block_addr)
+            if r is not None:
+                return r
+        return None
+    if isinstance(node, CodeNode):
+        return find_dispatch_jump_target(node.node, block_addr)
+    return None
+
+
+def switch_jump_tables(jump_tables: Mapping[int, IndirectJump], nodes: Iterable) -> dict[int, IndirectJump]:
+    """
+    Remove the jump tables whose indirect jumps Clinic has replaced with conditional jumps.
+
+    :param jump_tables: A dict of block addresses -> jump tables.
+    :param nodes:       Nodes of an AIL graph. We only check Block and MultiNode instances.
+    :return:            A dict of block addresses -> jump tables.
+    """
+    replaced = set()
+    for node in nodes:
+        for block in node.nodes if isinstance(node, MultiNode) else (node,):
+            if not isinstance(block, Block) or block.addr not in jump_tables or not block.statements:
+                continue
+            last_stmt = block.statements[-1]
+            if (
+                isinstance(last_stmt, ailment.Stmt.ConditionalJump)
+                and isinstance(last_stmt.true_target, ailment.Expr.Const)
+                and isinstance(last_stmt.false_target, ailment.Expr.Const)
+            ):
+                replaced.add(block.addr)
+    return {addr: jump_table for addr, jump_table in jump_tables.items() if addr not in replaced}
+
+
 def get_ast_subexprs(claripy_ast):
     queue = [claripy_ast]
     while queue:
@@ -1020,7 +1202,11 @@ def structured_node_is_simple_return(
 
     valid_last_stmt = last_block is not None
     if last_block is not None and last_block.statements:
-        valid_last_stmt = not isinstance(last_block.statements[-1], (ailment.Stmt.ConditionalJump, ailment.Stmt.Jump))
+        # a block that ends in an assignment or a store is a fragment of the graph block at its address
+        last_stmt = last_block.statements[-1]
+        valid_last_stmt = not isinstance(
+            last_stmt, (ailment.Stmt.ConditionalJump, ailment.Stmt.Jump, ailment.Stmt.Store)
+        ) and not (isinstance(last_stmt, ailment.Stmt.Assignment) and not isinstance(last_stmt.src, ailment.Expr.Call))
 
     if use_packed_successors:
         last_block = node
@@ -1069,6 +1255,122 @@ def is_statement_terminating(stmt: ailment.statement.Statement, functions) -> bo
         except KeyError:
             pass
     return False
+
+
+class VVarCollector(AILBlockViewer):
+    """
+    Collect the virtual variables of blocks, statements and expressions.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.vvars: dict[int, ailment.Expr.VirtualVariable] = {}
+        self.occurrences: dict[int, int] = {}
+
+    def _handle_VirtualVariable(self, expr_idx, expr: ailment.Expr.VirtualVariable, stmt_idx, stmt, block):
+        self.vvars.setdefault(expr.varid, expr)
+        self.occurrences[expr.varid] = self.occurrences.get(expr.varid, 0) + 1
+
+
+class _NodeVVarWalker(SequenceWalker):
+    """
+    Feed every block, statement and expression under a structured node to a VVarCollector.
+    """
+
+    def __init__(self, collector: VVarCollector):
+        super().__init__(update_seqnode_in_place=False, force_forward_scan=True)
+        self._collector = collector
+
+    def _handle(self, node, **kwargs):
+        if isinstance(node, Block):
+            self._collector.walk(node)
+        elif isinstance(node, ailment.Expr.Expression):
+            self._collector.walk_expression(node)
+        elif isinstance(node, ailment.statement.Statement):
+            self._collector.walk_statement(node)
+        else:
+            super()._handle(node, **kwargs)
+
+    def _handle_CascadingCondition(self, node: CascadingConditionNode, **kwargs):
+        for cond, _ in node.condition_and_nodes:
+            self._handle(cond)
+        return super()._handle_CascadingCondition(node, **kwargs)
+
+    def _handle_ConditionalBreak(self, node: ConditionalBreakNode, **kwargs):
+        self._handle(node.condition)
+
+
+def collect_vvars(node: BaseNode | Block) -> VVarCollector:
+    """
+    Collect the virtual variables under a structured node.
+    """
+    collector = VVarCollector()
+    _NodeVVarWalker(collector).walk(node)
+    return collector
+
+
+_HOISTABLE_OPS = {
+    BinaryOpKind.Add,
+    BinaryOpKind.Sub,
+    BinaryOpKind.Mul,
+    BinaryOpKind.Shl,
+    BinaryOpKind.Shr,
+    BinaryOpKind.Sar,
+    BinaryOpKind.And,
+    BinaryOpKind.Or,
+    BinaryOpKind.Xor,
+}
+
+
+class ImpurityFinder(AILBlockViewer):
+    """
+    Find loads, calls and other operations that cannot be evaluated early or twice.
+    """
+
+    def __init__(self, allow_loads: bool):
+        super().__init__()
+        self.allow_loads = allow_loads
+        self.impure = False
+
+    def _handle_Load(self, expr_idx, expr, stmt_idx, stmt, block):
+        if not self.allow_loads:
+            self.impure = True
+        return super()._handle_Load(expr_idx, expr, stmt_idx, stmt, block)
+
+    def _handle_Call(self, expr_idx, expr, stmt_idx, stmt, block):
+        self.impure = True
+
+    def _handle_FunctionLikeMacro(self, expr_idx, expr, stmt_idx, stmt, block):
+        self.impure = True
+
+    def _handle_DirtyExpression(self, expr_idx, expr, stmt_idx, stmt, block):
+        self.impure = True
+
+    def _handle_VEXCCallExpression(self, expr_idx, expr, stmt_idx, stmt, block):
+        self.impure = True
+
+    def _handle_MultiStatementExpression(self, expr_idx, expr, stmt_idx, stmt, block):
+        self.impure = True
+
+    def _handle_BinaryOp(self, expr_idx, expr: ailment.Expr.BinaryOp, stmt_idx, stmt, block):
+        if (
+            not self.allow_loads
+            and expr.op not in _HOISTABLE_OPS
+            and expr.op not in ailment.Expr.BinaryOp.COMPARISON_NEGATION
+        ):
+            # divisions may trap
+            self.impure = True
+        return super()._handle_BinaryOp(expr_idx, expr, stmt_idx, stmt, block)
+
+
+def is_pure(expr: ailment.Expr.Expression, allow_loads: bool) -> bool:
+    """
+    Whether an expression can be evaluated early or twice. With `allow_loads`, loads and operations that may trap,
+    such as divisions, are fine too.
+    """
+    finder = ImpurityFinder(allow_loads)
+    finder.walk_expression(expr)
+    return not finder.impure
 
 
 class _PeepholeExprsWalker(ailment.AILBlockRewriter):
@@ -1156,10 +1458,10 @@ class _PeepholeExprsWalker(ailment.AILBlockRewriter):
         redo = True
         while redo:
             redo = False
-            pykind = expr.pykind
-            opts_by_op = self.expr_opts_by_kind_and_op.get(pykind)
+            kind = expr.kind
+            opts_by_op = self.expr_opts_by_kind_and_op.get(kind)
             if opts_by_op is None:
-                expr_opts = self.expr_opts_by_kind.get(pykind)
+                expr_opts = self.expr_opts_by_kind.get(kind)
             else:
                 expr_opts = opts_by_op.get(expr.op)  # type: ignore
                 if expr_opts is None:
@@ -1309,7 +1611,7 @@ def peephole_optimize_stmts(block, stmt_opts, *, stmt_opts_by_kind=None, fixpoin
         redo = True
         while redo:
             redo = False
-            opts_for_kind = stmt_opts_by_kind.get(stmt.pykind)
+            opts_for_kind = stmt_opts_by_kind.get(stmt.kind)
             if not opts_for_kind:
                 break
             for opt in opts_for_kind:

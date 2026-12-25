@@ -30,9 +30,10 @@
  *               more threads than the run can use, nothing after the return.
  *
  * The work is a chain of dependent multiply-adds, fitted at start to a
- * microsecond on the calling core. Two things stop a compiler that deletes
- * it from going unnoticed: the calibration band, and every item's stored
- * result against its expected value.
+ * microsecond on the calling core. Three things stop a compiler that deletes
+ * it from going unnoticed: the calibration band, every item's stored result
+ * against its expected value, and a timed cell whose work took under a tenth
+ * of what was asked.
  *
  * A processor changes speed, after an idle gap most of all, and a fit made
  * at one speed misstates the work done at another. So the serial loop is
@@ -50,8 +51,9 @@
  * Run with no argument for a moderate grid, or:
  *   --full          the whole grid (tens of minutes)
  *   --check         seconds: the structure, the calibration and a few cells;
- *                   what CTest runs. The one time asserted is that the
- *                   work of the back-to-back cells held its fit.
+ *                   what CTest runs. No cell's time is asserted: work that
+ *                   did not hold is a machine whose clock moved, and is
+ *                   flagged as in any other run.
  *   --passes K      measure the cells K times over, a new pool each time
  *                   (3 with --full, else 1): a cell can settle differently
  *                   from one pool to the next
@@ -72,6 +74,7 @@ static _Thread_local unsigned tl_waits;
 #define dp_cond_wait(c, m) (tl_waits++, (dp_cond_wait)(c, m))
 
 #include "doppler/dp_parallel.h"
+#include "dp_host.h"
 #include "dp_test.h"
 #include "jm_bench.h"
 #include <math.h>
@@ -232,40 +235,6 @@ consume (const rod_ctx_t *c, size_t n)
 
 /* ── the host ───────────────────────────────────────────────────────────── */
 
-static int
-logical_cores (void)
-{
-#ifdef _WIN32
-  SYSTEM_INFO si;
-  GetSystemInfo (&si);
-  return (int)si.dwNumberOfProcessors;
-#else
-  long n = sysconf (_SC_NPROCESSORS_ONLN);
-  return n > 0 ? (int)n : 1;
-#endif
-}
-
-/* Process CPU time (user + system), microseconds. */
-static double
-cpu_us (void)
-{
-#ifdef _WIN32
-  FILETIME c, e, k, u;
-  GetProcessTimes (GetCurrentProcess (), &c, &e, &k, &u);
-  ULARGE_INTEGER kk, uu;
-  kk.LowPart  = k.dwLowDateTime;
-  kk.HighPart = k.dwHighDateTime;
-  uu.LowPart  = u.dwLowDateTime;
-  uu.HighPart = u.dwHighDateTime;
-  return (double)(kk.QuadPart + uu.QuadPart) / 10.0; /* 100 ns units */
-#else
-  struct rusage r;
-  getrusage (RUSAGE_SELF, &r);
-  return (double)(r.ru_utime.tv_sec + r.ru_stime.tv_sec) * 1e6
-         + (double)(r.ru_utime.tv_usec + r.ru_stime.tv_usec);
-#endif
-}
-
 #ifdef __linux__
 /* Resident memory in KiB, or -1. smaps_rollup walks the page tables;
    VmRSS lags them by up to a batch of pages a thread. */
@@ -366,36 +335,10 @@ static void
 host_read (host_t *h)
 {
   memset (h, 0, sizeof *h);
-  h->cores   = logical_cores ();
+  h->cores   = dp_host_cores ();
   h->cal_cpu = -1;
-  strcpy (h->cpu_model, "unknown");
+  dp_host_cpu_model (h->cpu_model, sizeof h->cpu_model);
 #ifdef __linux__
-  FILE *f = fopen ("/proc/cpuinfo", "r");
-  if (f)
-    {
-      char line[256], impl[32] = "", part[32] = "";
-      while (fgets (line, sizeof line, f))
-        {
-          char *v = strchr (line, ':');
-          if (!v)
-            continue;
-          v += 1 + (v[1] == ' ');
-          v[strcspn (v, "\n")] = '\0';
-          if (strncmp (line, "model name", 10) == 0)
-            {
-              snprintf (h->cpu_model, sizeof h->cpu_model, "%s", v);
-              break;
-            }
-          if (!impl[0] && strncmp (line, "CPU implementer", 15) == 0)
-            snprintf (impl, sizeof impl, "%s", v);
-          if (!part[0] && strncmp (line, "CPU part", 8) == 0)
-            snprintf (part, sizeof part, "%s", v);
-        }
-      fclose (f);
-      if (strcmp (h->cpu_model, "unknown") == 0 && impl[0])
-        snprintf (h->cpu_model, sizeof h->cpu_model,
-                  "arm implementer %s part %s", impl, part);
-    }
   read_line ("/sys/devices/system/cpu/online", h->online, sizeof h->online);
   read_line ("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
              h->governor, sizeof h->governor);
@@ -889,7 +832,7 @@ run_cell (const grid_t *g, rod_ctx_t *c, int prim, dp_pool_t *pool,
   atomic_store (&c->calls, 0ul);
   (void)one_run (prim, pool, threads, n, c); /* warm */
   atomic_store (&c->calls, 0ul);
-  const double cpu0  = cpu_us ();
+  const double cpu0  = dp_host_cpu_us ();
   double       wall  = 0.0;
   uint64_t     start = now_ns ();
   int          k = 0, slept = 0;
@@ -904,7 +847,7 @@ run_cell (const grid_t *g, rod_ctx_t *c, int prim, dp_pool_t *pool,
       slept += c->slept;
       wall += samples[k++];
     }
-  const double cpu = cpu_us () - cpu0;
+  const double cpu = dp_host_cpu_us () - cpu0;
   qsort (samples, (size_t)k, sizeof *samples, cmp_d);
   qsort (tails, (size_t)k, sizeof *tails, cmp_d);
   r.tail_us        = pct (tails, k, 0.5);
@@ -1055,6 +998,25 @@ check_stopped_clock (rod_ctx_t *c, double iters_per_us)
                     "an untimed cell has no rate");
     }
   clock_stopped = 0;
+  dp_pool_destroy (p);
+}
+
+/* A fit 64 times too large is found and redone. The size is what makes this
+   about the refit and not the machine: a core was seen calibrated at 460
+   steps a us and running at 1063 a moment later, so a small error could be
+   its clock. Whether the work then held is not asked. */
+static void
+check_refit (rod_ctx_t *c, double iters_per_us)
+{
+  const grid_t g         = { .min_runs = 2, .max_runs = 2, .tries = 2 };
+  dp_pool_t   *p         = dp_pool_create (2);
+  cell_t       x[N_PRIM] = { { 0 } };
+  pass_t       ps        = { 0 };
+  double       fit       = 64.0 * iters_per_us;
+  int          nc        = 0;
+  run_point (&g, c, p, 0, 2, 2, 10, 0, &fit, x, &nc, &ps);
+  DP_CHECK_MSG (ps.refits >= 1 && fit < 16.0 * iters_per_us,
+                "a fit 64 times too large is redone");
   dp_pool_destroy (p);
 }
 
@@ -1673,6 +1635,7 @@ rod (const char *mode, int emit, const char *commit, int passes)
   tails       = (double *)calloc ((size_t)g.max_runs, sizeof *tails);
   check_caller_wake (&c);
   check_stopped_clock (&c, cal.iters_per_us);
+  check_refit (&c, cal.iters_per_us);
   const int ncap = (N_PRIM * g.nts * 6 * g.nws * g.ngaps + 64) * g.passes;
   pass_t    ps[MAX_PASSES] = { { 0 } };
   double    fit[MAX_GAPS]; /* steps a us, by arrival: idling slows a clock */
@@ -1753,10 +1716,11 @@ rod (const char *mode, int emit, const char *commit, int passes)
       DP_CHECK_MSG (x->calls_ok, "a timed cell ran every item");
       DP_CHECK_MSG (held_is_true (x),
                     "a cell that says its work held is within the band");
-      /* Back to back only: after an idle gap a busy machine may never
-         settle, so there the flag is printed and not asserted. */
-      if (strcmp (mode, "check") == 0 && x->gap_us == 0)
-        DP_CHECK_MSG (x->held, "a back-to-back cell's work held its fit");
+      /* No change of speed makes work ten times quicker; deleting it does.
+         A clock too coarse to time the cell reads zero and says neither. */
+      DP_CHECK_MSG (x->nom_us < FIT_FROM_US || x->median_us <= 0.0
+                        || x->w_us > x->nom_us / 10,
+                    "a timed cell did its work");
       fprintf (
           txt,
           "%-12s %4d %4d %4zu %7.4g %6g %6u %5d %10.2f %10.2f %10.2f %9.2f "

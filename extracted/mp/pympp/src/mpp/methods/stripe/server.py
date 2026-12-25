@@ -23,7 +23,8 @@ from mpp.server.method import RequestContext, ServerMethod, VerifyContext
 
 if TYPE_CHECKING:
     from mpp import Receipt
-    from mpp.methods import CanOfferFn, PaymentSuccessHandler
+    from mpp.methods import CanOfferFn
+    from mpp.store import AtomicStore
 
 __all__ = ["charge"]
 
@@ -44,7 +45,7 @@ def charge(
     http_client: Any | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     can_offer: CanOfferFn | None = None,
-    on_payment_success: PaymentSuccessHandler | None = None,
+    store: AtomicStore | None = None,
 ) -> ServerMethod:
     """Create the Stripe charge server method, verified with Shared Payment Tokens.
 
@@ -76,10 +77,21 @@ def charge(
         http_client: httpx client for ``secret_key`` requests, owned by the caller.
         timeout: Stripe request timeout in seconds.
         can_offer: Decides whether to advertise an offer for a wire request.
-        on_payment_success: Called with each successful Stripe charge event.
+        store: Atomic store (``mpp.store.AtomicStore``) recording each credential's charge. A
+            charge whose outcome is unknown (no response from Stripe, a Stripe 5xx, or a
+            PaymentIntent still ``processing``) raises
+            :class:`~mpp.errors.PaymentOutcomeUnknownError`, with ``retry_after`` set when a
+            resend can still land before the Challenge expires, and
+            the same credential sent again recovers Stripe's result for the first request and
+            pays for that request once. Share one store across instances so a retry can land on
+            any of them. Defaults to an in-memory store for this method.
     """
     intent = ChargeIntent(
-        client=client, secret_key=secret_key, http_client=http_client, timeout=timeout
+        client=client,
+        secret_key=secret_key,
+        http_client=http_client,
+        timeout=timeout,
+        store=store,
     )
     fixed: dict[str, Any] = {
         "network_id": network_id,
@@ -109,7 +121,7 @@ def charge(
                 input.setdefault(key, value)
         return input
 
-    async def verify(context: VerifyContext) -> Receipt:
+    async def broadcast(context: VerifyContext) -> Receipt:
         payload: Any = context.credential.payload
         credential = replace(context.credential, payload=payload.model_dump(exclude_none=True))
         options = context.request.get("payment_intent_options")
@@ -117,10 +129,9 @@ def charge(
 
     return ServerMethod(
         method=definition,
-        verify=verify,
+        broadcast=broadcast,
         resolve_request=resolve_request,
         can_offer=can_offer,
-        on_payment_success=on_payment_success,
         defaults={"currency": currency} if currency is not None else None,
         credential_options=("payment_intent_options",),
     )

@@ -11,10 +11,12 @@ from typing import Any
 import pytest
 
 from shipmill import item_rules, model
+from shipmill.domain.items import closed_rules, triage_text, upstream_reports
+from shipmill.ops.gate_answer import label_names
 from shipmill.scripts import pr_gate
-from shipmill.state import setup, triage, upstream
+from shipmill.state import setup
 
-from . import questions, threads, verdicts
+from . import questions, threads, triage_rules, verdicts
 
 REPO = ("o", "r")
 BOT = "shipmill-o[bot]"
@@ -54,7 +56,7 @@ def issue(*comments: dict[str, Any], labels: tuple[str, ...]) -> dict[str, Any]:
 
 def read(item: dict[str, Any], bot_login: str | None = None) -> tuple[str, str]:
     """As triage_state.py's main reads an open issue"""
-    found: tuple[str, str] = triage.gated(item, bot_login, False) or triage.classify_open(
+    found: tuple[str, str] = triage_text.gated(item, bot_login, False) or triage_rules.classify_open(
         item, "Triage:", "postponed", {}, None, REPO, bot_login
     )
     return found
@@ -105,18 +107,18 @@ def test_s151_11_triage_reads_a_label_in_another_case_as_the_lowercase_one(
 
 def test_s151_11_a_closed_upstream_report_or_hold_label_in_another_case_reads_as_the_lowercase_one() -> None:
     closed = issue(labels=("Upstream",)) | {"stateReason": "COMPLETED", "timelineItems": {"nodes": [{"closer": None}]}}
-    assert triage.classify_closed(closed, "release-blocker") is None
+    assert closed_rules.classify_closed(closed, "release-blocker") is None
     held = closed | {"labels": {"nodes": [{"name": "Release-Blocker"}]}}
-    assert triage.classify_closed(held, "release-blocker") is None
+    assert closed_rules.classify_closed(held, "release-blocker") is None
     incident = closed | {"labels": {"nodes": [{"name": "Incident"}]}}
-    assert triage.classify_closed(incident, "release-blocker", "incident") is None
+    assert closed_rules.classify_closed(incident, "release-blocker", "incident") is None
 
 
 @pytest.mark.parametrize("label", ["Role:Infra", "ROLE:infra", "Human"])
 def test_s151_11_a_person_items_role_label_reads_in_any_case(label: str) -> None:
     item = issue(labels=(label,))
     roles = ["maintainer"] if label == "Human" else ["infra"]
-    assert triage.item_roles(item) == roles
+    assert item_rules.item_roles(item) == roles
     shown = "human" if label == "Human" else "role:infra"
     assert item_rules.no_assignee_note(item) == f"labelled {shown}, no assignee"
 
@@ -132,9 +134,9 @@ def test_s151_11_a_person_items_role_label_reads_in_any_case(label: str) -> None
 def test_s151_11_upstream_reads_a_report_labelled_needs_decision_in_another_case(
     comments: tuple[dict[str, Any], ...], state: str, spelling: str
 ) -> None:
-    lower = upstream.decision(issue(*comments, labels=("upstream", "needs-decision")), None)
+    lower = upstream_reports.decision(issue(*comments, labels=("upstream", "needs-decision")), None)
     assert lower is not None and lower[0] == state
-    assert upstream.decision(issue(*comments, labels=("Upstream", spelling)), None) == lower
+    assert upstream_reports.decision(issue(*comments, labels=("Upstream", spelling)), None) == lower
 
 
 def window(labels: tuple[str, ...], bypass: tuple[str, ...] = ()) -> pr_gate.Window:
@@ -155,10 +157,10 @@ def test_s151_12_the_land_window_holds_a_pr_labelled_in_another_case() -> None:
 
 
 def test_s151_12_the_gate_reads_an_issues_labels_case_blind() -> None:
-    labels = pr_gate.label_names({"labels": {"nodes": [{"name": "Needs-Decision"}]}}, "#12")
+    labels = label_names({"labels": {"nodes": [{"name": "Needs-Decision"}]}}, "#12")
     assert "needs-decision" in labels
     assert labels.names == ("Needs-Decision",)
-    assert not pr_gate.label_names({}, "#12")
+    assert not label_names({}, "#12")
 
 
 class FakeGh:

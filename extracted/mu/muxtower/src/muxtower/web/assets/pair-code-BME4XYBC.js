@@ -1,0 +1,1 @@
+import{jt as e,s as t}from"./time-7u-_b5CO.js";function n(e){if(`state`in e)throw Error(`the daemon asks for a confirmation first`);return e}function r(n){if(!(n instanceof e)||n.status!==429)return null;let r=n.retryAfter;return r===void 0?`too many pairing codes asked for; try again later`:`too many pairing codes asked for; try again in ${t(r)}`}export{n,r as t};

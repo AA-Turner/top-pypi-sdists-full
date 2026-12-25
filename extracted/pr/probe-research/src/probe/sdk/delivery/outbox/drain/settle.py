@@ -9,7 +9,7 @@ import re
 import time
 from typing import Any, Callable
 
-from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
+from probe.foundation.durable.durable import fsync_directory, write_text_atomic
 from probe.sdk import errors, session_marker
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
@@ -311,6 +311,9 @@ class DrainSettleMixin:
             # and being forked again on the next kick (#2041 round 3, MED-2).
             note = self.held_note = str(held)
             report.credential_held += len(ops)
+            if held.is_scope_refused:
+                self.scope_held_count += len(ops)
+                self.scope_lanes.update(() if lane is None else (lane,))
             if held.permanent:
                 report.permanently_held += len(ops)
             self.held_paths.update(item[0] for item in ops)
@@ -443,6 +446,8 @@ class DrainSettleMixin:
         single path and a coalesced batch (plan 1.2) both come here, so a merged op fails
         as it would alone."""
         report = self.report
+        if getattr(exc, HAS_ROWS_BEHIND, False):
+            self.held_runs.add(lane)  # its later rows are an op of their own now, which this pass did not read
         if isinstance(exc, UploadReplaced):
             return self._settle_replaced(path, op, exc, lane)
         if isinstance(exc, errors.RunWaitsForChatProject):
@@ -686,15 +691,19 @@ class DrainSettleMixin:
         the pass, an unstamped one the whole queue."""
         from ....settings.key_refusal import credential_refused
 
-        report = self.report
-        if _stamp_fingerprint(op) in self.adopted_login:
+        report, refused_fp = self.report, _stamp_fingerprint(op)
+        is_scope_only = (
+            refused_fp not in self.adopted_login
+            and isinstance(exc, errors.ScopeError)
+            and not credential_refused(403, str(exc))
+        )
+        if refused_fp in self.adopted_login:
             # Refused while going out with the ADOPTING login: what that login may do
             # says nothing about the credential that queued it (`op_refusal`).
             op["refused_via_adoption"] = True
-        elif isinstance(exc, errors.ScopeError) and not credential_refused(403, str(exc)):
+        elif is_scope_only:
             # Sticky: a later 401 (token revoked) rewrites `last_error` and must not
-            # erase that this write asked for more than its credential may do
-            # (`op_refusal`).
+            # erase that this write asked for more than its credential may do (`op_refusal`).
             op["refused_for_scope"] = True
             op.pop("refused_via_adoption", None)
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -705,26 +714,13 @@ class DrainSettleMixin:
             report.auth_message = str(exc)
             report.auth_context = refused_context
         report.auth_blocked = True
-        refused_fp = _stamp_fingerprint(op)
         report.auth_refusals.append(
-            {
-                "status": getattr(exc, "status", None),
-                "message": str(exc),
-                "context": refused_context,
-                "fingerprint": refused_fp,
-            }
+            {"status": getattr(exc, "status", None), "message": str(exc), "context": refused_context, "fingerprint": refused_fp}
         )
         report.errors.append(op["last_error"])
         if refused_fp is not None:
-            # A stamped op names its credential, so only that credential's writes stop;
-            # the rest (a PROBE_TOKEN job's own, say) keeps going. It used to stop the
-            # whole pass and block the box (#2041 review).
-            self.refused_now[refused_fp] = now_iso()
-            self.delivered_fps.discard(refused_fp)
-            login_fp = self.adopted_login.get(refused_fp)
-            if login_fp:
-                self.refused_now[login_fp] = self.refused_now[refused_fp]
-                self.delivered_fps.discard(login_fp)
+            # A stamped op names its credential, so only that credential's writes stop (#2041 review).
+            self._note_refusal_fingerprint(refused_fp, is_scope_only=is_scope_only)
             if lane is not None:
                 self.stalled[lane] = LaneStall(op["last_error"], status=getattr(exc, "status", None))
             report.credential_refused += 1
@@ -940,6 +936,7 @@ class DrainSettleMixin:
             is_busy=is_write_busy(exc),
         )
         return "continue"
+from probe.sdk.delivery.journal.row_log.row_ops import HAS_ROWS_BEHIND  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotRead  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first

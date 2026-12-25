@@ -508,6 +508,8 @@ class DatabasesClient:
         """
         Execute a SQL statement against the database. SELECT queries return columns and rows. Non-SELECT statements (CREATE, INSERT, UPDATE, DELETE, ALTER, DROP, etc.) return execution statuses.
 
+        **Several statements in one request** run in order as one query, and the response is the last one's result alone. A transaction still open after the last statement is rolled back, so what ran in it is not kept: send `COMMIT` in the same request to keep it. The response's `notes` says both.
+
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
         Parameters
@@ -515,7 +517,7 @@ class DatabasesClient:
         asset_id : str
 
         sql : str
-            SQL statement to execute
+            SQL to execute. Several statements run in order as one query, and the response is the last one's result alone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1137,6 +1139,8 @@ class AsyncDatabasesClient:
         """
         Execute a SQL statement against the database. SELECT queries return columns and rows. Non-SELECT statements (CREATE, INSERT, UPDATE, DELETE, ALTER, DROP, etc.) return execution statuses.
 
+        **Several statements in one request** run in order as one query, and the response is the last one's result alone. A transaction still open after the last statement is rolled back, so what ran in it is not kept: send `COMMIT` in the same request to keep it. The response's `notes` says both.
+
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
         Parameters
@@ -1144,7 +1148,7 @@ class AsyncDatabasesClient:
         asset_id : str
 
         sql : str
-            SQL statement to execute
+            SQL to execute. Several statements run in order as one query, and the response is the last one's result alone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

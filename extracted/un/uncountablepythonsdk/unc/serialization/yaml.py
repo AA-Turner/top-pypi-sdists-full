@@ -30,6 +30,9 @@ yaml.CSafeLoader.add_constructor("!decimal", _decimal_constructor)
 
 _YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 _YAML_SEQUENCE_TAG = "tag:yaml.org,2002:seq"
+_YAML_NULL_TAG = "tag:yaml.org,2002:null"
+_YAML_BOOL_TAG = "tag:yaml.org,2002:bool"
+_YAML_INT_TAG = "tag:yaml.org,2002:int"
 
 
 class _UniqueKeyLoader(yaml.CSafeLoader):
@@ -270,35 +273,37 @@ class _StorageValueEmitter:
             )
         )
 
-    def emit_value(self, value: object) -> None:
+    def _emit_mapping(self, *, mapping: dict[str, object]) -> None:
+        self._dumper.emit(
+            yaml.MappingStartEvent(None, self._mapping_tag, True, flow_style=False)
+        )
+        entries = sorted(mapping.items()) if self._dumper.sort_keys else mapping.items()
+        for key, item in entries:
+            self._emit_scalar(value=key, tag=self._string_tag)
+            self.emit_value(value=item)
+        self._dumper.emit(yaml.MappingEndEvent())
+
+    def emit_sequence(self, *, items: Iterable[object]) -> None:
+        self._dumper.emit(
+            yaml.SequenceStartEvent(None, _YAML_SEQUENCE_TAG, True, flow_style=False)
+        )
+        for item in items:
+            self.emit_value(value=item)
+        self._dumper.emit(yaml.SequenceEndEvent())
+
+    def emit_value(self, *, value: object) -> None:
         if type(value) is str:
             self._emit_scalar(value=value, tag=self._string_tag)
         elif type(value) is dict and all(type(key) is str for key in value):
-            self._dumper.emit(
-                yaml.MappingStartEvent(None, self._mapping_tag, True, flow_style=False)
-            )
-            entries = sorted(value.items()) if self._dumper.sort_keys else value.items()
-            for key, item in entries:
-                self._emit_scalar(value=key, tag=self._string_tag)
-                self.emit_value(item)
-            self._dumper.emit(yaml.MappingEndEvent())
+            self._emit_mapping(mapping=value)
         elif type(value) is list:
-            self._dumper.emit(
-                yaml.SequenceStartEvent(
-                    None, _YAML_SEQUENCE_TAG, True, flow_style=False
-                )
-            )
-            for item in value:
-                self.emit_value(item)
-            self._dumper.emit(yaml.SequenceEndEvent())
+            self.emit_sequence(items=value)
         elif value is None:
-            self._emit_scalar(value="null", tag="tag:yaml.org,2002:null")
+            self._emit_scalar(value="null", tag=_YAML_NULL_TAG)
         elif type(value) is bool:
-            self._emit_scalar(
-                value="true" if value else "false", tag="tag:yaml.org,2002:bool"
-            )
+            self._emit_scalar(value="true" if value else "false", tag=_YAML_BOOL_TAG)
         elif type(value) is int:
-            self._emit_scalar(value=str(value), tag="tag:yaml.org,2002:int")
+            self._emit_scalar(value=str(value), tag=_YAML_INT_TAG)
         elif type(value) is Decimal:
             self._emit_scalar(value=str(value), tag=self._string_tag)
         elif isinstance(value, StrEnum):
@@ -325,12 +330,7 @@ def _emit_envelope(
     if len(remaining_key_path) == 0:
         if not (isinstance(node, yaml.SequenceNode) and len(node.value) == 0):
             raise ValueError("The streamed sequence key must hold an empty list")
-        dumper.emit(
-            yaml.SequenceStartEvent(None, _YAML_SEQUENCE_TAG, True, flow_style=False)
-        )
-        for item in items:
-            emitter.emit_value(item)
-        dumper.emit(yaml.SequenceEndEvent())
+        emitter.emit_sequence(items=items)
         return
     if not isinstance(node, yaml.MappingNode):
         raise ValueError(f"No mapping holds the key '{remaining_key_path[0]}'")
@@ -359,7 +359,7 @@ def _emit_envelope(
             )
         elif value_key_path in deferred_values:
             resolved_deferred_paths.add(value_key_path)
-            emitter.emit_value(deferred_values[value_key_path]())
+            emitter.emit_value(value=deferred_values[value_key_path]())
         else:
             for event in _node_events(dumper=dumper, node=value_node):
                 dumper.emit(event)

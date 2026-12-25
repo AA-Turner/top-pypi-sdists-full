@@ -36,8 +36,9 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
+from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
+from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
 from .app_access import AppAccessStore, RenderPassStore
 from .publishers import PublisherStore
@@ -56,8 +57,11 @@ from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, curre
 from .routes_data import data_routes, query_routes
 from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
+from .isolation import Isolation
 from .resources import ResourceStore
+from .turns import Turns
 from .routes_integrations import integration_routes
+from .routes_isolation import isolation_routes
 from .routes_resources import resource_routes
 from .routes_project import project_routes
 from .routes_runners import _runner_routes
@@ -84,6 +88,10 @@ class AgentReq(BaseModel):
     message: str
     session_id: str | None = None
     selected: str | None = None
+
+
+class ActionReq(BaseModel):
+    args: dict[str, Any] = {}
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -311,6 +319,47 @@ def project_router(
         ctx.agent.reset(session_id)
         return {"ok": True}
 
+    @r.post("/actions/{name}")
+    async def run_project_action(
+        name: str,
+        body: ActionReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Run a declared ``@exuvia.action`` under ``actions/<name>.py``.
+        When ``human_only=True`` (the default), refuses agent tokens, API keys,
+        share links, and non-interactive callers (requires a browser session)."""
+        if not NODE_NAME.match(name):
+            raise HTTPException(400, "Invalid action name.")
+        ws = ctx.ws
+        ws.graph = ws.project.load()
+        act = ws.graph.actions.get(name)
+        if act is None:
+            raise HTTPException(404, f"Unknown action: {name}")
+        if act.human_only:
+            ident = auth.current()
+            if ident is not None:
+                if ident.method not in ("headers", "oidc"):
+                    raise HTTPException(
+                        403,
+                        f"Action '{name}' requires an interactive browser session (human_only=True).",
+                    )
+            elif request.headers.get("authorization"):
+                raise HTTPException(
+                    403,
+                    f"Action '{name}' requires an interactive browser session (human_only=True).",
+                )
+        try:
+            return await ws.run_action(name, body.args)
+        except KeyError:
+            raise HTTPException(404, f"Unknown action: {name}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except TimeoutError as e:
+            raise HTTPException(504, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(500, str(e)) from e
+
     return r
 
 
@@ -535,6 +584,24 @@ def _needed_role(request: Request) -> str:
     return "editor"
 
 
+def _audit_names(hub: Any) -> dict[str, Callable[[str], str | None]]:
+    """What the audit log calls an id, by what it is the id of (audit.Rule.kind)."""
+
+    def user(uid: str) -> str | None:
+        found = hub.users.get(uid) if hub.users is not None else None
+        return found.name if found is not None else None
+
+    def group(gid: str) -> str | None:
+        with suppress(KeyError):
+            return hub.groups.describe(gid)["name"]
+        return None
+
+    def resource(rid: str) -> str | None:
+        return hub.resources.name(rid)
+
+    return {"user": user, "group": group, "resource": resource}
+
+
 def create_hub_app(root: str | Path, templates: str | Path | None = None) -> FastAPI:
     from .hub import HUB_USERS_DB, PROJECT_ID, Hub
 
@@ -553,6 +620,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     if hub.sharing is not None:
         hub.sharing.groups = hub.groups
     hub.resources = ResourceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.turns = Turns(hub.resources)
+    hub.resources.files = credfiles.from_env()
+    hub.isolation = Isolation(hub.groups.db, scope=hub.groups.scope, pools=hub.executor_pools)
     hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)
     hub.project_instances = run_identity.ProjectInstanceStore(hub.groups.db, scope=hub.groups.scope)
     hub.handoffs = run_identity.HandoffStore(hub.groups.db, scope=hub.groups.scope)
@@ -666,6 +736,10 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.run_identity = run_identity.from_env(hub.root / ".exuvia")
     hub.visible = _visible_projects_for(hub)  # the hub's MCP lists the same projects (mcp_http.py)
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
+    # The audit log (audit.py), added before the sign-in so that it runs inside it and sees who asks.
+    hub.audit = AuditStore(hub.groups.db, scope=hub.groups.scope)
+    app.state.audit = hub.audit
+    app.add_middleware(AuditMiddleware, store=hub.audit, names=_audit_names(hub))
     _install_common(
         app, hub.users, "hub", hub.sharing, render_passes=hub.render_passes,
         run_identity_issuer=hub.run_identity,
@@ -843,6 +917,7 @@ def _cached_hub_routes() -> list[Any]:
 
     _hub_routes(r, hub_proxy, require, note_use, is_admin, require_admin, bind_visible=False)  # type: ignore[arg-type]
     resource_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
+    isolation_routes(r, hub_proxy, require_admin)  # type: ignore[arg-type]
     integration_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
     _sharing_routes(r, hub_proxy, require, sharing_store)  # type: ignore[arg-type]
     _group_routes(r, hub_proxy, require, role_on)  # type: ignore[arg-type]

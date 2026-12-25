@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from shipmill import item_cache, item_marks, merge_gate, model
+from shipmill.forge import item_facts
+from shipmill.forge.gate_threads import pull_field
 from shipmill.item_cache import Cache, NoReads
 from shipmill.scripts import pr_gate
-from shipmill.state import triage, watch
 
 from . import items, threads
+from . import watch_out as watch
 from .in_process import script_run
 
 READ_AT = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.UTC)
@@ -89,7 +91,7 @@ def test_item_cache_pr_gates_read_of_a_pull_request_writes_its_facts_in_full(tmp
     assert known is not None and known.read_at == READ_AT
     facts = known.facts
     assert facts.kind is model.Kind.PULL and facts.title == "Plans page"
-    # S-160-18: the facts hold no goal; a pull's `Serves:` line is read from its text until #2983
+    # S-160-18: the facts hold no goal; a pull's `Serves:` line is read from its text (#2983)
     assert item_marks.goal_of(facts, None) is None
     assert facts.waits_on == (model.ItemRef("acme/widget", 5),)
     assert facts.pull == model.PullFacts(HEAD, "main", False, model.MergeState("CLEAN"), model.Rollup.SUCCESS)
@@ -129,13 +131,12 @@ def test_item_cache_a_thread_read_without_the_facts_writes_nothing(tmp_path: Pat
 
 
 def test_item_cache_the_thread_read_asks_for_the_facts() -> None:
-    field = pr_gate.pull_field(9)
+    field = pull_field(9)
     for key in pr_gate.PULL_FACT_KEYS:
         assert key in field
 
 
 def test_item_cache_the_triage_read_extracts_an_issues_facts(tmp_path: Path) -> None:
-    from shipmill.state import triage
 
     node = {
         "number": 7,
@@ -152,13 +153,13 @@ def test_item_cache_the_triage_read_extracts_an_issues_facts(tmp_path: Path) -> 
         "subIssues": {"nodes": []},
         "parent": None,
     }
-    facts = triage.issue_facts(node, ("acme", "widget"))
+    facts = item_facts.issue_facts(node, ("acme", "widget"))
     assert isinstance(facts, model.ItemFacts) and facts.kind is model.Kind.ISSUE
     assert str(item_marks.goal_of(facts, None)) == "G-2"
 
 
 def test_s158_8_the_tick_passes_no_cache_to_the_triage_read_and_pr_gate(tmp_path: Path) -> None:
-    assert "--no-cache" in watch.triage_command("acme/widget")
+    assert not watch.triage_asked(watch.watch(tmp_path)).keep_facts
     ticked = merge_gate.gates_command([3, 4], "acme/widget", tmp_path, None, cache=False)
     assert "--no-cache" in ticked
     assert "--no-cache" not in merge_gate.gate_command(3, "acme/widget", tmp_path, "shipmill-acme[bot]")
@@ -188,7 +189,7 @@ def top_fields(selection: str) -> set[str]:
 def test_pr_gates_thread_read_asks_for_every_field_the_pull_facts_read() -> None:
     """#2939: pull_facts reads what PULL_FACTS asks for; pr_gate.py's thread read hands it its own
     answer, so it asks for each of those fields too"""
-    whole = pr_gate.pull_field(9)
+    whole = pull_field(9)
     inner = whole[whole.index("{") + 1 : whole.rindex("}")]
-    missing = top_fields(triage.PULL_FACTS) - top_fields(inner)
+    missing = top_fields(item_facts.PULL_FACTS) - top_fields(inner)
     assert not missing, f"pr_gate.py's thread read lacks {sorted(missing)}"

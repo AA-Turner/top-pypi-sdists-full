@@ -91,14 +91,22 @@ struct SolverConfigBase {
     // the Config: the first start that fails or reaches the target raises it,
     // and every start's engine checks it once a step. Not for a caller to
     // set: a flag set from outside is replaced when there is more than one
-    // start, and a solver on the engine's own multi-start never reads it.
-    // Null in any other solve.
+    // start. A use case's solve(problem, calculator) shares it with its engine
+    // too, whichever way its default solve runs the starts: a solve on a
+    // caller's picks goes through solve_parallel_starts. Null in any other
+    // solve.
     std::shared_ptr<std::atomic<bool>> stop_flag;
 
     // The construction portfolio (ConstructionSettings::portfolio and
     // portfolio_seconds, construct/construction_extension.hpp). Off by default.
     ConstructionPortfolioMode construction_portfolio = ConstructionPortfolioMode::Off;
     double construction_portfolio_seconds = 0.0;
+
+    // The caller's move libraries and their share of all steps
+    // (CustomMoveSettings::libraries and library_share,
+    // move/custom/move_library.hpp). None by default.
+    std::vector<const MoveLibrary*> move_libraries;
+    double move_library_share = 0.1;
     // Internal to solve_parallel_starts, which sets it on each start's copy
     // of the Config (ConstructionSettings::start). 0 in any other solve.
     int start_index = 0;
@@ -217,6 +225,16 @@ struct HasConstructionPortfolio<
                             decltype(std::declval<const Config&>().construction_portfolio_seconds)>>
     : std::true_type {};
 
+// Whether a Config carries the move libraries: every Config on
+// SolverConfigBase, and one that declares both settings itself.
+template <typename Config, typename = void>
+struct HasMoveLibraries : std::false_type {};
+template <typename Config>
+struct HasMoveLibraries<Config,
+                        std::void_t<decltype(std::declval<const Config&>().move_libraries),
+                                    decltype(std::declval<const Config&>().move_library_share)>>
+    : std::true_type {};
+
 // Whether a Config carries started_at: every Config on SolverConfigBase, and
 // one that declares it itself.
 template <typename Config, typename = void>
@@ -317,6 +335,10 @@ Settings settings_from(const Config& config) {
     if constexpr (detail::HasStartedAt<Config>::value) {
         settings.stop.started_at = config.started_at;
     }
+    if constexpr (detail::HasMoveLibraries<Config>::value) {
+        settings.custom_moves.libraries = config.move_libraries;
+        settings.custom_moves.library_share = config.move_library_share;
+    }
     if constexpr (detail::HasSolverConfigBase<Config>::value) {
         settings.construction.start = config.start_index;
         settings.construction.prebuilt = config.construction_prebuilt;
@@ -353,7 +375,10 @@ Settings settings_from(const Config& config) {
 
 // Independent parallel starts of a use case's own single-start solve, for a
 // solver the engine's Solver::solve_multistart cannot serve: one that registers
-// custom operators, or whose Settings capture the problem they search.
+// custom operators, or whose Settings capture the problem they search. A solve
+// on a caller's constraint picks runs its starts here as well
+// (optimaru/python/constraint_binding.hpp, solve_starts), in every use case but
+// food packaging, whose starts meet between its searches.
 //
 // Start i runs solve_one(start_config, candidate, i) on a copy of `problem`,
 // where start_config is `config` with seed + i, one start, the run's stop flag
@@ -425,7 +450,10 @@ void solve_parallel_starts(const Config& config, Problem& problem, const SolveOn
     for (std::size_t i = 1; i < candidates.size(); ++i) {
         if (candidates[i].score > candidates[best].score) best = i;
     }
-    problem = std::move(candidates[best]);
+    // Copied, not moved: the problem keeps the storage of its elements, so one a
+    // caller took before the solve (a Python object refers to it) reads the
+    // solution afterwards, as it does after a single start.
+    problem = candidates[best];
 }
 
 }  // namespace optimaru

@@ -217,6 +217,11 @@ WORKSPACE_WRITE_DENIED = "workspace_write_denied"
 #: so NOTHING was queued. A definite answer, unlike a lost acknowledgement.
 GENERATION_PAUSED = "generation_paused"
 
+#: The same refusal for ONE workspace (`probe workspace generation <workspace> off`): the
+#: team's generation still runs, so never report it as the team paused. The server's message
+#: says where to turn it on.
+WORKSPACE_GENERATION_OFF = "workspace_generation_off"
+
 
 class WorkspaceLockedError(ScopeError):
     """403 - the credential is fine; this WORKSPACE restricts who may edit it.

@@ -4,9 +4,11 @@ Not for direct use: `optimaru.modeling` checks a model and calls these with its
 description (a dict). Only `SolverConfig` and `AcceptorType` are re-exported there.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum
 from typing import Any
+
+from optimaru.moves import MoveLibrary
 
 MEDIUM_UNIT: float
 
@@ -20,7 +22,7 @@ class AcceptorType(Enum):
     RECORD_TO_RECORD_TRAVEL = ...
 
 class SolverConfig:
-    """The engine settings of a Python model, by stage of the solve: ``stop``, ``perturbation``, ``strategies``, ``moves``, ``selection``, ``acceptance``, ``ruin_recreate``, ``run``.
+    """The engine settings of a Python model, by stage of the solve: ``stop``, ``perturbation``, ``strategies``, ``custom_moves``, ``moves``, ``selection``, ``acceptance``, ``ruin_recreate``, ``run``.
 
     Read and write a setting as ``config.<group>.<name>``, or give whole groups when making it:
     ``SolverConfig(stop={"time_limit_seconds": 10})``. See `optimaru._config`."""
@@ -31,6 +33,7 @@ class SolverConfig:
         stop: dict[str, object] | None = None,
         perturbation: dict[str, object] | None = None,
         strategies: dict[str, object] | None = None,
+        custom_moves: dict[str, object] | None = None,
         moves: dict[str, object] | None = None,
         selection: dict[str, object] | None = None,
         acceptance: dict[str, object] | None = None,
@@ -90,6 +93,19 @@ class SolverConfig:
 
     strategies: Strategies
     """A step's move: built-in strategies, each with its weight as its share of steps."""
+
+    class CustomMoves:
+        """``config.custom_moves``: A step's move: your own moves in C++ (`optimaru.moves`), by their share of all steps."""
+
+        libraries: Sequence[MoveLibrary]
+        """Moves of your own in C++: what `optimaru.moves.build` and `optimaru.moves.load`
+        return. None by default. See docs/move-libraries.md."""
+        library_share: float
+        """The part of all steps, 0 to 1, that the libraries' moves take together (0.1); the
+        other moves share the rest as they would without a library."""
+
+    custom_moves: CustomMoves
+    """A step's move: your own moves in C++ (`optimaru.moves`), by their share of all steps."""
 
     class Moves:
         """``config.moves``: A step's move: the small moves on the steps left, each by its relative weight (0 turns a move off)."""
@@ -155,7 +171,9 @@ class SolverConfig:
 
         random_seed: int
         parallel_solver_count: int
-        """Must be 1: a Python model is solved single-start."""
+        """Independent starts, each on a thread of its own; the best one wins. More than 1 needs a
+        native copy of every constraint (`optimaru.modeling.Model.constraint`): Python functions
+        run one at a time."""
         full_assert: bool
         on_new_best: Callable[[int, Any], None] | None
         """Called as on_new_best(step, score); `optimaru.modeling.solve` hands it a

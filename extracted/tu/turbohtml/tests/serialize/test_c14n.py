@@ -3,7 +3,7 @@ from __future__ import annotations
 import pickle  # ruff:ignore[suspicious-pickle-import]  # round-tripping this test's own bytes
 from functools import partial
 from io import BytesIO
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 from xml.etree import (  # ruff:ignore[suspicious-xml-etree-import]  # parsing turbohtml's own output, not untrusted input
     ElementTree as ET,
 )
@@ -428,6 +428,60 @@ def test_inclusive_ns_prefixes_matches_within_a_longer_list() -> None:
     assert node.canonicalize(Canonical(exclusive=True, inclusive_ns_prefixes=("xlink", "extra"))) == (
         b'<g xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><rect></rect></g>'
     )
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "message"),
+    [
+        pytest.param(
+            Canonical(inclusive_ns_prefixes=cast("tuple[str, ...]", None)),
+            TypeError,
+            "inclusive_ns_prefixes must be a tuple of str, not NoneType",
+            id="none",
+        ),
+        pytest.param(
+            Canonical(exclusive=True, inclusive_ns_prefixes=cast("tuple[str, ...]", ["xlink"])),
+            TypeError,
+            "inclusive_ns_prefixes must be a tuple of str, not list",
+            id="list",
+        ),
+        pytest.param(
+            Canonical(exclusive=True, inclusive_ns_prefixes=cast("tuple[str, ...]", "xlink")),
+            TypeError,
+            "inclusive_ns_prefixes must be a tuple of str, not str",
+            id="str",
+        ),
+        pytest.param(
+            Canonical(exclusive=True, inclusive_ns_prefixes=cast("tuple[str, ...]", (5,))),
+            TypeError,
+            "inclusive_ns_prefixes must hold only str, not int",
+            id="int-member",
+        ),
+        pytest.param(
+            Canonical(exclusive=True, inclusive_ns_prefixes=("\ud800",)),
+            UnicodeEncodeError,
+            "surrogates not allowed",
+            id="lone-surrogate-member",
+        ),
+    ],
+)
+def test_inclusive_ns_prefixes_of_another_type_raises(options: Canonical, error: type[Exception], message: str) -> None:
+    with pytest.raises(error, match=message):
+        _one("<svg><g/></svg>", "g").canonicalize(options)
+
+
+@pytest.mark.parametrize(
+    ("version", "error", "message"),
+    [
+        pytest.param("2.0", ValueError, r"version must be \"1.0\" or \"1.1\", got '2.0'", id="unknown-label"),
+        pytest.param(1.1, TypeError, "version must be a str, not float", id="float"),
+    ],
+)
+def test_canonical_version_outside_the_two_labels_raises(
+    version: str | float, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error, match=message):
+        _one("<svg><g/></svg>", "g").canonicalize(Canonical(version=cast("Literal['1.0', '1.1']", version)))
 
 
 def test_exclusive_nested_use_renders_prefix_once() -> None:
@@ -2774,3 +2828,158 @@ def test_xml_c14n_namespaced_documents_keep_their_canonical_form(
     source: str, expected: bytes, *, exclusive: bool
 ) -> None:
     assert parse_xml(source).canonicalize(Canonical(exclusive=exclusive)) == expected
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_left_out_apex_inherited_xml_attribute_allowance(version: Literal["1.0", "1.1"]) -> None:
+    content = parse(f'<x"y id=content xml:lang="{"a" * 1000}">{"<p class=c>" * 300}').select_one("#content")
+    assert content is not None
+    with pytest.raises(ValueError, match="namespace declarations repeated"):
+        content.canonicalize(Canonical(version=version))
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_writable_apex_keeps_inherited_xml_attribute_once(version: Literal["1.0", "1.1"]) -> None:
+    language = "a" * 1000
+    content = parse(f'<x-y id=content xml:lang="{language}">{"<p>" * 300}</x-y>').select_one("#content")
+    assert content is not None
+    assert content.canonicalize(Canonical(version=version)) == (
+        f'<x-y id="content" xml:lang="{language}">{"<p></p>" * 300}</x-y>'.encode()
+    )
+
+
+def test_scoped_apex_inherits_xml_attribute() -> None:
+    parent = parse('<div xmlns:p="urn:p" xml:lang="en"><p:a>x</p:a></div>').select_one("div")
+    assert parent is not None
+    assert parent.children[0].canonicalize() == b'<p:a xmlns:p="urn:p" xml:lang="en">x</p:a>'
+
+
+def _xml_left_out_apex(ancestor: str, child: dict[str, str]) -> Element:
+    holder = parse_xml(f'<r xmlns:p="urn:p" {ancestor}><s/></r>').select_one("s")
+    assert holder is not None
+    left_out = Element("1a", children=[Element("b", child) for _ in range(300)])
+    holder.append(left_out)
+    return left_out
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+def test_xml_left_out_apex_inherited_xml_attribute_allowance(version: Literal["1.0", "1.1"]) -> None:
+    left_out = _xml_left_out_apex(f'xml:lang="{"a" * 1000}"', {"c": "c"})
+    with pytest.raises(ValueError, match="namespace declarations repeated"):
+        left_out.canonicalize(Canonical(version=version))
+
+
+def test_scoped_left_out_apex_inherited_xml_attribute_allowance() -> None:
+    content = _one(f'<x"y id=content xmlns:p="urn:p" xml:lang="{"a" * 1000}">{"<p:a></p:a>" * 300}', "#content")
+    with pytest.raises(ValueError, match="namespace declarations repeated"):
+        content.canonicalize()
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda: _one(
+                f'<x"y id=content xml:base="http://e/{"a" * 1000}/">{"<p class=c xml:base=b></p>" * 300}', "#content"
+            ),
+            id="html",
+        ),
+        pytest.param(
+            lambda: _xml_left_out_apex(f'xml:base="http://e/{"a" * 1000}/"', {"c": "c", "xml:base": "b"}), id="xml"
+        ),
+    ],
+)
+def test_left_out_apex_joined_base_allowance(build: Callable[[], Node]) -> None:
+    with pytest.raises(ValueError, match="namespace declarations repeated"):
+        build().canonicalize(Canonical(version="1.1"))
+
+
+_CLONED_FORMATTING: Final[str] = "<p><b>x</p>y</b>" * 5
+_SHORT_LANGUAGE: Final[str] = "a" * 1000
+
+
+def _xml_left_out_apex_with_clones() -> Node:
+    holder = parse_xml(f'<r xmlns:p="urn:p" xml:lang="{_SHORT_LANGUAGE}"><s/></r>').select_one("s")
+    assert holder is not None
+    holder.append(_one(f'<x"y id=content>{_CLONED_FORMATTING}', "#content"))
+    return holder.children[0]
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1"])
+@pytest.mark.parametrize(
+    ("build", "declared"),
+    [
+        pytest.param(
+            lambda: _one(f'<x"y id=content xml:lang="{_SHORT_LANGUAGE}">{_CLONED_FORMATTING}', "#content"),
+            "",
+            id="html",
+        ),
+        pytest.param(_xml_left_out_apex_with_clones, ' xmlns:p="urn:p"', id="xml"),
+    ],
+)
+def test_left_out_apex_charges_inherited_xml_attribute_of_a_clone_once(
+    build: Callable[[], Node], declared: str, version: Literal["1.0", "1.1"]
+) -> None:
+    # each reopened <b> is a parser clone standing in for the left-out apex: its inherited xml:lang is charged to the
+    # namespace allowance, so charging it again as cloned output refused this small document
+    language = f'xml:lang="{_SHORT_LANGUAGE}"'
+    expected = f"<p{declared} {language}><b>x</b></p><b{declared} {language}>y</b>" * 5
+    assert build().canonicalize(Canonical(version=version)) == expected.encode()
+
+
+_LONG_LANGUAGE: Final[str] = "a" * (70 * 1024)
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        pytest.param(
+            lambda: _one(f'<div xml:lang="{_LONG_LANGUAGE}"><p id=t>x</p></div>', "#t"),
+            f'<p id="t" xml:lang="{_LONG_LANGUAGE}">x</p>',
+            id="html",
+        ),
+        pytest.param(
+            lambda: _one(f'<div xmlns:p="urn:p" xml:lang="{_LONG_LANGUAGE}"><p:a id=t>x</p:a></div>', "#t"),
+            f'<p:a xmlns:p="urn:p" id="t" xml:lang="{_LONG_LANGUAGE}">x</p:a>',
+            id="html-scoped",
+        ),
+        pytest.param(
+            lambda: _xml_root(f'<r xmlns:p="urn:p" xml:lang="{_LONG_LANGUAGE}"><p:x/></r>').children[0],
+            f'<p:x xmlns:p="urn:p" xml:lang="{_LONG_LANGUAGE}"></p:x>',
+            id="xml",
+        ),
+    ],
+)
+def test_apex_writes_long_inherited_xml_attribute_once(build: Callable[[], Node], expected: str) -> None:
+    assert build().canonicalize() == expected.encode()
+
+
+def test_scoped_escaped_namespace_copy_has_allowance() -> None:
+    source = f'<x@y xmlns:q="urn:{"&amp;" * 1000}">{"<p q:z=1>" * 2500}'
+    with pytest.raises(ValueError, match="namespace declarations repeated"):
+        parse(source).canonicalize()
+
+
+def test_cloned_attributes_and_namespace_copies_share_allowance() -> None:
+    source = f'<x@y xmlns:q="urn:{"u" * 800}"><p q:z><b class="{"c" * 800}">x{"<p>x" * 300}'
+    with pytest.raises(ValueError, match="allowance"):
+        parse(source).canonicalize()
+
+
+def test_left_out_namespace_scheme_is_checked_once(work_steps: WorkSteps) -> None:
+    work_steps.assert_linear(lambda size: _shadowed_namespace(size, size), (100, 400))
+
+
+def _shadowed_namespace(length: int, children: int) -> Callable[[], bytes]:
+    record = parse_xml('<record xmlns="urn:x"/>')
+    assert record.root is not None
+    record.root.append(_one(f'<a"b xmlns:p="x{"." * length}:z"><a"c xmlns:p="urn:x">{"<p>" * children}', "body"))
+    return record.canonicalize
+
+
+def test_shadowed_namespace_does_not_affect_canonical_bytes() -> None:
+    assert (
+        _shadowed_namespace(1000, 2)()
+        == _shadowed_namespace(1, 2)()
+        == (b'<record xmlns="urn:x"><body><p xmlns:p="urn:x"></p><p xmlns:p="urn:x"></p></body></record>')
+    )

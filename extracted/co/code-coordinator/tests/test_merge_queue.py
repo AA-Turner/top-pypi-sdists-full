@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -8921,7 +8922,15 @@ class TestReconcileHumanRequiredConflictLatch:
     HUMAN_REQUIRED escalations build their message as
     ``f"{existing_error}; ..."``, so the original conflict wording can
     survive into a message whose actual cause was never a mergeability
-    question at all."""
+    question at all.
+
+    #4476 review: a CI-fix latch (retry cap, no-op streak, sealed-confined)
+    is equally not a mergeability question, and — unlike the conflict-side
+    causes above — is excluded unconditionally rather than by text
+    reclassification. A latch with NO recognizable marker at all (a legacy
+    pre-#4476 row) is eligible only with positive board evidence that a
+    conflict-fix actually ran for the entry; text alone can't distinguish a
+    legacy conflict-retry-cap latch from a legacy CI-fix latch."""
 
     def test_unparks_human_required_conflict_latch_when_now_mergeable(self, coord_db) -> None:
         entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
@@ -9092,6 +9101,386 @@ class TestReconcileHumanRequiredConflictLatch:
         reloaded = load_queue()[0]
         assert reloaded.state == PENDING
         assert reloaded.error is None
+
+    def test_unparks_marker_tagged_retry_cap_latch_despite_stale_ci_text(
+        self, coord_db,
+    ) -> None:
+        """#4476: a retry-cap latch is recognized by its own
+        ``CONFLICT_RETRY_CAP_PREFIX`` marker — written by
+        :func:`mq.mark_conflict_retry_cap_latch` — regardless of whether the
+        embedded original text classifies as "rebaseable" on its own. Here
+        the entry's `error` was overwritten with an unrelated stale
+        ``checks_pending`` message (quadraui#3799's exact shape) BEFORE the
+        retry cap hit, so `classify_conflict` alone would read "unknown"
+        and skip it forever; the marker makes it eligible anyway."""
+        entry = _q("a", state=CONFLICT, pr=100)
+        entry.error = "CI running: build, test (ubuntu-latest)"
+        mq.mark_conflict_retry_cap_latch(entry)
+        assert mq.is_conflict_retry_cap_latch(entry.error)
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert len(events) == 1
+        assert events[0].kind == "reopened"
+        reloaded = load_queue()[0]
+        assert reloaded.state == PENDING
+        assert reloaded.error is None
+
+    def test_legacy_latch_with_no_recorded_reason_stays_parked_without_evidence(
+        self, coord_db,
+    ) -> None:
+        """#4476 review: a row latched HUMAN_REQUIRED before the retry-cap
+        marker existed has `error` left holding whatever unrelated text was
+        there when some earlier HUMAN_REQUIRED setter transitioned it
+        without rewriting it (quadraui#3799's actual observed state:
+        `error='CI running: ...'`). `classify_conflict` reads this as
+        "unknown", and it carries none of the other recognized non-
+        mergeability/give-up/permission/ci-fix markers either —
+        ``_human_required_reason_known`` is ``False``. This generic text is
+        EXACTLY as plausibly a legacy ci-fix latch (never a mergeability
+        question) as a legacy conflict-retry-cap latch — text alone can't
+        tell them apart — so it is only treated as eligible with positive
+        evidence a conflict-fix actually ran for this entry
+        (:func:`mq.conflict_fix_ever_ran`). With no board
+        saved at all (the default here), there is no such evidence, so the
+        row stays parked rather than risking the CI-fix flapping/wasted-
+        worker outcome a blanket unpark would otherwise reproduce."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "CI running: build, test (ubuntu-latest)"
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == "CI running: build, test (ubuntu-latest)"
+
+    def test_unparks_legacy_latch_once_a_prior_conflict_fix_is_evidenced(
+        self, coord_db,
+    ) -> None:
+        """#4476 review: the same ambiguous legacy shape as the test above
+        — but now the board actually records a failed conflict-fix attempt
+        for this entry (``has_prior_conflict_fix`` reads ``True``), so the
+        text really was a conflict-retry-cap latch after all. That positive
+        evidence is what makes the unknown-reason fallback eligible — never
+        the stale text by itself."""
+        from coord.models import Assignment, Board
+        from coord.state import save_board
+
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "CI running: build, test (ubuntu-latest)"
+        save_queue([entry])
+
+        board = Board()
+        board.completed.append(Assignment(
+            machine_name="m", repo_name="api", issue_number=1, issue_title="x",
+            type="conflict-fix", review_of_assignment_id="a", status="failed",
+        ))
+        save_board(board)
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert len(events) == 1
+        assert events[0].kind == "reopened"
+        reloaded = load_queue()[0]
+        assert reloaded.state == PENDING
+        assert reloaded.error is None
+
+    def test_unparks_legacy_latch_whose_conflict_fix_finished_done(
+        self, coord_db,
+    ) -> None:
+        """quadraui#3799's actual shape: the conflict-fix finished ``done``
+        with a dispatch-time error that differs from the stale
+        ``CI running: ...`` text now on the row. ``has_prior_conflict_fix``
+        reads that as "cap not consumed", but a conflict-fix still ran for
+        the entry, which is the evidence the legacy fallback needs."""
+        from coord.models import Assignment, Board
+        from coord.state import save_board
+
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "CI running: build, test (ubuntu-latest)"
+        save_queue([entry])
+
+        board = Board()
+        board.completed.append(Assignment(
+            machine_name="m", repo_name="api", issue_number=1, issue_title="x",
+            type="conflict-fix", review_of_assignment_id="a", status="done",
+            briefing="Reason: Pull request #100 is not mergeable\n",
+        ))
+        save_board(board)
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert len(events) == 1
+        assert events[0].kind == "reopened"
+        reloaded = load_queue()[0]
+        assert reloaded.state == PENDING
+        assert reloaded.error is None
+
+    def test_legacy_ci_failed_latch_with_ci_fix_dispatches_stays_parked(
+        self, coord_db,
+    ) -> None:
+        """A ``CI failed: ...`` leftover on an entry that has had ci-fix
+        dispatches is as likely a legacy ci-fix cap latch as a conflict
+        one, so a done conflict-fix earlier in the entry's life is not
+        enough to unpark it."""
+        from coord.models import Assignment, Board
+        from coord.state import save_board
+
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "CI failed: test (ubuntu-latest)"
+        entry.ci_fix_dispatches = 2
+        save_queue([entry])
+
+        board = Board()
+        board.completed.append(Assignment(
+            machine_name="m", repo_name="api", issue_number=1, issue_title="x",
+            type="conflict-fix", review_of_assignment_id="a", status="done",
+        ))
+        save_board(board)
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == "CI failed: test (ubuntu-latest)"
+
+    def test_legacy_latch_ignores_conflict_fix_for_another_entry(
+        self, coord_db,
+    ) -> None:
+        """Evidence must belong to this entry: a conflict-fix for a
+        different merge entry does not unpark it."""
+        from coord.models import Assignment, Board
+        from coord.state import save_board
+
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "CI running: build, test (ubuntu-latest)"
+        save_queue([entry])
+
+        board = Board()
+        board.completed.append(Assignment(
+            machine_name="m", repo_name="api", issue_number=1, issue_title="x",
+            type="conflict-fix", review_of_assignment_id="other", status="done",
+        ))
+        save_board(board)
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert load_queue()[0].state == mq.HUMAN_REQUIRED
+
+    def test_leaves_ci_fix_retry_cap_latch_parked_even_when_mergeable(
+        self, coord_db,
+    ) -> None:
+        """#4476 review: a spent ci-fix retry cap is never a mergeability
+        question — `check_pr_mergeable` reports GitHub's content-conflict
+        computation, which says nothing about whether CI itself would now
+        pass. Unparking this would just flap straight back to
+        HUMAN_REQUIRED on the very next tick, since the cap is still
+        spent."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = (
+            f"{mq.CI_FIX_RETRY_CAP_PREFIX} (3/3) — manual resolution "
+            "required (CI failed: tui + win (build, test, clippy))"
+        )
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == entry.error
+
+    def test_leaves_ci_fix_noop_streak_latch_parked_even_when_mergeable(
+        self, coord_db,
+    ) -> None:
+        """#4476 review: a consecutive-no-op-streak ci-fix latch is the
+        SAME shape — it reports a worker-attribution problem, not a
+        mergeability one."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = (
+            f"3 {mq.CI_FIX_NOOP_STREAK_SIGNAL} — not attributable to this "
+            "branch, manual resolution required (CI failed: lint)"
+        )
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == entry.error
+
+    def test_leaves_ci_fix_sealed_confined_latch_parked_even_when_mergeable(
+        self, coord_db,
+    ) -> None:
+        """#4476 review: a sealed-confined ci-fix give-up is the worst case
+        to unpark wrongly — its own text says retrying can never resolve
+        it, so a blind unpark here would go on to dispatch a fresh ci-fix
+        worker against a failure it is structurally forbidden to fix."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = (
+            f"needs a design decision: {mq.CI_FIX_SEALED_CONFINED_SIGNAL}"
+            "(s) (tests/acceptance/foo.rs) — a ci-fix worker reported this "
+            "itself and stopped rather than attempt a fix it isn't "
+            "authorized to make; never fixable by retrying"
+        )
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == entry.error
+
+    def test_leaves_permission_latch_untouched_even_though_unmarked(
+        self, coord_db,
+    ) -> None:
+        """#4476: a permission/protection latch must stay parked — it is
+        never eligible just because it predates the retry-cap marker. This
+        is the negative case the two tests above must NOT also catch:
+        `classify_conflict` reads this text as "human", so
+        ``_human_required_reason_known`` is ``True`` and the ordinary
+        exclusion below still applies."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = "GraphQL: protected branch rules violation"
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+        assert reloaded.error == "GraphQL: protected branch rules violation"
+
+    def test_leaves_truly_blank_latch_untouched(self, coord_db) -> None:
+        """A HUMAN_REQUIRED entry with NO `error` at all (``None``) is left
+        alone — there is nothing even hinting at a mergeability question,
+        as opposed to one whose text was simply overwritten by something
+        unrelated. Pre-#4476 behaviour, preserved."""
+        entry = _q("a", state=mq.HUMAN_REQUIRED, pr=100)
+        entry.error = None
+        save_queue([entry])
+
+        gh = FakeGh(mergeable_results={100: True})
+        events = mq.reconcile_conflict_entries(gh)
+
+        assert events == []
+        assert gh.mergeable_calls == []
+        reloaded = load_queue()[0]
+        assert reloaded.state == mq.HUMAN_REQUIRED
+
+
+class TestConflictRetryCapLatchMarker:
+    """#4476: the conflict-fix retry-cap transition must write a
+    recognizable reason onto ``entry.error`` and stamp ``last_attempt`` —
+    the ONE helper (:func:`mq.mark_conflict_retry_cap_latch`) both
+    ``coord.commands.merge._dispatch_conflict_fixes`` and
+    ``coord.board_doctor_permissions.sweep_dispatch_conflict_fix`` use for
+    this exact transition."""
+
+    def test_records_marker_and_timestamp(self) -> None:
+        entry = _q("a", state=CONFLICT, pr=100)
+        entry.error = "Pull request #100 is not mergeable"
+        before = time.time()
+
+        mq.mark_conflict_retry_cap_latch(entry)
+
+        assert entry.state == mq.HUMAN_REQUIRED
+        assert entry.error.startswith(mq.CONFLICT_RETRY_CAP_PREFIX)
+        assert "Pull request #100 is not mergeable" in entry.error
+        assert mq.is_conflict_retry_cap_latch(entry.error)
+        assert entry.last_attempt is not None
+        assert entry.last_attempt >= before
+
+    def test_records_marker_when_no_prior_error(self) -> None:
+        entry = _q("a", state=CONFLICT, pr=100)
+        entry.error = None
+
+        mq.mark_conflict_retry_cap_latch(entry)
+
+        assert entry.state == mq.HUMAN_REQUIRED
+        assert entry.error == mq.CONFLICT_RETRY_CAP_PREFIX
+        assert mq.is_conflict_retry_cap_latch(entry.error)
+        assert entry.last_attempt is not None
+
+    def test_is_conflict_retry_cap_latch_false_for_unrelated_text(self) -> None:
+        assert mq.is_conflict_retry_cap_latch("CI running: build, test") is False
+        assert mq.is_conflict_retry_cap_latch("GraphQL: protected branch") is False
+        assert mq.is_conflict_retry_cap_latch(None) is False
+
+
+class TestIsCiFixHumanLatch:
+    """#4476 review: ``is_ci_fix_human_latch`` must recognize every
+    ``HUMAN_REQUIRED`` reason ``coord.commands.merge._dispatch_ci_fixes``
+    writes — the retry cap, the no-op streak, and the sealed-confined
+    give-up — so none of them are ever mistaken for a conflict latch."""
+
+    def test_recognizes_retry_cap_text(self) -> None:
+        assert mq.is_ci_fix_human_latch(
+            f"{mq.CI_FIX_RETRY_CAP_PREFIX} (3/3) — manual resolution "
+            "required (CI failed: tui + win)"
+        )
+
+    def test_recognizes_noop_streak_text(self) -> None:
+        assert mq.is_ci_fix_human_latch(
+            f"3 {mq.CI_FIX_NOOP_STREAK_SIGNAL} — not attributable to this "
+            "branch, manual resolution required (CI failed: lint)"
+        )
+
+    def test_recognizes_sealed_confined_text(self) -> None:
+        assert mq.is_ci_fix_human_latch(
+            f"needs a design decision: {mq.CI_FIX_SEALED_CONFINED_SIGNAL}"
+            "(s) (tests/acceptance/foo.rs) — never fixable by retrying"
+        )
+
+    def test_false_for_unrelated_text(self) -> None:
+        assert mq.is_ci_fix_human_latch("Pull request #100 is not mergeable") is False
+        assert mq.is_ci_fix_human_latch("GraphQL: protected branch") is False
+        assert mq.is_ci_fix_human_latch(None) is False
+
+    def test_false_for_conflict_retry_cap_text(self) -> None:
+        """The two retry-cap markers must never cross-match — a
+        conflict-fix retry cap (``"conflict-fix retry cap hit"``) is a
+        distinct phrase from a ci-fix retry cap (``"ci-fix retry cap
+        hit"``)."""
+        assert mq.is_ci_fix_human_latch(mq.CONFLICT_RETRY_CAP_PREFIX) is False
+
+    def test_human_required_reason_known_true_for_every_ci_fix_shape(self) -> None:
+        """``_human_required_reason_known`` must recognize these as a KNOWN
+        reason too, even though :func:`mq.reconcile_conflict_entries`
+        itself never relies on that path to exclude them (it checks
+        ``is_ci_fix_human_latch`` explicitly, first)."""
+        assert mq._human_required_reason_known(
+            f"{mq.CI_FIX_RETRY_CAP_PREFIX} (3/3) — manual resolution required"
+        )
+        assert mq._human_required_reason_known(
+            f"3 {mq.CI_FIX_NOOP_STREAK_SIGNAL} — manual resolution required"
+        )
+        assert mq._human_required_reason_known(
+            f"needs a design decision: {mq.CI_FIX_SEALED_CONFINED_SIGNAL}(s)"
+        )
 
 
 class TestConflictFixActuallyGaveUp:

@@ -44,6 +44,9 @@ classifiers = [
 ]
 dependencies = [
     "torch>=2.1",
+    # Signed kernel object store (tkv/kernels/_kernel_store.py) verifies ed25519
+    # release manifests out of the box on a default install.
+    "cryptography>=41",
     # The CuTeDSL kernel stack (NVIDIA cutlass-dsl + quack + tvm-ffi). turbo-attn's
     # own prefill kernels are written in CuTeDSL, and the package is GPU-first:
     # every GPU serving path needs these. `import tkv` itself does not import
@@ -81,9 +84,8 @@ Changelog = "https://github.com/arbicity/turbo-attn/releases"
 
 [project.optional-dependencies]
 codebook = ["scipy>=1.10"]
-# The kernel object store (tkv/kernels/_kernel_store.py) verifies signed release
-# manifests with ed25519. Reads and writes use the standard library.
-store = ["cryptography>=41"]
+# Backwards-compat empty extra: cryptography>=41 is now in core dependencies.
+store = []
 triton = ["triton>=3.0"]
 # Indexed chunk KDA uses the FLA 0.5 chunk primitives.
 kda = ["fla-core>=0.5.2,<0.6"]
@@ -204,6 +206,7 @@ include = ["tkv*"]
 # PEP 561: the package ships inline annotations, so type checkers use them.
 "tkv" = ["py.typed"]
 "tkv.kernels" = ["*.cu", "*.cuh", "*.h", "*.cpp"]
+"tkv.kernels.mamba2" = ["*.cu"]
 # BSD-3-Clause obliges a redistribution of the vendored flash_attn.cute
 # support modules to carry their license text; UPSTREAM.md is the per-file
 # provenance / patch ledger those modules' in-file notices point at.

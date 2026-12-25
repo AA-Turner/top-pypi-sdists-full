@@ -419,6 +419,9 @@ static PyObject *ucs4_trimmed(const Py_UCS4 *value, Py_ssize_t len) {
     while (end > start && is_space(value[end - 1])) {
         end--;
     }
+    if (start == end) { /* an empty run may have no buffer, and C leaves NULL + 0 undefined */
+        return PyUnicode_New(0, 0);
+    }
     return ucs4_to_str(value + start, end - start);
 }
 
@@ -427,7 +430,7 @@ static PyObject *ucs4_trimmed(const Py_UCS4 *value, Py_ssize_t len) {
    (<description><![CDATA[<p>...</p>]]></description>), and the field's value is that markup verbatim, as an escaped
    description's is. NULL only on the excluded allocation-failure path. */
 static PyObject *node_text_trimmed(th_tree *tree, th_node *node) {
-    sbuf buffer = {NULL, 0, 0, 0, 0, NULL};
+    sbuf buffer = {0};
     for (th_node *child = node->first_child; child != NULL; child = preorder_next(child, node)) {
         if (child->type != TH_NODE_TEXT && child->type != TH_NODE_CDATA) {
             continue;
@@ -963,7 +966,7 @@ static PyObject *atom_xhtml_text(ns_index *ns, th_node *node, int binary) {
     if (!valid) {
         return node_text_trimmed(tree, node);
     }
-    sbuf out = {NULL, 0, 0, 0, 0, NULL};
+    sbuf out = {0};
     xhtml_ns scope = {ns, div, NULL, 0, 0, NULL, 0, 0};
     Py_ssize_t copied = 0;
     Py_ssize_t *spend = &copied;

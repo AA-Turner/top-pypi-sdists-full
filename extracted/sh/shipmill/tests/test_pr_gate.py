@@ -15,7 +15,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import ModuleType
 from typing import Any, NoReturn
 
@@ -23,12 +23,29 @@ import pytest
 
 from shipmill import question_family
 from shipmill.agent_marker import MARKER, marked
-from shipmill.classify import Base, RepoPath, classify_change, classify_paths
+from shipmill.commands import decide_classify
+from shipmill.commands.decide_classify import Reads
 from shipmill.config import loads
-from shipmill.github import FileChange, SpecIssue
+from shipmill.domain.gate.check_entries import newest_checks
+from shipmill.domain.gate.protected import matches, protected_areas
+from shipmill.domain.gate.pull_change import FileChange, RepoPath, SpecIssue
+from shipmill.domain.gate.renumbering import log_change
+from shipmill.domain.gate.renumbering import renumbered as with_ids
+from shipmill.domain.items.pull_plan import plan_problems
+from shipmill.domain.items.pull_text import spec_refs
+from shipmill.domain.measures import thread_answers
+from shipmill.forge.check_reads import rollup_entries
+from shipmill.forge.gate_base import GAINED
+from shipmill.forge.gate_gh import issues_read
+from shipmill.forge.gate_threads import thread_read
 from shipmill.model import CommentRef, ItemRef
+from shipmill.ops import gate_specs
+from shipmill.ops.change_zones import Classification
+from shipmill.ops.classify import classify_change, classify_paths
 from shipmill.policy import Policy
-from shipmill.review import parse as parse_review
+from shipmill.policy.change_base import ChangeBase
+from shipmill.store.merge_base import direction_ids, release_workflows
+from shipmill.store.same_change import same_change
 from shipmill.workflows import events
 
 from . import items, questions, releases, reviews
@@ -36,6 +53,8 @@ from . import test_decide_cli as decide_cli
 from . import threads as thread_texts
 from .conftest import POLICY, copy_tree, no_auto_maintenance
 from .gh_fakes import ARGS, without_include
+from .moved_commands import answer, command
+from .test_area_record import FakeReads
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "github-pr-triage" / "scripts" / "pr_gate.py"
 BOT = "shipmill-demo[bot]"
@@ -652,14 +671,18 @@ def test_a_fix_serving_a_listed_quality_bar_id_is_ready(tmp_path: Path, directed
         assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_a_direction_without_a_quality_bar_section_lists_no_quality_bar_ids(tmp_path: Path) -> None:
+def test_s171_12_changed_a_direction_product_check_refuses_stops_the_gate(tmp_path: Path) -> None:
+    """a missing section, here the quality bar's, listed no id of it until the gate read through
+    `policy.direction`; now each break stops the gate, as `product check` refuses it"""
     barless = DIRECTION.replace("## Quality bar\n\n- Q-1: Fail fast\n", "")
-    assert ids_of({"docs/product.md": barless}) == {"U-1", "G-1", "G-3"}
     work = checkout(tmp_path, {"docs/product.md": barless})
-    assert run_gate(tmp_path, work, {7: pr()}, "--bot-login", BOT).returncode == 0
-    refused = run_gate(tmp_path, work, {7: pr(body=PLAN.replace("G-3", "Q-1"))}, "--bot-login", BOT)
-    assert refused.returncode == 6, refused.stdout
-    assert "  refused: `Serves:` names Q-1, which docs/product.md doesn't list" in refused.stdout
+    proc = run_gate(tmp_path, work, {7: pr()}, "--bot-login", BOT)
+    assert (proc.returncode, proc.stdout) == (2, ""), proc.stderr
+    assert proc.stderr.startswith("pr_gate: docs/product.md:17: missing `## Quality bar`"), proc.stderr
+    assert proc.stderr.endswith(
+        "; the maintainer merges the fix by hand, since the gate passes no pull request until the default "
+        "branch holds it\n"
+    ), proc.stderr
 
 
 def test_s024_7_an_agents_pr_without_a_plan_is_refused(tmp_path: Path, directed: Path) -> None:
@@ -690,8 +713,8 @@ def test_s076_14_kind_and_tests_changed_lines_leave_the_plans_problems_as_they_a
     extended = extended.replace("Kind: fix", f"Kind: {kind}")
     assert extended != body
     ids = frozenset({"G-1", "G-3"})
-    assert gate.plan_problems(extended, ids) == gate.plan_problems(body, ids)
-    assert (gate.plan_problems(extended, ids) == []) == (serves in ("G-3", "quality bar"))
+    assert plan_problems(extended, ids) == plan_problems(body, ids)
+    assert (plan_problems(extended, ids) == []) == (serves in ("G-3", "quality bar"))
 
 
 @pytest.mark.parametrize("serves", ["G-3", "G-2"])
@@ -722,7 +745,7 @@ MEASURED = DIRECTION.replace(
 
 
 def ids_of(files: dict[str, str]) -> frozenset[str]:
-    ids: frozenset[str] = gate.direction_ids(files.get)
+    ids: frozenset[str] = direction_ids(files.get)
     return ids
 
 
@@ -737,21 +760,19 @@ def test_s027_6_the_gate_reads_the_goal_ids_of_a_direction_whose_goals_carry_mea
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-SERVED = MEASURED.replace(">= 5/week\n", ">= 5/week\n  serves: G-2, G-7\n").replace(
-    "- G-3: Ship faster\n  measure: lead_time_median < 2.5d\n", "- G-3: Ship faster\n  serves: G-1\n"
+SERVED = MEASURED.replace(">= 5/week\n", ">= 5/week\n  serves: G-3\n").replace(
+    "- G-3: Ship faster\n  measure: lead_time_median < 2.5d\n", "- G-3: Ship faster\n"
 )
 
 
 def test_s071_11_the_gate_reads_the_ids_of_a_direction_whose_goals_carry_serves_lines() -> None:
-    assert "  serves: G-1\n" in SERVED and "  serves: G-2, G-7\n" in SERVED
+    assert "  serves: G-3\n" in SERVED
     assert ids_of({"docs/product.md": SERVED}) == ids_of({"docs/product.md": MEASURED}) == {"U-1", "G-1", "G-3", "Q-1"}
     moved = DIRECTION.replace("- G-1: Ship\n- G-3: Ship faster\n", "See [Goals](product/goals.md).\n")
-    goals = "## Goals\n\n- G-1: Ship\n  measure: human_touch <= 20%\n  serves: G-4\n- G-3: Ship faster\n  serves: G-2\n"
+    goals = "## Goals\n\n- G-1: Ship\n  measure: human_touch <= 20%\n  serves: G-3\n- G-3: Ship faster\n"
     assert ids_of({"docs/product.md": moved, "docs/product/goals.md": goals}) == {"U-1", "G-1", "G-3", "Q-1"}
-    misplaced = SERVED.replace(
-        "- G-3: Ship faster\n  serves: G-1\n", "- G-3: Ship faster\n  serves: G-1\n  serves: G-2\n"
-    )
-    with pytest.raises(gate.GateError, match=r"not a `- G-<n>: <text>` item"):  # a second one still stops it
+    misplaced = SERVED.replace("  serves: G-3\n", "  serves: G-3\n  serves: G-3\n")
+    with pytest.raises(gate.GateError, match=r"^docs/product.md:16: "):  # a second one still stops it
         ids_of({"docs/product.md": misplaced})
 
 
@@ -783,7 +804,9 @@ def test_s071_11_the_gate_reads_the_ids_of_a_direction_whose_goals_carry_serves_
     ],
 )
 def test_s027_6_the_gate_still_stops_on_any_other_non_item_line(text: str, line: int) -> None:
-    with pytest.raises(gate.GateError, match=rf"^docs/product.md:{line}: not a `- [UGQ]-<n>: <text>` item"):
+    with pytest.raises(
+        gate.GateError, match=rf"^(?:.*; )?docs/product.md:{line}: .*; `.* product check` lists each; .*$"
+    ):
         ids_of({"docs/product.md": text})
 
 
@@ -935,7 +958,7 @@ def test_a_newer_run_in_flight_keeps_the_check_pending(tmp_path: Path) -> None:
 def test_a_run_in_flight_listed_before_an_older_pass_keeps_the_check_pending() -> None:
     """The rollup's order is not the runs' order: a run not started yet still wins"""
     for started in ("0001-01-01T00:00:00Z", None):
-        checks = gate.newest_checks([run_of(None, started), run_of("SUCCESS", "2026-11-08T08:00:00Z")])
+        checks = newest_checks(rollup_entries([run_of(None, started), run_of("SUCCESS", "2026-11-08T08:00:00Z")]))
         assert checks == (gate.Check("test", False, "", "running"),)
 
 
@@ -946,7 +969,7 @@ def test_a_start_with_a_fraction_of_any_length_is_read() -> None:
         ("2026-11-08T07:37:15.1234567Z", "2026-11-08T07:37:16Z"),
         ("2026-11-08T08:37:15+01:00", "2026-11-08T07:37:15.5Z"),
     ):
-        checks = gate.newest_checks([run_of("SUCCESS", newer), run_of("FAILURE", older)])
+        checks = newest_checks(rollup_entries([run_of("SUCCESS", newer), run_of("FAILURE", older)]))
         assert checks == (gate.Check("test", True, "SUCCESS"),), (older, newer)
 
 
@@ -964,12 +987,12 @@ def test_a_status_context_counts_its_newest_state() -> None:
     started = "2026-11-08T08:00:00Z"
     older = {"__typename": "StatusContext", "context": "ci/lint", "state": "FAILURE", "startedAt": started}
     newer = {**older, "state": "SUCCESS", "startedAt": "2026-11-08T09:00:00Z"}
-    assert gate.newest_checks([newer, older]) == (gate.Check("ci/lint", True, "SUCCESS"),)
+    assert newest_checks(rollup_entries([newer, older])) == (gate.Check("ci/lint", True, "SUCCESS"),)
 
 
 def test_a_malformed_start_stops_the_gate() -> None:
     with pytest.raises(gate.GateError, match="startedAt"):
-        gate.newest_checks([run_of("SUCCESS", "yesterday")])
+        newest_checks(rollup_entries([run_of("SUCCESS", "yesterday")]))
 
 
 # D-75 (#963): no pull request lands on a red default branch, save the one that repairs it
@@ -1222,45 +1245,10 @@ def test_1485_the_lanes_release_workflows_are_read_from_every_lane() -> None:
     config = (
         RELEASE_CONFIG + '[lanes.hotfix]\ndispatch = ["publish.yml", "pages.yml"]\n[lanes.dev]\nquiet_minutes = 5\n'
     )
-    assert gate.release_workflows(config, "cfg") == {"publish.yml", "move-major-tag.yml", "pages.yml"}
-    assert gate.release_workflows("", "cfg") == frozenset()
+    assert release_workflows(config, "cfg") == {"publish.yml", "move-major-tag.yml", "pages.yml"}
+    assert release_workflows("", "cfg") == frozenset()
     with pytest.raises(gate.GateError, match="dispatch"):
-        gate.release_workflows('[lanes.stable]\ndispatch = "publish.yml"\n', "cfg")
-
-
-def workflows_310(text: str) -> list[str] | str:
-    """The release and deploy workflows the 3.10 readers find in text, sorted, or "refused", called
-    on the script loaded by its path (gate) in this process, as the loaded script's caller did (#3141)"""
-    try:
-        ws = gate.watch_state()
-        return sorted(gate.release_workflows_310(text, "cfg", ws) | gate.deploy_workflows_310(text, "cfg", ws))
-    except gate.GateError:
-        return "refused"
-
-
-def test_1485_python_310_reads_the_lanes_release_workflows_as_tomllib_does() -> None:
-    """Without tomllib, plain [lanes.<name>] tables are read, and a form it can't read stops the gate"""
-    # S-148-2: a script runs on 3.14 with the package, so the 3.10 readers are called by name
-    configs = [
-        RELEASE_CONFIG,
-        "[lanes.stable]\ndispatch = [\n  'publish.yml',  # PyPI\n  \"pages.yml\",\n]\n",
-        "[lanes.dev]\nquiet_minutes = 5\n",
-        'lanes.stable.dispatch = ["publish.yml"]\n',
-        '[lanes.stable]\ndispatch = "publish.yml"\n',
-        '[lanes.stable]\ndispatch = [\n  # "old.yml",\n  "publish.yml",  # was "nightly.yml"\n]\n',
-        '[lanes.stable]\ndispatch = [  # see [docs]\n  "publish.yml",\n]\n',
-        '[lanes.stable]\ndispatch = ["publish.yml"\n',
-    ]
-    assert [workflows_310(text) for text in configs] == [
-        ["move-major-tag.yml", "publish.yml"],
-        ["pages.yml", "publish.yml"],
-        [],
-        "refused",
-        "refused",
-        ["publish.yml"],
-        ["publish.yml"],
-        "refused",
-    ]
+        release_workflows('[lanes.stable]\ndispatch = "publish.yml"\n', "cfg")
 
 
 # #2198: land dispatches each [environments.<name>] deploy workflow on the release tag, so GitHub
@@ -1293,8 +1281,8 @@ def test_2198_the_deploy_workflow_on_another_event_stays_red(tmp_path: Path, eve
 
 def test_2198_the_environments_deploy_workflows_join_the_lanes_release_workflows() -> None:
     config = DEPLOY_CONFIG + '[environments.prod]\nfrom = "github-pages"\nworkflow = "promote.yml"\n'
-    assert gate.release_workflows(config, "cfg") == {"publish.yml", "deploy.yml", "promote.yml"}
-    assert gate.release_workflows('[environments.docs]\nworkflow = "deploy.yml"\n', "cfg") == {"deploy.yml"}
+    assert release_workflows(config, "cfg") == {"publish.yml", "deploy.yml", "promote.yml"}
+    assert release_workflows('[environments.docs]\nworkflow = "deploy.yml"\n', "cfg") == {"deploy.yml"}
 
 
 @pytest.mark.parametrize(
@@ -1308,32 +1296,7 @@ def test_2198_the_environments_deploy_workflows_join_the_lanes_release_workflows
 )
 def test_2198_a_malformed_environments_table_stops_the_gate(config: str) -> None:
     with pytest.raises(gate.GateError, match="environments"):
-        gate.release_workflows(config, "cfg")
-
-
-def test_2198_python_310_reads_the_environments_deploy_workflows_as_tomllib_does() -> None:
-    """Without tomllib, plain [environments.<name>] tables are read, and a form it can't read stops the gate"""
-    # S-148-2: a script runs on 3.14 with the package, so the 3.10 readers are called by name
-    configs = [
-        DEPLOY_CONFIG,
-        "[environments.docs]\nworkflow = 'deploy.yml'  # Pages\n[environments.prod]\nfrom = \"docs\"\n",
-        'environments.docs.workflow = "deploy.yml"\n',
-        "[environments.docs]\nworkflow = 5\n",
-        '[environments.docs]\nworkflow = ["deploy.yml"]\n',
-        '[environments.docs.extra]\nworkflow = "deploy.yml"\n',
-        '[environments.docs]\nworkflow = """deploy.yml"""\n',
-        '[environments.docs]\nworkflow = "dep\\u006coy.yml"\n',
-    ]
-    assert [workflows_310(text) for text in configs] == [
-        ["deploy.yml", "publish.yml"],
-        ["deploy.yml"],
-        "refused",
-        "refused",
-        "refused",
-        "refused",
-        "refused",
-        "refused",
-    ]
+        release_workflows(config, "cfg")
 
 
 # spec 079: the App's revert of the merge that turned the base red waits for a person below act
@@ -1756,9 +1719,9 @@ ISSUES = {
     13: {"__typename": "Issue", "state": "CLOSED"},
     14: {"__typename": "PullRequest"},
 }
-NO_ISSUE = "  spec: " + gate.NO_ISSUE
+NO_ISSUE = "  spec: " + gate_specs.NO_ISSUE
 MAIN_REFUSED = MAIN_READY.replace("READY", "REFUSED") + NO_ISSUE + "\n"
-NOT_OPEN_REFUSED = MAIN_REFUSED.replace(gate.NO_ISSUE, gate.NOT_OPEN)  # a pair of no open issue (#3441)
+NOT_OPEN_REFUSED = MAIN_REFUSED.replace(gate_specs.NO_ISSUE, gate_specs.NOT_OPEN)  # a pair of no open issue (#3441)
 
 
 def spec_pr(body: str = SPEC_BODY, files: tuple[str, ...] = (SPEC,), **kw: Any) -> dict[str, Any]:
@@ -2192,13 +2155,13 @@ def test_988_a_commit_closing_an_open_issue_with_a_check_anywhere_is_refused(tmp
     ("commit", "reads"),
     [
         pytest.param("Serve it, which fixes #12", ["graphql"], id="an issue with neither, mid-line"),
-        pytest.param("Serve it, which fixes other/repo#12 and closes other/repo#13", ["graphql"], id="another repo"),
+        pytest.param("Serve it, which fixes other/repo#12 and closes other/repo#13", [], id="another repo"),
     ],
 )
 def test_988_a_commit_naming_no_part_of_or_checked_issue_is_ready(
     tmp_path: Path, commit: str, reads: list[str]
 ) -> None:
-    """another repo's owner/repo#N names nothing here, the read naming the PR's repo"""
+    """another repo's owner/repo#N names nothing here: the PR's thread names its repo, so nothing is read"""
     proc = run_gate(tmp_path, None, {7: part_of((commit,), body="Serves it\n\nPart of #14")}, issues=CLOSING)
     assert (proc.returncode, proc.stdout, proc.stderr) == (0, MAIN_READY, "")
     assert [c for c in calls_of(tmp_path) if c == "graphql"] == reads
@@ -2482,8 +2445,8 @@ def test_s053_9_the_eval_cases_record_a_spec_prs_reads() -> None:
         files_read = ["api", "--paginate", FILES_API.replace("/7/", f"/{args[2]}/"), "--jq", ".[]"]
         # a person's `Spec for #N` names nothing (spec 160): such a case reads no issue until its
         # fixture records the body's reading
-        numbers = sorted({n for _, n in gate.spec_refs(shown["body"])})
-        for read in (files_read, *([["api", *gate.issues_read(numbers, gate.SPEC_STATE)]] if numbers else [])):
+        numbers = sorted({n for _, n in spec_refs(shown["body"])})
+        for read in (files_read, *([["api", *issues_read(numbers, gate.SPEC_STATE)]] if numbers else [])):
             assert [r for r in recorded if r["args"] == read and r["exit"] == 0], (path.parent, read[:3])
     assert found
 
@@ -2862,12 +2825,17 @@ def test_s030_12_an_ask_zone_needs_a_decision_until_the_maintainer_accepts(tmp_p
 DEPLOY_WORKFLOW = ".github/workflows/deploy.yml"
 
 
+def printed_zones(found: Classification) -> list[dict[str, Any]]:
+    """What the gate reads of each zone `decide classify --json` prints"""
+    return [{"zone": z.zone.value, "level": z.level.value, "reason": z.reason} for z in found.zones]
+
+
 def test_s063_8_a_deploy_step_zone_needs_a_decision_until_the_maintainer_accepts(tmp_path: Path, agents: Path) -> None:
     """The zone and its reason as shipmill's own classify gives them, at the default levels"""
     text = "on: workflow_dispatch\njobs:\n  deploy:\n    environment: production\n    runs-on: x\n"
     policy = Policy.parse(loads(POLICY, "base"), "base")
-    found = classify_paths(Base(policy, {}, None, {DEPLOY_WORKFLOW: text}), [RepoPath(DEPLOY_WORKFLOW)])
-    zones: list[dict[str, Any]] = found.record()["zones"]
+    found = classify_paths(ChangeBase(policy, {}, None, {DEPLOY_WORKFLOW: text}), [RepoPath(DEPLOY_WORKFLOW)])
+    zones = printed_zones(found)
     [deploy] = [z for z in zones if z["zone"] == "deploy-step"]
     assert deploy["level"] == "ask"
     classify_as(tmp_path, {7: zones})
@@ -2911,6 +2879,21 @@ def test_s030_12_without_agents_on_the_base_a_direction_edit_gates_as_before(
     assert uvx_calls(record) == []
 
 
+def test_s171_9_a_stray_key_on_the_default_branch_leaves_the_gate_judging(tmp_path: Path, agents: Path) -> None:
+    """Spec 171 section 5: `decide classify` itself, run on the base the gate names, whose config holds
+    a key shipmill doesn't know, gives the zones the gate judges an agent's pull request by"""
+    based(tmp_path, agents, "zzz = 1\n" + POLICY + "\n" + AGENTS + "state_labels = true\n")
+    pulls = decide_cli.FakePulls((FileChange("src/x.py", "modified", "@@ -1 +1 @@\n+x"),))
+    reads = Reads(pulls, FakeReads(), None)
+    argv = ["--repo", str(agents), "--pr", "7", "--ref", "origin/main"]
+    found = answer(command(decide_classify, *argv, reads=lambda root: reads))
+    assert [r["key"] for r in found["refused"]] == ["top level zzz", "[agents] state_labels"]
+    record = classify_as(tmp_path, {7: found["zones"]})
+    proc = run_gate(tmp_path, agents, {7: pr()}, "--bot-login", BOT)
+    assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
+    assert uvx_calls(record)[0][-6:] == ["classify", "--pr", "7", "--ref", "origin/main", "--json"]
+
+
 def test_s030_11_a_failing_classify_stops_the_gate(tmp_path: Path, agents: Path) -> None:
     classify_as(tmp_path, {})
     proc = run_gate(tmp_path, agents, {7: pr()}, "--bot-login", BOT)
@@ -2945,12 +2928,10 @@ def test_s030_11_a_zone_the_gate_doesnt_know_stops_it() -> None:
 def part_zones(config: str, *paths: str) -> list[dict[str, Any]]:
     """The zones shipmill's own classify gives the paths, the base holding config and a REVIEW.md
     that protects src/land.py, as `decide classify --json` prints them"""
-    rubric, problems = parse_review("## Protected areas\n\n- `src/land.py`: pushes\n", PurePosixPath("REVIEW.md"))
-    assert problems == ()
+    areas = protected_areas("## Protected areas\n\n- `src/land.py`: pushes\n", "REVIEW.md")
     policy = Policy.parse(loads(POLICY + config, "base"), "base")
-    found = classify_paths(Base(policy, {"REVIEW.md": rubric.protected}, None), [RepoPath(p) for p in paths])
-    zones: list[dict[str, Any]] = found.record()["zones"]
-    return zones
+    found = classify_paths(ChangeBase(policy, {"REVIEW.md": tuple(areas)}, None), [RepoPath(p) for p in paths])
+    return printed_zones(found)
 
 
 def test_s057_9_a_protected_part_at_never_is_maintainer_only(tmp_path: Path, agents: Path) -> None:
@@ -3004,7 +2985,7 @@ def test_s030_11_tool_runs_classify_from_another_shipmill(tmp_path: Path, agents
     ],
 )
 def test_a_glob_matches_as_decisions_scopes_do(glob: str, path: str, hit: bool) -> None:
-    assert gate.matches(glob, path) is hit
+    assert matches(glob, path) is hit
 
 
 @pytest.mark.parametrize(
@@ -3031,7 +3012,7 @@ def test_a_glob_matches_as_decisions_scopes_do(glob: str, path: str, hit: bool) 
 def test_s024_7_serves_names_listed_goals_or_the_quality_bar(serves: str, problem: str | None) -> None:
     """#1016: a listed quality-bar id serves too, alone or as `quality bar (Q-n[, Q-m])`"""
     body = PLAN.replace("- Serves: G-3", f"- Serves: {serves}")
-    found = gate.plan_problems(body, frozenset({"G-1", "G-2", "G-3", "N-1", "Q-1", "Q-4", "Q-6"}))
+    found = plan_problems(body, frozenset({"G-1", "G-2", "G-3", "N-1", "Q-1", "Q-4", "Q-6"}))
     if problem is None:
         assert found == []
     else:
@@ -3040,12 +3021,12 @@ def test_s024_7_serves_names_listed_goals_or_the_quality_bar(serves: str, proble
 
 def test_s024_7_every_plan_field_is_required() -> None:
     body = PLAN.replace("- Proof: tests/test_app.py\n", "")
-    assert gate.plan_problems(body, frozenset({"G-3"})) == ["the plan has no `Proof:` line"]
+    assert plan_problems(body, frozenset({"G-3"})) == ["the plan has no `Proof:` line"]
 
 
 def test_a_plan_inside_a_code_fence_is_not_a_plan() -> None:
     body = "```\n## Plan\n- Serves: G-3\n```\n"
-    assert gate.plan_problems(body, frozenset({"G-3"}))[0].startswith("no `## Plan` section")
+    assert plan_problems(body, frozenset({"G-3"}))[0].startswith("no `## Plan` section")
 
 
 # Spec 055: the maintainer's acceptance is read from the answer on GitHub
@@ -3244,11 +3225,11 @@ def test_s055_5_the_answer_is_read_once_and_only_for_a_pr_needing_a_decision(tmp
     run_gate(tmp_path, directed, {7: headed()}, "--bot-login", BOT)
     # a READY PR reads its thread once, for a veto (#1309), and no answer
     reads = [c for c in gh_calls(tmp_path) if "pullRequest(number:" in " ".join(c["args"])]
-    assert [c["args"] for c in reads] == [["api", *gate.thread_read(7)]]
+    assert [c["args"] for c in reads] == [["api", *thread_read(7)]]
     (tmp_path / "gh-calls").unlink()
     protected(tmp_path, directed, headed(files=("src/land.py",)), thread(asked(), comment("1", at(12))))
     reads = [c for c in gh_calls(tmp_path) if "pullRequest(number:" in " ".join(c["args"])]
-    assert [c["args"] for c in reads] == [["api", *gate.thread_read(7)]]
+    assert [c["args"] for c in reads] == [["api", *thread_read(7)]]
 
 
 def test_s055_9_the_apps_relay_counts_as_a_trusted_answer(tmp_path: Path, directed: Path) -> None:
@@ -3436,7 +3417,8 @@ def test_s055_5_the_gate_reads_the_newest_answer_and_the_retro_the_first() -> No
     node = typed_read(thread(*later, asked(at(13)), comment("2", at(13, 10))), BOT)
     read = rt.readings_of(node["comments"]["nodes"], bots)
     later = node["comments"]["nodes"][1:5]  # less the readings comment
-    assert rt.answer_at(later, bots, {"romamo"}, read=read) == (0, "")  # a relay its marker refuses takes nothing
+    # a relay its marker refuses takes nothing
+    assert thread_answers.answer_at(later, bots, {"romamo"}, read=read) == (0, "")
     assert rt.newest_answer_at(later, bots, {"romamo"}, read=read) == (2, "1")
     every = node["comments"]["nodes"][1:]
     assert rt.newest_answer_at(every, bots, {"romamo"}, read=read) == (2, "1")
@@ -3465,8 +3447,8 @@ def test_s055_8_an_answer_before_a_newer_question_still_answers_nothing(tmp_path
 def test_s055_8_a_relay_is_read_by_its_marker(reply: dict[str, Any], said: str | None) -> None:
     """a relay is read by its marker alone (S-160-24), the prose under it no words of the person's;
     only option=1 takes the recommended option"""
-    assert gate.retro().relayed_answer(reply, frozenset({BOT}), {"romamo"}) == said
-    assert gate.takes_recommended_reply(said or "") is (said == "1")
+    assert thread_texts.answer_to(reply, frozenset({BOT}), {"romamo"}) == said
+    assert thread_answers.takes(said or "") is (said == "1")
 
 
 @pytest.mark.parametrize(
@@ -3483,7 +3465,7 @@ def test_s160_21_a_persons_answer_is_read_by_its_reading(keys: dict[str, Any] | 
     node = thread_texts.with_readings(thread(reply), BOT, repo="demo/app")
     rt = gate.retro()
     read = rt.readings_of(node["comments"]["nodes"], frozenset({BOT}))
-    assert rt.person_answer(node["comments"]["nodes"][-1], read, None) == said
+    assert thread_texts.answer_to(node["comments"]["nodes"][-1], frozenset({BOT}), set(), read=read) == said
 
 
 @pytest.mark.parametrize(
@@ -3974,14 +3956,14 @@ def test_1271_a_covering_answer_clears_the_accepted_spec_ask_with_a_stricter_zon
 def test_1265_an_id_not_moved_keeps_its_spelling() -> None:
     """Renumbering rewrites only the ids moved: a zero-padded D-01 the PR didn't move stays as
     written, so a log entry citing it reads the same on both heads"""
-    assert gate.renumbered("D-01, D-2 and D-07", {2: 3}) == "D-01, D-3 and D-07"
+    assert with_ids("D-01, D-2 and D-07", {2: 3}) == "D-01, D-3 and D-07"
     log = "# Decisions\n\n## D-1: First\n\n- Rule: as D-01 says\n"
     texts = {("base", LOG): "# Decisions\n", ("answered", LOG): log, ("head", LOG): log}
 
     def read(commit: str, path: str) -> str | None:
         return texts.get((commit, path))
 
-    assert gate.log_change(read, "base", "answered", LOG, {}) == gate.log_change(read, "base", "head", LOG, {})
+    assert log_change(read, "base", "answered", LOG, {}) == log_change(read, "base", "head", LOG, {})
 
 
 # #2389: a claimed D-n renumbered by a rebase over a main that also changed a file citing it
@@ -4026,7 +4008,7 @@ def test_2389_a_renumber_only_rebase_over_a_main_that_changed_a_citing_file_is_t
         {LOG: THEIRS, "src/app.py": "v0 = 0\n" + MAINS_CITING},
     )
     head = again(work, {**head_files, LOG: THEIRS + entry(3, "Digest")})
-    assert gate.same_change(str(work), "origin/main", answered, head, ()) is same
+    assert same_change(str(work), "origin/main", answered, head, ()) is same
 
 
 def both_citing(own: int, mains: int) -> str:
@@ -4056,7 +4038,7 @@ def test_2389_a_line_of_mains_written_as_the_prs_is_mains_by_its_place(tmp_path:
         {LOG: THEIRS, "src/app.py": "v0 = 0\n" + CITING.replace("v9 = 9\n", "v9 = 9\n# see D-2\n")},
     )
     head = again(work, {"src/app.py": app, LOG: THEIRS + entry(3, "Digest")})
-    assert gate.same_change(str(work), "origin/main", answered, head, ()) is same
+    assert same_change(str(work), "origin/main", answered, head, ()) is same
 
 
 # S-055-12 to S-055-15: an agent's code pull request needs a review record of its head
@@ -4837,20 +4819,6 @@ def test_s056_6_a_base_without_land_window_reads_neither_window_nor_labels(tmp_p
     assert uvx_calls(record) == [] and label_reads(tmp_path) == []
 
 
-def test_s056_4_a_loaded_script_finds_every_form_of_land_window() -> None:
-    """A dotted or inline [land.window] still runs `shipmill window`, never lets a held PR through; loaded by
-    path, a script runs on the package's Python (S-148-2), so tomllib reads each form"""
-    configs = [
-        '[land.window]\ntimezone = "UTC"\n',
-        '[land]\nwindow.timezone = "UTC"\n',
-        'land.window.timezone = "UTC"\n',
-        'land = { window = { timezone = "UTC" } }\n',
-        '[lanes.stable]\nwindow = "x"\n',
-    ]
-    # the script loaded by its path, as gate is, and called in this process (#3141)
-    assert str([gate.has_land_window(text, "cfg") for text in configs]) == "[True, True, True, True, False]"
-
-
 def test_s056_6_a_pr_into_another_branch_is_not_held(tmp_path: Path, windowed: Path) -> None:
     """one window per repo, for pull requests into the default branch"""
     record = window_as(tmp_path, CLOSED)
@@ -5161,8 +5129,8 @@ def draft_spec_zones(config: str, filed: SpecIssue) -> list[dict[str, Any]]:
     texts = {(decide_cli.HEAD, SPEC): decide_cli.spec_text("draft")}
     added = (FileChange(SPEC, "added", decide_cli.patch("x")),)
     pulls = decide_cli.FakePulls(added, texts, body=SPEC_BODY, issues={12: filed})
-    zones: list[dict[str, Any]] = classify_change(Base(policy, {}, None), pulls, pulls.pull_change(7)).record()["zones"]
-    return zones
+    found = classify_change(ChangeBase(policy, {}, None), pulls, pulls.pull_change(7))
+    return printed_zones(found)
 
 
 def test_2479_an_unanswered_draft_spec_pr_needs_a_decision_and_the_answer_lands_it(
@@ -5513,7 +5481,7 @@ def test_1944_a_stacked_pr_is_read_against_the_branch_it_targets(tmp_path: Path)
     assert proc.stdout.splitlines()[1:] == [f"  behind: the head lacks origin/feature at {tip[:7]}"]
     assert compares(tmp_path) == [
         ["api", f"repos/{{owner}}/{{repo}}/compare/{tip}...{HEAD_SHA}", "--jq", ".behind_by"],
-        ["api", f"repos/{{owner}}/{{repo}}/compare/{HEAD_SHA}...{tip}", "--jq", gate.GAINED],  # D-151
+        ["api", f"repos/{{owner}}/{{repo}}/compare/{HEAD_SHA}...{tip}", "--jq", GAINED],  # D-151
     ]
 
 
@@ -5554,7 +5522,7 @@ def test_2342_a_head_behind_only_by_a_docs_specs_commit_reads_ready(tmp_path: Pa
     data = pr(body="Fixes #7", login="amy")
     proc = run_gate(tmp_path, None, {7: data}, behind={f"{BASE_SHA}...{HEAD_SHA}": 2}, gained=gained)
     assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
-    assert compares(tmp_path) == [["api", COMPARE, "--jq", ".behind_by"], ["api", GAINED_COMPARE, "--jq", gate.GAINED]]
+    assert compares(tmp_path) == [["api", COMPARE, "--jq", ".behind_by"], ["api", GAINED_COMPARE, "--jq", GAINED]]
 
 
 @pytest.mark.parametrize(
@@ -5925,6 +5893,59 @@ def test_3166_a_ready_verdict_beside_an_open_forks_pr_is_not_kept(
         store.close()
     assert code == 0, out.getvalue() + err.getvalue()
     assert rows == kept
+
+
+@pytest.mark.parametrize(
+    ("state", "fork", "code"),
+    [
+        pytest.param(CLOSED, fork_pr(labels=[{"name": "rollout:high"}]), gate.READY, id="closed"),
+        pytest.param(SPACED, fork_pr(labels=[{"name": "rollout:high"}]), gate.READY, id="spaced"),
+        pytest.param(
+            CLOSED,
+            fork_pr(
+                labels=[{"name": "rollout:high"}],
+                statusCheckRollup=[{"name": "test", "status": "IN_PROGRESS", "conclusion": ""}],
+            ),
+            gate.READY,
+            id="closed, its checks running",
+        ),
+        pytest.param(CLOSED, fork_pr(labels=[]), gate.QUEUED, id="no held label"),
+        pytest.param(OPEN, fork_pr(labels=[{"name": "rollout:high"}]), gate.QUEUED, id="open"),
+    ],
+)
+def test_3260_a_fork_the_land_window_holds_holds_nobody(
+    tmp_path: Path, windowed: Path, state: dict[str, Any], fork: dict[str, Any], code: int
+) -> None:
+    """#7, which the window lets land, waits for fork #5 only while the window lets #5 land too"""
+    window_as(tmp_path, state)
+    fakes = {7: {**pr(body="Fixes #7", login="amy"), "labels": [{"name": "revert"}]}, 5: fork}
+    proc = run_gate_with(tmp_path, fakes, windowed, open_prs=[listed(5), listed(7, fork=False)])
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    assert (fork_line(5) in proc.stdout) is (code == gate.QUEUED)
+
+
+@pytest.mark.parametrize("order", [(7, 5), (5, 7)])
+def test_3260_a_fork_named_on_the_command_line_too_is_judged_once(tmp_path: Path, order: tuple[int, int]) -> None:
+    """its thread, its workflow runs, its reviews and its compare are each read once a pass"""
+    fakes = {7: pr(body="Fixes #7", login="amy"), 5: fork_pr(body="Fixes #9\n\n<!-- shipmill:agent -->")}
+    prs = {n: fakes[n] for n in order}
+    own = {**APPROVED, "commit_id": FORK_SHA}
+    proc = run_gate(tmp_path, None, prs, open_prs=[listed(5)], reviews={5: [own]})
+    assert proc.returncode == gate.QUEUED, proc.stdout + proc.stderr
+    assert fork_line(5) in proc.stdout and "#5 READY" in proc.stdout
+    calls = [" ".join(c["args"]) for c in gh_calls(tmp_path)]
+    for read in ("pullRequest(number: 5)", f"...{FORK_SHA}", "pulls/5/reviews", f"head_sha={FORK_SHA}"):
+        assert sum(read in call for call in calls) == 1, read
+
+
+def test_3260_a_fork_editing_an_approved_spec_names_the_fetch_that_has_its_head(tmp_path: Path) -> None:
+    """a fork's head is on no branch of origin, so `git fetch origin` alone never brings it"""
+    work = checkout(tmp_path, {SPEC: APPROVED_SPEC})
+    fork = {**fork_pr(), "files": [{"path": SPEC}], "all_files": [SPEC]}
+    fakes = {7: pr(body="Fixes #7", login="amy"), 5: fork}
+    proc = run_gate_with(tmp_path, fakes, work, open_prs=[listed(5), listed(7, fork=False)])
+    assert (proc.returncode, proc.stdout) == (2, ""), proc.stderr
+    assert f"run `git -C {work} fetch origin refs/pull/5/head`" in proc.stderr
 
 
 def test_3166_a_draft_fork_in_the_list_is_never_read(tmp_path: Path) -> None:

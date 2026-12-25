@@ -77,7 +77,7 @@ def sync_detailed(
     app: Union[Unset, None, str] = UNSET,
     allowed: Union[Unset, None, str] = UNSET,
 ) -> Response[List["QueryHubScriptsResponse200Item"]]:
-    """query hub scripts by similarity
+    """query hub scripts by similarity, or by matching words without embeddings
 
     Args:
         text (str):
@@ -118,7 +118,7 @@ def sync(
     app: Union[Unset, None, str] = UNSET,
     allowed: Union[Unset, None, str] = UNSET,
 ) -> Optional[List["QueryHubScriptsResponse200Item"]]:
-    """query hub scripts by similarity
+    """query hub scripts by similarity, or by matching words without embeddings
 
     Args:
         text (str):
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     app: Union[Unset, None, str] = UNSET,
     allowed: Union[Unset, None, str] = UNSET,
 ) -> Response[List["QueryHubScriptsResponse200Item"]]:
-    """query hub scripts by similarity
+    """query hub scripts by similarity, or by matching words without embeddings
 
     Args:
         text (str):
@@ -193,7 +193,7 @@ async def asyncio(
     app: Union[Unset, None, str] = UNSET,
     allowed: Union[Unset, None, str] = UNSET,
 ) -> Optional[List["QueryHubScriptsResponse200Item"]]:
-    """query hub scripts by similarity
+    """query hub scripts by similarity, or by matching words without embeddings
 
     Args:
         text (str):

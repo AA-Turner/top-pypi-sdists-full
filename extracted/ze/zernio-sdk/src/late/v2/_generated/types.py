@@ -1558,7 +1558,7 @@ class ImapConnection(TypedDict, total=False):
     created: Required[bool]
     reconnected: Required[bool]
     account: Required[ImapConnectionAccountOption1 | None]
-    stages: Required[list[JsonValue]]
+    stages: Required[ErrorErrorDetailsOption13Stages]
     folders: Required[JsonValue]
     settings: Required[JsonValue]
 
@@ -2548,10 +2548,13 @@ class AccountPost(TypedDict, total=False):
     boardId: str | None
     boardOwnerUsername: str | None
     isOwner: bool | None
+    visibility: Literal["public", "unlisted", "private"]
 
 
 class ExternalPost(TypedDict, total=False):
     id: Required[str]
+    accountId: Required[str]
+    profileId: Required[str | None]
     platform: Required[str]
     platformPostId: Required[str]
     platformPostUrl: Required[str | None]
@@ -2565,6 +2568,7 @@ class ExternalPost(TypedDict, total=False):
     isAiGenerated: Required[bool | None]
     isSharedToFeed: Required[bool | None]
     mediaAudioType: Required[str | None]
+    upcomingStartAt: Required[str | None]
 
 
 class ExternalPostMediaItem(TypedDict, total=False):
@@ -7143,6 +7147,15 @@ class ManagedBusinessInfoRequestOption1(TypedDict, total=False):
     documentCount: int
 
 
+class ManagedBusinessDnsProofOption1(TypedDict, total=False):
+    domain: Required[str]
+    token: Required[str]
+    expiresAt: Required[str]
+    verifiedAt: Required[str | None]
+    checkedAt: Required[str | None]
+    lookupFailed: Required[bool]
+
+
 class ManagedBusiness(TypedDict, total=False):
     id: Required[str]
     status: Required[
@@ -7173,6 +7186,7 @@ class ManagedBusiness(TypedDict, total=False):
     clientNote: Required[str | None]
     replaceOnSuspension: Required[bool]
     infoRequest: Required[ManagedBusinessInfoRequestOption1 | None]
+    dnsProof: Required[ManagedBusinessDnsProofOption1 | None]
     feeBps: Required[int]
     feeAcceptedAt: Required[str]
     decisionReason: Required[str | None]
@@ -7212,9 +7226,7 @@ class ManagedGoogleVerificationOption3(TypedDict, total=False):
 
 class ManagedBusinessCreateResponse(TypedDict, total=False):
     id: Required[str]
-    status: Required[
-        Literal["pending", "approved", "rejected", "awaiting_email_verification"]
-    ]
+    status: Required[Literal["pending", "approved", "rejected"]]
     review: Required[Literal["automatic", "person"] | None]
     profileId: Required[str | None]
     entityType: Required[Literal["business", "individual"]]
@@ -7240,6 +7252,7 @@ class ManagedBusinessCreateResponse(TypedDict, total=False):
     clientNote: Required[str | None]
     replaceOnSuspension: Required[bool]
     infoRequest: Required[ManagedBusinessInfoRequestOption1 | None]
+    dnsProof: Required[ManagedBusinessDnsProofOption1 | None]
     feeBps: Required[int]
     feeAcceptedAt: Required[str]
     decisionReason: Required[str | None]
@@ -7273,6 +7286,24 @@ class DeprecatedEmailVerificationNoOp(TypedDict, total=False):
     deprecated: Required[bool]
     sent: Required[bool]
     message: Required[str]
+
+
+class ManagedBusinessDnsVerifyResponseBusiness(TypedDict, total=False):
+    status: Required[
+        Literal[
+            "pending",
+            "approved",
+            "rejected",
+            "awaiting_email_verification",
+            "withdrawn",
+        ]
+    ]
+
+
+class ManagedBusinessDnsVerifyResponse(TypedDict, total=False):
+    business: Required[ManagedBusinessDnsVerifyResponseBusiness]
+    verified: Required[bool]
+    lookupFailed: Required[bool]
 
 
 class ManagedRegistryPrefillWebsiteOption1(TypedDict, total=False):
@@ -7562,6 +7593,7 @@ class ManagedAdsOnboardingEnrollment(TypedDict, total=False):
     clientNote: Required[str | None]
     replaceOnSuspension: Required[bool]
     infoRequest: Required[ManagedBusinessInfoRequestOption1 | None]
+    dnsProof: Required[ManagedBusinessDnsProofOption1 | None]
     feeBps: Required[int]
     feeAcceptedAt: Required[str]
     decisionReason: Required[str | None]
@@ -10759,6 +10791,7 @@ class PostMetricContent(TypedDict, total=False):
     isAiGenerated: bool
     isSharedToFeed: bool
     mediaAudioType: str
+    upcomingStartAt: str
 
 
 class PostMetricMediaItem(TypedDict, total=False):
@@ -26676,6 +26709,7 @@ class CompleteConnectionBody(TypedDict, total=False):
     optionIds: Required[list[str]]
     googleAccountId: str
     acknowledgeLiveOnAnotherApp: bool
+    completionToken: str
 
 
 class CreateConnectionCodeBody(TypedDict, total=False):
@@ -26786,6 +26820,36 @@ class ListExternalPostsQuery(TypedDict, total=False):
 class ListExternalPostsResponse(TypedDict, total=False):
     data: Required[list[ExternalPost]]
     pagination: Required[ListAccountsResponsePagination]
+
+
+class ListTeamExternalPostsQuery(TypedDict, total=False):
+    limit: int
+    cursor: str
+    accountId: str
+    profileId: str
+    platform: Literal[
+        "tiktok",
+        "instagram",
+        "facebook",
+        "youtube",
+        "linkedin",
+        "twitter",
+        "threads",
+        "pinterest",
+        "reddit",
+        "bluesky",
+        "googlebusiness",
+        "telegram",
+        "snapchat",
+        "whatsapp",
+        "discord",
+        "slack",
+    ]
+    fromDate: str
+    toDate: str
+    timezone: str
+    includeZernioPosts: bool
+    include: str
 
 
 class ListPostReactionsResponse(TypedDict, total=False):
@@ -28672,7 +28736,7 @@ class SearchAdLibraryQuery(TypedDict, total=False):
     limit: int
     cursor: str
     accountId: str
-    platform: Literal["meta", "linkedin"]
+    platform: Literal["meta", "linkedin", "apple"]
     q: str
     pageIds: str
     advertiser: str
@@ -28693,6 +28757,9 @@ class SearchAdLibraryQuery(TypedDict, total=False):
     searchType: Literal["KEYWORD_UNORDERED", "KEYWORD_EXACT_PHRASE"]
     fields: str
     includeMedia: bool
+    appId: str
+    developerId: str
+    period: Literal["last_90_days", "last_180_days", "last_year"]
 
 
 class SearchAdLibraryResponseMeta(TypedDict, total=False):
@@ -28702,7 +28769,7 @@ class SearchAdLibraryResponseMeta(TypedDict, total=False):
 class SearchAdLibraryResponse(TypedDict, total=False):
     data: Required[list[JsonValue]]
     pagination: Required[ProfileLookupOption1Pagination]
-    platform: Required[Literal["meta", "linkedin"]]
+    platform: Required[Literal["meta", "linkedin", "apple"]]
     meta: Required[SearchAdLibraryResponseMeta]
 
 
@@ -36692,6 +36759,7 @@ class ListContactsQuery(TypedDict, total=False):
         "google",
         "microsoft",
         "imap",
+        "teams",
     ]
     include: str
 
@@ -37270,6 +37338,11 @@ class ListConversationMessagesResponse(TypedDict, total=False):
     data: Required[list[MessageOutput]]
     pagination: Required[ListAccountsResponsePagination]
     sortApplied: Required[Literal["sent-asc", "sent-desc"]]
+
+
+class CreateConversationReadQuery(TypedDict, total=False):
+    accountId: str
+    sendReceipt: bool
 
 
 class CreateConversationReadResponse(TypedDict, total=False):
@@ -42589,6 +42662,8 @@ CreateAccountHealthCheckResponse: TypeAlias = AccountHealthCheck
 ListAccountPostsQuery: TypeAlias = ListOAuthAppsQuery
 ListAccountPostsItem: TypeAlias = AccountPost
 ListExternalPostsItem: TypeAlias = ExternalPost
+ListTeamExternalPostsResponse: TypeAlias = ListExternalPostsResponse
+ListTeamExternalPostsItem: TypeAlias = ExternalPost
 ListPostReactionsQuery: TypeAlias = ListOAuthAppsQuery
 ListPostReactionsItem: TypeAlias = PostReaction
 CreateExternalPostsSyncResponse: TypeAlias = ExternalPostsSyncJob
@@ -42799,6 +42874,7 @@ ConfirmManagedBusinessEmailResponse: TypeAlias = DeprecatedEmailVerificationNoOp
 ResendManagedBusinessEmailCodeResponse: TypeAlias = DeprecatedEmailVerificationNoOp
 ChangeManagedBusinessContactEmailResponse: TypeAlias = ManagedBusiness
 AnswerManagedBusinessInfoRequestResponse: TypeAlias = ManagedBusiness
+VerifyManagedBusinessDnsResponse: TypeAlias = ManagedBusinessDnsVerifyResponse
 LookupManagedAdsRegistryResponse: TypeAlias = ManagedRegistryPrefill
 CreateManagedAdsDocumentUploadResponse: TypeAlias = ManagedDocumentUpload
 AskManagedAdsOwnersResponse: TypeAlias = ManagedOwnerRequest
@@ -43903,7 +43979,6 @@ DeleteConversationResponse: TypeAlias = DeletedConversation
 GetMessengerContactQuery: TypeAlias = ListEmailSignaturesQuery
 GetMessengerContactResponse: TypeAlias = MessengerContact
 ListConversationMessagesItem: TypeAlias = MessageOutput
-CreateConversationReadQuery: TypeAlias = ListEmailSignaturesQuery
 CreateTypingIndicatorResponse: TypeAlias = TypingIndicator
 CreateThreadControlChangeQuery: TypeAlias = ListEmailSignaturesQuery
 CreateThreadControlChangeResponse: TypeAlias = ThreadControlChange
@@ -48380,6 +48455,9 @@ __all__ = [
     "ListTeamAuditLogItem",
     "ListTeamAuditLogQuery",
     "ListTeamAuditLogResponse",
+    "ListTeamExternalPostsItem",
+    "ListTeamExternalPostsQuery",
+    "ListTeamExternalPostsResponse",
     "ListTeamInvitationsItem",
     "ListTeamInvitationsQuery",
     "ListTeamInvitationsResponse",
@@ -48629,6 +48707,9 @@ __all__ = [
     "ManagedAppAuthorization",
     "ManagedBusiness",
     "ManagedBusinessCreateResponse",
+    "ManagedBusinessDnsProofOption1",
+    "ManagedBusinessDnsVerifyResponse",
+    "ManagedBusinessDnsVerifyResponseBusiness",
     "ManagedBusinessInfoRequestOption1",
     "ManagedBusinessWarning",
     "ManagedDocumentUpload",
@@ -50124,6 +50205,7 @@ __all__ = [
     "VerifyAuthResponse",
     "VerifyBrandedCallingEmailBody",
     "VerifyBrandedCallingEmailResponse",
+    "VerifyManagedBusinessDnsResponse",
     "VerifySmsRegistrationCodeBody",
     "VerifySmsRegistrationCodeResponse",
     "VerifyWhatsAppCallerIdBody",

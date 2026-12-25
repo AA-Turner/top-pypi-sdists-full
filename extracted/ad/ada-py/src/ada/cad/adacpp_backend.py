@@ -242,17 +242,23 @@ class AdacppBackend:
                     f"AdacppBackend.build: ExtrudedAreaSolidTapered swept_area "
                     f"{type(area).__name__!r}/{type(end_area).__name__!r} not yet ported to adacpp."
                 )
+            so.reject_unmatched_holes(len(area.inner_curves), len(end_area.inner_curves))
             p = g.position
-            args = [
-                self._encode_curve(area.outer_curve),
-                self._encode_curve(end_area.outer_curve),
+            place = [
                 self._xyz(p.location),
                 _axis(p.axis, (0, 0, 1)),
                 _axis(p.ref_direction, (1, 0, 0)),
                 g.depth,
             ]
+
+            def loft(start, end, *direction):
+                return self._cad.build_extruded_area_solid_tapered(
+                    self._encode_curve(start), self._encode_curve(end), *place, *direction
+                )
+
+            direction = ([float(c) for c in unit],)
             try:
-                shape = self._cad.build_extruded_area_solid_tapered(*args, [float(c) for c in unit])
+                shape = loft(area.outer_curve, end_area.outer_curve, *direction)
             except TypeError:
                 # AN OLDER adacpp, whose builder translates the end profile
                 # along +Z and takes no direction. That is the RIGHT frustum and
@@ -266,7 +272,13 @@ class AdacppBackend:
                         f"ExtrudedAreaSolidTapered along {tuple(unit)} cannot be built. Upgrade "
                         f"ada-cpp, or select the OCC backend."
                     ) from None
-                shape = self._cad.build_extruded_area_solid_tapered(*args)
+                direction = ()
+                shape = loft(area.outer_curve, end_area.outer_curve)
+            from ada.geom.booleans import BoolOpEnum
+
+            # The builder lofts one outline; a hole is the loft between its own two outlines, taken out.
+            for start, end in zip(area.inner_curves, end_area.inner_curves):
+                shape = self.boolean(BoolOpEnum.DIFFERENCE, shape, loft(start, end, *direction))
         elif isinstance(g, so.Torus):
             # STEP AP242 `torus`; no IFC CSG equivalent. An Axis1Placement fixes
             # the axis but not a start direction in the plane normal to it, and
@@ -317,6 +329,8 @@ class AdacppBackend:
                 float(g.angle),
                 is_area,
             )
+        elif isinstance(g, so.FixedReferenceSweptAreaSolid) and (smooth := self._smooth_sweep(g)) is not None:
+            shape = smooth
         elif isinstance(g, so.FixedReferenceSweptAreaSolid):
             area = _arbitrary(g.swept_area)
             if not isinstance(area, su.ArbitraryProfileDef):
@@ -763,6 +777,22 @@ class AdacppBackend:
         for other in volumes[1:]:
             shape = self.boolean(BoolOpEnum.UNION, shape, other)
         return shape
+
+    def _smooth_sweep(self, g) -> ShapeHandle | None:
+        """A sweep along an alignment curve, or along a curve the builders below have no records for, from its own
+        exact or smooth B-rep. Lofted as a polyline an alignment sweep can come out with no height at all. None
+        leaves the sweep to those builders."""
+        import ada.geom.curves as gcu
+        from ada.cadit.step.write.cut_solids import CutNotEvaluated, swept_shape
+        from ada.geom.sweep_brep import SweepUnsupported
+
+        if isinstance(g.directrix, (gcu.PolyLine, gcu.IndexedPolyCurve, gcu.SegmentedReferenceCurve)):
+            return None
+        try:
+            return swept_shape(g, self)
+        except (SweepUnsupported, CutNotEvaluated) as exc:
+            logger.debug("sweep left to the loft builders: %s", exc)
+            return None
 
     def _exact_planar_sweep(self, g, area, origins, dir_x, dir_y) -> ShapeHandle | None:
         """A flat section swept along a path of lines and circular arcs, built EXACTLY: a prism
@@ -1742,6 +1772,11 @@ class AdacppBackend:
         # OCAF/XCAF STEP write via adacpp's bundled OCCT — no pythonocc needed.
         rgb = [[float(c[0]), float(c[1]), float(c[2])] for c in colors]
         self._cad.write_step(list(shapes), [str(n) for n in names], rgb, str(filename), unit, schema)
+
+    def write_step_solids(self, shapes: list, names: list, colors: list, filename: str) -> None:
+        """Shapes read from a file: ``write_step`` writes one that carries a location twice, this does not."""
+        rgb = [[float(c[0]), float(c[1]), float(c[2])] for c in colors]
+        self._cad.write_step_solids(list(shapes), [str(n) for n in names], str(filename), colors=rgb)
 
     def is_handle(self, obj: Any) -> bool:
         # Recognise an adacpp-native shape so callers can keep handle-type

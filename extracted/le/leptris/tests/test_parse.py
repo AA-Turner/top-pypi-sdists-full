@@ -109,30 +109,52 @@ class TestRecover:
     def test_recover_keeps_best_effort_tree(self):
         # libleptris 1.9.344/#1660 (was: rootless empty document —
         # partial-tree recovery upstream now matches
-        # XML_PARSE_RECOVER)
+        # XML_PARSE_RECOVER). Engine 1.10.11 (#2428): a mismatched end
+        # tag closes only the innermost open element and is dropped —
+        # </wrong> closes <broken>; nothing is open at EOF.
         doc = Document.parse("<broken></wrong>", recover=True)
         assert doc.getroot().tag == "broken"
         assert [d.kind for d in doc.parse_diagnostics] == [
-            "MISMATCHED_TAG", "UNCLOSED_ELEMENT"
+            "MISMATCHED_TAG"
         ]
         doc.close()
 
-    def test_unclosed_bare_root_still_rootless(self):
-        # EOF recovery commits only once the root has content — a
-        # bare unclosed root stays on the #547 empty fallback
+    def test_truncated_start_tag_commits_the_element(self):
+        # engine 1.10.13 (#2440): a start tag cut at EOF still creates
+        # its element like libxml2's XML_PARSE_RECOVER ("Couldn't find
+        # end of Start Tag broken") — the old #547 empty fallback.
         doc = Document.parse("<broken", recover=True)
-        assert doc.getroot() is None
-        assert doc.parse_diagnostics == []
+        assert doc.getroot().tag == "broken"
+        assert [
+            (d.kind, d.message) for d in doc.parse_diagnostics
+        ] == [
+            ("UNCLOSED_ELEMENT", "Couldn't find end of Start Tag broken")
+        ]
         doc.close()
+
+    def test_attribute_without_value_is_dropped(self):
+        # engine 1.10.13 (#2440): libxml2 drops the valueless attribute
+        # ("Specification mandates value for attribute a") and keeps the
+        # element and its content.
+        with Document.parse("<r a><b/></r>", recover=True) as doc:
+            root = doc.getroot()
+            assert root.tag == "r"
+            assert dict(root.attrib) == {}
+            assert [c.tag for c in root] == ["b"]
+            assert [
+                (d.kind, d.message) for d in doc.parse_diagnostics
+            ] == [("RECOVER", "Specification mandates value for attribute a")]
 
     def test_recover_accepts_valid_document(self):
         with Document.parse("<r><a/></r>", recover=True) as doc:
             assert doc.xpath("count(//a)") == 1.0
             assert doc.parse_diagnostics == []
 
-    def test_mismatched_close_closes_intermediates(self):
-        # a close naming an open ANCESTOR closes the intermediates
-        # implicitly (libxml2 semantics), one diagnostic each
+    def test_mismatched_close_closes_only_innermost(self):
+        # engine 1.10.11 (#2428, libxml2 XML_PARSE_RECOVER semantics):
+        # a mismatched end tag closes ONLY the innermost open element
+        # and drops the end tag — even when it names an open ancestor.
+        # </r> closes <b>; <a> and <r> stay open until EOF.
         with Document.parse("<r><a><b></r>", recover=True) as doc:
             root = doc.getroot()
             assert root.tag == "r"
@@ -142,20 +164,32 @@ class TestRecover:
             # engine 1.9.364 (#1749): the implicit close is the
             # MISMATCH recovery — UNCLOSED_ELEMENT stays reserved for
             # the still-open-at-EOF class
-            assert kinds == ["MISMATCHED_TAG", "MISMATCHED_TAG"]
+            assert kinds == [
+                "MISMATCHED_TAG", "UNCLOSED_ELEMENT", "UNCLOSED_ELEMENT"
+            ]
             assert "closed implicitly by </r>" in (
                 doc.parse_diagnostics[0].message
             )
 
-    def test_stray_close_dropped(self):
+    def test_mismatch_at_root_closes_and_ignores_extra_content(self):
+        # engine 1.10.11/1.10.12 (#2428): </b> mismatches the open root
+        # <r>, closes it and is dropped; the following <c/> is content
+        # after the closed root — ignored AND recorded (libxml2 records
+        # "Extra content at the end of the document"), the root commits.
         with Document.parse(
             "<r><a></a></b><c/></r>", recover=True
         ) as doc:
             root = doc.getroot()
-            assert [c.tag for c in root] == ["a", "c"]
-            (diag,) = doc.parse_diagnostics
-            assert diag.kind == "MISMATCHED_TAG"
-            assert "Stray close tag </b> dropped" in diag.message
+            assert [c.tag for c in root] == ["a"]
+            assert [d.kind for d in doc.parse_diagnostics] == [
+                "MISMATCHED_TAG", "RECOVER"
+            ]
+            assert "closed implicitly by </b>" in (
+                doc.parse_diagnostics[0].message
+            )
+            assert doc.parse_diagnostics[1].message == (
+                "Extra content at the end of the document"
+            )
 
     def test_unclosed_at_eof_innermost_first(self):
         with Document.parse("<r><a><b>text", recover=True) as doc:
@@ -167,13 +201,17 @@ class TestRecover:
                 d.message.split()[1] for d in doc.parse_diagnostics
             ] == ["b", "a", "r"]
 
-    def test_unrecoverable_failure_still_rootless(self):
-        # the #547 empty-document fallback now only covers
-        # still-unrecoverable failures (content after the root
-        # closed); no recovery diagnostics for it
+    def test_extra_close_after_root_ignored(self):
+        # engine 1.10.11/1.10.12 (#2428): content after the closed root
+        # is ignored and the root commits — the old #547 empty fallback
+        # no longer fires for this shape. The ignore is recorded like
+        # libxml2 ("Extra content at the end of the document").
         doc = Document.parse("<r/></x>", recover=True)
-        assert doc.getroot() is None
-        assert doc.parse_diagnostics == []
+        assert doc.getroot().tag == "r"
+        assert [d.kind for d in doc.parse_diagnostics] == ["RECOVER"]
+        assert doc.parse_diagnostics[0].message == (
+            "Extra content at the end of the document"
+        )
         doc.close()
 
 

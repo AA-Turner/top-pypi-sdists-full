@@ -17,6 +17,7 @@ import copy
 import functools
 import inspect
 import json
+import re
 import zlib
 from contextlib import suppress
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from mpp import (
     Challenge,
     ChallengeEcho,
     Credential,
+    _body_digest,
     _https,
 )
 from mpp import runtime as _runtime
@@ -60,8 +62,6 @@ from mpp.errors import (
     PaymentOutcomeUnknownError,
 )
 from mpp.events import (
-    CHALLENGE_RECEIVED,
-    CREDENTIAL_CREATED,
     PAYMENT_FAILED,
     PAYMENT_RESPONSE,
     ClientPaymentFailedPayload,
@@ -81,6 +81,7 @@ from mpp.x402._client import CREDENTIAL_HEADERS as X402_CREDENTIAL_HEADERS
 from mpp.x402._client import is_x402_challenge, x402_challenges
 from mpp.x402._header import encode_payment_signature
 from mpp.x402._types import (
+    LEGACY_PAYMENT_SIGNATURE_HEADER,
     PAYMENT_REQUIRED_HEADER,
     PAYMENT_SIGNATURE_HEADER,
     PaymentPayload,
@@ -428,9 +429,156 @@ async def _sent_problem(
     return problem_type if isinstance(problem_type, str) else None
 
 
+def _without_offer(
+    candidates: Sequence[ChallengeCandidate], challenge: Challenge
+) -> list[ChallengeCandidate]:
+    """``candidates`` without the offer of ``challenge``."""
+    return [c for c in candidates if c.challenge is not challenge]
+
+
 def _is_zero_proof(sent: _SentCredential | None) -> bool:
     """Whether the sent credential is a zero-amount Tempo proof, which settles nothing."""
     return sent is not None and _is_zero_tempo_charge(sent.challenge)
+
+
+async def _problem_type(response: httpx.Response) -> str | None:
+    """The problem type of a response's problem body read within 64 KiB and 2 seconds, or
+    ``None`` when it has none or it can't be read. Its body stays readable for the caller."""
+    if "application/problem+json" not in response.headers.get("content-type", "").lower():
+        return None
+    try:
+        raw = await _peek_problem_body(response)
+        if raw is None:
+            return None
+        decoded = _decode_problem_body(raw, response.headers.get("content-encoding", ""))
+        problem = None if decoded is None else json.loads(decoded)
+    except Exception:
+        return None
+    problem_type = problem.get("type") if is_dict(problem) else None
+    return problem_type if isinstance(problem_type, str) else None
+
+
+def _attached_charge(headers: httpx.Headers) -> Credential | None:
+    """The charge credential the caller attached to a request, when one can be read (mppx
+    ``initialCharge``)."""
+    for field in (PAYMENT_AUTHORIZATION_HEADER, AUTHORIZATION_HEADER):
+        for value in _payment_challenges(headers.get(field, "")):
+            try:
+                credential = Credential.from_authorization(value.strip())
+            except Exception:
+                continue
+            if credential.challenge.intent == "charge":
+                return credential
+    return None
+
+
+def _is_zero_echo(echo: ChallengeEcho) -> bool:
+    """Whether a credential's echoed Challenge is a zero-amount Tempo charge, which settles
+    nothing."""
+    if echo.method != "tempo" or echo.intent != "charge":
+        return False
+    try:
+        return int(_b64_decode(echo.request)["amount"]) == 0
+    except Exception:
+        return False
+
+
+_COLONLESS_DIGEST = re.compile(r"sha-256=([A-Za-z0-9+/]+)=*")
+
+
+def _normalize_digest(digest: str) -> str:
+    """Spell a body digest the way :func:`mpp._body_digest.canonical` spells a computed one.
+
+    Accepts the RFC 9530 byte-sequence form, padded or not, and the colonless form earlier
+    releases issued; other text is returned unchanged (mppx ``normalize``).
+    """
+    canonical = _body_digest.canonical(digest)
+    match = _COLONLESS_DIGEST.fullmatch(canonical)
+    if match is None:
+        return canonical
+    encoded = match.group(1)
+    return f"sha-256={encoded}{'=' * (-len(encoded) % 4)}"
+
+
+class _RequestDigest:
+    """The digest of a buffered request body, computed when an offer first binds one."""
+
+    def __init__(self, request: httpx.Request) -> None:
+        self._request = request
+        self._digest: str | None = None
+        # The digests of the JSON object the body encodes, empty when it encodes none.
+        self._object_digests: frozenset[str] | None = None
+
+    def matches(self, digest: str) -> bool:
+        """Whether ``digest`` binds the body sent: its bytes, or the JSON object they encode.
+
+        A server given the parsed body digests its compact serialization, which differs from
+        the bytes of a client that writes the same JSON with spaces.
+        """
+        digest = _normalize_digest(digest)
+        if self._digest is None:
+            self._digest = _body_digest.canonical(_body_digest.compute(self._request.content))
+        if digest == self._digest:
+            return True
+        if self._object_digests is None:
+            self._object_digests = self._compute_object_digests()
+        return digest in self._object_digests
+
+    def _compute_object_digests(self) -> frozenset[str]:
+        """The digests :func:`mpp._body_digest.verify` accepts for the JSON object sent."""
+        try:
+            parsed = json.loads(self._request.content)
+            if not isinstance(parsed, dict):
+                return frozenset()
+            body = cast("dict[str, Any]", parsed)
+            return frozenset(
+                (
+                    _body_digest.canonical(_body_digest.compute(body)),
+                    _body_digest._compute_legacy(body),  # pyright: ignore[reportPrivateUsage]
+                )
+            )
+        except (ValueError, RecursionError):
+            return frozenset()
+
+
+def _binding_request_body(
+    candidates: Sequence[ChallengeCandidate], sent: _SentCredential | None, digest: _RequestDigest
+) -> list[ChallengeCandidate]:
+    """The offers that bind no digest, or the digest of the body a paid retry sends.
+
+    The Challenge of the credential sent last is kept, so that credential can be sent again.
+    """
+    return [
+        candidate
+        for candidate in candidates
+        if not candidate.challenge.digest
+        or (
+            sent is not None
+            and sent.method is candidate.method
+            and same_challenge(candidate.challenge, sent.challenge)
+        )
+        or digest.matches(candidate.challenge.digest)
+    ]
+
+
+def _ordering_bound_offers(
+    order: OrderChallenges | None, sent: _SentCredential | None, digest: _RequestDigest | None
+) -> OrderChallenges | None:
+    """``order`` given only the offers that bind the body sent, so a hook that keeps one offer
+    keeps a payable one. It is not called when no offer does: they are refused afterwards.
+
+    ``digest`` is ``None`` for a streamed body, whose offers are not checked.
+    """
+    if order is None or digest is None:
+        return order
+
+    def ordered(
+        candidates: Sequence[ChallengeCandidate],
+    ) -> Sequence[ChallengeCandidate] | Awaitable[Sequence[ChallengeCandidate]]:
+        bound = _binding_request_body(candidates, sent, digest)
+        return order(bound) if bound else candidates
+
+    return ordered
 
 
 def _may_resend(sent: _SentCredential | None, method: ClientMethod, challenge: Challenge) -> bool:
@@ -448,10 +596,43 @@ def _may_resend(sent: _SentCredential | None, method: ClientMethod, challenge: C
     )
 
 
+def _echoes(echo: ChallengeEcho, challenge: Challenge) -> bool:
+    """Whether ``echo`` echoes ``challenge``: its id and every term the id binds."""
+    offered = challenge.to_echo()
+    return (
+        (echo.id, echo.realm, echo.method, echo.intent, echo.expires, echo.digest)
+        == (
+            offered.id,
+            offered.realm,
+            offered.method,
+            offered.intent,
+            offered.expires,
+            offered.digest,
+        )
+        and _decoded(echo.request) == challenge.request
+        and _decoded(echo.opaque) == challenge.opaque
+    )
+
+
+def _decoded(value: str | None) -> object:
+    """A base64url JSON echo parameter, decoded; ``None`` when absent or unreadable."""
+    if value is None:
+        return None
+    try:
+        return _b64_decode(value)
+    except (ParseError, ValueError, TypeError):
+        return None
+
+
 def _is_pushed(credential: Credential) -> bool:
     """Whether the credential reports a payment the client already broadcast."""
     payload = credential.payload
     return is_dict(payload) and payload.get("type") in ("hash", "zone")
+
+
+def _sent_push(sent: _SentCredential | None) -> bool:
+    """Whether the credential sent reports a payment the client already broadcast."""
+    return sent is not None and _is_pushed(sent.credential)
 
 
 def _pushed_hash(method: ClientMethod, credential: Credential) -> str | None:
@@ -554,7 +735,10 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         Args:
             inner: The transport that sends requests. By default a new
                 ``httpx.AsyncHTTPTransport``, or one that honors the environment's proxy
-                settings when ``trust_env`` is true.
+                settings when ``trust_env`` is true. A Challenge's ``digest`` is checked
+                against the request body this transport receives, so a transport that
+                re-encodes request bodies (such as compressing them) belongs in front of
+                this one, not inside it.
             allowed_origins: Exact HTTP(S) origins authorized for automatic payments.
                 Includes scheme and port. An empty sequence denies all payments;
                 ``None`` preserves unrestricted origin selection. Configure method
@@ -626,6 +810,9 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         self._order_request = _runtime._binds_request(  # pyright: ignore[reportPrivateUsage]
             self._runtime.order_challenges, 2
         )
+        self._candidates_request = _runtime._binds_request(  # pyright: ignore[reportPrivateUsage]
+            self._runtime.challenge_candidates, 1
+        )
         self._identity = IdentityClient(identity) if identity else None
         self._require_https = _https.required() if require_https is None else require_https
         self._max_payment = tuple(max_payment) if max_payment is not None else None
@@ -670,22 +857,6 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         """Register a client payment event handler."""
         return self._events.on(name, handler)
 
-    def on_challenge_received(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for selected payment challenges."""
-        return self.on(CHALLENGE_RECEIVED, handler)
-
-    def on_credential_created(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for created credentials."""
-        return self.on(CREDENTIAL_CREATED, handler)
-
-    def on_payment_response(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for successful paid retry responses."""
-        return self.on(PAYMENT_RESPONSE, handler)
-
-    def on_payment_failed(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for failed automatic payment handling."""
-        return self.on(PAYMENT_FAILED, handler)
-
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Handle request, automatically retrying on 402 with credentials."""
         current_origin = _origin(request.url)
@@ -693,10 +864,17 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         if self._identity is not None and current_origin != original_origin:
             # Bearer identity proofs never follow a cross-origin redirect.
             self._identity.strip_sensitive(request)
-        supplied_payment = _has_payment_credential(request.headers)
+        legacy_payment = LEGACY_PAYMENT_SIGNATURE_HEADER in request.headers
+        supplied_payment = _has_payment_credential(request.headers) or (
+            # A 402 to HEAD has no body to say a replay was refused (invalid-challenge), so a
+            # legacy x402 credential the caller attached counts too (mppx Fetch).
+            request.method.upper() == "HEAD" and legacy_payment
+        )
+        # httpx keeps custom headers on a cross-origin redirect, so a legacy x402 credential
+        # never follows one, whatever the method.
+        if (supplied_payment or legacy_payment) and current_origin != original_origin:
+            raise PaymentError("Refusing to send payment credential across redirect")
         if supplied_payment:
-            if current_origin != original_origin:
-                raise PaymentError("Refusing to send payment credential across redirect")
             request.extensions[_PAYMENT_ATTEMPTED_EXTENSION] = True
         if supplied_payment or request.extensions.get(_PAYMENT_ATTEMPTED_EXTENSION):
             # A request already carrying a credential is a paid attempt: identity resends it
@@ -704,6 +882,8 @@ class PaymentTransport(httpx.AsyncBaseTransport):
             response, _ = await self._send(
                 request, replayable=await self._buffer_resendable(request)
             )
+            if supplied_payment and response.status_code == 402:
+                await self._report_attached(request, response)
             return response
 
         accept_payment = _accept_payment(self._runtime.methods)
@@ -711,13 +891,20 @@ class PaymentTransport(httpx.AsyncBaseTransport):
             request.headers["Accept-Payment"] = accept_payment
 
         replayable = await _buffer_replayable(request)
+        # The digest of the body a paid retry sends, computed once for the offers that bind one.
+        request_digest = _RequestDigest(request)
 
+        response: httpx.Response
+        carried: HeaderPairs
         response, carried = await self._send(request, replayable=replayable)
         # The last credential sent, until the method settles its outcome (mppx Fetch).
         sent: _SentCredential | None = None
-        # Set once payment-expired answers a sent credential: from then on only it may be sent
-        # again, for the same Challenge (mppx Fetch).
+        # Set once payment-expired or payment-outcome-unknown answers a sent credential: from then
+        # on only it may be sent again, for the same Challenge (mppx Fetch).
         resend_only = False
+        # The credential payment-outcome-unknown answered: its payment may still settle, so a
+        # request that stops without a settled payment reports it (mppx Fetch).
+        unknown: _SentCredential | None = None
         # Offers of this 402 refused when paid, because the fee their method quoted then took
         # them over max_payment: the 402 is answered again, and the refusal raised.
         fee_refused: list[tuple[ClientMethod, Challenge, PaymentLimitExceededError]] = []
@@ -778,39 +965,69 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 if sent is not None and answer == InvalidChallengeError.type:
                     # invalid-challenge answering a sent credential can mean it was already
                     # settled (a replay): paying a fresh Challenge could pay twice, so the
-                    # 402 is final (mppx Fetch).
-                    attempt, sent = sent.attempt, None
+                    # 402 is final (mppx Fetch). A 402 to a paid HEAD has no body to say why,
+                    # so its payment may still settle, as after payment-outcome-unknown.
+                    refused, sent = sent, None
                     await _settle_attempt(
-                        attempt,
+                        refused.attempt,
                         AttemptOutcome(
                             status="rejected", response=response, challenges=tuple(challenges)
                         ),
                     )
+                    head = request.method.upper() == "HEAD"
+                    await self._report_unknown(
+                        unknown or (refused if head else None), request, response, challenges
+                    )
                     return response
                 # payment-expired answering a sent credential doesn't say whether it settled:
                 # a paid request sent again after its Challenge expired gets the same answer.
-                # Only that credential may be sent again, for the rest of the request. A
-                # zero-amount Tempo proof settles nothing, so a fresh one may still be signed.
-                if answer == PaymentExpiredError.type and not _is_zero_proof(sent):
+                # payment-outcome-unknown offers no Challenge, and the payment may still settle.
+                # Either way only that credential may be sent again, for the rest of the
+                # request. A zero-amount Tempo proof settles nothing, so a fresh one may still
+                # be signed.
+                if answer in (
+                    PaymentExpiredError.type,
+                    PaymentOutcomeUnknownError.type,
+                ) and not _is_zero_proof(sent):
                     resend_only = True
+                # After payment-outcome-unknown the credential sent goes again as it is, for the
+                # offer it pays, without asking any hook (mppx Fetch). A push payment is not: like
+                # any 402 answering one, this one raises below with its transaction hash.
+                resend: _SentCredential | None = None
+                if (
+                    answer == PaymentOutcomeUnknownError.type
+                    and resend_only
+                    and not _sent_push(sent)
+                ):
+                    resend = unknown = sent
 
-                order_options = {"request": request} if self._order_request else {}
-                # Selection sees the request even through an override that does not pass it on.
-                with _Selecting(self._runtime, tuple(challenges), request):
-                    candidates: list[ChallengeCandidate] = await self._runtime.order_challenges(
-                        challenges, self._order_challenges, **order_options
-                    )
-                    legacy = (
-                        None
-                        if candidates or retry > 0
-                        else self._runtime._legacy_error(  # pyright: ignore[reportPrivateUsage]
-                            challenges
-                        )
+                selection = await self._select(
+                    challenges,
+                    request,
+                    sent,
+                    request_digest if replayable else None,
+                    retry=retry,
+                    resend=resend,
+                )
+                candidates: list[ChallengeCandidate] = list(selection[0])
+                legacy = selection[1]
+                if (
+                    sent is not None
+                    and _is_pushed(sent.credential)
+                    and (candidates or answer == PaymentOutcomeUnknownError.type)
+                ):
+                    # A push payment moved funds before the server answered: paying the new
+                    # Challenge would pay twice, so hand back its transaction hash to
+                    # reconcile instead. payment-outcome-unknown offers no Challenge, but
+                    # ends the request the same way (mppx Fetch).
+                    raise await self._pushed_failure(
+                        sent, request, response, challenges, new_challenge=bool(candidates)
                     )
                 if not candidates:
                     # A 402 after a paid retry without a payable challenge (such as a
                     # rejected credential) is the server's final answer (mppx Fetch).
                     if retry > 0:
+                        await self._report_unknown(unknown, request, response, challenges)
                         return response
                     error = legacy or NoMethodFoundError(challenges, self._runtime.methods)
                     await self._events.emit(
@@ -826,32 +1043,38 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         ),
                     )
                     raise error from parse_error
-                if sent is not None and _is_pushed(sent.credential):
-                    # A push payment moved funds before the server answered: paying the new
-                    # Challenge would pay twice, so hand back its transaction hash to
-                    # reconcile instead (mppx Fetch).
-                    with suppress(Exception):
-                        await _buffer_error_body(response)
-                    paid = _credential_challenge(sent.credential, sent.challenge)
-                    error = PaymentOutcomeUnknownError(
-                        paid,
-                        httpx.HTTPStatusError(
-                            "Paid retry returned HTTP 402 with a new challenge",
-                            request=request,
-                            response=response,
-                        ),
-                        credential=sent.credential,
-                        request=request,
-                        transaction_hash=_pushed_hash(sent.method, sent.credential),
+                # A Challenge that binds another body's digest was issued for another request:
+                # skip it before any hook or credential, so a later offer that matches is paid.
+                # The Challenge of the credential sent last is not checked again, so that
+                # credential can be sent again (mppx Fetch).
+                if replayable:
+                    candidates[:] = _binding_request_body(candidates, sent, request_digest)
+                if not candidates:
+                    # Every offer binds another body's digest.
+                    if sent is not None:
+                        # Cleared first, so the rejection is reported once.
+                        refused_attempt, sent = sent.attempt, None
+                        await _settle_attempt(
+                            refused_attempt,
+                            AttemptOutcome(
+                                status="rejected", response=response, challenges=tuple(challenges)
+                            ),
+                        )
+                    # After a paid request, the 402 is the server's final answer, as above.
+                    if retry > 0:
+                        await self._report_unknown(unknown, request, response, challenges)
+                        return response
+                    error = PaymentError(
+                        "Refusing to pay a Challenge whose digest does not match the request body."
                     )
                     await self._events.emit(
                         PAYMENT_FAILED,
                         _client_payment_failed_payload(
-                            challenge=paid,
+                            challenge=None,
                             challenges=challenges,
-                            credential=sent.credential,
+                            credential=None,
                             error=error,
-                            method=sent.method,
+                            method=None,
                             request=request,
                             response=response,
                         ),
@@ -944,6 +1167,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     if refusal is not None and not allowed:
                         # After a paid retry, this 402 is the server's final answer.
                         if retry > 0:
+                            await self._report_unknown(unknown, request, response, challenges)
                             refused_on_payment = fee_refused or rejoined
                             return _discarded_body(response) if refused_on_payment else response
                         await self._events.emit(
@@ -1014,8 +1238,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         f"request host {request.url.host!r}; configure trusted_tempo_realms "
                         "for a known server origin"
                     )
-                    rejected = challenge
-                    candidates = [c for c in candidates if c.challenge is not rejected]
+                    candidates = _without_offer(candidates, challenge)
                     if candidates:
                         challenge, matched_method = candidates[0].challenge, candidates[0].method
                     else:
@@ -1044,6 +1267,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                                 status="rejected", response=response, challenges=tuple(challenges)
                             ),
                         )
+                    await self._report_unknown(unknown, request, response, challenges)
                     return response
 
                 if not replayable:
@@ -1070,22 +1294,45 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     same = previous.method is matched_method and same_challenge(
                         challenge, previous.challenge
                     )
-                    # After payment-expired, the same credential goes again as it is, without
-                    # signing it again or checking spending options a second time: its attempt
-                    # stays unsettled, so the resend's outcome still reaches the method (mppx
-                    # Fetch). Only the same Challenge gets this far then.
-                    settled = (
-                        False
-                        if resend_only
-                        else await _settle_attempt(
-                            previous.attempt,
-                            AttemptOutcome(
-                                status="pending" if same else "rejected",
-                                response=response,
-                                challenges=tuple(challenges),
-                            ),
+                    # After payment-expired or payment-outcome-unknown, the same credential goes
+                    # again as it is, without signing it again or checking spending options a
+                    # second time: its attempt stays unsettled, so the resend's outcome still
+                    # reaches the method (mppx Fetch). Only the same Challenge gets this far then.
+                    try:
+                        settled = (
+                            False
+                            if resend_only
+                            else await _settle_attempt(
+                                previous.attempt,
+                                AttemptOutcome(
+                                    status="pending" if same else "rejected",
+                                    response=response,
+                                    challenges=tuple(challenges),
+                                    # Another Challenge is paid next in place of this one.
+                                    replaced=not same,
+                                ),
+                            )
                         )
-                    )
+                    except Exception as error:
+                        # The method refuses to pay another Challenge (such as a session open
+                        # the server may still submit): report it with the sent credential.
+                        try:
+                            await self._events.emit(
+                                PAYMENT_FAILED,
+                                _client_payment_failed_payload(
+                                    challenge=previous.challenge,
+                                    challenges=challenges,
+                                    credential=previous.credential,
+                                    error=error,
+                                    method=previous.method,
+                                    request=request,
+                                    response=response,
+                                ),
+                            )
+                        except asyncio.CancelledError as cancelled:
+                            # Like a cancelled paid request, surface the credential.
+                            raise error from cancelled
+                        raise
                     if same and not settled:
                         # The method still holds this credential's state: resend it.
                         reused, sent = previous.credential, previous
@@ -1216,11 +1463,8 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                                     ),
                                 )
                                 raise
-                        sent = _SentCredential(
-                            challenge=challenge,
-                            method=matched_method,
-                            credential=credential,
-                            attempt=attempt,
+                        sent = self._sent_credential(
+                            challenges, request, challenge, matched_method, credential, attempt
                         )
                     if is_x402_challenge(challenge):
                         credential_header = PAYMENT_SIGNATURE_HEADER
@@ -1291,7 +1535,14 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         carried=carried,
                     )
                     response = payment_response
-                    if payment_response.is_server_error:
+                    # The server may have settled before failing, and so may a payment whose
+                    # outcome went unknown, whatever error ends the request.
+                    failed = payment_response.is_server_error or (
+                        unknown is not None
+                        and payment_response.is_error
+                        and payment_response.status_code != 402
+                    )
+                    if failed:
                         # Release the connection before failure hooks can make auxiliary
                         # requests; the buffered body stays readable for the caller.
                         await _buffer_error_body(payment_response)
@@ -1347,7 +1598,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                             "response": payment_response,
                         },
                     )
-                elif payment_response.is_server_error:
+                elif failed:
                     # The server may have settled before failing. Report the
                     # credential for reconciliation, return the response, and
                     # never retry: a second attempt could pay twice.
@@ -1381,6 +1632,21 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 retry += 1
                 fee_refused.clear()
 
+            # A push payment moved funds: hand back its transaction hash, as for an earlier
+            # round (mppx Fetch).
+            if (
+                response.status_code == 402
+                and sent is not None
+                and _is_pushed(sent.credential)
+                and await _sent_problem(response, request.method, sent)
+                == PaymentOutcomeUnknownError.type
+            ):
+                raise await self._pushed_failure(
+                    sent, request, response, list(_response_challenges(response))
+                )
+            # The last round's 402 is final: its payment may still settle once
+            # payment-outcome-unknown answered the credential, or when it answers this round.
+            await self._report_last(response, request, sent, unknown)
             return response
         except BaseException:
             # No response escapes to the caller on errors, including cancelled observers.
@@ -1397,6 +1663,237 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         challenges=_response_challenges(response),
                     ),
                 )
+
+    async def _select(
+        self,
+        challenges: list[Challenge],
+        request: httpx.Request,
+        sent: _SentCredential | None,
+        digest: _RequestDigest | None,
+        *,
+        retry: int,
+        resend: _SentCredential | None,
+    ) -> tuple[list[ChallengeCandidate], PaymentError | None]:
+        """The offers of a 402 to pay, in order, and the error for a first 402 none of whose
+        offers is payable when a legacy one is.
+
+        ``resend`` is the credential payment-outcome-unknown answered: it goes again for the
+        offer it pays, without asking any hook (mppx Fetch). ``digest`` is ``None`` for a
+        streamed body.
+        """
+        if resend is not None:
+            offer = ChallengeCandidate(challenge=resend.challenge, method=resend.method, index=0)
+            return [offer], None
+        order = _ordering_bound_offers(self._order_challenges, sent, digest)
+        order_options = {"request": request} if self._order_request else {}
+        # Selection sees the request even through an override that does not pass it on.
+        with _Selecting(self._runtime, tuple(challenges), request):
+            # Copied: offers are dropped later, never from the runtime's own list.
+            candidates = list(
+                await self._runtime.order_challenges(challenges, order, **order_options)
+            )
+            legacy = (
+                None
+                if candidates or retry > 0
+                else self._runtime._legacy_error(  # pyright: ignore[reportPrivateUsage]
+                    challenges
+                )
+            )
+        return candidates, legacy
+
+    def _sent_credential(
+        self,
+        challenges: list[Challenge],
+        request: httpx.Request,
+        challenge: Challenge,
+        method: ClientMethod,
+        credential: Credential,
+        attempt: PaymentAttempt,
+    ) -> _SentCredential:
+        """The credential sent, keyed by the offer it pays: a ``challenge.received`` handler
+        may return one for another offer of the 402 than ``challenge``, the one selected.
+        payment-outcome-unknown sends it again for that offer (mppx Fetch)."""
+        echo = getattr(credential, "challenge", None)
+        if isinstance(echo, ChallengeEcho) and echo.id != challenge.id:
+            # Called as order_challenges calls it, so an older override without ``request``
+            # still works and still selects for the request.
+            options: dict[str, httpx.Request] = (
+                {"request": request} if self._candidates_request else {}
+            )
+            with _Selecting(self._runtime, tuple(challenges), request):
+                candidates = self._runtime.challenge_candidates(challenges, **options)
+            # The whole offer, not only its id: another offer under the same id (such as a
+            # zero-amount one) must not stand in for the one the credential pays.
+            for candidate in candidates:
+                if _echoes(echo, candidate.challenge):
+                    challenge, method = candidate.challenge, candidate.method
+                    break
+        return _SentCredential(
+            challenge=challenge, method=method, credential=credential, attempt=attempt
+        )
+
+    async def _pushed_failure(
+        self,
+        sent: _SentCredential,
+        request: httpx.Request,
+        response: httpx.Response,
+        challenges: list[Challenge],
+        *,
+        new_challenge: bool = False,
+    ) -> PaymentOutcomeUnknownError:
+        """The :class:`PaymentOutcomeUnknownError` to raise with the transaction hash of the
+        push payment a 402 answered, reported as ``payment.failed`` (mppx Fetch)."""
+        with suppress(Exception):
+            await _buffer_error_body(response)
+        paid = _credential_challenge(sent.credential, sent.challenge)
+        error = PaymentOutcomeUnknownError(
+            paid,
+            httpx.HTTPStatusError(
+                "Paid retry returned HTTP 402 with a new challenge"
+                if new_challenge
+                else "Paid retry returned HTTP 402",
+                request=request,
+                response=response,
+            ),
+            credential=sent.credential,
+            request=request,
+            transaction_hash=_pushed_hash(sent.method, sent.credential),
+        )
+        try:
+            await self._events.emit(
+                PAYMENT_FAILED,
+                _client_payment_failed_payload(
+                    challenge=paid,
+                    challenges=challenges,
+                    credential=sent.credential,
+                    error=error,
+                    method=sent.method,
+                    request=request,
+                    response=response,
+                ),
+            )
+        except asyncio.CancelledError as cancelled:
+            # Like a cancelled paid request, surface the credential and its hash.
+            raise error from cancelled
+        return error
+
+    async def _report_unknown(
+        self,
+        paid: _SentCredential | None,
+        request: httpx.Request,
+        response: httpx.Response,
+        challenges: list[Challenge],
+    ) -> None:
+        """Report ``paid``, a credential whose payment may still settle, as ``payment.failed``
+        with a :class:`PaymentOutcomeUnknownError`, for reconciliation; the caller gets the 402
+        (mppx Fetch). Reports nothing without one, and reads nothing without observers."""
+        if paid is None or not self._events._observes(PAYMENT_FAILED):  # pyright: ignore[reportPrivateUsage]
+            return
+        # Release the connection before observers can make requests through it.
+        with suppress(Exception):
+            await _buffer_error_body(response)
+        challenge = _credential_challenge(paid.credential, paid.challenge)
+        error = PaymentOutcomeUnknownError(
+            challenge,
+            httpx.HTTPStatusError(
+                f"Paid retry returned HTTP {response.status_code}",
+                request=request,
+                response=response,
+            ),
+            credential=paid.credential,
+            request=request,
+            transaction_hash=_transaction_hash(paid.method, paid.credential),
+        )
+        try:
+            await self._events.emit(
+                PAYMENT_FAILED,
+                _client_payment_failed_payload(
+                    challenge=challenge,
+                    challenges=challenges,
+                    credential=paid.credential,
+                    error=error,
+                    method=paid.method,
+                    request=request,
+                    response=response,
+                ),
+            )
+        except asyncio.CancelledError as cancelled:
+            # Like a cancelled paid request, surface the credential.
+            raise error from cancelled
+
+    async def _report_last(
+        self,
+        response: httpx.Response,
+        request: httpx.Request,
+        sent: _SentCredential | None,
+        unknown: _SentCredential | None,
+    ) -> None:
+        """Report the credential the last round's 402 answered when its payment may still
+        settle: once payment-outcome-unknown answered it, when a paid HEAD's 402 has no body to
+        say why, or when this 402 is payment-outcome-unknown. That answer is read, within a
+        size and time bound, only for observers to reconcile (mppx Fetch)."""
+        if response.status_code != 402 or sent is None or _is_zero_proof(sent):
+            return
+        if not (
+            unknown is not None
+            or request.method.upper() == "HEAD"
+            or (
+                self._events._observes(PAYMENT_FAILED)  # pyright: ignore[reportPrivateUsage]
+                and await _sent_problem(response, request.method, sent)
+                == PaymentOutcomeUnknownError.type
+            )
+        ):
+            return
+        challenges = list(_response_challenges(response))
+        await self._report_unknown(unknown or sent, request, response, challenges)
+
+    async def _report_attached(self, request: httpx.Request, response: httpx.Response) -> None:
+        """Report a charge credential the caller attached whose payment may still settle: one
+        payment-outcome-unknown answered, or one a paid HEAD's bodiless 402 answered. This
+        client never sends it again (mppx Fetch)."""
+        if not self._events._observes(PAYMENT_FAILED):  # pyright: ignore[reportPrivateUsage]
+            return
+        credential = _attached_charge(request.headers)
+        if credential is None:
+            return
+        echo = credential.challenge
+        if request.method.upper() == "HEAD":
+            if _is_zero_echo(echo):
+                return
+        elif await _problem_type(response) != PaymentOutcomeUnknownError.type:
+            return
+        method = next(
+            (m for m in self._runtime.methods if m.name == echo.method and m.intent == echo.intent),
+            None,
+        )
+        with suppress(Exception):
+            await _buffer_error_body(response)
+        error = PaymentOutcomeUnknownError(
+            echo,
+            httpx.HTTPStatusError(
+                f"Paid request returned HTTP {response.status_code}",
+                request=request,
+                response=response,
+            ),
+            credential=credential,
+            request=request,
+            transaction_hash=None if method is None else _transaction_hash(method, credential),
+        )
+        try:
+            await self._events.emit(
+                PAYMENT_FAILED,
+                _client_payment_failed_payload(
+                    challenge=None,
+                    challenges=list(_response_challenges(response)),
+                    credential=credential,
+                    error=error,
+                    method=method,
+                    request=request,
+                    response=response,
+                ),
+            )
+        except asyncio.CancelledError as cancelled:
+            raise error from cancelled
 
     async def _send_auxiliary(self, request: httpx.Request) -> httpx.Response:
         """Send a request a payment method needs, without payment handling, and read it.
@@ -1698,22 +2195,6 @@ class Mpp:
     def on(self, name: str, handler: EventHandler) -> Unsubscribe:
         """Register a client payment event handler."""
         return self.payment_transport.on(name, handler)
-
-    def on_challenge_received(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for selected payment challenges."""
-        return self.on(CHALLENGE_RECEIVED, handler)
-
-    def on_credential_created(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for created credentials."""
-        return self.on(CREDENTIAL_CREATED, handler)
-
-    def on_payment_response(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for successful paid retry responses."""
-        return self.on(PAYMENT_RESPONSE, handler)
-
-    def on_payment_failed(self, handler: EventHandler) -> Unsubscribe:
-        """Register a handler for failed automatic payment handling."""
-        return self.on(PAYMENT_FAILED, handler)
 
     async def __aenter__(self) -> Mpp:
         return self

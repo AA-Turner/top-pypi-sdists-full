@@ -32,6 +32,8 @@ class Yolov5DetectionModel(DetectionModel):
 
         try:
             model = yolov5.load(self.model_path, device=self.device)
+            if str(self.device).startswith("cuda"):
+                model.to(self.device)  # yolov5 puts the model on cuda:0 whatever the index
             self.set_model(model)
         except Exception as e:
             raise TypeError("model_path is not a valid yolov5 model path: ", e)
@@ -48,7 +50,6 @@ class Yolov5DetectionModel(DetectionModel):
         if model.__class__.__module__ not in ["yolov5.models.common", "models.common"]:
             raise Exception(f"Not a yolov5 model: {type(model)}")
 
-        model.conf = self.confidence_threshold
         self.model = model
 
         # set category_mapping
@@ -66,6 +67,7 @@ class Yolov5DetectionModel(DetectionModel):
         # Confirm model is loaded
         if self.model is None:
             raise ValueError("Model is not loaded, load it by calling .load_model()")
+        self.model.conf = self.confidence_threshold
         if self.image_size is not None:
             prediction_result = self.model(image, size=self.image_size)
         else:

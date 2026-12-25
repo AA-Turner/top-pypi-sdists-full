@@ -24,8 +24,10 @@ class StatusField(StrEnum):
     PAUSED = "paused"
     AUTH_BLOCKED_SINCE = "auth_blocked_since"
     REFUSED_FINGERPRINTS = "refused_fingerprints"
+    SCOPE_REFUSED_FINGERPRINTS = "scope_refused_fingerprints"
     HELD = "held"
     CLOSE_HELD = "close_held"
+    SCOPE_HELD = "scope_held"
     HELD_AT = "held_at"
     LAST_ERROR = "last_error"
     UNSTAGED_LOW_DISK = "unstaged_low_disk"
@@ -45,6 +47,8 @@ class StatusField(StrEnum):
     DELIVERY_PENDING_BYTES = "delivery_pending_bytes"
     DELIVERY_PAUSED = "delivery_paused"
     DELIVERY_LAST_ERROR = "delivery_last_error"
+    LOGGED_ROWS = "logged_rows"
+    UNREADABLE_ROW_FILES = "unreadable_row_files"
 
 
 class WrittenStatus(TypedDict, total=False):
@@ -66,9 +70,13 @@ class WrittenStatus(TypedDict, total=False):
     auth_blocked_since: str | None
     #: Credential fingerprint -> when the API last refused it (#2041).
     refused_fingerprints: dict[str, str]
+    #: Subset of `refused_fingerprints` whose refusal was a scope/project 403, not a dead credential.
+    scope_refused_fingerprints: dict[str, str]
     held: int
     #: Of `held`, closes waiting on their run's writes in another queue.
     close_held: int
+    #: Of `held`, writes waiting on a scope/project 403 rather than a dead or missing credential.
+    scope_held: int
     held_at: str | None
     last_error: str | None
     unstaged_low_disk: int
@@ -100,6 +108,15 @@ class QueueStatus(WrittenStatus, total=False):
     delivery_pending_bytes: int
     delivery_paused: bool
     delivery_last_error: str | None
+    #: Rows of `log()` not in `ops/` yet (`journal/row_log`), read from their files; only when there are some.
+    logged_rows: int
+    #: Row files this release cannot read (a newer one wrote them); only when there are some.
+    unreadable_row_files: int
+
+
+def has_work_to_send(status: QueueStatus) -> bool:
+    """Whether a drain has something to do: a queued write, an upload waiting for its scan, a logged row."""
+    return any(int(status.get(field) or 0) for field in (StatusField.PENDING, StatusField.WAITING, StatusField.LOGGED_ROWS))
 
 
 def get_oldest_awaited(status: WrittenStatus) -> str | None:

@@ -6,10 +6,13 @@ import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .....foundation.os_backend import os_backend as oscompat
 from .... import errors
+
+if TYPE_CHECKING:
+    from probe.sdk.delivery.outbox.drain.run_drain import DrainLimits
 
 
 #: How long a pass keeps the drain lock before letting go once between two ops (#3618, R11). A
@@ -27,6 +30,8 @@ _LET_GO_PAUSE_SECONDS = 0.1
 #: `_WANT_IGNORE_MAX_SECONDS`.
 _WANT_WAIT_SECONDS = 2.0
 _WANT_IGNORE_MAX_SECONDS = 60.0
+#: How long `probe outbox drain`, past its deadline, still tries to get the lock back to record what it just sent.
+_LAST_TRY_SECONDS = 1.0
 #: Run-lock slots per queue. Two runs that share one only wait for each other.
 _RUN_LOCK_SLOTS = 256
 
@@ -145,8 +150,9 @@ class _DrainHold:
     lets go only for its uploads and other closes, never on the time limit: an older release's
     worker could take the lock in that gap and keep it for its whole pass."""
 
-    def __init__(self, journal: "Journal", handle, *, urgent: bool) -> None:
+    def __init__(self, journal: "Journal", handle, *, urgent: bool, limits: "DrainLimits | None" = None) -> None:
         self.journal = journal
+        self.limits = limits
         self.handle = handle
         #: A run's close (a barrier): it says it is waiting when it takes the
         #: lock back, so a worker's pass gives way to it.
@@ -170,7 +176,10 @@ class _DrainHold:
         self.let_go += 1
 
     def _deadline_left(self) -> float | None:
-        """Seconds left of a close's deadline, or None for a pass without one."""
+        """Seconds left of a close's deadline, or of `probe outbox drain`'s (a last short try once it has passed); None for
+        a pass without one."""
+        if self.limits is not None:
+            return max(_LAST_TRY_SECONDS, self.limits.get_seconds_left())
         if not self.urgent:
             return None
         from ... import transport  # lazy: enqueue paths must not import httpx

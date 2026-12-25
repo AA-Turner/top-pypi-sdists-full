@@ -60,6 +60,7 @@ _LAZY: dict[str, str] = {
     "log_hw": "fluent.fluent",
     "span": "fluent.fluent",
     "update_config": "fluent.fluent",
+    "job_env": "run.job_env",
     "Run": "run.run",
     "Audio": "run.media",
     "Image": "run.media",
@@ -113,6 +114,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         span,
         update_config,
     )
+    from .run.job_env import job_env
     from .run.run import Run
     from .run.media import Audio, Image
     from .run.metrics.spans import SpanHandle
@@ -160,6 +162,7 @@ __all__ = [
     "expect",
     "finish",
     "init",
+    "job_env",
     "log",
     "log_artifact",
     "log_hw",

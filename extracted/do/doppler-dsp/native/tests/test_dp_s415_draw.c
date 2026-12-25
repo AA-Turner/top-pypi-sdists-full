@@ -461,7 +461,9 @@ test_zero_bits_render_as_the_code_only_window (void)
   DP_REQUIRE (bits);
   for (size_t i = DP_CCSDS_415_CODE_ONLY_SYM; i < 2000; i++)
     bits[i] = (uint8_t)(i & 1u);
-  dp_air_emitter_t win  = dp_s415_emitter (code, fc, 0.0, 0.0, cn0, 0.0, 1u);
+  /* on the edge: two renders of one scene, compared byte for byte */
+  dp_air_emitter_t win
+      = dp_s415_emitter (code, fc, 0.0, 0.0, cn0, DP_S415_START_ON_EDGE, 1u);
   win.bits              = bits + DP_CCSDS_415_CODE_ONLY_SYM;
   win.n_bits            = 2000 - DP_CCSDS_415_CODE_ONLY_SYM;
   dp_air_emitter_t zero = win;
@@ -491,6 +493,131 @@ test_zero_bits_render_as_the_code_only_window (void)
   return 0;
 }
 
+/* What a set of starts covers, read off dp_air's truth on built scenes: how
+   many twentieths of a symbol the sample a fixed time after the start lies in,
+   how many of the code's 1,023 chips the next symbol edge falls in, and how
+   many starts have a symbol edge in the middle half of a code period's length
+   opened at that sample. */
+#define PARTS 20
+#define N_STARTS 400u
+typedef struct
+{
+  unsigned sym;  /* a bit a twentieth of the symbol          */
+  unsigned edge; /* a bit a twentieth of the code period     */
+  size_t   mid;  /* starts with an edge in mid first period  */
+} cover_t;
+
+static int
+cover_of (double fc, double lag_s, size_t frames, cover_t *c)
+{
+  /* past the longest start, a symbol, and the front end's delay */
+  const uint64_t at = (uint64_t)(2.0 / DP_CCSDS_415_SYM * DP_CCSDS_415_FS);
+  memset (c, 0, sizeof *c);
+  for (uint32_t s = 1; s <= N_STARTS; s++)
+    {
+      dp_air_emitter_t e
+          = dp_s415_emitter (code, fc, 0.0, 0.0, 60.0, lag_s, s);
+      e.frame_off = !frames ? 0
+                            : dp_s415_start_sym (s)
+                                  % (frames * DP_CCSDS_415_FRAME_SYM);
+      dp_air_t a;
+      DP_REQUIRE (dp_air_init (&a, &e, 1, DP_CCSDS_415_FS, NAN, 0u, 4096));
+      const dp_air_truth_t t   = dp_air_truth (&a, 0, at);
+      const double         cps = a.syn[0]->chips_per_symbol;
+      DP_REQUIRE (!isnan (t.code_chips));
+      const double in_sym = t.tx_chips - ceil ((double)t.symbol * cps);
+      c->sym |= 1u << (int)fmin (PARTS * in_sym / cps, PARTS - 1);
+      /* the next edge, a whole chip, by its place in the code */
+      const double next = ceil ((double)(t.symbol + 1) * cps);
+      const double at_c = fmod (next, (double)DP_CCSDS_415_SF);
+      c->edge |= 1u << (int)(PARTS * at_c / DP_CCSDS_415_SF);
+      /* a period the receiver opens at `at`, on its own clock */
+      const double into = (next - t.tx_chips) / DP_CCSDS_415_SF;
+      c->mid += into > 0.25 && into < 0.75;
+      dp_air_free (&a);
+    }
+  return 0;
+}
+
+static int
+bits_set (unsigned m)
+{
+  int n = 0;
+  for (; m; m &= m - 1u)
+    n++;
+  return n;
+}
+
+/* 12. The start of a plain emitter (dp_s415_start_s() and dp_s415_start_sym(),
+   doppler#4047): over N_STARTS seeds a sample a fixed time in lies in every
+   twentieth of a symbol, the edges fall in every twentieth of a code period,
+   and some starts put an edge in the middle half of a code period, where it
+   cancels that period's sum (doppler#4044). Rejects: the start fixed on the
+   edge, which leaves one place in the symbol; the symbol fixed, which leaves
+   the edges the first symbols'; and at 2.8 GHz the symbol drawn over one
+   frame, which misses some twentieths. All three are run here. */
+static int
+test_the_start_covers_a_symbol (void)
+{
+  const double fcs[2] = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
+  for (int k = 0; k < 2; k++)
+    {
+      cover_t c, edge, sym0, one;
+      DP_REQUIRE (cover_of (fcs[k], DP_S415_START_DRAWN, 2, &c) == 0);
+      DP_REQUIRE (cover_of (fcs[k], DP_S415_START_ON_EDGE, 2, &edge) == 0);
+      DP_REQUIRE (cover_of (fcs[k], DP_S415_START_DRAWN, 0, &sym0) == 0);
+      DP_REQUIRE (cover_of (fcs[k], DP_S415_START_DRAWN, 1, &one) == 0);
+      printf ("  %.1f GHz drawn: symbol %d, edges %d of %d, mid %zu of %u; on "
+              "the edge: symbol %d; symbol 0: edges %d; one frame: edges %d\n",
+              fcs[k] / 1e9, bits_set (c.sym), bits_set (c.edge), PARTS, c.mid,
+              N_STARTS, bits_set (edge.sym), bits_set (sym0.edge),
+              bits_set (one.edge));
+      DP_CHECK_MSG (bits_set (c.sym) == PARTS, "every place in a symbol");
+      DP_CHECK_MSG (bits_set (c.edge) == PARTS, "every edge place");
+      DP_CHECK_MSG (c.mid > 0, "some starts hold an edge in mid period");
+      DP_CHECK_MSG (bits_set (edge.sym) == 1, "a fixed start is one place");
+      DP_CHECK_MSG (bits_set (sym0.edge) < PARTS, "a fixed symbol misses");
+      DP_CHECK_MSG (k == 0 || bits_set (one.edge) < PARTS,
+                    "one frame misses edge places at 2.8 GHz");
+    }
+  return 0;
+}
+
+/* 13. A start is named or is a lag: the two names, a lag above 0 as itself,
+   and nothing else. A bare 0, a NAN and a lag added to a name all come out
+   NAN, and dp_air_init() refuses the scene. Rejects: a name added to and used
+   as a lag, an edge start nobody named. */
+static int
+test_a_start_is_named_or_a_lag (void)
+{
+  const double sym = 1.0 / DP_CCSDS_415_SYM;
+  for (uint32_t s = 1; s <= 64; s++)
+    {
+      const double d = dp_s415_lag_s (DP_S415_START_DRAWN, s);
+      DP_CHECK (d == dp_s415_start_s (s) && d >= 0.0 && d < sym);
+    }
+  DP_CHECK (dp_s415_lag_s (DP_S415_START_ON_EDGE, 1u) == 0.0);
+  DP_CHECK (dp_s415_lag_s (0.3, 1u) == 0.3);
+  const double chip  = 1.0 / dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI);
+  const double bad[] = { 0.0,
+                         -chip,
+                         NAN,
+                         DP_S415_START_DRAWN + chip,
+                         DP_S415_START_DRAWN + 1.0,
+                         DP_S415_START_ON_EDGE + chip,
+                         DP_S415_START_DRAWN + DP_S415_START_ON_EDGE };
+  for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+    {
+      dp_air_emitter_t e = dp_s415_emitter (code, DP_CCSDS_415_FC_LO, 0.0, 0.0,
+                                            60.0, bad[i], 1u);
+      dp_air_t         a;
+      DP_CHECK_MSG (isnan (e.lag_s), "not a start");
+      DP_CHECK_MSG (!dp_air_init (&a, &e, 1, DP_CCSDS_415_FS, NAN, 0u, 4096),
+                    "the scene refuses it");
+    }
+  return 0;
+}
+
 int
 main (void)
 {
@@ -506,5 +633,7 @@ main (void)
   DP_CHECK (test_each_part_is_its_own_stream () == 0);
   DP_CHECK (test_the_grid_and_its_arrival_at_0_twins () == 0);
   DP_CHECK (test_zero_bits_render_as_the_code_only_window () == 0);
+  DP_CHECK (test_the_start_covers_a_symbol () == 0);
+  DP_CHECK (test_a_start_is_named_or_a_lag () == 0);
   DP_TEST_END ("test_dp_s415_draw");
 }

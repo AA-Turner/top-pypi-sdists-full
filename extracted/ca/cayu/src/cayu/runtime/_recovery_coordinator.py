@@ -55,6 +55,7 @@ from cayu.approvals.review import (
     require_current_review,
     require_review_authority,
 )
+from cayu.approvals.revisions import APPROVAL_REVISION_METADATA_KEY
 from cayu.approvals.tools import (
     PendingToolApproval,
     PendingToolCallApproval,
@@ -1345,6 +1346,7 @@ class RecoveryCoordinator:
         after_admission: RecoveryAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
         effect_reconciliation: ToolEffectReconciliationRequest | None = None,
+        selected_effect_terminal: ToolEffectTerminal | None = None,
         participant_context: CollaborationAccessContext | None = None,
         wake_delivery: bool = False,
     ) -> AsyncGenerator[Event, None]:
@@ -1360,6 +1362,7 @@ class RecoveryCoordinator:
                 after_admission=after_admission,
                 on_admitted=on_admitted,
                 effect_reconciliation=effect_reconciliation,
+                selected_effect_terminal=selected_effect_terminal,
             )
             execution = (
                 settled_continuation_deadline_outcome(owned, self._session_store)
@@ -1382,6 +1385,7 @@ class RecoveryCoordinator:
         after_admission: RecoveryAdmissionHook | None = None,
         on_admitted: Callable[[Session], None] | None = None,
         effect_reconciliation: ToolEffectReconciliationRequest | None = None,
+        selected_effect_terminal: ToolEffectTerminal | None = None,
         foreground_gate: GateReplay | None = None,
         participant_context: CollaborationAccessContext | None = None,
         wake_delivery: bool = False,
@@ -1616,7 +1620,11 @@ class RecoveryCoordinator:
                     current_session,
                     current_checkpoint,
                     denying=True,
-                    accepted_request=False,
+                    accepted_request=(
+                        selected_effect_terminal is not None
+                        and selected_effect_terminal.reconciliation_request_digest
+                        == reconciliation_request_digest(effect_reconciliation)
+                    ),
                 )
             # A due timer, not a person, answers a sleep; its authority was
             # proven above and no human decision exists to review.
@@ -3483,6 +3491,11 @@ class RecoveryCoordinator:
                         before_mutation=before_mutation,
                         after_admission=after_admission,
                         effect_reconciliation=request,
+                        selected_effect_terminal=(
+                            replay.record.terminal
+                            if isinstance(replay, _ReconciledToolEffectReplay)
+                            else None
+                        ),
                     )
                 ) as input_stream:
                     async for event in input_stream:
@@ -5094,6 +5107,9 @@ class RecoveryCoordinator:
                 triggered_by = request.resolved_by
                 assert pending_approval.expires_at is not None
                 expired_at_iso = pending_approval.expires_at.isoformat()
+                # The revision belongs to the original request, not the expiry denial.
+                denial_metadata = copy_durable_metadata(request.metadata)
+                denial_metadata.pop(APPROVAL_REVISION_METADATA_KEY, None)
                 request = ToolApprovalRequest(
                     session_id=request.session_id,
                     task_worker_id=request.task_worker_id,
@@ -5103,7 +5119,7 @@ class RecoveryCoordinator:
                     tool_call_id=request.tool_call_id,
                     decision=ToolApprovalDecision.DENY,
                     reason=f"Tool approval expired at {expired_at_iso}.",
-                    metadata=copy_durable_metadata(request.metadata),
+                    metadata=denial_metadata,
                     resolved_by=expiry_resolution_actor(),
                     max_steps=request.max_steps,
                     limits=request.limits,

@@ -57,10 +57,13 @@ pub fn validate<'a: 'b, 'b>(
                 .and_then(|root_schema| root_schema.as_current_schema())
         });
 
-        if let Err(crate::Invalid { diagnostics, .. }) = tree
+        if let Err(crate::Invalid {
+            mut diagnostics, ..
+        }) = tree
             .validate(&[], current_schema.as_ref(), schema_context)
             .await
         {
+            resolve_used_noqa(&mut diagnostics);
             Err(diagnostics.into_iter().unique().collect_vec())
         } else {
             Ok(())
@@ -319,11 +322,104 @@ pub fn handle_deprecated_value<'a, T>(
     }
 }
 
+/// Report `type-mismatch` comment directives as unused, unless [`validate`] finds
+/// that one of them suppressed a type mismatch.
+///
+/// A directive can be shared by several validations (a value, its key, the implicit
+/// parent tables, adjacent schemas), so none of them can tell on its own that the
+/// directive is unused. See [`mark_used_type_mismatch_noqa`].
+pub(crate) fn handle_unused_type_mismatch_noqa<'a>(
+    diagnostics: &mut Vec<tombi_diagnostic::Diagnostic>,
+    current_schema: Option<&tombi_schema_store::CurrentSchema<'_>>,
+    comment_directives: Option<
+        impl IntoIterator<Item = &'a tombi_ast_syntax::TombiValueCommentDirective> + 'a,
+    >,
+    common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
+) {
+    if current_schema.is_none()
+        || !is_type_mismatch_disabled(common_rules)
+        || is_unused_noqa_disabled(common_rules)
+    {
+        return;
+    }
+    for span in disabled_rule_spans(comment_directives, TYPE_MISMATCH_RULE_NAME) {
+        push_unused_noqa(diagnostics, TYPE_MISMATCH_RULE_NAME, span);
+    }
+}
+
+const TYPE_MISMATCH_RULE_NAME: &str = "type-mismatch";
+
+/// Code of the internal diagnostics that mark a comment directive as used.
+///
+/// They stand in for the suppressed diagnostic, so they are kept or dropped by the
+/// combinators just like it, and [`resolve_used_noqa`] removes them in the end.
+const USED_NOQA_CODE: &str = "internal/used-noqa";
+
+fn is_type_mismatch_disabled(
+    common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
+) -> bool {
+    common_rules
+        .and_then(|rules| rules.type_mismatch.as_ref())
+        .and_then(|rules| rules.disabled)
+        .unwrap_or_default()
+}
+
+fn mark_used_type_mismatch_noqa<'a>(
+    diagnostics: &mut Vec<tombi_diagnostic::Diagnostic>,
+    comment_directives: Option<
+        impl IntoIterator<Item = &'a tombi_ast_syntax::TombiValueCommentDirective> + 'a,
+    >,
+    common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
+) {
+    if !is_type_mismatch_disabled(common_rules) {
+        return;
+    }
+    diagnostics.extend(
+        disabled_rule_spans(comment_directives, TYPE_MISMATCH_RULE_NAME)
+            .map(|span| tombi_diagnostic::Diagnostic::new_warning("", USED_NOQA_CODE, span)),
+    );
+}
+
+/// Whether nothing is left to report once [`resolve_used_noqa`] has run.
+pub(crate) fn has_no_reportable_diagnostics(diagnostics: &[tombi_diagnostic::Diagnostic]) -> bool {
+    let used_spans = used_noqa_spans(diagnostics);
+    diagnostics
+        .iter()
+        .all(|diagnostic| is_resolved_by_used_noqa(diagnostic, &used_spans))
+}
+
+/// Remove the used-noqa marks and the `unused-noqa` diagnostics they refute.
+fn resolve_used_noqa(diagnostics: &mut Vec<tombi_diagnostic::Diagnostic>) {
+    let used_spans = used_noqa_spans(diagnostics);
+    if !used_spans.is_empty() {
+        diagnostics.retain(|diagnostic| !is_resolved_by_used_noqa(diagnostic, &used_spans));
+    }
+}
+
+fn used_noqa_spans(diagnostics: &[tombi_diagnostic::Diagnostic]) -> Vec<tombi_text::Span> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code() == USED_NOQA_CODE)
+        .map(|diagnostic| diagnostic.span())
+        .collect()
+}
+
+fn is_resolved_by_used_noqa(
+    diagnostic: &tombi_diagnostic::Diagnostic,
+    used_spans: &[tombi_text::Span],
+) -> bool {
+    diagnostic.code() == USED_NOQA_CODE
+        || (diagnostic.code() == "comment/unused-noqa" && used_spans.contains(&diagnostic.span()))
+}
+
 #[allow(clippy::result_large_err)]
-fn handle_type_mismatch(
+fn handle_type_mismatch<'a>(
     expected: tombi_schema_store::ValueType,
     actual: tombi_document_tree_syntax::ValueType,
     span: tombi_text::Span,
+    comment_directives: Option<
+        impl IntoIterator<Item = &'a tombi_ast_syntax::TombiValueCommentDirective> + 'a,
+    >,
     common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
 ) -> Result<crate::Valid, crate::Invalid> {
     let mut diagnostics = vec![];
@@ -342,6 +438,7 @@ fn handle_type_mismatch(
         span,
     }
     .push_diagnostic_with_level(level, &mut diagnostics);
+    mark_used_type_mismatch_noqa(&mut diagnostics, comment_directives, common_rules);
 
     let mut match_evidence = Box::<crate::MatchEvidence>::default();
     match_evidence.mark_type_assertion(false);
@@ -384,52 +481,64 @@ fn handle_unused_noqa<'a>(
     common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
     rule_name: &'static str,
 ) {
-    let Some(comment_directives) = comment_directives else {
+    if is_unused_noqa_disabled(common_rules) {
         return;
-    };
+    }
+    if let Some(span) = disabled_rule_spans(comment_directives, rule_name).next() {
+        push_unused_noqa(diagnostics, rule_name, span);
+    }
+}
 
-    if common_rules
+fn is_unused_noqa_disabled(
+    common_rules: Option<&tombi_comment_directive::value::CommonLintRules>,
+) -> bool {
+    common_rules
         .and_then(|rules| rules.unused_noqa.as_ref())
         .and_then(|rules| rules.disabled)
         .unwrap_or_default()
-    {
-        return;
+}
+
+fn push_unused_noqa(
+    diagnostics: &mut Vec<tombi_diagnostic::Diagnostic>,
+    rule_name: &'static str,
+    span: tombi_text::Span,
+) {
+    crate::Diagnostic {
+        kind: Box::new(crate::DiagnosticKind::UnusedNoqa { rule_name }),
+        span,
     }
+    .push_diagnostic_with_level(SeverityLevel::Warn, diagnostics);
+}
 
-    for tombi_ast_syntax::TombiValueCommentDirective {
-        content,
-        content_span,
-        ..
-    } in comment_directives
-    {
-        let parsed = tombi_parser::parse(content);
-        let Ok(root) = parsed.try_root() else {
-            continue;
-        };
+/// Spans of `<rule_name>.disabled = ...` in the comment directives.
+fn disabled_rule_spans<'a>(
+    comment_directives: Option<
+        impl IntoIterator<Item = &'a tombi_ast_syntax::TombiValueCommentDirective> + 'a,
+    >,
+    rule_name: &'static str,
+) -> impl Iterator<Item = tombi_text::Span> + 'a {
+    comment_directives.into_iter().flatten().filter_map(
+        move |tombi_ast_syntax::TombiValueCommentDirective {
+                  content,
+                  content_span,
+                  ..
+              }| {
+            let parsed = tombi_parser::parse(content);
+            let root = parsed.try_root().ok()?;
 
-        let decoded = root.decode_strings(TOMBI_COMMENT_DIRECTIVE_TOML_VERSION);
-        let Ok(document_tree) =
-            root.try_into_document_tree(TOMBI_COMMENT_DIRECTIVE_TOML_VERSION, &decoded)
-        else {
-            continue;
-        };
+            let decoded = root.decode_strings(TOMBI_COMMENT_DIRECTIVE_TOML_VERSION);
+            let document_tree = root
+                .try_into_document_tree(TOMBI_COMMENT_DIRECTIVE_TOML_VERSION, &decoded)
+                .ok()?;
 
-        if let Some((key, value)) =
-            dig_keys(&document_tree, &["lint", "rules", rule_name, "disabled"])
-        {
+            let (key, value) = dig_keys(&document_tree, &["lint", "rules", rule_name, "disabled"])?;
             let span = key.span() + value.span();
-            let span = tombi_text::Span::new(
+            Some(tombi_text::Span::new(
                 content_span.start + span.start,
                 content_span.start + span.end,
-            );
-            crate::Diagnostic {
-                kind: Box::new(crate::DiagnosticKind::UnusedNoqa { rule_name }),
-                span,
-            }
-            .push_diagnostic_with_level(SeverityLevel::Warn, diagnostics);
-            return;
-        }
-    }
+            ))
+        },
+    )
 }
 
 /// Merge diagnostics from combinator branches.
@@ -775,6 +884,7 @@ where
                 current_schema.schema_view.value_type().await,
                 value.value_type(),
                 value.span(),
+                comment_directives,
                 common_rules,
             )
         }

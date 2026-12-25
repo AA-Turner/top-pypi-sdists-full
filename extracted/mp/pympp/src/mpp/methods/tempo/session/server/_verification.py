@@ -38,6 +38,7 @@ from mpp.methods.tempo.session._protocol import (
     TopUpPayload,
     VoucherPayload,
     create_session_receipt,
+    parse_uint96_amount,
     uint96,
 )
 from mpp.methods.tempo.session._voucher import (
@@ -390,6 +391,14 @@ def _read(value: Any, pattern: re.Pattern[str], field_name: str) -> str:
     raise _invalid(field_name)
 
 
+def _read_raw_amount(value: Any, field_name: str) -> str:
+    raw = _read(value, _RAW_AMOUNT_RE, field_name)
+    # Preserve the wire spelling; only significant digits count toward the uint96 limit.
+    if parse_uint96_amount(raw.lstrip("0") or "0") is None:
+        raise VerificationFailedError(f"session credential {field_name} outside uint96 bounds")
+    return raw
+
+
 def _read_descriptor(value: Any) -> dict[str, str]:
     if value is None:
         raise VerificationFailedError("descriptor required for TIP-1034 session action")
@@ -442,8 +451,8 @@ def require_session_credential_payload(payload: Any) -> SessionCredentialPayload
             "transaction": _read(candidate.get("transaction"), _HEX_RE, "transaction"),
             "signature": _read(candidate.get("signature"), _HEX_RE, "signature"),
             "descriptor": _read_descriptor(candidate.get("descriptor")),
-            "cumulativeAmount": _read(
-                candidate.get("cumulativeAmount"), _RAW_AMOUNT_RE, "cumulativeAmount"
+            "cumulativeAmount": _read_raw_amount(
+                candidate.get("cumulativeAmount"), "cumulativeAmount"
             ),
         }
         if candidate.get("authorizedSigner") is not None:
@@ -461,8 +470,8 @@ def require_session_credential_payload(payload: Any) -> SessionCredentialPayload
                 "channelId": channel_id,
                 "transaction": _read(candidate.get("transaction"), _HEX_RE, "transaction"),
                 "descriptor": _read_descriptor(candidate.get("descriptor")),
-                "additionalDeposit": _read(
-                    candidate.get("additionalDeposit"), _RAW_AMOUNT_RE, "additionalDeposit"
+                "additionalDeposit": _read_raw_amount(
+                    candidate.get("additionalDeposit"), "additionalDeposit"
                 ),
             }
         )
@@ -472,8 +481,8 @@ def require_session_credential_payload(payload: Any) -> SessionCredentialPayload
                 "action": "voucher",
                 "channelId": channel_id,
                 "descriptor": _read_descriptor(candidate.get("descriptor")),
-                "cumulativeAmount": _read(
-                    candidate.get("cumulativeAmount"), _RAW_AMOUNT_RE, "cumulativeAmount"
+                "cumulativeAmount": _read_raw_amount(
+                    candidate.get("cumulativeAmount"), "cumulativeAmount"
                 ),
                 "signature": _read(candidate.get("signature"), _HEX_RE, "signature"),
             }
@@ -483,8 +492,8 @@ def require_session_credential_payload(payload: Any) -> SessionCredentialPayload
             "action": "close",
             "channelId": channel_id,
             "descriptor": _read_descriptor(candidate.get("descriptor")),
-            "cumulativeAmount": _read(
-                candidate.get("cumulativeAmount"), _RAW_AMOUNT_RE, "cumulativeAmount"
+            "cumulativeAmount": _read_raw_amount(
+                candidate.get("cumulativeAmount"), "cumulativeAmount"
             ),
             "signature": _read(candidate.get("signature"), _HEX_RE, "signature"),
             "closeSignature": _read(candidate.get("closeSignature"), _HEX_RE, "closeSignature"),
@@ -1366,7 +1375,7 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
         ),
     )
 
-    prepared_open: list[tuple[str, str]] = []
+    prepared_open: list[tuple[str, str, bool]] = []
 
     async def before_broadcast(prepared: chain.ValidatedOpenTransaction) -> None:
         await _check_open_voucher(
@@ -1380,7 +1389,13 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
             request_amount=request.amount,
             expected_commitment=expected_commitment,
         )
-        prepared_open.append((prepared.descriptor.payer, prepared.expiring_nonce_hash))
+        prepared_open.append(
+            (
+                prepared.descriptor.payer,
+                prepared.expiring_nonce_hash,
+                prepared.transaction.has_key_authorization,
+            )
+        )
 
     await check_atomic_update(context.store, channel_id)
     open_fee_payer = _effective_open_fee_payer(context.fee_payer, payload.transaction)
@@ -1391,14 +1406,18 @@ async def _handle_open(context: CredentialContext, payload: OpenPayload) -> Sess
         sponsor = open_fee_payer.address
 
         async def reserve() -> None:
-            payer, transaction_id = prepared_open[-1]
+            payer, transaction_id, has_key_authorization = prepared_open[-1]
             await reserve_sponsorship(
                 limit=limit,
                 store=budget_store,
                 chain_id=context.chain_id,
                 sponsor=sponsor,
                 payer=payer,
-                maximum_fee=get_policy(context.chain_id, context.fee_payer_policy).max_total_fee,
+                maximum_fee=get_policy(
+                    context.chain_id,
+                    context.fee_payer_policy,
+                    has_key_authorization=has_key_authorization,
+                ).max_total_fee,
                 transaction_id=transaction_id,
                 scope=LIFECYCLE_SPONSORSHIP_SCOPE,
             )
@@ -1530,7 +1549,11 @@ async def _handle_top_up(context: CredentialContext, payload: TopUpPayload) -> S
                 chain_id=context.chain_id,
                 sponsor=sponsor,
                 payer=payer,
-                maximum_fee=get_policy(context.chain_id, context.fee_payer_policy).max_total_fee,
+                maximum_fee=get_policy(
+                    context.chain_id,
+                    context.fee_payer_policy,
+                    has_key_authorization=validated.transaction.has_key_authorization,
+                ).max_total_fee,
                 transaction_id=chain.expiring_nonce_hash(
                     payload.transaction, payer, fee_payer=True
                 ),

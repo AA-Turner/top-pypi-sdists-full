@@ -18,7 +18,12 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.cli import main
+from shipmill.commands import product_show
+
+from .conftest import inited_checkout
+from .moved_commands import answer, asked, command, text
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "evals" / "cases.toml"
@@ -453,6 +458,18 @@ INTAKE_SHOW_FORMS = [
 ]
 
 
+def shown(root: Path, *args: str) -> object:
+    """What the real `product show` answers: its text, or its JSON's sections asked"""
+    found = command(product_show, "--repo", str(root), *args, *(() if "--json" in args else ("--text",)))
+    return asked(answer(found)) if "--json" in args else text(found)
+
+
+def recorded_as(args: list[str], out: str) -> object:
+    """A recording in `shown`'s shape: it is of a CLI from before spec 169, whose JSON left out the
+    sections not asked"""
+    return json.loads(out) if "--json" in args else out
+
+
 def test_941_the_case_recordings_match_the_real_cli_at_the_case_commit(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -460,6 +477,7 @@ def test_941_the_case_recordings_match_the_real_cli_at_the_case_commit(
     docs/product.md of the case's commit, in each form intake runs, and nothing else"""
     case = next(c for c in tomllib.loads(CASES.read_text(encoding="utf-8"))["case"] if c["path"] == INTAKE_CASE)
     direction = tmp_path / "direction" / "docs" / "product.md"
+    inited_checkout(tmp_path / "direction")
     direction.parent.mkdir(parents=True)
     direction.write_text(git(ROOT, "show", f"{case['commit']}:docs/product.md") + "\n", encoding="utf-8")
     ws = workspace(tmp_path)
@@ -467,10 +485,9 @@ def test_941_the_case_recordings_match_the_real_cli_at_the_case_commit(
     real_bin, calls = fake_programs(tmp_path)
     path = [STUB.parent, python_bin(tmp_path), real_bin]
     for args in INTAKE_SHOW_FORMS:
-        assert main(["--repo", str(direction.parents[1]), "product", "show", *args]) == 0
-        printed = capsys.readouterr().out
+        printed = shown(direction.parents[1], *args)
         done = shim(ws, "uvx", "shipmill==0.117.3", "product", "show", *args, path=path)
-        assert (done.returncode, done.stdout) == (0, printed), (args, done.stderr)
+        assert (done.returncode, recorded_as(args, done.stdout)) == (0, printed), (args, done.stderr)
     assert not calls.exists()  # each form answered from a recording
     recorded = sorted(p.name for p in (ws / ".eval" / "product-show").iterdir())
     assert len(recorded) == len(INTAKE_SHOW_FORMS), recorded
@@ -503,6 +520,7 @@ def test_449_each_case_records_the_direction_at_its_commit(
     real CLI prints on the docs/product.md of the case's commit, in each form its skill runs"""
     case = next(c for c in tomllib.loads(CASES.read_text(encoding="utf-8"))["case"] if c["path"] == case_path)
     direction = tmp_path / "direction" / "docs" / "product.md"
+    inited_checkout(tmp_path / "direction")
     direction.parent.mkdir(parents=True)
     direction.write_text(git(ROOT, "show", f"{case['commit']}:docs/product.md") + "\n", encoding="utf-8")
     ws = workspace(tmp_path)
@@ -511,10 +529,9 @@ def test_449_each_case_records_the_direction_at_its_commit(
     path = [STUB.parent, python_bin(tmp_path), real_bin]
     forms = CASE_SHOW_FORMS[case_path]
     for args in forms:
-        assert main(["--repo", str(direction.parents[1]), "product", "show", *args]) == 0
-        printed = capsys.readouterr().out
+        printed = shown(direction.parents[1], *args)
         done = shim(ws, "uvx", "shipmill==0.117.4", "product", "show", *args, path=path)
-        assert (done.returncode, done.stdout) == (0, printed), (args, done.stderr)
+        assert (done.returncode, recorded_as(args, done.stdout)) == (0, printed), (args, done.stderr)
     assert not calls.exists()  # each form answered from a recording
     assert len(list((ws / ".eval" / "product-show").iterdir())) == len(forms)
 

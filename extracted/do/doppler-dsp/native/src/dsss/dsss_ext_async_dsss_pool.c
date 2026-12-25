@@ -371,22 +371,38 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
     "carrier aid; a coasting Dll's is its held rate." },
   { "cn0_dbhz_est", "C/N0 estimate, dB-Hz (the seed's)." },
   { "code_locked", "Presence flag: the Dll's lock detector." },
-  { "locked", "Health flag: the symbol-lock detector." },
-  { "carrier_locked", "The pre-despread carrier loop's lock detector (loop 1, "
-                      "the NDA tracker), dp_carrier_nda_get_locked()." },
+  { "locked", "The symbols can be used: tracking, with `code_locked`, "
+              "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
+              "`sync_locked` all up. It says so of a signal at or above "
+              "`cn0_dbhz`; a weaker one can decode with this at 0." },
+  { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
+                     "release and the coast act on, with `code_locked`." },
+  { "carrier_locked",
+    "The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), "
+    "dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look." },
   { "demod_carrier_locked",
     "The demodulator's (loop 2's) carrier lock detector, "
     "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
-    "dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With "
-    "`locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, "
-    "the five flags the error-rate window opens on, each read as up only "
-    "while `state` is tracking: the flags of a receiver searching or refining "
-    "are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, \"The "
-    "error-rate window\")." },
-  { "lock_metric", "cos(2*phi) over the symbols, drives `locked`." },
-  { "lock_threshold", "`locked` declares strictly above this." },
+    "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
+    "(dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from "
+    "the one before shows the rate, so on a signal that repeats one symbol "
+    "from the start this stays 0, and `locked` with it. 0 with no demodulator "
+    "built. With `symbol_locked`, `code_locked`, `carrier_locked` and "
+    "`demod_carrier_locked`, the five flags the error-rate window opens on, "
+    "each read as up only while `state` is tracking: the flags of a receiver "
+    "searching or refining are not its link's (dp_ber_lock_all(); "
+    "async-dsss-receiver.md, \"The error-rate window\"). It is the slowest of "
+    "the five: at the 415.1 point and 4 dB it comes up 408 ms after the "
+    "hand-over (the median; the longest of 80 draws took 892 ms). When the "
+    "signal goes it falls with the coast, about 45 ms on, though its detector "
+    "alone would take about 260 ms: in a coast the loop runs on noise, and "
+    "the rate has to settle again on the signal that returns. Read `locked` "
+    "or `symbol_locked` for a loss: about 30 ms, at worst 47 and 59 ms of 160 "
+    "measured." },
+  { "lock_metric", "cos(2*phi) over the symbols, drives `symbol_locked`." },
+  { "lock_threshold", "`symbol_locked` declares strictly above this." },
   { "car_last_error", "Pre-despread loop's residual, rad (slope 1)." },
   { "mpsk_last_error", "Post-despread carrier residual, rad." },
   { "state_samples", "Input samples since `state` was entered." },
@@ -395,8 +411,9 @@ static PyStructSequence_Field AsyncDsssPoolObj_status_fields[] = {
     "clock); in lost it keeps counting -- samples since the flags dropped. "
     "With reacquire, the symbol lock flag's clock alone." },
   { "refused_hits",
-    "Searching hits refused as seeds by the seed domain (a Doppler at or past "
-    "fs/2), since create or reset. The search went on over each one's tail." },
+    "Hits refused as seeds by the seed domain (a Doppler at or past fs/2), "
+    "and seeds the refine declined because neither estimator found a signal, "
+    "since create or reset. The search went on over each one's tail." },
   { "carrier_lock_n_noncoh",
     "The carrier lock's non-coherent count, the updates one decision sums "
     "(dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create." },
@@ -408,7 +425,7 @@ static PyStructSequence_Desc AsyncDsssPoolObj_status_desc
         "controller's step: state (1 refining, 2 tracking, 3 idle, 4 lost; a "
         "pooled receiver never searches), the live estimates, the five lock "
         "flags, and the two clocks in input samples.",
-        AsyncDsssPoolObj_status_fields, 18 };
+        AsyncDsssPoolObj_status_fields, 19 };
 static PyTypeObject *AsyncDsssPoolObj_status_type = NULL;
 
 static PyObject *
@@ -471,25 +488,26 @@ AsyncDsssPoolObj_status (AsyncDsssPoolObject *self, PyObject *args,
   PyStructSequence_SET_ITEM (_o, 4, PyFloat_FromDouble (_r.cn0_dbhz_est));
   PyStructSequence_SET_ITEM (_o, 5, PyLong_FromLong ((long)_r.code_locked));
   PyStructSequence_SET_ITEM (_o, 6, PyLong_FromLong ((long)_r.locked));
-  PyStructSequence_SET_ITEM (_o, 7, PyLong_FromLong ((long)_r.carrier_locked));
-  PyStructSequence_SET_ITEM (_o, 8,
+  PyStructSequence_SET_ITEM (_o, 7, PyLong_FromLong ((long)_r.symbol_locked));
+  PyStructSequence_SET_ITEM (_o, 8, PyLong_FromLong ((long)_r.carrier_locked));
+  PyStructSequence_SET_ITEM (_o, 9,
                              PyLong_FromLong ((long)_r.demod_carrier_locked));
-  PyStructSequence_SET_ITEM (_o, 9, PyLong_FromLong ((long)_r.sync_locked));
-  PyStructSequence_SET_ITEM (_o, 10, PyFloat_FromDouble (_r.lock_metric));
-  PyStructSequence_SET_ITEM (_o, 11, PyFloat_FromDouble (_r.lock_threshold));
-  PyStructSequence_SET_ITEM (_o, 12, PyFloat_FromDouble (_r.car_last_error));
-  PyStructSequence_SET_ITEM (_o, 13, PyFloat_FromDouble (_r.mpsk_last_error));
-  PyStructSequence_SET_ITEM (
-      _o, 14,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
+  PyStructSequence_SET_ITEM (_o, 10, PyLong_FromLong ((long)_r.sync_locked));
+  PyStructSequence_SET_ITEM (_o, 11, PyFloat_FromDouble (_r.lock_metric));
+  PyStructSequence_SET_ITEM (_o, 12, PyFloat_FromDouble (_r.lock_threshold));
+  PyStructSequence_SET_ITEM (_o, 13, PyFloat_FromDouble (_r.car_last_error));
+  PyStructSequence_SET_ITEM (_o, 14, PyFloat_FromDouble (_r.mpsk_last_error));
   PyStructSequence_SET_ITEM (
       _o, 15,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
   PyStructSequence_SET_ITEM (
       _o, 16,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
   PyStructSequence_SET_ITEM (
       _o, 17,
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+  PyStructSequence_SET_ITEM (
+      _o, 18,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
   return _o;
@@ -1088,7 +1106,7 @@ static PyMethodDef AsyncDsssPoolObj_methods[] = {
   { "status", (PyCFunction)(void *)AsyncDsssPoolObj_status,
     METH_VARARGS | METH_KEYWORDS,
     "status(receiver) -> PoolReceiverStatus record (state, doppler_hz, "
-    "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, "
+    "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, symbol_locked, "
     "carrier_locked, demod_carrier_locked, sync_locked, lock_metric, "
     "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
     "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
@@ -1415,15 +1433,19 @@ static PyTypeObject AsyncDsssPoolObjType = {
     "refine_max_error_db : float, default 0.5\n"
     "    Refine stage's allowed loss, dB.\n"
     "refine_samples_per_symbol : int, default 4\n"
-    "    Refine stage's samples per symbol.\n"
+    "    With refine_n_fft, the refine stage's block (AsyncDsssReceiver's).\n"
     "refine_design_margin_db : float, default 14.0\n"
-    "    Refine stage's design margin, dB.\n"
+    "    Refine stage's design margin, dB; acts only with the fine estimate "
+    "off\n"
+    "    (m = 4, or no design at this configuration).\n"
     "refine_n_fft : int, default 64\n"
-    "    Refine stage's FFT length.\n"
+    "    With refine_samples_per_symbol, the refine stage's block.\n"
     "refine_zero_pad : int, default 8\n"
-    "    Refine stage's zero-pad factor.\n"
+    "    Refine stage's zero-pad factor; acts only with the fine estimate "
+    "off.\n"
     "refine_sequential : bool, default False\n"
-    "    Refine stage's sequential mode.\n"
+    "    Refine stage's sequential mode; acts only with the fine estimate "
+    "off.\n"
     "refine_max_n_blocks : int, default 100000\n"
     "    Refine stage's block cap.\n"
     "carrier_freq_hz : float, default 0.0\n"

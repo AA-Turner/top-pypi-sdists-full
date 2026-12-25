@@ -3,6 +3,7 @@
 
 import ast
 import json
+import pkgutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -96,13 +97,14 @@ def imported_names(roots: Sequence[Path]) -> set[str]:
 
 def test_s166_1_policy_is_a_package_exporting_every_name_the_old_tree_imports() -> None:
     """S-166-1, `policy`'s part: `policy.py` became the package `policy/`, whose `__init__.py`
-    exports every name a module of src, tests or skills imports from it"""
+    exports every name a module of src, tests or skills imports from it. A module of the package is
+    imported by its file and exported by none, and is an attribute only once some test imported it"""
     src = ROOT / "src" / "shipmill"
     assert (src / "policy" / "__init__.py").is_file() and not (src / "policy.py").exists()
     names = imported_names([src, ROOT / "tests", ROOT / "skills"])
     before = {"Policy", "Style", "Lane", "BumpFrom", "Mode", "VersionFiles", "PRIORITY", "HooksConfig"}
     assert before | {"NoticesConfig", "SOAK_REMOVED"} <= names
-    for name in names:
+    for name in names - {module.name for module in pkgutil.iter_modules(policy.__path__)}:
         assert hasattr(policy, name), name
     assert policy.Policy is policy.Settings
     assert refused.MIN_SOAK_DAYS.removed == policy.SOAK_REMOVED
@@ -237,13 +239,13 @@ def test_3346_load_refuses_a_command_or_a_zone_it_cant_read(text: str, named: st
 
 def test_s166_17_load_reads_no_level_from_the_prompt() -> None:
     """S-166-17 (R-9): a config with an [agents] prompt that says "merge when green" and no
-    [autonomy] level reads land = "propose"; the old reader still reads act from it (S-040-6)"""
+    [autonomy] level reads land = "propose", in the old reader too (#3490)"""
     text = config(prompt=f"{PROMPT}; merge when green")
     found = policy.load(text, WHERE)
-    assert found.autonomy.land is Autonomy.PROPOSE and found.autonomy.from_prompt == frozenset()
+    assert found.autonomy.land is Autonomy.PROPOSE
     assert found.agents is not None and found.agents.autonomy.land is Autonomy.PROPOSE
     old = legacy(text)
-    assert old.autonomy.land is Autonomy.ACT and old.autonomy.from_prompt == {"land"}
+    assert old.autonomy.land is Autonomy.PROPOSE
     assert old.agents is not None and old.agents.autonomy == old.autonomy
 
 

@@ -19,6 +19,10 @@ __all__ = [
     'ClusterCertificateConfigArgsDict',
     'ClusterLoadBalancerConfigArgs',
     'ClusterLoadBalancerConfigArgsDict',
+    'ClusterLoggingConfigArgs',
+    'ClusterLoggingConfigArgsDict',
+    'ClusterLoggingConfigOpenSearchLoggingConfigArgs',
+    'ClusterLoggingConfigOpenSearchLoggingConfigArgsDict',
     'ClusterMaintenanceDetailsArgs',
     'ClusterMaintenanceDetailsArgsDict',
     'ClusterOutboundClusterConfigArgs',
@@ -39,6 +43,10 @@ __all__ = [
     'ClusterSecurityMasterUserAuthDetailsUserDetailsPasswordDetailsArgsDict',
     'ClusterSecuritySamlConfigArgs',
     'ClusterSecuritySamlConfigArgsDict',
+    'OpensearchClusterPipelineLoggingConfigArgs',
+    'OpensearchClusterPipelineLoggingConfigArgsDict',
+    'OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs',
+    'OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgsDict',
     'OpensearchClusterPipelineReverseConnectionEndpointArgs',
     'OpensearchClusterPipelineReverseConnectionEndpointArgsDict',
     'GetOpensearchClusterPipelinesFilterArgs',
@@ -204,6 +212,63 @@ class ClusterLoadBalancerConfigArgs:
     @load_balancer_min_bandwidth_in_mbps.setter
     def load_balancer_min_bandwidth_in_mbps(self, value: pulumi.Input[Optional[_builtins.int]]):
         pulumi.set(self, "load_balancer_min_bandwidth_in_mbps", value)
+
+
+class ClusterLoggingConfigArgsDict(TypedDict):
+    open_search_logging_configs: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['ClusterLoggingConfigOpenSearchLoggingConfigArgsDict']]]]]
+    """
+    (Updatable) Specifies configured sink clusters for logs
+    """
+
+@pulumi.input_type
+class ClusterLoggingConfigArgs:
+    def __init__(__self__, *,
+                 open_search_logging_configs: pulumi.Input[Optional[Sequence[pulumi.Input['ClusterLoggingConfigOpenSearchLoggingConfigArgs']]]] = None):
+        """
+        :param pulumi.Input[Sequence[pulumi.Input['ClusterLoggingConfigOpenSearchLoggingConfigArgs']]] open_search_logging_configs: (Updatable) Specifies configured sink clusters for logs
+        """
+        if open_search_logging_configs is not None:
+            pulumi.set(__self__, "open_search_logging_configs", open_search_logging_configs)
+
+    @_builtins.property
+    @pulumi.getter(name="openSearchLoggingConfigs")
+    def open_search_logging_configs(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['ClusterLoggingConfigOpenSearchLoggingConfigArgs']]]]:
+        """
+        (Updatable) Specifies configured sink clusters for logs
+        """
+        return pulumi.get(self, "open_search_logging_configs")
+
+    @open_search_logging_configs.setter
+    def open_search_logging_configs(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['ClusterLoggingConfigOpenSearchLoggingConfigArgs']]]]):
+        pulumi.set(self, "open_search_logging_configs", value)
+
+
+class ClusterLoggingConfigOpenSearchLoggingConfigArgsDict(TypedDict):
+    log_retention_days: pulumi.Input[_builtins.int]
+    """
+    (Updatable) the age of an index after which the index will get deleted by ISM policy
+    """
+
+@pulumi.input_type
+class ClusterLoggingConfigOpenSearchLoggingConfigArgs:
+    def __init__(__self__, *,
+                 log_retention_days: pulumi.Input[_builtins.int]):
+        """
+        :param pulumi.Input[_builtins.int] log_retention_days: (Updatable) the age of an index after which the index will get deleted by ISM policy
+        """
+        pulumi.set(__self__, "log_retention_days", log_retention_days)
+
+    @_builtins.property
+    @pulumi.getter(name="logRetentionDays")
+    def log_retention_days(self) -> pulumi.Input[_builtins.int]:
+        """
+        (Updatable) the age of an index after which the index will get deleted by ISM policy
+        """
+        return pulumi.get(self, "log_retention_days")
+
+    @log_retention_days.setter
+    def log_retention_days(self, value: pulumi.Input[_builtins.int]):
+        pulumi.set(self, "log_retention_days", value)
 
 
 class ClusterMaintenanceDetailsArgsDict(TypedDict):
@@ -907,6 +972,63 @@ class ClusterSecuritySamlConfigArgs:
         pulumi.set(self, "subject_key", value)
 
 
+class OpensearchClusterPipelineLoggingConfigArgsDict(TypedDict):
+    open_search_logging_configs: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgsDict']]]]]
+    """
+    (Updatable) Specifies configured sink clusters for logs
+    """
+
+@pulumi.input_type
+class OpensearchClusterPipelineLoggingConfigArgs:
+    def __init__(__self__, *,
+                 open_search_logging_configs: pulumi.Input[Optional[Sequence[pulumi.Input['OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs']]]] = None):
+        """
+        :param pulumi.Input[Sequence[pulumi.Input['OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs']]] open_search_logging_configs: (Updatable) Specifies configured sink clusters for logs
+        """
+        if open_search_logging_configs is not None:
+            pulumi.set(__self__, "open_search_logging_configs", open_search_logging_configs)
+
+    @_builtins.property
+    @pulumi.getter(name="openSearchLoggingConfigs")
+    def open_search_logging_configs(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs']]]]:
+        """
+        (Updatable) Specifies configured sink clusters for logs
+        """
+        return pulumi.get(self, "open_search_logging_configs")
+
+    @open_search_logging_configs.setter
+    def open_search_logging_configs(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs']]]]):
+        pulumi.set(self, "open_search_logging_configs", value)
+
+
+class OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgsDict(TypedDict):
+    log_retention_days: pulumi.Input[_builtins.int]
+    """
+    (Updatable) the age of an index after which the index will get deleted by ISM policy
+    """
+
+@pulumi.input_type
+class OpensearchClusterPipelineLoggingConfigOpenSearchLoggingConfigArgs:
+    def __init__(__self__, *,
+                 log_retention_days: pulumi.Input[_builtins.int]):
+        """
+        :param pulumi.Input[_builtins.int] log_retention_days: (Updatable) the age of an index after which the index will get deleted by ISM policy
+        """
+        pulumi.set(__self__, "log_retention_days", log_retention_days)
+
+    @_builtins.property
+    @pulumi.getter(name="logRetentionDays")
+    def log_retention_days(self) -> pulumi.Input[_builtins.int]:
+        """
+        (Updatable) the age of an index after which the index will get deleted by ISM policy
+        """
+        return pulumi.get(self, "log_retention_days")
+
+    @log_retention_days.setter
+    def log_retention_days(self, value: pulumi.Input[_builtins.int]):
+        pulumi.set(self, "log_retention_days", value)
+
+
 class OpensearchClusterPipelineReverseConnectionEndpointArgsDict(TypedDict):
     customer_fqdn: pulumi.Input[_builtins.str]
     """
@@ -955,16 +1077,16 @@ class OpensearchClusterPipelineReverseConnectionEndpointArgs:
 
 
 class GetOpensearchClusterPipelinesFilterArgsDict(TypedDict):
-    name: _builtins.str
-    values: Sequence[_builtins.str]
-    regex: NotRequired[_builtins.bool]
+    name: pulumi.Input[_builtins.str]
+    values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]
+    regex: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
 
 @pulumi.input_type
 class GetOpensearchClusterPipelinesFilterArgs:
     def __init__(__self__, *,
-                 name: _builtins.str,
-                 values: Sequence[_builtins.str],
-                 regex: Optional[_builtins.bool] = None):
+                 name: pulumi.Input[_builtins.str],
+                 values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]],
+                 regex: pulumi.Input[Optional[_builtins.bool]] = None):
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "values", values)
         if regex is not None:
@@ -972,43 +1094,43 @@ class GetOpensearchClusterPipelinesFilterArgs:
 
     @_builtins.property
     @pulumi.getter
-    def name(self) -> _builtins.str:
+    def name(self) -> pulumi.Input[_builtins.str]:
         return pulumi.get(self, "name")
 
     @name.setter
-    def name(self, value: _builtins.str):
+    def name(self, value: pulumi.Input[_builtins.str]):
         pulumi.set(self, "name", value)
 
     @_builtins.property
     @pulumi.getter
-    def values(self) -> Sequence[_builtins.str]:
+    def values(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         return pulumi.get(self, "values")
 
     @values.setter
-    def values(self, value: Sequence[_builtins.str]):
+    def values(self, value: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]):
         pulumi.set(self, "values", value)
 
     @_builtins.property
     @pulumi.getter
-    def regex(self) -> Optional[_builtins.bool]:
+    def regex(self) -> pulumi.Input[Optional[_builtins.bool]]:
         return pulumi.get(self, "regex")
 
     @regex.setter
-    def regex(self, value: Optional[_builtins.bool]):
+    def regex(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "regex", value)
 
 
 class GetOpensearchClustersFilterArgsDict(TypedDict):
-    name: _builtins.str
-    values: Sequence[_builtins.str]
-    regex: NotRequired[_builtins.bool]
+    name: pulumi.Input[_builtins.str]
+    values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]
+    regex: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
 
 @pulumi.input_type
 class GetOpensearchClustersFilterArgs:
     def __init__(__self__, *,
-                 name: _builtins.str,
-                 values: Sequence[_builtins.str],
-                 regex: Optional[_builtins.bool] = None):
+                 name: pulumi.Input[_builtins.str],
+                 values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]],
+                 regex: pulumi.Input[Optional[_builtins.bool]] = None):
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "values", values)
         if regex is not None:
@@ -1016,43 +1138,43 @@ class GetOpensearchClustersFilterArgs:
 
     @_builtins.property
     @pulumi.getter
-    def name(self) -> _builtins.str:
+    def name(self) -> pulumi.Input[_builtins.str]:
         return pulumi.get(self, "name")
 
     @name.setter
-    def name(self, value: _builtins.str):
+    def name(self, value: pulumi.Input[_builtins.str]):
         pulumi.set(self, "name", value)
 
     @_builtins.property
     @pulumi.getter
-    def values(self) -> Sequence[_builtins.str]:
+    def values(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         return pulumi.get(self, "values")
 
     @values.setter
-    def values(self, value: Sequence[_builtins.str]):
+    def values(self, value: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]):
         pulumi.set(self, "values", value)
 
     @_builtins.property
     @pulumi.getter
-    def regex(self) -> Optional[_builtins.bool]:
+    def regex(self) -> pulumi.Input[Optional[_builtins.bool]]:
         return pulumi.get(self, "regex")
 
     @regex.setter
-    def regex(self, value: Optional[_builtins.bool]):
+    def regex(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "regex", value)
 
 
 class GetOpensearchVersionsFilterArgsDict(TypedDict):
-    name: _builtins.str
-    values: Sequence[_builtins.str]
-    regex: NotRequired[_builtins.bool]
+    name: pulumi.Input[_builtins.str]
+    values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]
+    regex: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
 
 @pulumi.input_type
 class GetOpensearchVersionsFilterArgs:
     def __init__(__self__, *,
-                 name: _builtins.str,
-                 values: Sequence[_builtins.str],
-                 regex: Optional[_builtins.bool] = None):
+                 name: pulumi.Input[_builtins.str],
+                 values: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]],
+                 regex: pulumi.Input[Optional[_builtins.bool]] = None):
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "values", values)
         if regex is not None:
@@ -1060,29 +1182,29 @@ class GetOpensearchVersionsFilterArgs:
 
     @_builtins.property
     @pulumi.getter
-    def name(self) -> _builtins.str:
+    def name(self) -> pulumi.Input[_builtins.str]:
         return pulumi.get(self, "name")
 
     @name.setter
-    def name(self, value: _builtins.str):
+    def name(self, value: pulumi.Input[_builtins.str]):
         pulumi.set(self, "name", value)
 
     @_builtins.property
     @pulumi.getter
-    def values(self) -> Sequence[_builtins.str]:
+    def values(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         return pulumi.get(self, "values")
 
     @values.setter
-    def values(self, value: Sequence[_builtins.str]):
+    def values(self, value: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]):
         pulumi.set(self, "values", value)
 
     @_builtins.property
     @pulumi.getter
-    def regex(self) -> Optional[_builtins.bool]:
+    def regex(self) -> pulumi.Input[Optional[_builtins.bool]]:
         return pulumi.get(self, "regex")
 
     @regex.setter
-    def regex(self, value: Optional[_builtins.bool]):
+    def regex(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "regex", value)
 
 

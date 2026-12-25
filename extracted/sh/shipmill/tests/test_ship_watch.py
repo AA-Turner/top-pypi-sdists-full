@@ -1,7 +1,6 @@
 """The github-ship-watch skill's classification, without git, gh, or the network"""
 
 import datetime as dt
-import importlib.util
 import json
 import os
 import re
@@ -19,25 +18,25 @@ import pytest
 from shipmill import status as shipmill_status
 from shipmill.autonomy import AutonomyPolicy, Hold
 from shipmill.config import Table
+from shipmill.domain.items import triage_rows, triage_text
+from shipmill.domain.items.upstream_reports import ReportRow, ReportState
+from shipmill.domain.measures.drift import Drift, Series, Tier, reported
 from shipmill.gate import parse_findings
+from shipmill.script_commands import child
 
-from . import configs, questions, releases
+from . import chains_out, configs, questions, releases, triage_rules, watch_out
 from . import threads as thread_texts
+from .conftest import at_origin_head
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
-WATCH_SOURCE = Path(__file__).resolve().parents[1] / "src" / "shipmill" / "state" / "watch.py"  # its logic (S-148-7)
+WATCH_SOURCE = Path(__file__).resolve().parents[1] / "src" / "shipmill" / "forge" / "watch_reads.py"  # its gh calls
 NOW = dt.datetime(2026, 10, 3, 12, 0, tzinfo=dt.timezone.utc)  # noqa: UP017 (runs under 3.10 too, as the script does)
 GRACE = dt.timedelta(minutes=20)
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("watch_state", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
+    return watch_out
 
 
 def run(ws: ModuleType, status: str, conclusion: str, minutes_ago: int) -> object:
@@ -101,7 +100,8 @@ class Spawned:
 
 def plan_checkout(tmp_path: Path, mode: str = "release") -> Path:
     (tmp_path / ".github").mkdir()
-    (tmp_path / ".github" / "shipmill.toml").write_text(f'mode = "{mode}"\n')
+    (tmp_path / ".github" / "shipmill.toml").write_text(watch_out.whole(f'mode = "{mode}"\n'))
+    at_origin_head(tmp_path)
     return tmp_path
 
 
@@ -109,7 +109,7 @@ def test_a_failing_plan_is_a_bot_row_and_the_watch_goes_on(ws: ModuleType, tmp_p
     # #276: treaty's rc section opens with a prose line, so `shipmill plan` exits 2 on every tick
     spawned = Spawned((2, "", f"Installed 9 packages in 12ms\n{TREATY_ERROR}\n"))
     checkout = plan_checkout(tmp_path)
-    due, rows = ws.bot_plan(REPO, checkout, ws.POLICY, "main", "shipmill==0.36.0", "release.yml", spawned)
+    due, rows = ws.bot_plan(ws.watch(checkout, tool="shipmill==0.36.0"), "main", "release.yml", spawned)
     assert due is None
     assert [(r.state, r.subject, r.detail, r.fix) for r in rows] == [
         (
@@ -127,28 +127,26 @@ def test_a_failing_plan_is_a_bot_row_and_the_watch_goes_on(ws: ModuleType, tmp_p
 def test_a_plan_that_passes_reads_its_release(ws: ModuleType, tmp_path: Path) -> None:
     decision = json.dumps({"action": "release", "reason": "stable 1.0.0: main quiet", "lane": "stable"})
     spawned = Spawned((0, decision, ""))
-    due, rows = ws.bot_plan(REPO, plan_checkout(tmp_path), ws.POLICY, "main", "t", "release.yml", spawned)
+    due, rows = ws.bot_plan(ws.watch(plan_checkout(tmp_path), tool="t"), "main", "release.yml", spawned)
     assert (due, rows) == (ws.Due("stable 1.0.0: main quiet", "stable"), [])
 
 
 @pytest.mark.parametrize(
-    ("spawned", "stop"),
+    "spawned",
     [
-        (Spawned((2, "", "x"), add=128), SystemExit),
-        (Spawned((2, "", "x"), remove=1), SystemExit),
-        (Spawned((0, "not json", "")), json.JSONDecodeError),
-        (Spawned((2, "", "error: Failed to fetch: `https://x:tok@h/s.git`\n  Caused by: refused\n")), SystemExit),
-        (Spawned((2, "", "")), SystemExit),
+        Spawned((2, "", "x"), add=128),
+        Spawned((2, "", "x"), remove=1),
+        Spawned((0, "not json", "")),
+        Spawned((2, "", "error: Failed to fetch: `https://x:tok@h/s.git`\n  Caused by: refused\n")),
+        Spawned((2, "", "")),
     ],
     ids=["worktree add", "worktree remove", "no JSON", "uvx resolve", "silent"],
 )
-def test_only_the_plan_itself_failing_is_the_row(
-    ws: ModuleType, tmp_path: Path, spawned: Spawned, stop: type[BaseException]
-) -> None:
+def test_only_the_plan_itself_failing_is_the_row(ws: ModuleType, tmp_path: Path, spawned: Spawned) -> None:
     # #276: a failed worktree add or remove, output that isn't JSON, or a failure that isn't the
     # planner's own `shipmill: ` error (uvx unable to fetch the tool, say) still stops the watch
-    with pytest.raises(stop):
-        ws.bot_plan(REPO, plan_checkout(tmp_path), ws.POLICY, "main", "t", "release.yml", spawned)
+    with pytest.raises(ws.Refused):
+        ws.bot_plan(ws.watch(plan_checkout(tmp_path), tool="t"), "main", "release.yml", spawned)
 
 
 def test_a_work_branch_no_run_owns_is_stale(ws: ModuleType) -> None:
@@ -214,15 +212,14 @@ def test_a_run_seen_under_two_statuses_is_one_owner(ws: ModuleType) -> None:
     assert [r.url for r in ws.fetch_unfinished("o/r", "release.yml", gh)] == ["run-5"]
 
 
-def test_a_failed_owner_query_stops_the_watch(ws: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_failed_owner_query_stops_the_watch(ws: ModuleType) -> None:
     # a failed query is not "no owner": that reading deletes a live run's branch
     def gh(cmd: list[str]) -> Any:
         return gh_proc(1, err="HTTP 502: Server Error") if "waiting" in cmd else gh_proc(0, "[]")
 
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(ws.Refused) as stopped:
         ws.fetch_unfinished("o/r", "release.yml", gh)
-    assert stopped.value.code == 2
-    assert "Server Error" in capsys.readouterr().err
+    assert "Server Error" in str(stopped.value)
     with pytest.raises(ws.Refused):
         ws.fetch_unfinished("o/r", "release.yml", lambda cmd: gh_proc(0, "{}"))
 
@@ -282,15 +279,15 @@ def test_a_project_with_no_file_on_pypi_has_no_first_upload(ws: ModuleType) -> N
 def test_a_malformed_pypi_project_stops_the_watch(ws: ModuleType, project: object) -> None:
     with pytest.raises(ws.Refused) as refused:
         ws.first_upload(project, "pkg")
-    assert refused.value.code == 2 and "PyPI pkg" in str(refused.value)
+    assert "PyPI pkg" in str(refused.value)
 
 
 def test_bot_detection(ws: ModuleType, tmp_path: Path) -> None:
-    assert ws.bot_workflow(tmp_path) is None
+    assert ws.bot_workflow(at_origin_head(tmp_path)) is None
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
-    (tmp_path / ".github" / "shipmill.toml").write_text('mode = "release"\n')
-    assert ws.policy_file(tmp_path) == Path(".github") / "shipmill.toml"
-    with pytest.raises(SystemExit):
+    (tmp_path / ".github" / "shipmill.toml").write_text(watch_out.whole('mode = "release"\n'))
+    at_origin_head(tmp_path)
+    with pytest.raises(ws.Refused):
         ws.bot_workflow(tmp_path)
     (tmp_path / ".github" / "workflows" / "release-bot.yml").write_text("name: Release bot\n")
     assert ws.bot_workflow(tmp_path) == ("release-bot.yml", False)
@@ -299,7 +296,7 @@ def test_bot_detection(ws: ModuleType, tmp_path: Path) -> None:
     assert ws.bot_workflow(tmp_path) == ("release.yml", True)
 
 
-AGENTS_ONLY = 'name = "demo"\nmode = "off"\n\n[agents]\nmode = "headless"\napp_id = 1\n'
+AGENTS_ONLY = 'name = "demo"\nmode = "off"\n\n[agents]\nprompt = "/t"\nmode = "headless"\napp_id = 1\n'
 
 
 @pytest.mark.parametrize("mode", ["release", "dry-run"])
@@ -307,8 +304,9 @@ def test_852_a_missing_release_workflow_still_stops_a_watch_with_releases_on(
     ws: ModuleType, tmp_path: Path, mode: str
 ) -> None:
     (tmp_path / ".github").mkdir()
-    (tmp_path / ".github" / "shipmill.toml").write_text(AGENTS_ONLY.replace('"off"', f'"{mode}"', 1))
-    with pytest.raises(SystemExit):
+    (tmp_path / ".github" / "shipmill.toml").write_text(watch_out.whole(AGENTS_ONLY.replace('"off"', f'"{mode}"', 1)))
+    at_origin_head(tmp_path)
+    with pytest.raises(ws.Refused):
         ws.bot_workflow(tmp_path)
 
 
@@ -316,6 +314,7 @@ def test_852_releases_off_without_a_release_workflow_has_no_bot(ws: ModuleType, 
     """An agents-only repo (mode = "off", no release workflow) runs the gate's agent tiers"""
     (tmp_path / ".github").mkdir()
     (tmp_path / ".github" / "shipmill.toml").write_text(AGENTS_ONLY)
+    at_origin_head(tmp_path)
     assert ws.bot_workflow(tmp_path) is None
     # a release workflow that exists is read as before, whatever the mode
     (tmp_path / ".github" / "workflows").mkdir()
@@ -465,13 +464,12 @@ def tree_entry(name: str, kind: str = "blob", text: object = "", mode: int = 0o1
     return {"name": name, "path": f"docs/postmortems/{name}", "type": kind, "mode": mode, "object": obj}
 
 
-def test_only_a_missing_postmortems_folder_reads_as_none(ws: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+def test_only_a_missing_postmortems_folder_reads_as_none(ws: ModuleType) -> None:
     commit = {"oid": "a" * 40}
     assert ws.postmortem_texts("o/r", "main", lambda cmd: postmortem_folder(commit, None)) == []
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(ws.Refused) as stopped:
         ws.postmortem_texts("o/r", "main", lambda cmd: postmortem_folder(None, None))
-    assert stopped.value.code == 2
-    assert "no branch main on o/r" in capsys.readouterr().err
+    assert "no branch main on o/r" in str(stopped.value)
     with pytest.raises(ws.Refused):
         ws.postmortem_texts("o/r", "main", lambda cmd: postmortem_folder(commit, {"__typename": "Blob"}))
 
@@ -530,14 +528,14 @@ def test_s011_11_every_gh_call_the_watch_makes_is_a_read(ws: ModuleType) -> None
         assert ws.gh_read(words), call
 
 
-def test_s011_11_a_transient_postmortem_listing_says_rerun(ws: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+def test_s011_11_a_transient_postmortem_listing_says_rerun(ws: ModuleType) -> None:
     answers = Answers((1, "gh: Server Error (HTTP 502)"), (1, "gh: Server Error (HTTP 502)"))
-    with pytest.raises(SystemExit):
+    with pytest.raises(ws.Refused) as stopped:
         ws.postmortem_texts(
             "o/r", "main", lambda cmd: ws.checked(cmd, ws.gh_call.run(cmd, execute=answers, pause=answers.pause))
         )
     assert len(answers.ran) == 2 and answers.ran[0][1:3] == ["api", "graphql"]
-    assert capsys.readouterr().err.endswith("transient GitHub API error: rerun\n")
+    assert str(stopped.value).endswith("transient GitHub API error: rerun")
 
 
 def test_status_reads_a_person_items_logins_as_the_watch_does(ws: ModuleType) -> None:
@@ -825,7 +823,10 @@ def test_the_310_fallback_refuses_what_it_cannot_read(ws: ModuleType, config: st
         (None, "master"),
         ('name = "demo"\n', "master"),
         ('branch = "v1"\n', "v1"),
-        ("name = 'demo'\nbranch = 'v1'  # releases land here\n\n[lanes.stable]\nbranch = 'x'\n", "v1"),
+        (
+            "name = 'demo'\nbranch = 'v1'  # releases land here\n\n[agents]\nprompt = 'x'\n",
+            "v1",
+        ),
     ],
 )
 def test_694_the_watch_reads_the_policys_branch_not_githubs_default(
@@ -833,15 +834,13 @@ def test_694_the_watch_reads_the_policys_branch_not_githubs_default(
 ) -> None:
     """#694: the fetch, the plan (BOT_PLAN_FAILED), and the worktrees' fix read the branch
     releases land on; GitHub's default branch only without a config's branch"""
-    policy = Path(".github/shipmill.toml")
-    assert ws.landing_branch(config, policy, "master") == want
+    assert ws.landing_branch(config, "master") == want
 
 
 @pytest.mark.parametrize("config", ['branch = ""\n', "branch = 1\n"])
 def test_694_a_branch_the_watch_cannot_use_is_refused(ws: ModuleType, config: str) -> None:
-    with pytest.raises(SystemExit, match="branch must be a non-empty string") as refused:
-        ws.landing_branch(config, Path(".github/shipmill.toml"), "master")
-    assert refused.value.code == 2
+    with pytest.raises(ws.Refused, match="branch must be a (git branch name|string)"):
+        ws.landing_branch(config, "master")
 
 
 @pytest.mark.parametrize(
@@ -874,17 +873,15 @@ def test_694_a_branch_the_watch_cannot_use_is_refused(ws: ModuleType, config: st
 )
 def test_892_a_branch_git_refuses_is_refused_before_it_reaches_git(ws: ModuleType, name: str) -> None:
     """#892: the configured branch reaches git fetch, so one git's branch-name rules refuse,
-    an option above all, is refused naming the key; the check follows both readers, tomllib's
-    and the 3.10 fallback's"""
+    an option above all, is refused naming the key"""
     config = f"branch = {json.dumps(name)}\n"
-    with pytest.raises(SystemExit, match=r"branch must be a git branch name") as refused:
-        ws.landing_branch(config, Path(".github/shipmill.toml"), "master")
-    assert refused.value.code == 2
+    with pytest.raises(ws.Refused, match=r"branch must be a git branch name"):
+        ws.landing_branch(config, "master")
 
 
 @pytest.mark.parametrize("name", ["main", "release/v1", "v1.x", "feat-a_b", "a.b/c.d"])
 def test_892_a_branch_git_accepts_is_read(ws: ModuleType, name: str) -> None:
-    assert ws.landing_branch(f'branch = "{name}"\n', Path(".github/shipmill.toml"), "master") == name
+    assert ws.landing_branch(f'branch = "{name}"\n', "master") == name
 
 
 def test_892_the_landing_fetch_passes_the_branch_inside_a_refspec(ws: ModuleType, tmp_path: Path) -> None:
@@ -919,18 +916,13 @@ def test_892_the_landing_fetch_passes_the_branch_inside_a_refspec(ws: ModuleType
     assert [tag.name for tag in ws.version_tags(work)] == ["v0.1.0"]
 
     marker = tmp_path / "X"
-    with pytest.raises(SystemExit):
+    with pytest.raises(ws.Refused):
         ws.fetch_landing(work, f"--upload-pack=touch {marker};git-upload-pack")
     assert not marker.exists()
 
 
 def test_the_issue_states_reported_are_the_ones_triage_state_acts_on(ws: ModuleType) -> None:
-    spec = importlib.util.spec_from_file_location("triage_state", ws.TRIAGE_STATE)
-    assert spec is not None and spec.loader is not None
-    triage_state = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = triage_state  # its dataclasses look their module up by name
-    spec.loader.exec_module(triage_state)
-    assert ws.TRIAGE_ACTION == triage_state.ACTION
+    assert ws.TRIAGE_ACTION == triage_rows.ACTION
 
 
 AGENT_ROWS = [
@@ -1019,7 +1011,7 @@ def test_s044_4_no_host_leaves_the_host_sections_to_status_and_goes_without_host
     assert not ws.arguments().parse_args(["o/r"]).no_host  # github-ship-watch's own run keeps every row
     both = [sys.executable, str(SCRIPT), "o/r", "--host", "sessions", "--no-host"]
     proc = subprocess.run(both, capture_output=True, text=True, check=False)
-    assert proc.returncode == 2 and "--no-host goes without --host" in proc.stderr
+    assert proc.returncode == 2 and "--no-host goes without --host" in proc.stdout
 
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
@@ -1166,19 +1158,17 @@ def test_a_jobs_read_github_refuses_reads_jobs_unreadable(ws: ModuleType, error:
     assert [r.detail for r in rows] == ["queued 4 min: push on main, https://run/4; jobs unreadable"]
 
 
-def test_any_other_failed_jobs_read_stops_the_watch(ws: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+def test_any_other_failed_jobs_read_stops_the_watch(ws: ModuleType) -> None:
     replies = {4: subprocess.CompletedProcess([], 1, "", "gh: Bad credentials (HTTP 401)")}
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(ws.Refused) as stopped:
         ws.active_rows([active(ws, "CI", "queued", 4)], NOW, jobs_read(replies, ws))
-    assert stopped.value.code == 2
-    assert "repos/o/r/actions/runs/4/jobs" in capsys.readouterr().err
+    assert "repos/o/r/actions/runs/4/jobs" in str(stopped.value)
 
 
 AGENTS_CONFIG = """name = "demo"
 
 [agents]
 prompt = "/github-issue-triage {repo} triage the new issues; merge when green"  # the gate's
-prs = true
 retry_hours = 24
 """
 
@@ -1186,26 +1176,18 @@ retry_hours = 24
 def test_s040_4_the_triage_mode_names_the_agent_levels_not_the_prompt(ws: ModuleType) -> None:
     # #182: a status report says what the gate's sessions do; #693: the levels with their
     # source, as `shipmill autonomy` reads them, never the prompt's words or the deprecated prs
-    row = ws.triage_mode_row(AGENTS_CONFIG, Path("shipmill.toml"))
+    row = ws.triage_mode_row(AGENTS_CONFIG)
     assert (row.state, row.subject) == ("TRIAGE_MODE", "[agents]")
-    assert row.detail == "triage act (default), fix act (default), land act (prompt); retry_hours = 24"
-    held = ws.triage_mode_row(AGENTS_CONFIG + "app_id = 42\n", Path("shipmill.toml"), held=True)
-    levels = "triage propose (hold), fix propose (hold), land propose (hold)"
+    assert row.detail == "triage act (default), fix act (default), land propose (default); retry_hours = 24"
+    held = ws.triage_mode_row(AGENTS_CONFIG + "app_id = 42\n", held=True)
+    levels = "triage propose (hold), fix propose (hold), land propose (default)"
     assert held.detail == f"{levels}; app_id = 42; retry_hours = 24"
-
-
-def test_693_an_agents_table_with_only_prs_names_the_levels(ws: ModuleType) -> None:
-    row = ws.triage_mode_row("[agents]\nprs = true\n", Path("shipmill.toml"))
-    assert row.detail == "triage act (default), fix act (default), land propose (default)"
 
 
 def shipmill_levels(text: str, held: bool) -> list[dict[str, str]]:
     """The agent stages' rows of `shipmill autonomy --json` for the config, read as status.py reads it"""
     raw = tomllib.loads(text)
     policy = AutonomyPolicy.parse(Table(raw.get("autonomy", {}), "[autonomy]"))
-    agents = raw.get("agents")
-    if isinstance(agents, dict) and isinstance(agents.get("prompt"), str):
-        policy = policy.read_prompt(agents["prompt"])
     hold = Hold(("#7 held",) if held else ())
     return [level.record() for level in policy.levels(hold)[:3]]
 
@@ -1214,24 +1196,19 @@ def shipmill_levels(text: str, held: bool) -> list[dict[str, str]]:
 @pytest.mark.parametrize(
     "text",
     [
-        "[agents]\nprs = true\n",  # default
+        '[agents]\nprompt = "/t"\n',  # default
         '[agents]\nprompt = "/t triage"\n[autonomy]\ntriage = "propose"\nfix = "observe"\nland = "act"\n',  # config
         "[agents]\nprompt = '/t triage'\n[autonomy]\nfix = 'act'  # set\n",  # config and default
-        '[agents]\nprompt = "/t triage; merge when green"\n',  # prompt
-        '[agents]\nprompt = "/t Land what is green"\n[autonomy]\nupgrade = "act"\n',  # prompt
-        '[agents]\nprompt = "/t merge when green"\n[autonomy]\ntriage = "act"\n',  # a set stage ends the prompt's
-        '[autonomy]\nland = "act"\n',  # no [agents]
+        '[agents]\nprompt = "/t triage; merge when green"\n',  # the prompt sets no level (R-9)
+        '[agents]\nprompt = "/t Land what is green"\n[autonomy]\nupgrade = "act"\n',  # nor here
+        '[agents]\nprompt = "/t merge when green"\n[autonomy]\ntriage = "act"\n',  # config and default
     ],
 )
-def test_s040_4_the_triage_mode_levels_are_shipmills_on_3_11_and_3_10(ws: ModuleType, text: str, held: bool) -> None:
+def test_s040_4_the_triage_mode_levels_are_shipmills(ws: ModuleType, text: str, held: bool) -> None:
     # proves: S-040-4
-    policy = Path(".github/shipmill.toml")
     want = shipmill_levels(text, held)
-    for levels in (ws.agent_levels_toml(tomllib.loads(text), policy), ws.agent_levels_310(text, policy)):
-        assert [level.record(held) for level in levels] == want
-    if "[agents]" in text:
-        detail = ", ".join(f"{r['stage']} {r['effective']} ({r['source']})" for r in want)
-        assert ws.triage_mode_row(text, policy, held=held).detail.startswith(detail)
+    detail = ", ".join(f"{r['stage']} {r['effective']} ({r['source']})" for r in want)
+    assert ws.triage_mode_row(text, held=held).detail.startswith(detail)
 
 
 @pytest.mark.parametrize("stage", ["triage", "fix"])
@@ -1243,22 +1220,9 @@ def test_s040_2_a_triage_or_fix_of_another_value_is_refused(ws: ModuleType, stag
     with pytest.raises(SystemExit, match=levels) as refused:
         ws.agent_levels_toml(tomllib.loads(text), policy)
     assert refused.value.code == 2
-    with pytest.raises(SystemExit, match=levels if value.startswith(("'", '"')) else "can't read") as refused:
-        ws.agent_levels_310(text, policy)
-    assert refused.value.code == 2
     with pytest.raises(SystemExit) as refused:
         ws.config(text, policy)
     assert refused.value.code == 2
-
-
-def test_the_310_fallback_reads_the_agents_table_as_tomllib_does(ws: ModuleType) -> None:
-    policy = Path("shipmill.toml")
-    want = ws.agents_table_310(AGENTS_CONFIG, policy)
-    assert ws.agents_table_toml(tomllib.loads(AGENTS_CONFIG), policy) == want
-    assert want is not None and want["prs"] == "true"
-    assert ws.agents_table_310('name = "demo"\n', policy) is None
-    with pytest.raises(ws.Refused):
-        ws.agents_table_310(AGENTS_CONFIG + "[agents.extra]\nx = 1\n", policy)
 
 
 @pytest.mark.parametrize("mode", ["", 'mode = "interactive"\n', 'mode = "headless"\n'])
@@ -1266,19 +1230,18 @@ def test_a_gate_without_an_app_is_an_action_for_a_person(ws: ModuleType, mode: s
     # #204, D-19: a gate went live with no app_id, its sessions posting as the maintainer, and no row said so
     policy = Path("shipmill.toml")
     text = AGENTS_CONFIG + mode
-    for table in (ws.agents_table_310(text, policy), ws.agents_table_toml(tomllib.loads(text), policy)):
-        rows = ws.gate_app_rows(table)
-        assert [(r.state, r.subject) for r in rows] == [("GATE_NO_APP", "[agents]")]
-        assert rows[0].detail.startswith("no app connected: sessions write as the host's gh login")
-        assert "shipmill-setup's step 3" in rows[0].detail
-        assert rows[0].json()["agent"] is False
+    table = ws.agents_table_toml(tomllib.loads(text), policy)
+    rows = ws.gate_app_rows(table)
+    assert [(r.state, r.subject) for r in rows] == [("GATE_NO_APP", "[agents]")]
+    assert rows[0].detail.startswith("no app connected: sessions write as the host's gh login")
+    assert "shipmill-setup's step 3" in rows[0].detail
+    assert rows[0].json()["agent"] is False
     assert "GATE_NO_APP" in ws.ACTION and "GATE_NO_APP" not in ws.AGENT
 
 
 @pytest.mark.parametrize("text", ['name = "demo"\n', "[agents]\nprs = true\n", AGENTS_CONFIG + "app_id = 42\n"])
 def test_no_gate_no_app_row_without_a_prompt_or_with_an_app(ws: ModuleType, text: str) -> None:
     policy = Path("shipmill.toml")
-    assert ws.gate_app_rows(ws.agents_table_310(text, policy)) == []
     assert ws.gate_app_rows(ws.agents_table_toml(tomllib.loads(text), policy)) == []
 
 
@@ -1287,7 +1250,6 @@ def test_1429_a_gate_the_owner_chose_to_run_as_the_host_reads_no_gate_no_app(ws:
     # #1429, D-98: identity = "host" is the owner's recorded choice, so the watch stops asking for an App
     policy = Path("shipmill.toml")
     text = AGENTS_CONFIG + mode + 'identity = "host"\n'
-    assert ws.gate_app_rows(ws.agents_table_310(text, policy)) == []
     assert ws.gate_app_rows(ws.agents_table_toml(tomllib.loads(text), policy)) == []
 
 
@@ -1295,26 +1257,26 @@ def test_1429_a_gate_in_a_repo_where_agents_dont_write_says_its_sessions_cant_wr
     # #1429, D-98: identity = "none" with a gate prompt is still a person's action, as setup's AGENTS_NO_WRITE
     policy = Path("shipmill.toml")
     text = AGENTS_CONFIG + 'identity = "none"\n'
-    for table in (ws.agents_table_310(text, policy), ws.agents_table_toml(tomllib.loads(text), policy)):
-        (row,) = ws.gate_app_rows(table)
-        assert (row.state, row.subject, row.json()["agent"]) == ("GATE_NO_APP", "[agents]", False)
-        assert row.detail.startswith('identity = "none": the gate\'s sessions stop at their first write')
-        assert "sessions write as the host's gh login" not in row.detail
-        assert 'identity = "host"' in row.detail
+    table = ws.agents_table_toml(tomllib.loads(text), policy)
+    (row,) = ws.gate_app_rows(table)
+    assert (row.state, row.subject, row.json()["agent"]) == ("GATE_NO_APP", "[agents]", False)
+    assert row.detail.startswith('identity = "none": the gate\'s sessions stop at their first write')
+    assert "sessions write as the host's gh login" not in row.detail
+    assert 'identity = "host"' in row.detail
 
 
 @pytest.mark.parametrize("identity", ["", 'identity = "app"\n'])
 def test_1429_an_unchosen_or_app_identity_without_app_id_still_reads_gate_no_app(ws: ModuleType, identity: str) -> None:
     policy = Path("shipmill.toml")
     text = AGENTS_CONFIG + identity
-    for table in (ws.agents_table_310(text, policy), ws.agents_table_toml(tomllib.loads(text), policy)):
-        (row,) = ws.gate_app_rows(table)
-        assert row.state == "GATE_NO_APP"
-        assert row.detail.startswith("no app connected: sessions write as the host's gh login")
+    table = ws.agents_table_toml(tomllib.loads(text), policy)
+    (row,) = ws.gate_app_rows(table)
+    assert row.state == "GATE_NO_APP"
+    assert row.detail.startswith("no app connected: sessions write as the host's gh login")
 
 
 def test_no_agents_table_reads_no_gate(ws: ModuleType) -> None:
-    row = ws.triage_mode_row('name = "demo"\n', Path("shipmill.toml"))
+    row = ws.triage_mode_row('name = "demo"\n')
     assert row.detail.startswith("no [agents]")
 
 
@@ -1912,7 +1874,9 @@ def fixed_rows(ws: ModuleType, home: Path) -> dict[str, list[Any]]:
     rows: list[Any] = [
         *ws.bot_rows(failed, None, NOW, GRACE, "release.yml", REPO),
         *ws.bot_rows([], ws.Due("stable 1.0.0: main quiet", "stable"), NOW, GRACE, "release.yml", REPO),
-        ws.plan_failed_row(ws.PlanFailed(TREATY_ERROR), "release.yml", CHECKOUT, "main", "shipmill==0.36.0"),
+        ws.plan_failed_row(
+            ws.PlanFailed(TREATY_ERROR), "release.yml", CHECKOUT, "main", ws.shipmill_cli("shipmill==0.36.0")
+        ),
         *ws.work_branch_rows({"shipmill/v1.0.0": "a" * 40}, [], "release.yml", REPO),
         publish_row(ws, ws.Tag("v1.0.0", NOW - dt.timedelta(hours=2)), "pkg", False, NOW, GRACE, runs=tuple(failed)),
         *intake,
@@ -1929,10 +1893,8 @@ def fixed_rows(ws: ModuleType, home: Path) -> dict[str, list[Any]]:
         *ws.gate_app_rows({"prompt": '"/github-issue-triage {repo}"'}),
         *ws.dead_rows("dev.shipmill.gate.o.r", DEAD_AUTH_LOG, None),
         *ws.checkout_missing_rows(gone_checkout(home), "darwin", 501, lambda label: None),  # #1155
-        *ws.chain_no_gate_rows(
-            {"rows": [{"ref": "x/b#2", "gate": "NO_GATE", "waits_on": [], "waited_on_by": ["o/r#3"]}]}
-        ),
-        *ws.chain_cycle_rows(REPO, {"rows": [{"ref": "o/r#3", "cycle": ["o/r#3", "x/b#2", "o/r#3"]}]}),
+        *ws.chain_no_gate_rows([chains_out.row("x/b#2", gate="NO_GATE", waited_on_by=["o/r#3"])]),
+        *ws.chain_cycle_rows(REPO, [chains_out.row("o/r#3", cycle=["o/r#3", "x/b#2", "o/r#3"])]),
         ws.chain_unreadable_row(REPO, ["o/r#3"], "error: x/b#2 has more than 100 labels"),
         *ws.shadow_rows(home, SHIPMILL_SKILLS),
         *ws.hold_rows([issue(ws, 7, ("shipmill-hold",), title=TITLE)], NOW, REPO),
@@ -1967,13 +1929,13 @@ def fixed_rows(ws: ModuleType, home: Path) -> dict[str, list[Any]]:
         ).rows,
         *ws.upstream_report_rows(
             REPO,
-            1,
-            "\n".join(
-                json.dumps({"ref": ref, "state": state, "note": TITLE})
-                for ref, state in (("o/r#3", "ROUTE_DUE"), ("x/b#2", "ASKED"), ("x/b#4", "UNTRUSTED"))
-            ),
+            [
+                ReportRow("o/r#3", ReportState.ROUTE_DUE, TITLE),
+                ReportRow("x/b#2", ReportState.ASKED, TITLE),
+                ReportRow("x/b#4", ReportState.UNTRUSTED, TITLE),
+            ],
         ),
-        ws.upstream_unreadable_row(REPO, CHECKOUT, f"error: {TITLE}"),
+        ws.upstream_unreadable_row(REPO, CHECKOUT, f"error: {TITLE}", ws.UPSTREAM_STATE),
         ws.pypi_wait_row("0.66.0", "the release plan"),
         ws.deployments_forbidden_row(REPO, ["staging", "production"]),  # #973
         # spec 056: the land window's queue head, its title MARKER's
@@ -1997,18 +1959,11 @@ def fixed_rows(ws: ModuleType, home: Path) -> dict[str, list[Any]]:
             REPO,
         ),
         # spec 078: a series trends.py reads at the report tier
-        *ws.drift_rows(
-            REPO,
-            CHECKOUT,
-            json.dumps(
-                {
-                    "bucket_days": 7,
-                    "series": [
-                        {"series": "ci_pass_rate", "tier": "report", "newest": 0.5, "mean": 0.9, "deviation": 3.0}
-                        | {"flat_baseline": False, "baseline_buckets": 8, "diagnosis": []}
-                    ],
-                }
-            ),
+        ws.Row(
+            "DRIFT",
+            Series.CI_PASS_RATE.value,
+            reported(Drift(Series.CI_PASS_RATE, Tier.REPORT, "", 0.5, 0.9, 0.1, 3.0, False, 8, (), ()), 7),
+            ws.trends_fix(REPO, CHECKOUT),
         ),
     ]
     found: dict[str, list[Any]] = {}
@@ -2210,12 +2165,6 @@ def test_s011_7_open_prs_carry_a_fix_by_the_land_level(ws: ModuleType, land: str
     assert "prs" not in (row.fix or "")
 
 
-@pytest.mark.parametrize("land", [False, True, "always"])
-def test_intake_refuses_a_land_level_it_doesnt_know(ws: ModuleType, land: object) -> None:
-    with pytest.raises(ValueError, match="land"):
-        ws.intake("o/r", 0, "", [pull(3)], lambda n: [], None, False, land)
-
-
 GATE_CONFIG = '[agents]\nprompt = "/github-issue-triage {repo} triage the new issues"\n'
 
 
@@ -2229,20 +2178,19 @@ GATE_CONFIG = '[agents]\nprompt = "/github-issue-triage {repo} triage the new is
         (GATE_CONFIG + "[autonomy]\nland = 'propose'  # a person merges\n", "propose"),
         (GATE_CONFIG + 'prs = false\n[autonomy]\nland = "act"\n', "act"),
         ('[autonomy]\nrelease = "act"\ndeploy.production = "propose"\nland = "act"\n', "act"),
-        # S-040-6: none of triage, fix, and land set, the prompt's words read land as act
-        ('[agents]\nprompt = "/t triage; merge when green"\n', "act"),
-        ('[agents]\nprompt = "/t Land what is green"\n', "act"),
+        # #3490: the prompt's words set no level
+        ('[agents]\nprompt = "/t triage; merge when green"\n', "propose"),
+        ('[agents]\nprompt = "/t Land what is green"\n', "propose"),
         ('[agents]\nprompt = "/t triage; landing later"\n', "propose"),
         ('[agents]\nprompt = "/t merge when green"\n[autonomy]\ntriage = "act"\n', "propose"),
         ('[agents]\nprompt = "/t merge when green"\n[autonomy]\nland = "observe"\n', "observe"),
-        ('[agents]\nprompt = "/t merge when green"\n[autonomy]\nupgrade = "act"\n', "act"),
+        ('[agents]\nprompt = "/t merge when green"\n[autonomy]\nupgrade = "act"\n', "propose"),
         ('prompt = "/t merge when green"\n', "propose"),  # no [agents]: no prompt to read
     ],
 )
-def test_s040_9_the_land_autonomy_reads_alike_on_3_11_and_3_10(ws: ModuleType, text: str, land: str) -> None:
+def test_s040_9_the_land_autonomy_is_read(ws: ModuleType, text: str, land: str) -> None:
     policy = Path(".github/shipmill.toml")
     assert ws.config(text, policy).land == land
-    assert ws.land_autonomy_310(text, policy) == land
     assert ws.land_autonomy_toml(tomllib.loads(text), policy) == land
 
 
@@ -2250,23 +2198,10 @@ def test_s040_9_the_land_autonomy_reads_alike_on_3_11_and_3_10(ws: ModuleType, t
 def test_s040_9_a_land_autonomy_of_another_value_is_refused(ws: ModuleType, value: str) -> None:
     text = f"{GATE_CONFIG}[autonomy]\nland = {value}\n"
     policy = Path(".github/shipmill.toml")
-    with pytest.raises(SystemExit) as refused:
-        ws.land_autonomy_310(text, policy)
-    assert refused.value.code == 2
     levels = r"\[autonomy\] land must be one of \['observe', 'propose', 'act'\], got "
     with pytest.raises(SystemExit, match=levels) as refused:
         ws.land_autonomy_toml(tomllib.loads(text), policy)
     assert refused.value.code == 2
-    if value.startswith(("'", '"')):  # a string the 3.10 path reads names the levels too
-        with pytest.raises(SystemExit, match=levels):
-            ws.land_autonomy_310(text, policy)
-
-
-def test_s040_9_the_310_path_refuses_a_land_it_cant_read(ws: ModuleType) -> None:
-    policy = Path(".github/shipmill.toml")
-    for text in ('autonomy.land = "act"\n', '[autonomy]\nland = "act"\nland = "observe"\n'):
-        with pytest.raises(SystemExit, match="can't read"):
-            ws.land_autonomy_310(text, policy)
 
 
 @pytest.mark.parametrize(
@@ -2367,7 +2302,7 @@ class Upgrades:
         self.asked: list[str] = []
         self.declined = declined or []
         # an issue left out has no comments; each person's (login, association, body) read as a
-        # session reads it, a triage.Comment as it is
+        # session reads it, a item_rules.Comment as it is
         read = {n: [c if len(c) > 3 else thread_texts.row(*c) for c in rows] for n, rows in (comments or {}).items()}
         self.found = ws.upgrade_rows(issues, level, held, lambda n: read.get(n, []), self.declined_of, "o/r", BOT)
 
@@ -2475,7 +2410,7 @@ def workflow_issue_line(ws: ModuleType, number: int, body: str, labels: tuple[st
         "comments": {"nodes": []},
         "timelineItems": {"nodes": []},
     }
-    found = ws.TRIAGE.gated(node, BOT, True) or ws.TRIAGE.classify_open(
+    found = triage_text.gated(node, BOT, True) or triage_rules.classify_open(
         node, "Triage:", "postponed", {}, None, ("o", "r")
     )
     return triage_line(number, found[0])
@@ -2540,10 +2475,9 @@ def test_s014_12_a_pull_request_closed_unmerged_declines_and_a_merged_one_never_
         ('[autonomy]\nrelease = "act"\ndeploy.production = "propose"\n', "propose"),
     ],
 )
-def test_s014_10_the_upgrade_autonomy_reads_alike_on_3_11_and_3_10(ws: ModuleType, text: str, level: str) -> None:
+def test_s014_10_the_upgrade_autonomy_is_read(ws: ModuleType, text: str, level: str) -> None:
     policy = Path(".github/shipmill.toml")
     assert ws.config(text, policy).upgrade == level
-    assert ws.upgrade_autonomy_310(text, policy) == level
     assert ws.upgrade_autonomy_toml(tomllib.loads(text), policy) == level
 
 
@@ -2551,9 +2485,6 @@ def test_s014_10_the_upgrade_autonomy_reads_alike_on_3_11_and_3_10(ws: ModuleTyp
 def test_s014_10_an_upgrade_autonomy_of_another_value_is_refused(ws: ModuleType, value: str) -> None:
     text = f"[autonomy]\nupgrade = {value}\n"
     policy = Path(".github/shipmill.toml")
-    with pytest.raises(SystemExit) as refused:
-        ws.upgrade_autonomy_310(text, policy)
-    assert refused.value.code == 2
     with pytest.raises(SystemExit, match=r"\[autonomy\] upgrade must be one of"):
         ws.upgrade_autonomy_toml(tomllib.loads(text), policy)
 
@@ -2598,7 +2529,7 @@ CLOSER = {
 
 def test_368_a_range_whose_pr_names_a_missing_number_still_lists_its_fixes(ws: ModuleType, tmp_path: Path) -> None:
     # PR #365 quotes "Closes #424" mid-line and names #777, which resolves to nothing: a
-    # shipped.py --json run must not exit 2 over it, and still finds #5 (the watch ran it for
+    # `script shipped` run must not exit 2 over it, and still finds #5 (the watch ran it for
     # REQUESTER_REPORT, which spec 160 retired with `available`; github-pr-triage still runs it)
     git = shutil.which("git")
     assert git is not None
@@ -2624,9 +2555,9 @@ def test_368_a_range_whose_pr_names_a_missing_number_still_lists_its_fixes(ws: M
     sh("commit", "-q", "--allow-empty", "-m", "Read the closer right (#365)")
     sh("tag", "v0.2.0")
     sh("push", "-q", "--tags", "origin", "HEAD")
-    command = [*ws.package_command("shipmill.scripts.shipped"), "me/demo", "v0.1.0", "v0.2.0"]
+    command = [*child("script", "shipped"), "me/demo", "v0.1.0", "v0.2.0"]
     out = ws.run([*command, "--repo-dir", str(work), "--json"], env=env)
-    assert [json.loads(line)["number"] for line in out.splitlines()] == [5]
+    assert [issue["number"] for issue in json.loads(out)["fixed"]] == [5]
 
 
 # -- D-69 (#921): the watch posts no notice and reports none missing

@@ -13,16 +13,26 @@ import pytest
 from shipmill import commands, upgrades
 from shipmill.commands import entry
 from shipmill.commands.script_trends import configured, read
-from shipmill.domain import drift
-from shipmill.domain.drift import Bucket, Drift, Series, SlowPull, Tier, ci_pass_rate, flaky_reruns, workflow_name
-from shipmill.domain.measured import Window
-from shipmill.domain.measures import lead_time, review_time
+from shipmill.domain.measures import drift
+from shipmill.domain.measures.drift import (
+    Bucket,
+    Drift,
+    Series,
+    SlowPull,
+    Tier,
+    ci_pass_rate,
+    flaky_reruns,
+    workflow_name,
+)
+from shipmill.domain.measures.measured import Window
+from shipmill.domain.measures.weekly import lead_time, review_time
 from shipmill.forge import gh_call, run_reads
 from shipmill.forge import measure_reads as reads
 from shipmill.forge.measure_reads import fetch
 from shipmill.policy import Invalid
 from shipmill.policy.trends import TrendsConfig
 
+from .conftest import at_origin_head, inited_checkout
 from .test_metrics import END, REPO, agent, day, ok, page, pull, release, review, through
 
 CI = ".github/workflows/ci.yml"
@@ -153,8 +163,11 @@ def ran(runs: Runs | None, forge: Forge | None, *argv: str) -> tuple[int, str]:
 
 
 def config(tmp_path: Path, body: str) -> Path:
+    if not (tmp_path / ".git").exists():
+        inited_checkout(tmp_path)
     (tmp_path / ".github").mkdir(exist_ok=True)
     (tmp_path / ".github" / "shipmill.toml").write_text(f'name = "demo"\nmode = "off"\n{body}', encoding="utf-8")
+    at_origin_head(tmp_path)
     return tmp_path
 
 
@@ -226,6 +239,7 @@ def test_s169_23_a_config_with_a_removed_key_is_refused_until_the_upgrade_takes_
     assert (code, refusal["code"]) == (2, "BAD_ARGUMENTS")
     assert key in refusal["message"]
     upgrades.apply(repo, upgrades.find(upgrades.UpgradeId(upgrade)))
+    at_origin_head(repo)
     assert configured(repo) == TrendsConfig((Series.FLAKY_RERUNS,), baseline=4)
 
 
@@ -471,11 +485,14 @@ FIX = "add a [trends] section with its series to .github/shipmill.toml on the de
 def test_s078_15_no_section_or_no_config_exits_2_naming_the_fix_and_reads_nothing(
     tmp_path: Path, body: str | None, said: str
 ) -> None:
-    repo = tmp_path if body is None else config(tmp_path, body)
+    repo = config(tmp_path, body or "")
+    if body is None:
+        (repo / ".github" / "shipmill.toml").unlink()
+        at_origin_head(repo)
     code, out = ran(None, None, "o/r", "--repo-dir", str(repo))
     (refusal,) = json.loads(out)["refusals"]
     assert (code, refusal["code"]) == (2, "FAILED")
-    assert said in refusal["message"] and str(repo / ".github" / "shipmill.toml") in refusal["message"]
+    assert said in refusal["message"] and ".github/shipmill.toml at origin/HEAD" in refusal["message"]
     assert refusal["fix"].startswith(FIX)
 
 

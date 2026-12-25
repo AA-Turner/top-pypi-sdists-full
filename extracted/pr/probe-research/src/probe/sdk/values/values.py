@@ -70,17 +70,25 @@ def array_scalar(value: Any) -> Any:
 
     One element -> its float via ``.item()`` (no numpy >= 1.25 ``float(array)``
     warning). Several elements -> None: the caller keeps it as a step attribute
-    instead of a RuntimeError in the loop. Not an array -> :data:`NOT_AN_ARRAY`."""
-    if not _is_array_like(value):
+    instead of a RuntimeError in the loop. Not an array -> :data:`NOT_AN_ARRAY`.
+    `_is_array_like` and `_size` written out: a loop asks this of every value it logs
+    (`tests/sdk/run/metrics/test_log_calls.py` counts the calls)."""
+    module = getattr(type(value), "__module__", "") or ""
+    if not (module in _ARRAY_PACKAGES or module.startswith(_ARRAY_PREFIXES)) or not hasattr(value, "item"):
         return NOT_AN_ARRAY
     try:
-        if _size(value) != 1:
+        size = getattr(value, "size", None)
+        if callable(size):  # torch: .size() is the SHAPE; numel() is the count
+            size = value.numel()
+        elif not isinstance(size, int):
+            return None
+        if size != 1:
             return None
         item = value.item()
     except Exception:  # noqa: BLE001 -- a broken tensor is not a metric
         return None
-    if isinstance(item, bool):
-        return float(item)
+    if type(item) is float:
+        return item
     if isinstance(item, (int, float)):
         return float(item)
     return None  # complex, str, datetime64...

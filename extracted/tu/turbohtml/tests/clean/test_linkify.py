@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pickle  # ruff:ignore[suspicious-pickle-import]  # round-tripping our own trusted payloads
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from threading import Barrier
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Final, assert_type, cast
 import pytest
 from bench.operations import INPUTS
 
-from turbohtml import Document, Element, Range, Text, parse, parse_fragment
+from turbohtml import Document, Element, Range, Text, parse, parse_fragment, parse_xml
 from turbohtml.clean import (
     DEFAULT_CALLBACKS,
     LinkCandidate,
@@ -216,11 +217,43 @@ def test_linkify_skips_plaintext() -> None:
     ],
 )
 def test_linkify_noscript_follows_scripting_flag(
-    scripting: bool,  # ruff:ignore[boolean-type-hint-positional-argument]  # a pytest parametrize value
+    scripting: bool,  # ruff:ignore[boolean-annotated-positional-parameter]  # a pytest parametrize value
     expected: str,
 ) -> None:
     root = parse_fragment("<noscript>http://x.com</noscript>", scripting=scripting)
     assert linkify_node(root, Linkify(callbacks=_no_callbacks())).inner_html == expected
+
+
+@pytest.mark.parametrize(
+    ("scripting", "expected"),
+    [
+        pytest.param(True, "<noscript>http://x.com</noscript>", id="scripting-raw-text"),
+        pytest.param(False, '<noscript><a href="http://x.com">http://x.com</a></noscript>', id="no-scripting-markup"),
+    ],
+)
+def test_linkify_node_copy_keeps_scripting_flag(
+    scripting: bool,  # ruff:ignore[boolean-annotated-positional-parameter]  # a pytest parametrize value
+    expected: str,
+) -> None:
+    root = parse_fragment("<noscript>http://x.com</noscript>", scripting=scripting)
+    assert linkify(root, Linkify(callbacks=_no_callbacks())) == expected
+
+
+@pytest.mark.parametrize(
+    ("scripting", "expected"),
+    [
+        pytest.param(True, "<noscript>http://x.com</noscript>", id="scripting-raw-text"),
+        pytest.param(False, '<noscript><a href="http://x.com">http://x.com</a></noscript>', id="no-scripting-markup"),
+    ],
+)
+def test_linkify_node_pickled_keeps_scripting_flag(
+    scripting: bool,  # ruff:ignore[boolean-annotated-positional-parameter]  # a pytest parametrize value
+    expected: str,
+) -> None:
+    clone = pickle.loads(  # ruff:ignore[suspicious-pickle-usage]  # our own trusted payload
+        pickle.dumps(parse_fragment("<noscript>http://x.com</noscript>", scripting=scripting))
+    )
+    assert linkify_node(clone, Linkify(callbacks=_no_callbacks())).inner_html == expected
 
 
 def test_linkify_links_svg_title() -> None:
@@ -243,6 +276,29 @@ def test_linkify_nested_skip_tag_stays_skipped() -> None:
 def test_linkify_checks_each_skip_tag_by_exact_name() -> None:
     out = linkify("<code>http://x.com</code>", Linkify(skip_tags=["pre", "samp", "coder"], callbacks=_no_callbacks()))
     assert out == '<code><a href="http://x.com">http://x.com</a></code>'
+
+
+_NOT_A_COLLECTION: Final[list[pytest.ParameterSet]] = [
+    pytest.param("pre", id="str"),
+    pytest.param("", id="empty-str"),
+    pytest.param(b"pre", id="bytes"),
+    pytest.param(bytearray(b"pre"), id="bytearray"),
+]
+
+
+@pytest.mark.parametrize("value", _NOT_A_COLLECTION)
+@pytest.mark.parametrize("field", ["skip_tags", "extra_tlds", "schemes"])
+def test_linkify_rejects_a_str_where_names_are_due(field: str, value: str | bytes | bytearray) -> None:
+    # iterated, skip_tags="pre" would skip the tags p, r and e and leave <pre> linked
+    with pytest.raises(TypeError, match=rf"^{field} must be a collection of str, not {type(value).__name__}$"):
+        Linker(Linkify(**{field: value}))  # ty: ignore[invalid-argument-type]  # the check is the point
+
+
+@pytest.mark.parametrize("value", _NOT_A_COLLECTION)
+@pytest.mark.parametrize("field", ["tlds", "schemes"])
+def test_detector_rejects_a_str_where_names_are_due(field: str, value: str | bytes | bytearray) -> None:
+    with pytest.raises(TypeError, match=rf"^{field} must be a collection of str, not {type(value).__name__}$"):
+        LinkDetector(**{field: value})  # ty: ignore[invalid-argument-type]  # the check is the point
 
 
 def test_linkify_walk_does_not_depend_on_python_recursion_limit() -> None:
@@ -277,7 +333,7 @@ def test_linkify_email_keeps_non_ascii_local_part() -> None:
 
 
 def test_linkify_veto_callback_keeps_plain_text() -> None:
-    assert linkify("http://x.com", Linkify(callbacks=[lambda link: None])) == "http://x.com"  # ruff:ignore[unused-lambda-argument]  # the callback receives the link and ignores it
+    assert linkify("http://x.com", Linkify(callbacks=[lambda link: None])) == "http://x.com"  # ruff:ignore[unused-lambda-parameter]  # the callback receives the link and ignores it
 
 
 def test_linkify_callback_can_change_text() -> None:
@@ -421,6 +477,20 @@ def test_linker_is_reusable_across_concurrent_callbacks() -> None:
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(linker.linkify, urls))
     assert results == [f'<a href="{url}" data-url="{url}">{url.upper()}</a>' for url in urls]
+
+
+def test_linkify_string_keeps_noscript_raw() -> None:
+    html = '<noscript><p title="x">https://example.com</p></noscript>'
+    assert linkify(html) == html
+
+
+@pytest.mark.parametrize(
+    "title",
+    [pytest.param("https://example.com/", id="url"), pytest.param("plain", id="text")],
+)
+def test_noscript_boundary_preserves_attributes(title: str) -> None:
+    html = f'<noscript><!--</noscript><b title="-->{title}"></b>'
+    assert dict(parse_fragment(linkify(html), scripting=True).select("b")[0].attrs) == {"title": f"-->{title}"}
 
 
 def test_default_callbacks_is_nofollow() -> None:
@@ -805,6 +875,13 @@ def test_a_localhost_url_rewrites() -> None:
         pytest.param("http://x.com", {}, {"rel": "nofollow"}, id="http"),
         pytest.param("https://x.com", {}, {"rel": "nofollow"}, id="https"),
         pytest.param("HTTPS://X.COM", {}, {"rel": "nofollow"}, id="upper-case-scheme"),
+        pytest.param("//x.com", {}, {"rel": "nofollow"}, id="scheme-relative"),
+        pytest.param(r"\\x.com", {}, {"rel": "nofollow"}, id="backslashes"),
+        pytest.param("/\t\\x.com", {}, {"rel": "nofollow"}, id="mixed-slashes"),
+        pytest.param(" \x01ht\nt\rp\ts://x.com", {}, {"rel": "nofollow"}, id="controls"),
+        pytest.param("/path", {}, {}, id="absolute-path"),
+        pytest.param("httpsx:", {}, {}, id="long-scheme"),
+        pytest.param(" ", {}, {}, id="only-space"),
         pytest.param("HTTP://X.COM", {}, {"rel": "nofollow"}, id="upper-case-http-scheme"),
         pytest.param("http://x.com", {"rel": "noopener"}, {"rel": "noopener nofollow"}, id="keeps-an-existing-rel"),
         pytest.param("http://x.com", {"rel": "nofollow"}, {"rel": "nofollow"}, id="never-doubles"),
@@ -1183,9 +1260,74 @@ def test_link_existing_can_be_set() -> None:
     assert LinkCandidate("http://x.com", "x", existing=True).existing is True
 
 
+@pytest.mark.parametrize(
+    "tag", [pytest.param("script", id="script"), pytest.param("style", id="style"), pytest.param("code", id="skip")]
+)
+def test_linkify_skips_the_owner(tag: str) -> None:
+    owner = Element(tag, children=[Text("example.com")])
+    assert linkify_node(owner, Linkify(skip_tags=["code"])).inner_html == "example.com"
+
+
+def test_xml_link_targets_use_tag_names() -> None:
+    source = (
+        '<root><script>example.com</script><style>example.com</style><a href="https://x.com">example.com</a></root>'
+    )
+    result = linkify_node(parse_xml(source), Linkify(process_existing=True))
+    assert result.inner_xml == source.replace('">example.com</a>', '" rel="nofollow">example.com</a>')
+
+
+@pytest.mark.parametrize("tag", [pytest.param("script", id="script"), pytest.param("a", id="anchor")])
+def test_xml_prefixed_exclusions(tag: str) -> None:
+    source = f'<html:{tag} xmlns:html="http://www.w3.org/1999/xhtml">example.com</html:{tag}>'
+    assert linkify_node(parse_xml(source)).inner_xml == source
+
+
+@pytest.mark.parametrize("tag", [pytest.param("h:code", id="prefixed"), pytest.param("CODE", id="uppercase")])
+def test_xml_skip_tags_match_local_names(tag: str) -> None:
+    source = f'<p xmlns:h="http://www.w3.org/1999/xhtml"><{tag}>example.com</{tag}></p>'
+    assert linkify_node(parse_xml(source), Linkify(skip_tags=["code"])).inner_xml == source
+
+
+@pytest.mark.parametrize("tag", [pytest.param("textarea", id="textarea"), pytest.param("code", id="skip")])
+def test_linkify_copy_respects_excluded_roots(tag: str) -> None:
+    assert linkify(Element(tag, children=[Text("example.com")]), Linkify(skip_tags=["code"])) == "example.com"
+
+
+def test_html_colon_does_not_qualify_a_tag() -> None:
+    assert linkify_node(parse("<h:script>example.com</h:script>")).select("a")[0].attr("href") == "http://example.com"
+
+
+def test_xml_custom_tags_remain_linkable() -> None:
+    root = parse_xml("<long-element><名>example.com</名></long-element>")
+    assert linkify_node(root).select("a")[0].attr("href") == "http://example.com"
+
+
 def test_existing_anchor_untouched_without_flag() -> None:
     html = '<a href="http://x.com">x</a>'
     assert linkify(html, Linkify(callbacks=[nofollow])) == html
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        pytest.param("<table><tr><td>{}</td></tr></table>", id="cell"),
+        pytest.param("<object>{}</object>", id="object"),
+        pytest.param("<marquee>{}</marquee>", id="marquee"),
+        pytest.param("<svg>{}</svg>", id="svg"),
+        pytest.param("<math>{}</math>", id="math"),
+    ],
+)
+def test_existing_nested_anchors_are_processed_inside_out(wrapper: str) -> None:
+    seen: list[str] = []
+
+    def veto(link: LinkCandidate) -> None:
+        seen.append(link.url)
+
+    nested = wrapper.format('<a href="/inner">example.com</a>')
+    result = linkify(f'<a href="/outer">{nested}</a>', Linkify(callbacks=[veto], process_existing=True))
+    assert seen == ["/inner", "/outer"]
+    assert "<a " not in result
+    assert "example.com" in result
 
 
 def test_process_existing_runs_callbacks_over_anchor() -> None:
@@ -1202,6 +1344,25 @@ def test_process_existing_keeps_a_lone_surrogate_attribute(name: str) -> None:
     assert linkify(tree, Linkify(process_existing=True)) == (
         f'<html><head></head><body><a href="http://x.com" {name}="1" rel="nofollow">x</a></body></html>'
     )
+
+
+@pytest.mark.parametrize(
+    "parent", [pytest.param("mi", id="id"), pytest.param("annotation-xml", id="html"), pytest.param("mrow", id="row")]
+)
+def test_veto_unwraps_plain_text_in_math(parent: str) -> None:
+    source = f'<math><{parent} encoding="text/html"><a href="/x">plain</a></{parent}></math>'
+    assert linkify(source, Linkify(callbacks=[lambda _link: None], process_existing=True)) == (
+        f'<math><{parent} encoding="text/html">plain</{parent}></math>'
+    )
+
+
+@pytest.mark.parametrize("tag", [pytest.param("mglyph", id="glyph"), pytest.param("malignmark", id="alignment")])
+def test_veto_keeps_math_text_point_children_in_html(tag: str) -> None:
+    content = f'<{tag}><style>p{{font-family:"<i>"}}</style></{tag}>'
+    source = f'<math><mtext><a href="/x" id="old">before{content}</a></mtext></math>'
+    result = linkify(source, Linkify(callbacks=[lambda _link: None], process_existing=True))
+    assert result == f"<math><mtext><span>before{content}</span></mtext></math>"
+    assert parse_fragment(result).find("i") is None
 
 
 def test_process_existing_veto_unwraps_anchor() -> None:
@@ -1931,3 +2092,37 @@ def test_linkify_node_refreshes_element_index() -> None:
     linkify_node(document, Linkify(callbacks=[lambda _link: None], process_existing=True))
     assert document.find_all("a") == []
     assert document.select("* > a") == []
+
+
+@pytest.mark.parametrize("attribute", ["extra_tlds", "url_schemes", "skip_tags"])
+def test_linker_attribute_holding_a_non_str_raises(attribute: str) -> None:
+    linker = Linker()
+    setattr(linker, attribute, (5,))
+    with pytest.raises(TypeError, match=rf"Linker\.{attribute} must hold only str, not int"):
+        linker.linkify("<code>see a.example</code>")
+
+
+def test_linkify_folds_names_with_str_methods() -> None:
+    assert _FoldOverride("CODE").lower() == "CODE-overridden"
+    folded = Linkify(skip_tags=(_FoldOverride("CODE"),), extra_tlds=(_FoldOverride("ZZ"),))
+    html = "<code>a.example</code> b.zz <pre>c.example</pre>"
+    assert linkify(html, folded) == linkify(html, Linkify(skip_tags=("code",), extra_tlds=("zz",)))
+
+
+class _FoldOverride(str):  # ruff:ignore[subclass-builtin]  # the native fold must not dispatch to the subclass
+    __slots__ = ()
+
+    def lower(self) -> str:
+        return f"{self}-overridden"
+
+    def upper(self) -> str:
+        return f"{self}-overridden"
+
+    def strip(self, chars: str | None = None) -> str:
+        return f"{self}{chars}-overridden"
+
+
+def test_phone_settings_fold_with_str_methods() -> None:
+    assert (_FoldOverride(" us ").strip(), _FoldOverride(" us ").upper()) == (" us None-overridden", " us -overridden")
+    phones = PhoneNumbers(regions=[_FoldOverride(" us ")], ignore_numbers_after=[_FoldOverride(" Order ")])
+    assert (phones.regions, phones.ignore_numbers_after) == (("US",), ("order",))

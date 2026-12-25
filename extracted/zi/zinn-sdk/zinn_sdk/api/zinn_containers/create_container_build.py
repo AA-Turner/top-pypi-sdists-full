@@ -89,13 +89,15 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateContainerBuildBody,
 ) -> Response[ContainerBuild | Error]:
-    """Build an image from a public git repository.
+    """Build an image from a public git repository, or from an uploaded folder.
 
-     Gated on `hosting.deploy.manage`. Clones a public `https` git repository at `git_ref` (the default
-    branch when empty), builds `dockerfile` in an isolated build job and pushes the image to the
-    organisation's own registry path. With `deploy` true (the default) a successful build becomes a new
-    release. `403 NOT_OPEN` while builds are not open for this organisation; builds over the per-
-    organisation limit wait their turn.
+     Gated on `hosting.deploy.manage`. Send exactly one source. `git_url`: clones a public `https` git
+    repository at `git_ref` (the default branch when empty). `upload_id`: the folder archive uploaded
+    through `POST /v1/containers/{app_id}/uploads` (no git, no `git_ref`; the build's `git_url` then
+    reads `upload:<upload_id>`); `422` when nothing was uploaded for it. Either way it builds
+    `dockerfile` in an isolated build job and pushes the image to the organisation's own registry path.
+    With `deploy` true (the default) a successful build becomes a new release. `403 NOT_OPEN` while
+    builds are not open for this organisation; builds over the per-organisation limit wait their turn.
 
     Args:
         app_id (UUID):
@@ -127,13 +129,15 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateContainerBuildBody,
 ) -> ContainerBuild | Error | None:
-    """Build an image from a public git repository.
+    """Build an image from a public git repository, or from an uploaded folder.
 
-     Gated on `hosting.deploy.manage`. Clones a public `https` git repository at `git_ref` (the default
-    branch when empty), builds `dockerfile` in an isolated build job and pushes the image to the
-    organisation's own registry path. With `deploy` true (the default) a successful build becomes a new
-    release. `403 NOT_OPEN` while builds are not open for this organisation; builds over the per-
-    organisation limit wait their turn.
+     Gated on `hosting.deploy.manage`. Send exactly one source. `git_url`: clones a public `https` git
+    repository at `git_ref` (the default branch when empty). `upload_id`: the folder archive uploaded
+    through `POST /v1/containers/{app_id}/uploads` (no git, no `git_ref`; the build's `git_url` then
+    reads `upload:<upload_id>`); `422` when nothing was uploaded for it. Either way it builds
+    `dockerfile` in an isolated build job and pushes the image to the organisation's own registry path.
+    With `deploy` true (the default) a successful build becomes a new release. `403 NOT_OPEN` while
+    builds are not open for this organisation; builds over the per-organisation limit wait their turn.
 
     Args:
         app_id (UUID):
@@ -160,13 +164,15 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateContainerBuildBody,
 ) -> Response[ContainerBuild | Error]:
-    """Build an image from a public git repository.
+    """Build an image from a public git repository, or from an uploaded folder.
 
-     Gated on `hosting.deploy.manage`. Clones a public `https` git repository at `git_ref` (the default
-    branch when empty), builds `dockerfile` in an isolated build job and pushes the image to the
-    organisation's own registry path. With `deploy` true (the default) a successful build becomes a new
-    release. `403 NOT_OPEN` while builds are not open for this organisation; builds over the per-
-    organisation limit wait their turn.
+     Gated on `hosting.deploy.manage`. Send exactly one source. `git_url`: clones a public `https` git
+    repository at `git_ref` (the default branch when empty). `upload_id`: the folder archive uploaded
+    through `POST /v1/containers/{app_id}/uploads` (no git, no `git_ref`; the build's `git_url` then
+    reads `upload:<upload_id>`); `422` when nothing was uploaded for it. Either way it builds
+    `dockerfile` in an isolated build job and pushes the image to the organisation's own registry path.
+    With `deploy` true (the default) a successful build becomes a new release. `403 NOT_OPEN` while
+    builds are not open for this organisation; builds over the per-organisation limit wait their turn.
 
     Args:
         app_id (UUID):
@@ -196,13 +202,15 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateContainerBuildBody,
 ) -> ContainerBuild | Error | None:
-    """Build an image from a public git repository.
+    """Build an image from a public git repository, or from an uploaded folder.
 
-     Gated on `hosting.deploy.manage`. Clones a public `https` git repository at `git_ref` (the default
-    branch when empty), builds `dockerfile` in an isolated build job and pushes the image to the
-    organisation's own registry path. With `deploy` true (the default) a successful build becomes a new
-    release. `403 NOT_OPEN` while builds are not open for this organisation; builds over the per-
-    organisation limit wait their turn.
+     Gated on `hosting.deploy.manage`. Send exactly one source. `git_url`: clones a public `https` git
+    repository at `git_ref` (the default branch when empty). `upload_id`: the folder archive uploaded
+    through `POST /v1/containers/{app_id}/uploads` (no git, no `git_ref`; the build's `git_url` then
+    reads `upload:<upload_id>`); `422` when nothing was uploaded for it. Either way it builds
+    `dockerfile` in an isolated build job and pushes the image to the organisation's own registry path.
+    With `deploy` true (the default) a successful build becomes a new release. `403 NOT_OPEN` while
+    builds are not open for this organisation; builds over the per-organisation limit wait their turn.
 
     Args:
         app_id (UUID):

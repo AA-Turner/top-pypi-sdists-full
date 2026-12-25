@@ -416,7 +416,20 @@ inline void prefill_forward(
                     "sp_ids must be (total_q, k) int32 cuda with unit column stride, one row per q row");
         sp_ubits = torch::zeros({(int64_t)B * sp_nbw}, cu_q.options().dtype(torch::kInt32));
         const size_t msmem = (size_t)sp_nbw * 4;
-        if (msmem > 48 * 1024) cudaFuncSetAttribute(v.k.k[kNi8SparseMark], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)msmem);
+        if (msmem > 48 * 1024) {
+            static thread_local const void* last_k = nullptr;
+            static thread_local int last_s = 0;
+            static thread_local int last_d = -1;
+            int d = 0;
+            cudaGetDevice(&d);
+            if (last_k != v.k.k[kNi8SparseMark] || last_s < (int)msmem || last_d != d) {
+                if (cudaFuncSetAttribute(v.k.k[kNi8SparseMark], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)msmem) == cudaSuccess) {
+                    last_k = v.k.k[kNi8SparseMark];
+                    last_s = (int)msmem;
+                    last_d = d;
+                }
+            }
+        }
         launch(v, kNi8SparseMark, dim3((unsigned)std::max<int64_t>(1, (total_q + 7) / 8)), dim3(256), msmem, stream,
                (const int*)sp_ids->data_ptr<int>(), (int)sp_ids->size(1), (long long)sp_ids->stride(0),
                (const int*)cu_q.data_ptr<int>(), (const int*)cu_k.data_ptr<int>(), B, (int)sp_bs, sp_nbw,
@@ -560,6 +573,9 @@ inline void prefill_forward(
     };
     if (m.predec && (phases & 2) && !m.sparse) launch_predecode();
     if (pd_fresh) prm.has_fresh = 0;
+    TORCH_CHECK(!(m.codec_only && prm.has_fresh),
+                "a NI8_CODEC_ONLY=1 build cannot run the bf16 fresh phase (has_fresh=1); "
+                "use fresh_s8=true with NI8_PREDEC=1 or a codec_only=0 build");
     // Sync-free grid bound: it reads tensor SHAPES only, so the grid is fixed
     // at graph capture (tests/kernels/test_int8_prefill_grid_bound.py).
     prm.num_m_blocks = (int)(((int64_t)total_q * G + TM - 1) / TM) + (m.seqgrid ? 0 : B - 1);
@@ -621,9 +637,14 @@ inline void prefill_forward(
         // Even, so each slot's visibility words start 8-byte aligned (the mainloop reads key pairs).
         const int64_t cap = (cap_raw + 1) / 2 * 2;
         const size_t smem = (size_t)2 * ((nb_max + 31) / 32) * 4;
-        int optin = 0, dev = 0;
+        static thread_local int cached_optin_dev = -1, cached_optin = 0;
+        int dev = 0;
         cudaGetDevice(&dev);
-        cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+        if (dev != cached_optin_dev) {
+            cudaDeviceGetAttribute(&cached_optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+            cached_optin_dev = dev;
+        }
+        const int optin = cached_optin;
         TORCH_CHECK(smem + 64 <= (size_t)optin, "the block-sparse union bitmap of ", nb_max, " blocks needs ", smem, " bytes of shared memory; the device allows ", optin);
         auto opt = cu_q.options().dtype(torch::kInt32);
         sp_cnt = torch::empty({slots}, opt);
@@ -632,7 +653,18 @@ inline void prefill_forward(
         sp_kmask = torch::empty({slots * cap * sp_bs * mw}, opt);
         const int tfw = (int)((cap * sp_bs / m.tn + 31) / 32 + 1);
         sp_tfull = torch::empty({slots * tfw}, opt);
-        if (smem > 48 * 1024) cudaFuncSetAttribute(v.k.k[kNi8SparseTiles], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+        if (smem > 48 * 1024) {
+            static thread_local const void* last_k = nullptr;
+            static thread_local int last_s = 0;
+            static thread_local int last_d = -1;
+            if (last_k != v.k.k[kNi8SparseTiles] || last_s < (int)smem || last_d != dev) {
+                if (cudaFuncSetAttribute(v.k.k[kNi8SparseTiles], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem) == cudaSuccess) {
+                    last_k = v.k.k[kNi8SparseTiles];
+                    last_s = (int)smem;
+                    last_d = dev;
+                }
+            }
+        }
         // Pre-decoded: every block some token selected is decoded once, packed ascending per
         // sequence, before the lists that index the packed rows (sp_cidx) are built.
         const int nbw = sp_nbw;
@@ -652,6 +684,10 @@ inline void prefill_forward(
             launch_predecode();
             prm.sp_cidx = sp_cidx.data_ptr<int>();
         }
+        const int page_size = (int)kv_cache.size(1);
+        const bool sp_direct = !m.predec && page_size > 0 && (page_size & (page_size - 1)) == 0
+                               && (page_size % (int)sp_bs) == 0
+                               && (int64_t)kv_cache.size(0) * page_size < (1LL << 30);
         if (phases & 4)
             launch(v, kNi8SparseTiles, dim3((unsigned)slots), dim3(256), smem, stream,
                    (const int*)sp_ids->data_ptr<int>(), (int)k, (long long)sp_ids->stride(0),
@@ -662,7 +698,9 @@ inline void prefill_forward(
                    m.predec ? (const int*)sp_uoff.data_ptr<int>() : nullptr, nbw,
                    m.predec ? sp_cidx.data_ptr<int>() : nullptr, causal ? 1 : 0,
                    reinterpret_cast<uint32_t*>(sp_kmask.data_ptr<int>()),
-                   reinterpret_cast<uint32_t*>(sp_tfull.data_ptr<int>()), tfw);
+                   reinterpret_cast<uint32_t*>(sp_tfull.data_ptr<int>()), tfw,
+                   (const int*)block_table.data_ptr<int>(), (int)block_table.stride(0),
+                   page_size, sp_direct ? 1 : 0);
         prm.sp_cnt = sp_cnt.data_ptr<int>();
         prm.sp_idx = sp_idx.data_ptr<int>();
         prm.sp_kmask = reinterpret_cast<const uint32_t*>(sp_kmask.data_ptr<int>());
@@ -671,6 +709,7 @@ inline void prefill_forward(
         prm.sp_cap = (int)cap;
         prm.sp_bs = (int)sp_bs;
         prm.sp_mw = mw;
+        prm.sp_direct = sp_direct ? 1 : 0;
     }
     const int role = m.pair ? kNi8PrefillPair : kNi8Prefill;
     if (m.pair)
@@ -690,17 +729,32 @@ inline void prefill_forward(
 inline int ctas_per_sm(const Variant& v, int device)
 {
     const int role = v.m.pair ? kNi8PrefillPair : kNi8Prefill;
+    const void* kern = v.k.k[role];
+    struct OccEntry {
+        int device;
+        const void* kern;
+        int nthreads;
+        int smem;
+        int n;
+    };
+    static thread_local OccEntry cache[32] = {};
+    const size_t h = ((reinterpret_cast<uintptr_t>(kern) >> 4) ^ (size_t)v.m.smem_bytes ^ ((size_t)device << 3)) & 31u;
+    OccEntry& e = cache[h];
+    if (e.kern == kern && e.device == device && e.nthreads == v.m.nthreads && e.smem == v.m.smem_bytes) {
+        return e.n;
+    }
     int prev = -1;
     cudaGetDevice(&prev);
     if (prev != device) cudaSetDevice(device);
     if (!v.attr_set.load(std::memory_order_acquire)) {
-        cudaFuncSetAttribute(v.k.k[role], cudaFuncAttributeMaxDynamicSharedMemorySize, v.m.smem_bytes);
+        cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, v.m.smem_bytes);
         v.attr_set.store(true, std::memory_order_release);
     }
     int n = 0;
-    cudaError_t err = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, v.k.k[role], v.m.nthreads, v.m.smem_bytes);
+    cudaError_t err = cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, kern, v.m.nthreads, v.m.smem_bytes);
     if (prev != device) cudaSetDevice(prev);
     TORCH_CHECK(err == cudaSuccess, "ni8 prefill occupancy query failed: ", cudaGetErrorString(err));
+    e = {device, kern, v.m.nthreads, v.m.smem_bytes, n};
     return n;
 }
 

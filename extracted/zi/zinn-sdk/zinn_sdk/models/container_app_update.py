@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.container_app_update_env import ContainerAppUpdateEnv
+    from ..models.container_app_update_processes_item import ContainerAppUpdateProcessesItem
     from ..models.container_app_update_runtime import ContainerAppUpdateRuntime
 
 
@@ -30,6 +31,13 @@ class ContainerAppUpdate:
             are `listContainerRuntimes`). An empty value or `auto` goes back to what the repository declares. A change
             rebuilds the app from its last `zinn:auto` source; an app built from its own Dockerfile keeps the version its
             `FROM` line names.
+        processes (list[ContainerAppUpdateProcessesItem] | Unset): Replace the app's whole list of cron jobs and
+            background workers (ZDQ-04 S3). Each runs the app's current image with its own command, gets the app's variables
+            and secrets, has the plan's size, no port and no `/data` volume. A worker is a long-running process; a cron job
+            runs on its schedule (UTC), one run at a time, stopped after an hour. At most 3 workers and 5 cron jobs. A paid-
+            plan feature: on the free plan a non-empty list is 402 `free_no_processes`. A change cuts a new release.
+        pr_previews (bool | Unset): Turn preview deploys per pull request on or off. Cuts no new release. Off also
+            removes the app's open preview apps at once.
     """
 
     name: str | Unset = UNSET
@@ -39,6 +47,8 @@ class ContainerAppUpdate:
     env: ContainerAppUpdateEnv | Unset = UNSET
     auto_deploy: bool | Unset = UNSET
     runtime: ContainerAppUpdateRuntime | Unset = UNSET
+    processes: list[ContainerAppUpdateProcessesItem] | Unset = UNSET
+    pr_previews: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +72,15 @@ class ContainerAppUpdate:
         if not isinstance(self.runtime, Unset):
             runtime = self.runtime.to_dict()
 
+        processes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.processes, Unset):
+            processes = []
+            for processes_item_data in self.processes:
+                processes_item = processes_item_data.to_dict()
+                processes.append(processes_item)
+
+        pr_previews = self.pr_previews
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -79,12 +98,17 @@ class ContainerAppUpdate:
             field_dict["auto_deploy"] = auto_deploy
         if runtime is not UNSET:
             field_dict["runtime"] = runtime
+        if processes is not UNSET:
+            field_dict["processes"] = processes
+        if pr_previews is not UNSET:
+            field_dict["pr_previews"] = pr_previews
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_app_update_env import ContainerAppUpdateEnv  # noqa: PLC0415
+        from ..models.container_app_update_processes_item import ContainerAppUpdateProcessesItem  # noqa: PLC0415
         from ..models.container_app_update_runtime import ContainerAppUpdateRuntime  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -112,6 +136,17 @@ class ContainerAppUpdate:
         else:
             runtime = ContainerAppUpdateRuntime.from_dict(_runtime)
 
+        _processes = d.pop("processes", UNSET)
+        processes: list[ContainerAppUpdateProcessesItem] | Unset = UNSET
+        if _processes is not UNSET:
+            processes = []
+            for processes_item_data in _processes:
+                processes_item = ContainerAppUpdateProcessesItem.from_dict(processes_item_data)
+
+                processes.append(processes_item)
+
+        pr_previews = d.pop("pr_previews", UNSET)
+
         container_app_update = cls(
             name=name,
             port=port,
@@ -120,6 +155,8 @@ class ContainerAppUpdate:
             env=env,
             auto_deploy=auto_deploy,
             runtime=runtime,
+            processes=processes,
+            pr_previews=pr_previews,
         )
 
         container_app_update.additional_properties = d

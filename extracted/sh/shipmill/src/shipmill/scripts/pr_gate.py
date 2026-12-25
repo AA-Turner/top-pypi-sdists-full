@@ -21,7 +21,7 @@ And does it keep to the repo's direction (spec 024)?
   or docs/product/, waits on the maintainer (needs-decision) until their answer on GitHub
   accepts it (below)
 
-The maintainer's answer (spec 055), read only for a PR that would read NEEDS_DECISION: the
+The maintainer's answer (spec 055), read for an open PR with an ask, whatever else holds it (D-233): the
 newest needs-decision question (a comment carrying the agent marker and its
 `<!-- shipmill:needs-decision to=<login> ... -->` marker under its visible line, spec 160, by an
 OWNER, MEMBER, or COLLABORATOR or the --bot-login) on the PR, or, when the PR has none and the
@@ -58,9 +58,10 @@ block that differ only by a pinned `uvx shipmill` version moved to the version .
 names at the judged head's merge-base: `  accepted: answer carried over from <sha7>: only main's
 changes and pins moved to <version> since` (S-122-1, D-136); either lifts every ask, security and
 protected included. At a head the answer doesn't cover, a scope or accepted-spec ask for a spec
-that becomes approved, and a `<spec> changes approved Behaviour` ask, lift when that spec passes
-`specs.py same-approval` between the two heads, and with nothing left the head reads `  accepted:
-answer carried over from <sha7>: the asked files' own change is the same` (S-122-10, D-140).
+that becomes approved, whatever it says of the spec's work, and a `<spec> changes approved
+Behaviour` ask, lift when that spec passes `specs.py same-approval` between the two heads, and
+with nothing left the head reads `  accepted: answer carried over from <sha7>: the asked files' own
+change is the same` (S-122-10, D-140).
 After an answer to a question in the zone scope, a files: line of spec 085 lifts too for a file the
 answered head's own change touched, once the bot's merge record that passes D-132's check covers the
 judged head; with nothing left: `  accepted: answer carried over from <sha7>: no file beyond the
@@ -330,7 +331,9 @@ the title's or a commit's keyword names that issue, and `  refused: <the title, 
 the body> closes #N, an open issue with a ## Check: link it with --part-of N instead` when one, or
 a closing reference, names an open issue of the repo with a check, and `  refused: <where> closes
 #N, an open pull request` when one names an open pull request of the repo other than
-this one (#1321). The issues and pull requests are read in one GraphQL query, only when a keyword
+this one (#1321). A PR that adds a spec closes no open issue but the one its `item spec_for=` pair, or its
+body's `read spec_for=` reading, names: `  refused: <where> closes #N by <the words>, and ...` (S-053-15).
+The issues and pull requests are read in one GraphQL query, only when a keyword
 names one, or a commit names owner/repo#N or a URL. Read from the text alone, a title or a commit
 message that writes a Dependabot alert as #N (`Dependabot #N`, `Dependabot alert #N`, `Dependabot
 alerts #N and #M`, in any case), which GitHub reads as the repo's issue or pull request #N, is
@@ -386,8 +389,9 @@ or gh failed; 3 a check is still pending, on the PR's head or a base check rerun
 below [autonomy] revert = "act" (spec 079), or an open incident on the latest deploy holds it
 (#1481), or its head lacks its base's current head (#1944); 5 a PR needs the
 maintainer's decision; 6 an agent's PR is refused for its plan, a spec PR names no open feature
-issue, or a PR's closing keyword names the issue it builds part of, an open one with a ## Check (D-76), or an
-open pull request, or its title or a commit writes a Dependabot alert as #N (#1321); 7 a PR only
+issue, or a PR's closing keyword names the issue it builds part of, an open one with a ## Check (D-76), an
+open pull request, or, for a spec PR, another open issue than its spec's (#3318), or its title or a commit
+writes a Dependabot alert as #N (#1321); 7 a PR only
 the maintainer merges, by hand (a `never` zone); 8 a draft PR (D-67); 9 an agent's code PR no review record
 covers (spec 055); 10 a held PR waits for the land window or its spacing (spec 056), or for a fork's
 approved PR to land first (D-218); 2 bad
@@ -436,8 +440,6 @@ and no exit code.
 # keeps the guard and the shim, so a reader that loads it by its path gets this module's names
 
 import argparse
-import contextvars
-import fnmatch
 import functools
 import importlib
 import importlib.util
@@ -449,731 +451,114 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from collections import Counter
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import ModuleType
-from typing import Any, NoReturn, Self, TextIO
+from typing import Any, NoReturn, TextIO
 
 import shipmill
 from shipmill import (
     agent_marker,
-    classify,
-    item_marks,
     item_rules,
-    land_window,
-    marker_text,
     model,
     question_family,
-    readings,
-    review_marks,
-    thread_marks,
-    verdicts,
 )
+from shipmill.config import Refused
 from shipmill.domain import author as author_rules
-from shipmill.domain.grammar import BACKTICKED, FILES_LINE
-from shipmill.domain.measures import covered
+from shipmill.domain.gate import patch
+from shipmill.domain.gate.check_entries import base_checks, newest_checks
+from shipmill.domain.gate.documentation import builds_spec, documentation
+from shipmill.domain.gate.fork_first import FORK_FIRST, First, ready
+from shipmill.domain.gate.merge_verdict import BLOCKED as BLOCKED
+from shipmill.domain.gate.merge_verdict import (
+    DRAFT,
+    GREEN,
+    MAINTAINER_ONLY,
+    NEEDS_DECISION,
+    PENDING,
+    QUEUED,
+    RANK,
+    READY,
+    UNREVIEWED,
+    VERDICT_NAMES,
+    Check,
+    Gate,
+    GateError,
+    moment,
+)
+from shipmill.domain.gate.merge_verdict import FAILED as FAILED
+from shipmill.domain.gate.merge_verdict import REFUSED as REFUSED
+from shipmill.domain.gate.spec_text import APPROVED_STATUSES, SPEC_PATH, spec_status
+from shipmill.domain.gate.verdict_inputs import INPUTS, Inputs, unkeyed
+from shipmill.domain.grammar import SHA
+from shipmill.domain.items.plan_section import unfenced
+from shipmill.domain.items.pull_plan import plan_problems, plan_serves
+from shipmill.domain.items.pull_text import repairs_of, spec_refs
+from shipmill.domain.marks import review_marks
 from shipmill.errors import ReleaseError
-from shipmill.forge import permission
+from shipmill.forge.check_reads import rollup_entries
+from shipmill.forge.gate_base import BaseRead, base_head, behind
+from shipmill.forge.gate_files import added_specs, all_files, changed_paths, files_api, modified_specs
+from shipmill.forge.gate_forks import GateForks
+from shipmill.forge.gate_gh import (
+    EXECUTE,
+    PAUSE,
+    Execute,
+    api,
+    gh,
+    gh_run,
+    issues_of,
+    tool_run,
+)
+from shipmill.forge.gate_threads import ISSUE_BODY, threads_of
+from shipmill.forge.maintainers import Maintainers, gate_permission
 from shipmill.operations import Code, Next, Refusal
-from shipmill.question_family import is_question
-from shipmill.script_commands import SCRIPT, child
-from shipmill.scripts import gh_call as gh_call  # base_red.py runs gh through it too
-
-GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-READY, FAILED, PENDING, BLOCKED, NEEDS_DECISION, REFUSED, MAINTAINER_ONLY, DRAFT = 0, 1, 3, 4, 5, 6, 7, 8
-UNREVIEWED = 9  # an agent's code PR no review record covers (spec 055)
-QUEUED = 10  # a held PR outside the land window or inside its spacing (spec 056)
-VERDICT_NAMES = {
-    READY: "READY",
-    FAILED: "FAILED",
-    PENDING: "PENDING",
-    QUEUED: "QUEUED",
-    BLOCKED: "BLOCKED",
-    NEEDS_DECISION: "NEEDS_DECISION",
-    REFUSED: "REFUSED",
-    MAINTAINER_ONLY: "MAINTAINER_ONLY",
-    DRAFT: "DRAFT",
-    UNREVIEWED: "UNREVIEWED",
-}
-# the worst verdict last: MAINTAINER_ONLY ranks above NEEDS_DECISION and below REFUSED (spec 030); DRAFT
-# ranks above BLOCKED and below the verdicts that ask something of the maintainer (D-52, kept by D-67);
-# QUEUED (spec 056) and UNREVIEWED (spec 055) rank between PENDING and BLOCKED, QUEUED first: it
-# only waits, an unreviewed PR waits on a review
-RANK = (READY, FAILED, PENDING, QUEUED, UNREVIEWED, BLOCKED, DRAFT, NEEDS_DECISION, MAINTAINER_ONLY, REFUSED)
+from shipmill.ops import gate_answer, gate_closing, gate_files, gate_plan, gate_specs
+from shipmill.ops.gate_answer import ACCEPTED_SPEC
+from shipmill.ops.gate_files import Outside
+from shipmill.ops.gate_forks import fork_first
+from shipmill.ops.gate_reason import Reason
+from shipmill.ops.gate_specs import CHANGES_APPROVED
+from shipmill.ops.gate_thread import (
+    Issues,
+    body_reading,
+    branch_issue,
+    closing_refs,
+    dig_repo,
+    named_issues,
+    parts_of,
+    scoped_issues,
+)
+from shipmill.ops.gate_vetoes import unread_of, vetoes_of
+from shipmill.ops.refusal import HOLD_CODES
+from shipmill.plugin_pin import shipmill_cli
+from shipmill.policy.direction import edits as direction_edits
+from shipmill.script_commands import SCRIPT, child, child_failure
+from shipmill.store.merge_base import Base, Bases, git, quiet
+from shipmill.store.same_change import (
+    HeadChange,
+    file_in,
+    has_commit,
+    own_lines,
+    same_change,
+    since,
+)
 
 # github-issue-triage's specs.py: same-approval compares a spec PR's answered and judged heads (D-81),
 # its command run in a child in the checkout it compares in (S-148-9: no path to a script)
 SPECS_COMMAND = child(SCRIPT, "specs")
-CONFIG = ".github/shipmill.toml"
-REVERT_LEVELS = ("observe", "propose", "act")  # [autonomy] revert, observe by default (spec 079)
 HOLD_LABEL = "shipmill-hold"  # shipmill's autonomy.HOLD_LABEL
-INCIDENT_LABEL = "incident"  # the default of [operate] incident_label (#1481)
 INCIDENT_LIMIT = 1000  # the open incidents read; as many stops the gate rather than judging a partial list
 REVERT_TITLE = 'Revert "'  # GitHub's own revert pull request's title (#1481)
 HOTFIX_BRANCH = re.compile(r"hotfix/.+")  # a hotfix's base branch, whatever the config (#1481)
 RELEASE_BRANCH = re.compile(r"release/[0-9]+\.[0-9]+")  # the [lanes.hotfix] lane's branch, release/X.Y
 
-DIRECTION = "docs/product.md"
-DIRECTION_DIR = "docs/product/"
-REVIEW = "REVIEW.md"
-PROTECTED = "Protected areas"
-LIST_SECTIONS = {"Users": "U", "Goals": "G", "Non-goals": "N", "Quality bar": "Q"}
-DIRECTION_SECTIONS = ("Mission", *LIST_SECTIONS)
-PLAN_FIELDS = ("Serves", "Files", "Order", "Proof")
-QUALITY_BAR = "quality bar"
-
-_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-_ITEM = re.compile(r"^- ([A-Za-z]+)-([1-9][0-9]*): \S.*$")
-_MEASURE = re.compile(r"^  measure: \S.*$")  # a goal's measure line (spec 027)
-_SERVES = re.compile(r"^  serves: \S.*$")  # a component goal's serves line (spec 071)
-_MOVED = re.compile(r"^See \[([^\]]+)\]\(product/([A-Za-z0-9][A-Za-z0-9_-]*\.md)\)\.$")
-_PROTECTED_ITEM = re.compile(r"- `([^`]*)`: (\S.*)")
-_PLAN_FIELD = re.compile(r"^\s*(?:[-*]\s+)?(" + "|".join(PLAN_FIELDS) + r"):(.*)$")
-_GOAL = re.compile(r"G-[1-9][0-9]*")
-_QUALITY = re.compile(r"Q-[1-9][0-9]*")
-# `quality bar (Q-4, Q-6)` in a `Serves:` line, read before the line is split on commas (#1016)
-_QUALITY_IDS = re.compile(r"quality bar \(([^()]*)\)")
-# a check's startedAt: seconds, an optional fraction, and a zone, Z or an offset (#962)
-TIMESTAMP = re.compile(
-    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?(Z|[+-][0-9]{2}:[0-9]{2})"
-)
-# a changed file's path that is a spec file, as specs.py's NAME names one, under docs/specs/ (spec 053)
-SPEC_PATH = re.compile(r"docs/specs/[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md")
-SPEC_BUILT = re.compile(r"\+status: built")  # a patch's added line setting a spec built, as specs.py's STATUS reads it
-NO_ISSUE = (
-    "names no feature issue: open it with the `spec open` command, or record the reading of a person's body "
-    "(`readings record <PR> --of body ... spec_for=#N`) for the open issue it specifies"
-)
-# shipmill's own body (D-62), which holds no prose to record a reading of (#3441): what clears it
-# depends on whether `spec adopt` can write the pair into it
-ADOPT = (
-    "names no feature issue: no `item spec_for=` pair opens its body; run `spec adopt`, which checks the spec and the "
-    "issue its `Spec for #N` line names and writes the pair"
-)
-NOT_OPEN = (
-    "names no feature issue: the `item spec_for=` pair that opens its body names no open issue of the repo; reopen "
-    "that issue, or open the spec's pull request for another with `spec open`"
-)
-NOT_THE_APPS = (
-    "names no feature issue: its body carries the agent marker with no `item spec_for=` pair, and shipmill's App "
-    "didn't open it, so no command writes the pair; open the spec's pull request with `spec open`"
-)
-GRAPHQL_INT = 2**31 - 1  # an issue number past it is no issue, and GraphQL refuses the query
-# a base check that finished so is not red: the PR's green, and a run cancelled or gone stale (D-75)
-NOT_RED = GREEN | {"CANCELLED", "STALE"}
-# the ids an Actions or check run URL names, as a repairs= URL names the failed base run
-_ACTIONS_URL = re.compile(r"https://[^/]+/[^/]+/[^/]+/actions/runs/([0-9]+)(?:/job/([0-9]+)|/attempts/[0-9]+)?/?")
-_CHECK_RUN_URL = re.compile(r"https://[^/]+/[^/]+/[^/]+/runs/([0-9]+)/?")
-
-
-class GateError(Exception):
-    """A state the gate can't judge: it stops with exit 2 and the message"""
-
-
-class Reason(str):
-    """A reason line's text with the code --json gives it (spec 154): a str, so the line prints
-    as it always has, and the code rides beside it from where the reason is found; so does the
-    command that clears it when that isn't the code's own, "" for none (refusals)"""
-
-    code: Code
-    fix: str | None
-
-    def __new__(cls, code: Code, text: str, fix: str | None = None) -> Self:
-        made = super().__new__(cls, text)
-        made.code = code
-        made.fix = fix
-        return made
-
-
-@dataclass(frozen=True)
-class Check:
-    name: str
-    done: bool
-    conclusion: str
-    # a pending check's own word, its pending line's suffix (#1014): queued, running since HH:MM
-    # UTC, or a status context's pending; a queued check waits, it isn't stalled
-    waits: str = ""
-
-
-@dataclass(frozen=True)
-class Gate:
-    number: int
-    state: str
-    mergeable: str
-    base: str
-    head: str  # the full headRefOid it judged, the verdict line's head= for --match-head-commit (#1017)
-    checks: tuple[Check, ...]
-    refused: tuple[str, ...] = ()  # why an agent's PR is refused for its plan, or any PR for its closers (D-76)
-    asks: tuple[str, ...] = ()  # why the PR waits on the maintainer
-    never: tuple[str, ...] = ()  # the never zones: only the maintainer merges it, by hand (spec 030)
-    notices: tuple[str, ...] = ()  # the notify zones: decided without waiting, the verdict kept
-    draft: bool = False  # a person's is theirs until marked ready (D-67)
-    spec: tuple[str, ...] = ()  # why a spec PR is refused: it names no open feature issue (spec 053)
-    own: bool = False  # a draft the --bot-login authored: a gate session marks it ready (D-67, #914)
-    base_red: tuple[str, ...] = ()  # the base head's failed checks the PR doesn't repair (D-75)
-    base_repairs: tuple[str, ...] = ()  # the ones it repairs (repairs_of), for the reviewer to check
-    base_pending: tuple[str, ...] = ()  # the base head's checks rerunning after a failure, not green yet (#1310)
-    unreviewed: str = ""  # why an agent's code PR that reads READY otherwise has no review record (spec 055)
-    queued: tuple[str, ...] = ()  # why a held PR waits for the land window or its spacing (spec 056)
-    vetoes: tuple[str, ...] = ()  # the unhandled vetoes of a decision taken at notify (D-48, #1309)
-    # a text owed a reading with none bound, or a malformed marker line, on it or its issues (S-160-13)
-    unread: tuple[str, ...] = ()
-    spec_asks: tuple[str, ...] = ()  # the approved specs it changes past format: the answer lifts them (#1311)
-    revert: str = ""  # why the App's revert PR waits for a person below [autonomy] revert = "act" (spec 079)
-    incidents: tuple[str, ...] = ()  # the open incidents on the latest deploy that hold it (#1481)
-    files: tuple[str, ...] = ()  # an agent's changed files its issues don't allow, or why that can't be read (spec 085)
-    carried: str = ""  # the answer carried over a rebase that only brought main's changes (S-055-20, D-108)
-    behind: str = ""  # why an otherwise READY head lacks its base branch's current tip (#1944)
-    questions: tuple[str, ...] = ()  # the issues it names that wait on their question: only it lifts them (#1942)
-    # --park: how a MAINTAINER_ONLY PR (#2341), or a reviewed one with no checks in a repo without
-    # pull-request CI (#2712), was parked for the maintainer
-    parked: str = ""
-
-    @property
-    def verdict(self) -> int:
-        if self.state != "OPEN":
-            return BLOCKED
-        if self.draft:
-            return DRAFT
-        if self.mergeable == "CONFLICTING" or self.vetoes or self.unread:
-            return BLOCKED
-        if self.refused or self.spec:
-            return REFUSED
-        if self.never:
-            return MAINTAINER_ONLY
-        if self.asks or self.spec_asks or self.files or self.questions:
-            return NEEDS_DECISION
-        if self.base_red or any(c.done and c.conclusion not in GREEN for c in self.checks):
-            return FAILED
-        if (
-            not self.checks
-            or any(not c.done for c in self.checks)
-            or self.mergeable != "MERGEABLE"
-            or self.base_pending
-        ):
-            return PENDING
-        if self.unreviewed:
-            return UNREVIEWED
-        if self.behind or self.revert or self.incidents:  # only an otherwise READY PR carries them (#1944, spec 079)
-            return BLOCKED
-        if self.queued:  # QUEUED only takes READY's place (spec 056)
-            return QUEUED
-        return READY
-
-
-@dataclass(frozen=True)
-class Protected:
-    glob: str
-    why: str
-    file: str  # the REVIEW.md that lists it
-
-    def covers(self, path: str) -> bool:
-        """The glob from the repo's root, or, in a subdirectory's REVIEW.md, from its folder
-        too (`shipmill review protect --dir` writes it so); matching more is the safe side"""
-        folder = self.file[: -len(REVIEW)]
-        inner = path[len(folder) :] if folder and path.startswith(folder) else None
-        return matches(self.glob, path) or (inner is not None and matches(self.glob, inner))
-
-
-@dataclass(frozen=True)
-class Base:
-    """What the default branch holds: the direction's ids (None without docs/product.md),
-    every REVIEW.md, read for the files a PR changes, and whether its config has [agents]
-    (spec 030: then `shipmill decide classify` at ref names the zones)"""
-
-    ids: frozenset[str] | None
-    reviews: dict[str, str]  # REVIEW.md path -> its text
-    agents: bool = False
-    ref: str | None = None  # the ref it was read at
-    # the users [agents.roles] maintainer lists, lowercased; none: a login with admin on the repo is
-    # the maintainer (a relayed answer counts only when it names one, spec 055)
-    maintainers: frozenset[str] = frozenset()
-    window: bool = False  # the config has [land.window]: `shipmill window` reads it (spec 056)
-    revert: str = "observe"  # the config's [autonomy] revert (spec 079)
-    environments: tuple[str, ...] = ()  # the config's [environments], whose latest deploys an incident holds (#1481)
-    incident_label: str = INCIDENT_LABEL  # the config's [operate] incident_label
-    hotfix_lane: bool = False  # the config has [lanes.hotfix]: a PR into release/X.Y is a hotfix
-    config: str | None = None  # its .github/shipmill.toml, whose lanes' release workflows base_head reads (#1485)
-    fragments: str | None = None  # the config's [changelog] fragments folder (spec 013), covered by any allowance
-
-    def protected(self, files: tuple[str, ...]) -> list[Protected]:
-        wanted = {REVIEW}
-        for path in files:
-            parts = path.split("/")[:-1]
-            wanted.update("/".join(parts[: i + 1]) + "/" + REVIEW for i in range(len(parts)))
-        found: list[Protected] = []
-        for name in sorted((n for n in self.reviews if n in wanted), key=lambda n: (n.count("/"), n)):
-            found.extend(protected_areas(self.reviews[name], name))
-        return found
-
-
-def check_of(entry: dict[str, Any]) -> Check:
-    """A CheckRun (status, conclusion) or a StatusContext (state)"""
-    if "state" in entry and "status" not in entry:
-        state = str(entry["state"])
-        pending = state == "PENDING"
-        return Check(str(entry.get("context", "?")), not pending, state, "pending" if pending else "")
-    status = str(entry.get("status", ""))
-    done = status == "COMPLETED"
-    return Check(str(entry.get("name", "?")), done, str(entry.get("conclusion") or ""), "" if done else waits_of(entry))
-
-
-def waits_of(entry: dict[str, Any]) -> str:
-    """What a CheckRun not completed does, from its own status and startedAt: running since
-    its start, else its status (queued, waiting, ...) lowercased"""
-    status = str(entry.get("status", ""))
-    if status != "IN_PROGRESS":
-        return status.lower() or "pending"
-    started = started_of(entry)
-    if started is None:
-        return "running"
-    return f"running since {started.astimezone(timezone.utc).strftime('%H:%M UTC')}"  # noqa: UP017 (3.10)
-
-
-def started_of(entry: dict[str, Any]) -> datetime | None:
-    """When the entry started, as gh gives it for both shapes (a StatusContext's createdAt);
-    None when it hasn't (missing, or gh's zero time for a queued run)"""
-    raw = entry.get("startedAt")
-    if raw is None or raw == "":
-        return None
-    started = moment(raw, "a check's startedAt")
-    return None if started.year == 1 else started
-
-
-def moment(raw: object, what: str) -> datetime:
-    """A GitHub timestamp, with its zone; anything else stops the gate"""
-    found = TIMESTAMP.fullmatch(raw) if isinstance(raw, str) else None
-    if found is None:
-        raise GateError(f"{what} is not a timestamp: {raw!r}")
-    seconds, fraction, zone = found.groups()
-    # Python 3.10's fromisoformat takes neither Z nor a fraction other than 3 or 6 digits
-    micro = "." + (fraction + "000000")[:6] if fraction else ""
-    try:
-        return datetime.fromisoformat(seconds + micro + ("+00:00" if zone == "Z" else zone))
-    except ValueError as error:
-        raise GateError(f"{what} is not a timestamp: {raw!r}") from error
-
-
-def newest_checks(rollup: Iterable[dict[str, Any]]) -> tuple[Check, ...]:
-    return tuple(check_of(entry) for entry in newest_entries(rollup))
-
-
-def key_of(entry: dict[str, Any]) -> tuple[str, ...]:
-    """Which check an entry is a run of: a CheckRun's (workflowName, name), a StatusContext's context"""
-    if "state" in entry and "status" not in entry:
-        return ("status", str(entry.get("context", "?")))
-    return ("run", str(entry.get("workflowName") or ""), str(entry.get("name", "?")))
-
-
-def newest_entries(rollup: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One check per CheckRun (workflowName, name) or StatusContext context: a head checked
-    twice (a PR closed and reopened) lists both runs, and only the newest counts (#962). The
-    later start wins; without both starts the later rollup entry does, except that a run
-    not started and not done is never replaced by a started one, so a run in flight is
-    never hidden behind an older pass wherever the rollup lists it"""
-    newest: dict[tuple[str, ...], tuple[datetime | None, dict[str, Any]]] = {}
-    for entry in rollup:
-        key = key_of(entry)
-        started = started_of(entry)
-        kept = newest.get(key)
-        if kept is None or started is None:
-            newest[key] = (started, entry)
-        elif kept[0] is None:
-            if check_of(kept[1]).done:
-                newest[key] = (started, entry)
-        elif started >= kept[0]:
-            newest[key] = (started, entry)
-    return [entry for _, entry in newest.values()]
-
-
-def sections(text: str) -> list[tuple[int, str | None, list[tuple[int, str]]]]:
-    """Split at level-one and level-two headings outside fenced code, as review.py does; the
-    first entry, level 0 and headed None, holds the text before the first heading"""
-    found: list[tuple[int, str | None, list[tuple[int, str]]]] = [(0, None, [])]
-    fence: str | None = None
-    for number, line in enumerate(text.splitlines(), start=1):
-        opened = _FENCE.match(line)
-        if fence is not None:
-            if opened is not None and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
-                fence = None
-        elif opened is not None:
-            fence = opened.group(1)
-        else:
-            heading = _HEADING.match(line)
-            if heading is not None and len(heading.group(1)) <= 2:
-                found.append((len(heading.group(1)), (heading.group(2) or "").strip(), []))
-                continue
-        found[-1][2].append((number, line))
-    return found
-
-
-def protected_areas(text: str, file: str) -> list[Protected]:
-    """A REVIEW.md's Protected areas items, with review.py's line rule; a line that breaks
-    it stops the gate, since a glob it can't read could guard anything"""
-    found: list[Protected] = []
-    for _, heading, body in sections(text):  # a level-one heading counts too, as in review.py
-        if heading != PROTECTED:
-            continue
-        for number, line in body:
-            if not line.strip():
-                continue
-            item = _PROTECTED_ITEM.fullmatch(line)
-            if item is None or not item.group(1) or item.group(1) != item.group(1).strip():
-                raise GateError(
-                    f"{file}:{number}: a Protected areas item is one line ``- `<glob>`: <why>``; "
-                    "fix it on the default branch (`shipmill review check`)"
-                )
-            found.append(Protected(item.group(1), item.group(2).strip(), file))
-    return found
-
-
-def matches(glob: str, path: str) -> bool:
-    """fnmatch, where `*` also matches `/`, or the path sits under the glob's directory"""
-    stem = glob.rstrip("*").rstrip("/")
-    return path == glob or fnmatch.fnmatchcase(path, glob) or (bool(stem) and path.startswith(stem + "/"))
-
-
-def direction_ids(read: Callable[[str], str | None]) -> frozenset[str]:
-    """Every item id docs/product.md lists, moved sections followed; a list line that isn't
-    `- <prefix>-<n>: <text>` with its section's prefix, or a broken link, stops the gate; a
-    goal's `  measure: ...` line right under its item line (spec 027), and its `  serves: ...`
-    line right under that or its item line (spec 071), are skipped. `shipmill product check`
-    holds the full grammar"""
-    text = read(DIRECTION)
-    if text is None:
-        raise GateError(f"no {DIRECTION} on the default branch")
-    ids: set[str] = set()
-    for level, heading, body in sections(text):
-        if level < 2:  # the text before the name, and the name
-            continue
-        if heading not in DIRECTION_SECTIONS:
-            raise GateError(f"{DIRECTION}: `## {heading}` is not a direction heading; run `shipmill product check`")
-        prefix = LIST_SECTIONS.get(heading)
-        if prefix is None:
-            continue
-        lines = [(n, line.rstrip()) for n, line in body if line.strip()]
-        file, listed = DIRECTION, body
-        if len(lines) == 1 and lines[0][1].startswith("See ["):
-            moved = _MOVED.match(lines[0][1])
-            if moved is None or moved.group(1) != heading:
-                raise GateError(f"{DIRECTION}:{lines[0][0]}: a broken `See [...]` line; run `shipmill product check`")
-            file = DIRECTION_DIR + moved.group(2)
-            linked = read(file)
-            if linked is None:
-                raise GateError(f"{DIRECTION}:{lines[0][0]}: {file} doesn't exist; run `shipmill product check`")
-            parts = sections(linked)
-            heads = [(lv, h) for lv, h, _ in parts[1:]]
-            if heads != [(2, heading)] or any(line.strip() for _, line in parts[0][2]):
-                raise GateError(f"{file} holds only `## {heading}`; run `shipmill product check`")
-            listed = parts[1][2]
-        # the lines the next may be: a goal's measure line, then its serves line, read no more from
-        follows: tuple[re.Pattern[str], ...] = ()
-        for number, raw in listed:
-            line = raw.rstrip()
-            if not line.strip():
-                follows = ()
-                continue
-            tail = next((i for i, form in enumerate(follows) if form.match(line)), None)
-            if tail is not None:  # specs 027 and 071
-                follows = follows[tail + 1 :]
-                continue
-            item = _ITEM.match(line)
-            if item is None or item.group(1) != prefix:
-                raise GateError(f"{file}:{number}: not a `- {prefix}-<n>: <text>` item; run `shipmill product check`")
-            ids.add(f"{prefix}-{item.group(2)}")
-            follows = (_MEASURE, _SERVES) if prefix == "G" else ()
-    return frozenset(ids)
-
-
-def plan_fields(body: str) -> dict[str, list[str]] | str:
-    """The `## Plan` section's field lines, each field's values in order, or why there is no one
-    section to read them from"""
-    plans = [lines for level, heading, lines in sections(body) if level == 2 and heading == "Plan"]
-    if not plans:
-        return "no `## Plan` section; an agent's pull request carries its plan (Serves, Files, Order, Proof)"
-    if len(plans) > 1:
-        return "a second `## Plan` section; the body holds one"
-    fields: dict[str, list[str]] = {}
-    for _, line in plans[0]:
-        field = _PLAN_FIELD.match(line)
-        if field is not None:
-            fields.setdefault(field.group(1), []).append(field.group(2).strip())
-    return fields
-
-
-def plan_serves(body: str) -> str | None:
-    """The plan's one non-empty `Serves:` line, or None when plan_problems refuses it for that line"""
-    fields = plan_fields(body)
-    if isinstance(fields, str) or len(fields.get("Serves", [])) != 1:
-        return None
-    return fields["Serves"][0] or None
-
-
-def plan_problems(body: str, ids: frozenset[str]) -> list[str]:
-    """Why a PR body's plan doesn't hold: no `## Plan` section, a missing field, or a
-    `Serves:` naming something other than listed goal ids, `quality bar`, or listed quality-bar
-    ids, alone (`Q-6`) or in `quality bar (Q-4, Q-6)`"""
-    fields = plan_fields(body)
-    if isinstance(fields, str):
-        return [fields]
-    problems = [f"the plan has no `{name}:` line" for name in PLAN_FIELDS if name not in fields]
-    problems += [f"the plan has {len(v)} `{k}:` lines; it holds one" for k, v in fields.items() if len(v) > 1]
-    serves = fields.get("Serves", [""])[0]
-    if "Serves" in fields and not serves:
-        problems.append(f"`Serves:` is empty; it names goal ids from {DIRECTION}, `{QUALITY_BAR}`, or quality-bar ids")
-    grouped = [part.strip() for found in _QUALITY_IDS.finditer(serves) for part in found.group(1).split(",")]
-    for name in (part.strip() for part in _QUALITY_IDS.sub(QUALITY_BAR, serves).split(",") if serves):
-        if name == QUALITY_BAR:
-            continue
-        if not (_GOAL.fullmatch(name) or _QUALITY.fullmatch(name)):
-            problems.append(
-                f"`Serves:` names {name!r}; it names goal ids (G-n), `{QUALITY_BAR}`, or quality-bar ids (Q-n)"
-            )
-        elif name not in ids:
-            problems.append(f"`Serves:` names {name}, which {DIRECTION} doesn't list")
-    for name in grouped:
-        if not _QUALITY.fullmatch(name):
-            problems.append(f"`Serves:` names {name!r} in `{QUALITY_BAR} (...)`; it holds quality-bar ids (Q-n)")
-        elif name not in ids:
-            problems.append(f"`Serves:` names {name}, which {DIRECTION} doesn't list")
-    return problems
-
-
-def direction_edits(files: Iterable[str]) -> list[str]:
-    """The files that edit the product's direction, docs/product.md or one under docs/product/,
-    which only the maintainer changes (D-34); fleet.py queue reads a spec PR's by it too"""
-    return [f for f in files if f == DIRECTION or f.startswith(DIRECTION_DIR)]
-
-
-def unfenced(text: str) -> list[str]:
-    """The lines of a body outside fenced code, with sections()' fence rule"""
-    found: list[str] = []
-    fence: str | None = None
-    for line in text.splitlines():
-        opened = _FENCE.match(line)
-        if fence is not None:
-            if opened is not None and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
-                fence = None
-        elif opened is not None:
-            fence = opened.group(1)
-        else:
-            found.append(line)
-    return found
-
-
-def spec_refs(body: str, reading: model.Marker | None = None) -> list[tuple[str | None, int]]:
-    """The issue a spec pull request is for, its owner/repo (None for a plain #N) and number:
-    shipmill's own body (D-62) names it by the `item spec_for=` pair that opens it as spec open
-    writes it (spec 160); a person's body by the `read spec_for=` of the reading bound to it
-    (body_reading), read against item_marks.HOME as the pair is. A `Spec for` line counts for
-    nothing"""
-    if item_marks.signed(body):
-        own = item_marks.spec_for(body)
-        return [] if own is None else [own]
-    ref = None if reading is None else reading.values.get("spec_for")
-    if not isinstance(ref, model.ItemRef):
-        return []
-    return [(None if ref.repo == item_marks.HOME else ref.repo, ref.number)]
-
 
 def thread_reading(threads: Callable[[], tuple[dict[str, Any], Issues]], bot_login: str | None) -> model.Marker | None:
     """body_reading of the thread threads reads, read when first asked (spec_problems)"""
     return body_reading(threads()[0], bot_login)
-
-
-def body_reading(thread: dict[str, Any] | None, bot_login: str | None) -> model.Marker | None:
-    """The reading bound to the pull request's body (spec 160 section 3), from its thread's read,
-    which gives its body and comments; its refs read against item_marks.HOME, so a plain #N reads
-    as the pull request's own repo. None without a thread or a reading"""
-    return None if thread is None else readings.node_reading(thread, item_marks.HOME, bot_login)
-
-
-# What runs the gate's gh calls and its `uvx shipmill` calls (classify, window, roles, --park's edit):
-# a command and the env it runs with (None: the gate's own) to its result. main's execute sets it for
-# its run, so a test runs the gate in-process with a stand-in (#2513); unset, each runs as a process
-Execute = Callable[[list[str], "dict[str, str] | None"], "subprocess.CompletedProcess[str]"]
-EXECUTE: contextvars.ContextVar[Execute | None] = contextvars.ContextVar("pr_gate_execute", default=None)
-# the wait before a transient gh read's rerun: main's pause sets it, so a test waits for none (#3141)
-PAUSE: contextvars.ContextVar[Callable[[float], None]] = contextvars.ContextVar("pr_gate_pause", default=time.sleep)
-
-
-def gh_run(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    """A gh call through gh_call.run, its rerun rules kept, by main's execute when given; its
-    ledger line names this script as its caller (S-155-2)"""
-    execute = EXECUTE.get()
-    if execute is None:
-        return gh_call.run(cmd, env=env, pause=PAUSE.get(), caller=gh_call.script_caller("pr_gate.py", env))
-    return gh_call.run(cmd, env=env, execute=lambda words: execute(words, env), pause=PAUSE.get())
-
-
-def tool_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    """A `uvx shipmill` call, by main's execute when given; FileNotFoundError when uvx isn't found"""
-    execute = EXECUTE.get()
-    if execute is None:
-        return subprocess.run(cmd, capture_output=True, text=True)
-    return execute(cmd, None)
-
-
-def run(cmd: list[str], what: str) -> str:
-    proc = gh_call.run(cmd)
-    if proc.returncode != 0:
-        raise GateError(f"{what} failed: {proc.stderr.strip()}")
-    return proc.stdout
-
-
-def git(checkout: str, *args: str) -> str:
-    return run(["git", "-C", checkout, *args], f"git {args[0]} in {checkout}")
-
-
-NO_BASE = Base(None, {})  # nothing to read: the gate judges CI alone, as before spec 024
-
-
-def quiet(checkout: str, *args: str) -> str | None:
-    """A git call whose failure is an answer (no such ref, not a checkout): its output or None"""
-    proc = subprocess.run(["git", "-C", checkout, *args], capture_output=True, text=True)
-    return proc.stdout.strip() if proc.returncode == 0 else None
-
-
-def same_repo(url: str, repo: str) -> bool:
-    """Whether origin's URL names -R's [HOST/]OWNER/NAME; GitHub's names ignore case"""
-    tail = re.split(r"[:/]", re.sub(r"(\.git)?/*$", "", url.lower()))[-2:]
-    return tail == repo.lower().strip("/").split("/")[-2:]
-
-
-class Bases:
-    """The default branch's REVIEW.md files and direction, read once per ref. Outside a git
-    checkout, or in a checkout of another repo than -R names, there is nothing to read"""
-
-    def __init__(self, checkout: str | None, repo: str | None, cwd: str = ".", err: TextIO | None = None) -> None:
-        """Without --checkout, cwd: the gate's own by default; err, where its note goes"""
-        self.checkout = checkout or cwd
-        self.read: dict[str, Base] = {}
-        self.inside = quiet(self.checkout, "rev-parse", "--is-inside-work-tree") == "true"
-        if not self.inside and checkout is not None:
-            raise GateError(f"--checkout {checkout} is not a git checkout")
-        if self.inside and repo:
-            url = quiet(self.checkout, "remote", "get-url", "origin") or ""
-            if not same_repo(url, repo):
-                print(
-                    f"note: {self.checkout} is not a checkout of {repo}; REVIEW.md and the direction unread",
-                    file=err or sys.stderr,
-                )
-                self.inside = False
-        self.default = (
-            quiet(self.checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") if self.inside else None
-        )
-
-    def base(self, base_branch: str) -> Base:
-        """origin/HEAD, or the PR's own base branch at origin when origin/HEAD isn't set"""
-        if not self.inside:
-            return NO_BASE
-        ref = self.default or f"origin/{base_branch}"
-        if ref not in self.read:
-            if quiet(self.checkout, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is None:
-                raise GateError(
-                    f"neither origin/HEAD nor {ref} is in {self.checkout}: run `git -C {self.checkout} fetch origin`"
-                )
-            self.read[ref] = read_base(self.checkout, ref)
-        return self.read[ref]
-
-
-def read_base(checkout: str, ref: str) -> Base:
-    names = [n for n in git(checkout, "ls-tree", "-r", "-z", "--name-only", ref).split("\0") if n]
-    tree = set(names)
-
-    def read(path: str) -> str | None:
-        return git(checkout, "show", f"{ref}:{path}") if path in tree else None
-
-    reviews = {n: git(checkout, "show", f"{ref}:{n}") for n in names if n.rsplit("/", 1)[-1] == REVIEW}
-    ids = direction_ids(read) if DIRECTION in tree else None
-    config = read(CONFIG)
-    where = f"{CONFIG} at {ref}"
-    agents = config is not None and has_agents(config, where)
-    maintainers = frozenset() if config is None else maintainer_users(config, where)
-    window = config is not None and has_land_window(config, where)
-    revert = REVERT_LEVELS[0] if config is None else revert_level(config, where)
-    environments, label, hotfix = ((), INCIDENT_LABEL, False) if config is None else operations(config, where)
-    fragments = None if config is None else fragments_folder(config, where)
-    return Base(ids, reviews, agents, ref, maintainers, window, revert, environments, label, hotfix, config, fragments)
-
-
-def fragments_folder(text: str, where: str) -> str | None:
-    """The config's [changelog] fragments folder (spec 013), whose files every pull request may add
-    (spec 085); None when it sets none, or names no folder relative to the repo's root as
-    changelog_guard.py reads one, so no file is covered by it: the safe side. On Python 3.10, without
-    tomllib, a plain string key of a plain [changelog] table is read"""
-    ws = watch_state()
-    if ws.tomllib is None:
-        folder: object = ws.toml_string(ws.toml_tables(text).get("changelog", ""), "fragments")
-    else:
-        try:
-            raw = ws.tomllib.loads(text)
-        except ws.tomllib.TOMLDecodeError as exc:
-            raise GateError(f"{where}: {exc}") from None
-        table = raw.get("changelog")
-        folder = table.get("fragments") if isinstance(table, dict) else None
-    if not isinstance(folder, str) or not folder or folder == ".":
-        return None
-    posix = PurePosixPath(folder)
-    if posix.is_absolute() or ".." in posix.parts or posix.as_posix() != folder:
-        return None
-    return folder
-
-
-def operations(text: str, where: str) -> tuple[tuple[str, ...], str, bool]:
-    """The config's [environments] names, its [operate] incident_label (read only when it has
-    environments), and whether it has [lanes.hotfix] (#1481), read as watch_state.py reads them:
-    a form it can't read stops the gate"""
-    ws = watch_state()
-    policy = Path(where)
-    try:
-        if ws.tomllib is None:
-            envs = ws.environments_310(text, policy)
-            label = ws.incident_label_310(text, policy) if envs else INCIDENT_LABEL
-            hotfix = "lanes.hotfix" in ws.toml_tables(text)
-        else:
-            try:
-                raw = ws.tomllib.loads(text)
-            except ws.tomllib.TOMLDecodeError as exc:
-                raise GateError(f"{where}: {exc}") from None
-            envs = ws.environments_toml(raw, policy)
-            label = ws.incident_label_toml(raw, policy) if envs else INCIDENT_LABEL
-            lanes = raw.get("lanes")
-            hotfix = isinstance(lanes, dict) and "hotfix" in lanes
-    except ws.Refused as refused:
-        raise GateError(str(refused).removeprefix("error: ")) from None
-    return tuple(str(e.name) for e in envs), str(label), hotfix
-
-
-def revert_level(text: str, where: str) -> str:
-    """The config's [autonomy] revert (spec 079), observe when it doesn't set it; any other
-    value than the three levels stops the gate, as shipmill's own reading refuses it. On Python
-    3.10, without tomllib, a plain string key of a plain [autonomy] table is read, and any other
-    form stops the gate rather than being misread"""
-    ws = watch_state()
-    if ws.tomllib is None:
-        try:
-            value: object = ws.autonomy_string_310(text, Path(where), "revert")
-        except ws.Refused as refused:
-            raise GateError(str(refused).removeprefix("error: ")) from None
-    else:
-        try:
-            raw = ws.tomllib.loads(text)
-        except ws.tomllib.TOMLDecodeError as exc:
-            raise GateError(f"{where}: {exc}") from None
-        table = raw.get("autonomy", {})
-        if not isinstance(table, dict):
-            raise GateError(f"{where}: autonomy is not a table")
-        value = table.get("revert")
-    if value is None:
-        return REVERT_LEVELS[0]
-    if not isinstance(value, str) or value not in REVERT_LEVELS:
-        raise GateError(f"{where}: [autonomy] revert must be one of {list(REVERT_LEVELS)}, got {value!r}")
-    return value
 
 
 def is_revert(body: str) -> bool:
@@ -1216,7 +601,7 @@ def lands_through_incident(data: dict[str, Any], own: bool, base: Base) -> bool:
         return True
     branch = str(data["baseRefName"])
     return HOTFIX_BRANCH.fullmatch(branch) is not None or (
-        base.hotfix_lane and RELEASE_BRANCH.fullmatch(branch) is not None
+        base.settings.hotfix_lane and RELEASE_BRANCH.fullmatch(branch) is not None
     )
 
 
@@ -1260,19 +645,21 @@ class Incidents:
     def holds(self, base: Base, number: int) -> tuple[str, ...]:
         """One line for each open incident on an environment's latest deploy"""
         lines = []
-        for environment in base.environments:
+        for environment in base.settings.environments:
             unkeyed(f"{environment}'s latest deployment")  # S-159-3, read now or before
             if environment not in self.deploys:
                 self.deploys[environment] = latest_deploy(environment, number, self.repo)
             deploy = self.deploys[environment]
             if deploy is None:
                 continue
-            if base.incident_label not in self.open:
-                self.open[base.incident_label] = open_incidents(base.incident_label, number, self.repo)
+            if base.settings.incident_label not in self.open:
+                self.open[base.settings.incident_label] = open_incidents(
+                    base.settings.incident_label, number, self.repo
+                )
             lines += [
                 f"#{i.number} is open on {environment}'s latest deploy, {deploy.tag or deploy.sha[:7]}: only a"
                 " revert or a hotfix lands"
-                for i in self.open[base.incident_label]
+                for i in self.open[base.settings.incident_label]
                 if i.on(deploy)
             ]
         return tuple(lines)
@@ -1318,146 +705,25 @@ def open_incidents(label: str, number: int, repo: str | None) -> list[Incident]:
     return sorted(found, key=lambda i: i.number)
 
 
-def has_land_window(text: str, where: str) -> bool:
-    """Whether the config has [land.window] (spec 056); `shipmill window` checks the section
-    itself. On Python 3.10, without tomllib, a [land.window] header, a window key or dotted key
-    under [land], or a land key or dotted key at the top counts: a form it can't read runs
-    `shipmill window`, which reads it, rather than letting a held PR through"""
-    ws = watch_state()
-    if ws.tomllib is None:
-        tables = ws.toml_tables(text)
-        under = re.search(r"^\s*[\"']?window[\"']?\s*[.=]", tables.get("land", ""), re.MULTILINE)
-        top = re.search(r"^\s*[\"']?land[\"']?\s*[.=]", tables.get("", ""), re.MULTILINE)
-        headers = any(n == "land.window" or n.startswith("land.window.") for n in tables)
-        return headers or under is not None or top is not None
+def shipmill_ran(
+    checkout: str, tool: str | None, args: list[str], reads: str
+) -> tuple[list[str], subprocess.CompletedProcess[str]]:
+    """`shipmill --repo <checkout> <args>` run once, as the release the plugin pins or as --tool names it: the
+    command and what it did. reads says what the gate runs it for, where uvx isn't found"""
     try:
-        raw = ws.tomllib.loads(text)
-    except ws.tomllib.TOMLDecodeError as exc:
-        raise GateError(f"{where}: {exc}") from None
-    land = raw.get("land")
-    return isinstance(land, dict) and "window" in land
-
-
-def maintainer_users(text: str, where: str) -> frozenset[str]:
-    """The users `[agents.roles] maintainer` lists, lowercased; a team names none here. A roles
-    table the gate can't read stops it, as every reader of the config does (S-036-2); on Python
-    3.10, without tomllib, an [agents.roles] table is not read but refused"""
-    ws = watch_state()
-    if ws.tomllib is None:
-        if any(name == "agents.roles" or name.startswith("agents.roles.") for name in ws.toml_tables(text)):
-            raise GateError(f"{where}: can't read [agents.roles] on Python 3.10: use 3.11+")
-        return frozenset()
-    try:
-        raw = ws.tomllib.loads(text)
-    except ws.tomllib.TOMLDecodeError as exc:
-        raise GateError(f"{where}: {exc}") from None
-    agents = raw.get("agents")
-    roles = agents.get("roles") if isinstance(agents, dict) else None
-    fillers = roles.get("maintainer") if isinstance(roles, dict) else None
-    if roles is not None and not isinstance(roles, dict):
-        raise GateError(f"{where}: [agents.roles] is not a table")
-    if fillers is None:
-        return frozenset()
-    if not isinstance(fillers, list) or not all(isinstance(f, str) for f in fillers):
-        raise GateError(f"{where}: [agents.roles] maintainer is not an array of logins and @org/team entries")
-    return frozenset(f.lower() for f in fillers if not f.startswith("@"))
-
-
-class Maintainers:
-    """Whether a login a relay names is the maintainer's (spec 055): one [agents.roles] maintainer
-    lists, or, when it lists no user, one whose permission on the repo is admin, read from GitHub
-    once per login and only when asked; for an answer, a permission that can't be read is no
-    maintainer's, the safe side, while the veto's view (vetoing) stops the gate on it (#1569)"""
-
-    def __init__(self, listed: frozenset[str], repo: str | None) -> None:
-        self.listed = listed
-        self.repo = repo
-        self.read: dict[str, bool | None] = {}  # None: the read failed
-
-    def __contains__(self, login: object) -> bool:
-        return self.admin_or_unread(login) is True
-
-    def admin_or_unread(self, login: object) -> bool | None:
-        """Whether login is the maintainer's, or None when its permission couldn't be read"""
-        if not isinstance(login, str):
-            return False
-        if self.listed:
-            return login.lower() in self.listed
-        unkeyed(f"@{login}'s permission on the repo")  # S-159-3, read now or before
-        if login not in self.read:
-            self.read[login] = self.admin(login)
-        return self.read[login]
-
-    @property
-    def vetoing(self) -> Vetoing:
-        return Vetoing(self)
-
-    def admin(self, login: str) -> bool | None:
-        """Whether login's permission on the repo is admin; False on a 404, GitHub's answer that it
-        is no collaborator; None when the read fails otherwise or its answer isn't one"""
-        cmd, env = api([f"repos/{{owner}}/{{repo}}/collaborators/{login}/permission"], self.repo)
-        proc = gh_run(cmd, env)
-        if proc.returncode != 0:
-            return False if "(HTTP 404)" in proc.stderr else None
-        try:
-            answer = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(answer, dict) or not isinstance(answer.get("permission"), str):
-            return None
-        return bool(answer["permission"] == "admin")
-
-
-def gate_permission(repo: str | None) -> author_rules.Permission:
-    """D-223: the run's permission read, for an author whose association reads NONE or CONTRIBUTOR
-    to the gate's token: once per login (forge.permission), through gh_run as every gate read, on
-    -R's repo, else the checkout's. Each judgment that consults it read an input no verdict key
-    names, so it records nothing (S-159-3)"""
-
-    def read(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        words, env = api(cmd[2:], repo)
-        return gh_run(words, env)
-
-    lookup = permission.RepoPermission("{owner}/{repo}", read)
-
-    def asked(login: str) -> str | None:
-        unkeyed(f"@{login}'s permission on the repo")
-        return lookup(login)
-
-    return asked
-
-
-class Vetoing:
-    """The maintainers as a relayed veto reads them (D-103): a permission that can't be read stops
-    the gate instead of dropping the veto, which would let the pull request land (#1569)"""
-
-    def __init__(self, maintainers: Maintainers) -> None:
-        self.maintainers = maintainers
-
-    def __contains__(self, login: object) -> bool:
-        found = self.maintainers.admin_or_unread(login)
-        if found is None:
-            raise GateError(
-                f"can't read @{login}'s permission on the repo, which a relayed veto names: "
-                "it decides whether the veto holds the pull request, so nothing is judged"
-            )
-        return found
-
-
-def watch_state() -> ModuleType:
-    """github-ship-watch's watch_state.py's logic, one reading of the config's [agents] and of the
-    plugin's pinned CLI for every skill script: the package's shipmill.state.watch (S-148-7),
-    loading no file"""
-    return importlib.import_module("shipmill.state.watch")
-
-
-def has_agents(text: str, where: str) -> bool:
-    """Whether the config has an [agents] table, read as watch_state.py reads it"""
-    ws = watch_state()
-    try:
-        return ws.agents_table(text, Path(where)) is not None
-    except ws.Refused as refused:
+        cmd = [*shipmill_cli(tool), "--repo", checkout, *args]
+    except Refused as refused:
         raise GateError(str(refused).removeprefix("error: ")) from None
+    try:
+        return cmd, tool_run(cmd)
+    except FileNotFoundError:
+        raise GateError(f"{cmd[0]} is not on PATH: {reads}; install uv, https://docs.astral.sh/uv/") from None
+
+
+def failure_of(proc: subprocess.CompletedProcess[str]) -> str:
+    """Why a `shipmill` run failed: a v2 command's refusals, which it prints on stdout, before stderr, where
+    uvx writes its own lines"""
+    return child_failure(proc) or proc.stdout.strip()
 
 
 @dataclass(frozen=True)
@@ -1487,30 +753,19 @@ class Classifier:
         return self.found[key]
 
     def run(self, number: int, ref: str) -> tuple[Zone, ...]:
-        ws = watch_state()
-        try:
-            cli: list[str] = ws.shipmill_cli(self.tool)
-        except ws.Refused as refused:
-            raise GateError(str(refused).removeprefix("error: ")) from None
-        cmd = [*cli, "--repo", self.checkout, "decide", "classify", "--pr", str(number), "--ref", ref, "--json"]
-        try:
-            proc = tool_run(cmd)
-        except FileNotFoundError:
-            raise GateError(
-                f"{cmd[0]} is not on PATH: the gate reads the zones with `shipmill decide classify`; install uv, "
-                "https://docs.astral.sh/uv/"
-            ) from None
+        args = ["decide", "classify", "--pr", str(number), "--ref", ref, "--json"]
+        reads = "the gate reads the zones with `shipmill decide classify`"
+        cmd, proc = shipmill_ran(self.checkout, self.tool, args, reads)
         if proc.returncode != 0:
-            why = proc.stderr.strip() or proc.stdout.strip()
-            raise GateError(f"`{' '.join(cmd)}` failed for #{number}: {why}; {self.fix(cli)}")
+            raise GateError(f"`{' '.join(cmd)}` failed for #{number}: {failure_of(proc)}; {self.fix(cmd)}")
         return parse_zones(proc.stdout, number)
 
-    def fix(self, cli: list[str]) -> str:
+    def fix(self, cmd: list[str]) -> str:
         """What to do when classify fails: the shipmill --tool names, or the release the plugin pins"""
         if self.tool is not None:
             return f"check that --tool {self.tool} is a shipmill uvx can run"
         return (
-            f"{cli[-1]} is the release the plugin pins: if PyPI doesn't serve it yet, wait for its publish, "
+            f"{cmd[1]} is the release the plugin pins: if PyPI doesn't serve it yet, wait for its publish, "
             "or pass --tool <path or URL> to run another shipmill"
         )
 
@@ -1540,9 +795,7 @@ class Window:
         PR isn't held or the window and its spacing let it through: `model.queued`, the one
         window rule (S-159-17), each line with its code"""
         seen = model.WindowNow(self.timezone, self.open, self.opens, self.next_merge)
-        return tuple(
-            Reason(land_window.HOLD_CODES[line.hold], line.text) for line in model.queued(seen, self.held(labels), now)
-        )
+        return tuple(Reason(HOLD_CODES[line.hold], line.text) for line in model.queued(seen, self.held(labels), now))
 
 
 class Windows:
@@ -1561,22 +814,10 @@ class Windows:
         return self.found[ref]
 
     def run(self, ref: str) -> Window | None:
-        ws = watch_state()
-        try:
-            cli: list[str] = ws.shipmill_cli(self.tool)
-        except ws.Refused as refused:
-            raise GateError(str(refused).removeprefix("error: ")) from None
-        cmd = [*cli, "--repo", self.checkout, "window", "--json", "--ref", ref]
-        try:
-            proc = tool_run(cmd)
-        except FileNotFoundError:
-            raise GateError(
-                f"{cmd[0]} is not on PATH: the gate reads the land window with `shipmill window`; install uv, "
-                "https://docs.astral.sh/uv/"
-            ) from None
+        reads = "the gate reads the land window with `shipmill window`"
+        cmd, proc = shipmill_ran(self.checkout, self.tool, ["window", "--json", "--ref", ref], reads)
         if proc.returncode != 0:
-            why = proc.stderr.strip() or proc.stdout.strip()
-            raise GateError(f"`{' '.join(cmd)}` failed: {why}; every PR into {ref} waits until it reads")
+            raise GateError(f"`{' '.join(cmd)}` failed: {failure_of(proc)}; every PR into {ref} waits until it reads")
         return parse_window(proc.stdout, ref)
 
 
@@ -1789,25 +1030,10 @@ class Parker:
         self.tool = tool
         self.users: tuple[str, ...] | None = None
 
-    def cli(self) -> list[str]:
-        ws = watch_state()
-        try:
-            cli: list[str] = ws.shipmill_cli(self.tool)
-        except ws.Refused as refused:
-            raise GateError(str(refused).removeprefix("error: ")) from None
-        return cli
-
     def shipmill(self, args: list[str], what: str) -> str:
-        cmd = [*self.cli(), "--repo", self.checkout, *args]
-        try:
-            proc = tool_run(cmd)
-        except FileNotFoundError:
-            raise GateError(
-                f"{cmd[0]} is not on PATH: --park {what} with `shipmill`; install uv, https://docs.astral.sh/uv/"
-            ) from None
+        cmd, proc = shipmill_ran(self.checkout, self.tool, args, f"--park {what} with `shipmill`")
         if proc.returncode != 0:
-            why = proc.stderr.strip() or proc.stdout.strip()
-            raise GateError(f"`{' '.join(cmd)}` failed (exit {proc.returncode}): {why}")
+            raise GateError(f"`{' '.join(cmd)}` failed (exit {proc.returncode}): {failure_of(proc)}")
         return proc.stdout
 
     def maintainers(self) -> tuple[str, ...]:
@@ -1873,7 +1099,7 @@ def parse_maintainers(text: str) -> tuple[str, ...]:
 
 def parse_zones(text: str, number: int) -> tuple[Zone, ...]:
     """classify's JSON zones, each a known zone at a known level; anything else stops the gate"""
-    decisions = importlib.import_module("shipmill.scripts.decisions")  # the zone table (S-148-8)
+    decisions = importlib.import_module("shipmill.policy.decide")  # the zone table (S-171-10)
     what = f"`shipmill decide classify --pr {number} --json`"
     try:
         data = json.loads(text)
@@ -1886,7 +1112,7 @@ def parse_zones(text: str, number: int) -> tuple[Zone, ...]:
     for entry in listed:
         if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("zone", "level", "reason")):
             raise GateError(f"{what} printed a zone that isn't {{zone, level, reason}}: {entry!r}")
-        if entry["zone"] not in decisions.ZONES or entry["level"] not in decisions.LEVELS:
+        if entry["zone"] not in decisions.ZONES or entry["level"] not in decisions.Level:
             raise GateError(
                 f"{what} printed zone {entry['zone']!r} at {entry['level']!r}, which this gate doesn't know"
             )
@@ -1922,184 +1148,10 @@ def fetch(number: int, repo: str | None) -> dict[str, Any]:
     return data
 
 
-def gh(cmd: list[str], number: int, env: dict[str, str] | None = None) -> str:
-    """gh's output; a failure exits 1 with the message, as the gate always has"""
-    proc = gh_run(cmd, env)
-    if proc.returncode != 0:
-        sys.exit(f"pr_gate: gh failed for #{number}: {proc.stderr.strip()}")
-    return proc.stdout
-
-
-def all_files(data: dict[str, Any], number: int, repo: str | None) -> tuple[str, ...]:
-    """Every file the PR changes: gh pr view lists the first 100, so past them the files API is
-    read, which pages where `gh pr diff` refuses a diff over 300 files (#630). Each file is its
-    path after the change, as gh pr view's `path` is; the API lists at most 3000, and a partial
-    list stops the gate rather than being judged"""
-    files: tuple[str, ...] = data["files"]
-    if len(files) >= int(data.get("changedFiles") or 0):
-        return files
-    data["statuses"] = files_api(data, number, repo)
-    return tuple(data["statuses"])
-
-
-def api(args: list[str], repo: str | None) -> tuple[list[str], dict[str, str] | None]:
-    """A `gh api` call and its env: gh fills {owner}/{repo} in from GH_REPO, which takes what -R
-    takes, else from the cwd's repo, as gh pr view does"""
-    cmd = ["gh", "api", *args]
-    env = None
-    if repo:
-        # the place's env, the gate's read token when base_red reads in the watch's process (S-148-12)
-        env = {**gh_call.environ(), "GH_REPO": repo}
-        host = re.fullmatch(r"([^/:]+)/[^/]+/[^/]+", repo.strip("/"))  # [HOST/]OWNER/NAME: gh api's host is its own
-        cmd[2:2] = ["--hostname", host.group(1)] if host else []
-    return cmd, env
-
-
-def files_api(data: dict[str, Any], number: int, repo: str | None) -> dict[str, str]:
-    """Every file the PR changes, from the files API, each with its status (added, modified,
-    renamed, ...); a list short of changedFiles stops the gate. A renamed file's old path is kept
-    in data["previous"]: the review check reads it as a file the PR touches too (spec 055)"""
-    changed = int(data.get("changedFiles") or 0)
-    cmd, env = api(["--paginate", f"repos/{{owner}}/{{repo}}/pulls/{number}/files?per_page=100", "--jq", ".[]"], repo)
-    entries = [json.loads(line) for line in gh(cmd, number, env).splitlines() if line.strip()]
-    statuses = {str(e["filename"]): str(e["status"]) for e in entries}
-    data["previous"] = tuple(str(e["previous_filename"]) for e in entries if e.get("previous_filename"))
-    # a file's patch, None where GitHub omits it past its size limit; a pure rename changes no line (#1486)
-    data["patch_of"] = {
-        str(e["filename"]): str(e["patch"]) if "patch" in e else "" if e.get("changes") == 0 else None for e in entries
-    }
-    if len(statuses) < changed:
-        sys.exit(
-            f"pr_gate: #{number} changes {changed} files but GitHub lists {len(statuses)} (its files API stops at "
-            "3000); the gate judges no partial list: review and land it by hand"
-        )
-    return statuses
-
-
-def added_specs(data: dict[str, Any], number: int, repo: str | None) -> tuple[str, ...]:
-    """The spec files the PR adds (spec 053). The files API is read only when a listed file has a
-    spec's path, or gh pr view lists only part of the files, and not again after all_files read it"""
-    statuses: dict[str, str] | None = data.get("statuses")
-    if statuses is None:
-        files: tuple[str, ...] = data["files"]
-        whole = len(files) >= int(data.get("changedFiles") or 0)
-        if whole and not any(SPEC_PATH.fullmatch(f) for f in files):
-            return ()
-        statuses = files_api(data, number, repo)
-    data["statuses"] = statuses  # read once: the answer's spec comparison asks again (spec 055)
-    return tuple(f for f, status in statuses.items() if status == "added" and SPEC_PATH.fullmatch(f))
-
-
 # the state read of a spec PR's `Spec for` issues (spec 053) with its updatedAt, which a stored
 # verdict's key holds (S-159-1); what a closing keyword names reads CLOSED_ISSUE, its updatedAt too,
 # and a pull request it names reads its state alone, without updatedAt, so nothing is kept
 SPEC_STATE = "state updatedAt"
-
-
-@dataclass
-class Inputs:
-    """S-159-1, S-159-3: what one pull request's judgment read beyond its own read, gathered as it
-    reads: each issue or pull request whose thread or state it read, with its updatedAt as read
-    (None when the read gave none, or two reads gave two), and why it read an input a key can't
-    name. One per pull request across --wait's passes, since a pass reuses an earlier one's reads"""
-
-    threads: dict[int, str | None] = field(default_factory=dict)
-    unkeyed: list[str] = field(default_factory=list)
-
-    def thread(self, number: int, node: object) -> None:
-        updated = node.get("updatedAt") if isinstance(node, dict) else None
-        found = updated if isinstance(updated, str) else None
-        if number in self.threads and self.threads[number] != found:
-            found = None  # read twice, and it moved between: no one time names what was judged
-        self.threads[number] = found
-        comments = node.get("comments") if isinstance(node, dict) else None
-        info = comments.get("pageInfo") if isinstance(comments, dict) else None
-        if isinstance(info, dict) and info.get("hasPreviousPage") is True:
-            self.unkeyed.append(f"#{number}'s thread is cut off at 100 comments")
-
-
-INPUTS: contextvars.ContextVar[Inputs | None] = contextvars.ContextVar("pr_gate_inputs", default=None)
-
-
-def unkeyed(why: str) -> None:
-    """S-159-3: the judgment in progress read an input no key names, so it records nothing"""
-    inputs = INPUTS.get()
-    if inputs is not None:
-        inputs.unkeyed.append(why)
-
-
-def read_thread(number: int, node: object) -> None:
-    """The judgment in progress read number's thread or state (S-159-1)"""
-    inputs = INPUTS.get()
-    if inputs is not None:
-        inputs.thread(number, node)
-
-
-def cut_off(number: int, thread: dict[str, Any]) -> None:
-    """S-159-3: the pull request's own thread cut off at 100 comments is an input no key names"""
-    comments = thread.get("comments")
-    info = comments.get("pageInfo") if isinstance(comments, dict) else None
-    if isinstance(info, dict) and info.get("hasPreviousPage") is True:
-        unkeyed(f"#{number}'s thread is cut off at 100 comments")
-
-
-def issues_read(numbers: list[int], wanted: str = "state", pull: str = "", on_pull: str = "") -> list[str]:
-    """`gh api`'s arguments for the GraphQL read of the numbers, each under the alias i<N>, an issue
-    with the wanted fields, and a pull request with the on_pull fields when any are named (#1321),
-    after pull (a pullRequest field of the same repository, or nothing); the github-pr-triage eval
-    cases record this read, so a change here re-records it there"""
-    as_pull = f" ... on PullRequest {{ {on_pull} }}" if on_pull else ""
-    fields = " ".join(
-        f"i{n}: issueOrPullRequest(number: {n}) {{ __typename ... on Issue {{ {wanted} }}{as_pull} }}" for n in numbers
-    )
-    query = (
-        "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { nameWithOwner "
-        f"{pull + ' ' if pull else ''}{fields} }} }}"
-    )
-    return ["graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"query={query}"]
-
-
-def issues_of(
-    numbers: list[int], number: int, repo: str | None, wanted: str = "state", on_pull: str = ""
-) -> tuple[str, dict[int, dict[str, Any] | None]]:
-    """The repo's owner/name and, for each number, its issue or pull request ({__typename} and, for
-    an issue, the wanted fields, for a pull request the on_pull ones), or None for a number the repo
-    lacks: one GraphQL read. A NOT_FOUND error for one of the numbers is an answer; any other
-    failure exits 1, as gh's always has"""
-    found, nodes = repository_of(numbers, number, repo, wanted, on_pull=on_pull)
-    return found["nameWithOwner"], nodes
-
-
-def repository_of(
-    numbers: list[int], number: int, repo: str | None, wanted: str = "state", pull: str = "", on_pull: str = ""
-) -> tuple[dict[str, Any], dict[int, dict[str, Any] | None]]:
-    """issues_of's read, with pull's field too: the repository object GraphQL answers and the
-    numbers' nodes"""
-    aliases = {f"i{n}": n for n in numbers}
-    cmd, env = api(issues_read(numbers, wanted, pull, on_pull), repo)
-    proc = gh_run(cmd, env)
-    try:
-        answer = json.loads(proc.stdout) if proc.stdout.strip() else None
-    except json.JSONDecodeError:
-        answer = None
-    data = answer.get("data") if isinstance(answer, dict) else None
-    found = data.get("repository") if isinstance(data, dict) else None
-    errors = (answer.get("errors") if isinstance(answer, dict) else None) or []
-    missing = all(
-        isinstance(e, dict) and e.get("type") == "NOT_FOUND" and e.get("path") in [["repository", a] for a in aliases]
-        for e in errors
-    )
-    if not isinstance(found, dict) or not isinstance(found.get("nameWithOwner"), str) or not missing:
-        sys.exit(f"pr_gate: gh failed for #{number}: {proc.stderr.strip() or proc.stdout.strip()}")
-    if proc.returncode != 0 and not errors:
-        sys.exit(f"pr_gate: gh failed for #{number}: {proc.stderr.strip()}")
-    nodes = {n: found.get(alias) for alias, n in aliases.items()}
-    for n, node in nodes.items():
-        read_thread(n, node)  # S-159-1: an issue the judgment read
-    pulled = found.get("pullRequest")
-    if isinstance(pulled, dict):
-        cut_off(number, pulled)
-    return found, nodes
 
 
 def spec_problems(
@@ -2109,317 +1161,13 @@ def spec_problems(
     reading: Callable[[], model.Marker | None] = lambda: None,
     bot_login: str | None = None,
 ) -> list[str]:
-    """Why a spec PR is refused (spec 053): it adds a spec file, and its body names no open issue
-    of the repo it is the spec for (spec_refs: its `item spec_for=` pair, or a person's `read
-    spec_for=` reading, read only for a person's body that adds one); a PR that adds none, or
-    edits a spec, isn't checked"""
+    """Why a spec PR is refused (spec 053): it adds a spec file, and its body names no open issue of the
+    repo; a PR that adds none, or edits a spec, isn't checked"""
     if not added_specs(data, number, repo):
         return []
-    body = str(data.get("body") or "")
-    own = item_marks.signed(body)
-    refs = spec_refs(body, None if own else reading())
-    refused = [own_refusal(data, body, number, bot_login) if own else NO_ISSUE]
-    numbers = sorted({n for _, n in refs if 0 < n <= GRAPHQL_INT})
-    if not numbers:
-        return refused
-    name, nodes = issues_of(numbers, number, repo, SPEC_STATE)
-    for owner_repo, n in refs:
-        if owner_repo is not None and owner_repo.lower() != name.lower():
-            continue  # another repo's issue: the spec's feature issue is this repo's
-        node = nodes.get(n)
-        if isinstance(node, dict) and node.get("__typename") == "Issue" and node.get("state") == "OPEN":
-            return []
-    return refused
-
-
-def own_refusal(data: dict[str, Any], body: str, number: int, bot_login: str | None) -> Reason:
-    """Why shipmill's own spec pull request names no open issue, with the command that clears it
-    (#3441), "" when none does: `spec adopt` only on a body with no pair, in a pull request the App
-    opened. Its `Spec for` line is prose, which `spec adopt` reads and this doesn't (S-160-21)"""
-    if item_marks.spec_for(body) is not None:
-        return Reason(Code.SPEC_NO_ISSUE, NOT_OPEN, "")
-    author = author_of(data.get("author") or {})
-    if author != bot_login if bot_login is not None else not author.endswith("[bot]"):
-        return Reason(Code.SPEC_NO_ISSUE, NOT_THE_APPS, "")
-    return Reason(Code.SPEC_NO_ISSUE, ADOPT, f"{shipmill.UVX} spec adopt {number}")
-
-
-@dataclass(frozen=True)
-class BaseRead:
-    """base_head's read of a base branch: its head commit, the checks that count (a release job
-    left out, #1485) and every check it read, which GitHub's rollup of the head counts too, so the
-    verdict key compares that rollup with them (#3076 N-1)"""
-
-    sha: str
-    entries: list[dict[str, Any]]
-    read: list[dict[str, Any]]
-
-
-def base_head(branch: str, number: int, repo: str | None, config: str | None = None) -> BaseRead:
-    """The base branch's head commit and its checks, the newest run of each as newest_checks reads
-    the PR's (#962): one read of the commit's statuses, which names the commit, then one of its
-    check runs, every page, every attempt (filter=all; the default lists only the latest). Each
-    check is rollup-shaped, with the URLs a repairs= URL may name, and marked rerunning when it
-    is not done and its previous attempt on the head failed (#1310). A failed job of a release
-    workflow the default branch's config dispatches is left out of the checks that count (#1485,
-    not_released), and kept among those read"""
-
-    def read(args: list[str]) -> str:
-        cmd, env = api(args, repo)
-        return gh(cmd, number, env)
-
-    sha, entries = head_checks(branch, read)
-    return BaseRead(sha, not_released(entries, config, read), entries)
-
-
-def behind(branch: str, tip: str, head: str, number: int, repo: str | None) -> str:
-    """The `behind:` line when head lacks tip, the base branch's current head, else "" (#1944):
-    GitHub's compare of tip with head, whose behind_by counts the tip's commits the head lacks. A
-    compare that isn't a count stops the gate, so no head reads READY on it. A head behind only by
-    commits that change documentation alone reads as current (D-151, docs_since)"""
-    cmd, env = api([f"repos/{{owner}}/{{repo}}/compare/{tip}...{head}", "--jq", ".behind_by"], repo)
-    out = gh(cmd, number, env).strip()
-    if not out.isascii() or not out.isdigit():
-        raise GateError(f"GitHub's compare of {branch}@{tip[:7]} with the head {head[:7]} is not a count: {out!r}")
-    if not int(out) or docs_since(tip, head, number, repo):
-        return ""
-    return f"the head lacks origin/{branch} at {tip[:7]}"
-
-
-# D-151: the files GitHub's compare of a head with the base's tip lists, the base's change since
-# their merge-base, each as [its path, a renamed file's old path or null, its patch or null], the
-# patch read only under docs/specs/, where builds_spec reads it (#2406); GitHub lists at most 300
-GAINED = (
-    "[(.files // [])[] | [.filename, .previous_filename,"
-    ' (if (.filename | startswith("docs/specs/")) then .patch else null end)]]'
-)
-COMPARE_FILES_CAP = 300
-
-
-def docs_since(tip: str, head: str, number: int, repo: str | None) -> bool:
-    """Whether every file the base changed since the head's merge-base with it is documentation,
-    as docs_only reads a path, a renamed file's old path too, and none a spec it sets to built
-    (D-151, #2406): one read of GitHub's compare of the head with the tip. A list of 300 files may
-    be cut, and an empty list or one the gate can't read shows nothing, so each reads as code: the
-    behind: line stays"""
-    cmd, env = api([f"repos/{{owner}}/{{repo}}/compare/{head}...{tip}", "--jq", GAINED], repo)
-    try:
-        entries = json.loads(gh(cmd, number, env))
-    except json.JSONDecodeError:
-        return False
-    if isinstance(entries, list) and len(entries) >= COMPARE_FILES_CAP:
-        unkeyed(f"a compare of {len(entries)} files, which may be cut")  # S-159-3
-    if not isinstance(entries, list) or not entries or len(entries) >= COMPARE_FILES_CAP:
-        return False
-    for entry in entries:
-        if not isinstance(entry, list) or len(entry) != 3 or not isinstance(entry[0], str) or not entry[0]:
-            return False
-        path, previous, patch = entry
-        if not isinstance(previous, str | None) or not isinstance(patch, str | None):
-            return False
-        if not all(documentation(name) for name in (path, previous) if name):
-            return False
-        if builds_spec(path, patch):
-            return False
-    return True
-
-
-# D-218, #3166: a fork's approved pull request lands before any other into its base
-FORK_FIRST = "fork #{fork} lands first: its approved run at {sha7} holds every other landing and branch update (D-218)"
-FORK_FIELDS = FIELDS + ",labels,closingIssuesReferences"  # its judgment's read too, one per pass
-OPEN_PRS_CAP = 1000  # gh pr list --limit: a list this long may be cut, which stops the gate
-DECISION_LABEL = "needs-decision"  # a fork waiting on the maintainer holds nothing
-
-
-def gh_json(cmd: list[str], number: int, what: str, env: dict[str, str] | None = None) -> Any:
-    """gh's output read as JSON (D-218's reads); output that isn't JSON stops the gate"""
-    out = gh(cmd, number, env)
-    try:
-        return json.loads(out)
-    except json.JSONDecodeError:
-        raise GateError(f"{what} printed no JSON: {out[:200]!r}") from None
-
-
-def open_forks(branch: str, number: int, repo: str | None) -> list[int]:
-    """The open pull requests into branch whose head is in another repo, not drafts, by number
-    (D-218): one gh pr list; a list that isn't one, or one at the cap, stops the gate"""
-    cmd = ["gh", "pr", "list", "--state", "open", "--base", branch]
-    cmd += ["--json", "number,isCrossRepository,isDraft", "--limit", str(OPEN_PRS_CAP)]
-    if repo:
-        cmd += ["-R", repo]
-    data = gh_json(cmd, number, f"gh pr list --base {branch}")
-    shaped = isinstance(data, list) and all(
-        isinstance(e, dict)
-        and isinstance(e.get("number"), int)
-        and isinstance(e.get("isCrossRepository"), bool)
-        and isinstance(e.get("isDraft"), bool)
-        for e in data
-    )
-    if not shaped:
-        raise GateError(f"gh pr list --base {branch} printed no list of pull requests: {str(data)[:200]}")
-    if len(data) >= OPEN_PRS_CAP:
-        raise GateError(f"gh pr list --base {branch} listed {len(data)} open pull requests, which may be cut")
-    return sorted(e["number"] for e in data if e["isCrossRepository"] and not e["isDraft"])
-
-
-def approved_fork(
-    fork: int, repo: str | None, judged: Callable[[int, dict[str, Any]], Judgment], bot_login: str | None
-) -> str | None:
-    """The fork's head when its pull request holds the base (D-218): open, not a draft, not
-    conflicting, waiting on no person (a needs-decision, role:maintainer or human label on it, or
-    needs-decision on an issue it closes), its head's checks all green or pending with at least
-    one, its head's pull_request workflow runs approved (approved_runs), and its own judgment,
-    judged's on the one read of it and without this step, letting it land (lands_itself), its
-    head holding the base's tip included, and no item it waits on still open (waits_on_an_item);
-    None otherwise"""
-    cmd = ["gh", "pr", "view", str(fork), "--json", FORK_FIELDS]
-    if repo:
-        cmd += ["-R", repo]
-    data = gh_json(cmd, fork, f"gh pr view {fork}")
-    head = data.get("headRefOid") if isinstance(data, dict) else None
-    labels = data.get("labels") if isinstance(data, dict) else None
-    closing = data.get("closingIssuesReferences") if isinstance(data, dict) else None
-    if (
-        not isinstance(head, str)
-        or not head
-        or not isinstance(labels, list)
-        or not all(isinstance(e, dict) and isinstance(e.get("name"), str) for e in labels)
-        or not isinstance(closing, list)
-        or not all(isinstance(e, dict) and isinstance(e.get("url"), str) and e["url"] for e in closing)
-    ):
-        raise GateError(f"gh pr view {fork} printed no head, labels and closing issues: {str(data)[:200]}")
-    if data.get("state") != "OPEN" or data.get("isDraft") is not False or data.get("mergeable") == "CONFLICTING":
-        return None
-    if waits_on_a_person(model.Labels.of(e["name"] for e in labels if e["name"])):
-        return None
-    checks = newest_checks(data.get("statusCheckRollup") or ())
-    if not checks or any(c.done and c.conclusion not in GREEN for c in checks):
-        return None
-    if not approved_runs(head, fork, repo):
-        return None
-    if any(DECISION_LABEL in issue_labels(str(e["url"]), fork) for e in closing):  # #1942: its question
-        return None
-    data["files"] = tuple(str(f["path"]) for f in data.get("files") or ())  # as fetch reads them
-    own = judged(fork, data)
-    if not lands_itself(own.gate) or own.thread is None:
-        return None
-    return None if waits_on_an_item(own.thread, fork, repo, bot_login) else head
-
-
-def waits_on_an_item(thread: dict[str, Any], fork: int, repo: str | None, bot_login: str | None) -> bool:
-    """Whether a fork's pull request depends on an item still open, by its waits-on record or its
-    body's reading, as the watch parks it WAITS_ON (pull_depends, S-160-23; #3385): nobody lands it
-    until that item closes, so it can't hold its base meanwhile, least of all from the pull request
-    it waits on. The states are one read, only when it names an item; an item GitHub gives no state
-    for counts as open, as the watch reads it, and an answer with no data stops the gate"""
-    ts = triage_state()
-    owner, _, name = dig_repo(thread, fork).partition("/")
-    refs = sorted(set(ts.pull_depends({**thread, "number": fork}, (owner, name), bot_login)))
-    if not refs:
-        return False
-    cmd, env = api(["graphql", "-f", f"query={ts.states_query(refs)}"], repo)
-    proc = gh_run(cmd, env)  # an item it can't read is an error beside the others' states, exit 1
-    try:
-        answer = json.loads(proc.stdout) if proc.stdout.strip() else None
-    except json.JSONDecodeError:
-        answer = None
-    data = answer.get("data") if isinstance(answer, dict) else None
-    if not isinstance(data, dict):
-        why = proc.stderr.strip() or proc.stdout.strip()[:200]
-        raise GateError(f"the states of what fork #{fork} waits on can't be read: {why}")
-    states, _ = ts.read_states(data, refs)
-    return any(states[ref] not in item_rules.HOLD_CLOSED for ref in refs)
-
-
-def lands_itself(g: Gate) -> bool:
-    """Whether a fork's own judgment, without the fork-first step, lets it land (D-219): READY, or
-    PENDING only on checks still running. A fork refused, held, asked about, or waiting on its
-    review can't land itself, so it holds no other pull request"""
-    return g.verdict == READY or (g.verdict == PENDING and running_only(g))
-
-
-def running_only(g: Gate) -> bool:
-    """Whether g reads PENDING only for checks still running: with them green it reads READY"""
-    if not g.checks or all(c.done for c in g.checks):
-        return False
-    green = tuple(c if c.done else replace(c, done=True, conclusion="SUCCESS") for c in g.checks)
-    return replace(g, checks=green).verdict == READY
-
-
-def ready(g: Gate, fork_step: bool) -> bool:
-    """Whether the READY-only steps (the review, behind, the revert, an incident) judge g: READY,
-    or, in a fork's own judgment (fork_step False, D-219), PENDING only on checks still running"""
-    return g.verdict == READY or (not fork_step and running_only(g))
-
-
-def waits_on_a_person(labels: model.Labels) -> bool:
-    """A fork's pull request that waits on its question or a hand merge holds nothing (D-218):
-    needs-decision, role:maintainer, or human, case-blind (spec 151)"""
-    return any(name in labels for name in (DECISION_LABEL, MAINTAINER_LABEL, LEGACY_LABEL))
-
-
-# D-218: a fork's head's runs of the repo's pull_request workflows, every page, each run's conclusion
-HEAD_RUNS = "repos/{{owner}}/{{repo}}/actions/runs?head_sha={head}&event=pull_request&per_page=100"
-
-
-def approved_runs(head: str, fork: int, repo: str | None) -> bool:
-    """Whether a maintainer approved the fork's run at head (D-218): its head has at least one run
-    of a pull_request workflow and none waits on approval (conclusion action_required), read on
-    every page. A check another app or a pull_request_target workflow writes on the head runs
-    without approval, so green checks alone prove nothing; a list the gate can't read stops it"""
-    what = f"the workflow runs of #{fork}'s head {head[:7]}"
-    cmd, env = api(["--paginate", HEAD_RUNS.format(head=head), "--jq", ".workflow_runs[] | {conclusion}"], repo)
-    found: list[object] = []
-    for line in gh(cmd, fork, env).splitlines():
-        if not line.strip():
-            continue
-        try:
-            run_ = json.loads(line)
-        except json.JSONDecodeError:
-            raise GateError(f"{what} printed no JSON: {line[:200]!r}") from None
-        if not isinstance(run_, dict) or "conclusion" not in run_:
-            raise GateError(f"{what} are no list of conclusions: {line[:200]}")
-        found.append(run_["conclusion"])
-    if not all(c is None or isinstance(c, str) for c in found):
-        raise GateError(f"{what} are no list of conclusions: {found!r:.200}")
-    return bool(found) and "action_required" not in found
-
-
-def issue_labels(url: str, fork: int) -> model.Labels:
-    """The labels of an issue a fork's pull request closes, by its URL (D-218)"""
-    data = gh_json(["gh", "issue", "view", url, "--json", "labels"], fork, f"gh issue view {url}")
-    found = data.get("labels") if isinstance(data, dict) else None
-    if not isinstance(found, list) or not all(isinstance(e, dict) and isinstance(e.get("name"), str) for e in found):
-        raise GateError(f"gh issue view {url} --json labels printed no labels list: {str(data)[:200]}")
-    return model.Labels.of(e["name"] for e in found if e["name"])
-
-
-@dataclass(frozen=True)
-class First:
-    """fork_first's read of a base (D-218, #3166): whether a fork's pull request is open there
-    (then the read is an input no verdict key names, S-159-3), and the one that lands first, with
-    its head, if one holds the base"""
-
-    forks: bool
-    holder: tuple[int, str] | None
-
-
-def fork_first(
-    branch: str,
-    number: int,
-    repo: str | None,
-    judged: Callable[[int, dict[str, Any]], Judgment],
-    bot_login: str | None,
-) -> First:
-    """The fork's pull request that lands first into branch, with its head (D-218, #3166): the
-    lowest-numbered one approved_fork reads as holding the base; number is the pull request whose
-    judgment reads it; judged, a fork's own judgment without this step, once a pass"""
-    forks = open_forks(branch, number, repo)
-    for fork in forks:
-        head = approved_fork(fork, repo, judged, bot_login)
-        if head is not None:
-            return First(True, (fork, head))
-    return First(bool(forks), None)
+    body, author = str(data.get("body") or ""), author_of(data.get("author") or {})
+    refusal = functools.partial(gate_specs.own_refusal, body, author, number, bot_login, shipmill.UVX)
+    return gate_specs.spec_problems(body, refusal, reading, lambda named: issues_of(named, number, repo, SPEC_STATE))
 
 
 @dataclass(frozen=True)
@@ -2434,329 +1182,42 @@ class Judgment:
     held: tuple[str, ...] = ()
     last: datetime | None = None
     thread: dict[str, Any] | None = None
+    data: dict[str, Any] = field(default_factory=dict)
+    """The pull request's read it was judged on, and when that read began"""
+    read_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Early:
+    """A pull request's judgment up to its review, the same whether it is judged as named or as a fork
+    beside another (D-219), so a pass makes it once (#3260); review and behind are each read once too"""
+
+    gate: Gate
+    base: Base
+    data: dict[str, Any]
+    read_at: datetime
+    own: bool = False
+    thread: dict[str, Any] | None = None
+    review: Callable[[], str] = str
+    behind: Callable[[], str] = str
 
 
 @dataclass(frozen=True)
 class PassReads:
     """What a pass reads once for every pull request it judges: each base branch's head (D-75),
-    the fork that lands first into each base and each fork's own judgment (D-218), each base's land
-    window (spec 056), and the latest deploys and open incidents (#1481)"""
+    the fork that lands first into each base (D-218), each pull request's judgment up to its review
+    (#3260), each base's land window (spec 056), and the latest deploys and open incidents (#1481)"""
 
     windows: Windows
     incidents: Incidents
     heads: dict[str, BaseRead] = field(default_factory=dict)
     firsts: dict[str, First] = field(default_factory=dict)
-    forks: dict[int, Judgment] = field(default_factory=dict)
-
-
-RELEASE_KEYS = ("dispatch", "after_publish")  # a lane's workflows shipmill dispatches for a tag
-
-
-def not_released(
-    entries: list[dict[str, Any]], config: str | None, read: Callable[[list[str]], str]
-) -> list[dict[str, Any]]:
-    """The head's checks but each failed job of a lane's release workflow or an environment's
-    deploy workflow dispatched (#1485, #2198): shipmill dispatches it on the branch for a tag, so
-    GitHub records its run on the head though the run tests or deploys the tag; github-ship-watch
-    reports its failure. A failed job's workflow run is read, once, only when the config names
-    such a workflow"""
-    failed = {run for e in entries if is_red(e) and (run := run_of(e)) is not None}
-    workflows = release_workflows(config, CONFIG) if config is not None and failed else frozenset()
-    if not workflows:
-        return entries
-    runs = {r for r in sorted(failed) if dispatched_release(read_run(r, read), workflows)}
-    return [e for e in entries if not (is_red(e) and run_of(e) in runs)]
-
-
-def read_run(run: int, read: Callable[[list[str]], str]) -> dict[str, Any]:
-    data = json.loads(read([f"repos/{{owner}}/{{repo}}/actions/runs/{run}"]))
-    if not isinstance(data, dict):
-        raise GateError(f"workflow run {run} is not an object: {str(data)[:200]}")
-    return data
-
-
-def is_red(entry: dict[str, Any]) -> bool:
-    """A check that completed failed, as base_failures reads red"""
-    check = check_of(entry)
-    return check.done and check.conclusion not in NOT_RED
-
-
-def run_of(entry: dict[str, Any]) -> int | None:
-    """The workflow run an Actions job's check run belongs to, from its URLs"""
-    for url in entry.get("urls") or ():
-        found = _ACTIONS_URL.fullmatch(url)
-        if found is not None:
-            return int(found.group(1))
-    return None
-
-
-def dispatched_release(run: dict[str, Any], workflows: frozenset[str]) -> bool:
-    """Whether a workflow run is one of release_workflows, started by workflow_dispatch: its path
-    is .github/workflows/<the file a lane or an environment names>. The same workflow on a push,
-    a pull request, or a schedule tests the head, and so does a dispatched workflow none names"""
-    path = run.get("path")
-    if run.get("event") != "workflow_dispatch" or not isinstance(path, str):
-        return False
-    return path.split("@", 1)[0] in {f".github/workflows/{w}" for w in workflows}
-
-
-def release_workflows(text: str, where: str) -> frozenset[str]:
-    """The workflow files the config's lanes name in dispatch or after_publish (#1485), and each
-    [environments.<name>] table's deploy workflow, which land dispatches on the tag too (#2198).
-    Read with tomllib on 3.11+; on 3.10, plain [lanes.<name>] tables with each key one array of
-    strings and plain [environments.<name>] tables with workflow one string, and any other form
-    stops the gate rather than being misread"""
-    ws = watch_state()
-    if ws.tomllib is None:
-        return release_workflows_310(text, where, ws) | deploy_workflows_310(text, where, ws)
-    try:
-        raw = ws.tomllib.loads(text)
-    except ws.tomllib.TOMLDecodeError as exc:
-        raise GateError(f"{where}: {exc}") from None
-    return lane_workflows(raw, where) | deploy_workflows(raw, where, ws)
-
-
-def lane_workflows(raw: dict[str, Any], where: str) -> frozenset[str]:
-    """The workflow files the parsed config's lanes name in dispatch or after_publish"""
-    lanes = raw.get("lanes", {})
-    if not isinstance(lanes, dict):
-        raise GateError(f"{where}: lanes is not a table")
-    found: set[str] = set()
-    for name, table in lanes.items():
-        if not isinstance(table, dict):
-            raise GateError(f"{where}: lanes.{name} is not a table")
-        for key in RELEASE_KEYS:
-            value = table.get(key, [])
-            if not isinstance(value, list) or not all(isinstance(w, str) for w in value):
-                raise GateError(f"{where}: lanes.{name} {key} is not an array of workflow files: {value!r}")
-            found.update(value)
-    return frozenset(found)
-
-
-def release_workflows_310(text: str, where: str, ws: ModuleType) -> frozenset[str]:
-    """release_workflows on Python 3.10, without tomllib"""
-    unreadable = GateError(f"{where}: can't read [lanes] on Python 3.10: use 3.11+ or plain [lanes.<name>] tables")
-    tables = ws.toml_tables(text)
-    if re.search(r"^\s*[\"']?lanes[\"']?\s*[.=]", tables.get("", ""), re.MULTILINE) or not ws.blank(
-        tables.get("lanes", "")
-    ):
-        raise unreadable
-    found: set[str] = set()
-    for name, body in tables.items():
-        parts = name.split(".")
-        if parts[0] != "lanes" or len(parts) == 1:
-            continue
-        if len(parts) != 2:
-            raise unreadable
-        for key in RELEASE_KEYS:
-            opened = re.search(rf"^\s*[\"']?{key}[\"']?\s*=\s*\[", body, re.MULTILINE)
-            if opened is None:
-                if re.search(rf"^\s*[\"']?{key}[\"']?\s*=", body, re.MULTILINE):
-                    raise unreadable
-                continue
-            found.update(array_strings(body[opened.end() :], unreadable))
-    return frozenset(found)
-
-
-def deploy_workflows(raw: dict[str, Any], where: str, ws: ModuleType) -> frozenset[str]:
-    """The workflow file each [environments.<name>] table of the parsed config names (#2198),
-    its tables read as watch_state.py reads them: a form it refuses stops the gate"""
-    try:
-        envs = ws.environments_toml(raw, Path(where))
-    except ws.Refused as refused:
-        raise GateError(str(refused).removeprefix("error: ")) from None
-    tables = raw.get("environments", {})
-    found: set[str] = set()
-    for env in envs:
-        value = tables[env.name].get("workflow")
-        if value is None:
-            continue
-        if not isinstance(value, str):
-            raise GateError(f"{where}: environments.{env.name} workflow is not a workflow file: {value!r}")
-        found.add(value)
-    return frozenset(found)
-
-
-def deploy_workflows_310(text: str, where: str, ws: ModuleType) -> frozenset[str]:
-    """deploy_workflows on Python 3.10, without tomllib: plain [environments.<name>] tables, as
-    watch_state.py reads them, with workflow one string"""
-    try:
-        envs = ws.environments_310(text, Path(where))
-    except ws.Refused as refused:
-        raise GateError(str(refused).removeprefix("error: ")) from None
-    tables = ws.toml_tables(text)
-    found: set[str] = set()
-    for env in envs:
-        body = tables[f"environments.{env.name}"]
-        if re.search(r"^\s*[\"']?workflow[\"']?\s*=", body, re.MULTILINE) is None:
-            continue
-        value = _PLAIN_WORKFLOW.search(body)
-        if value is None:
-            raise GateError(
-                f"{where}: can't read environments.{env.name} workflow on Python 3.10: use 3.11+ or one string"
-            )
-        found.add(value["basic"] if value["basic"] is not None else value["literal"])
-    return frozenset(found)
-
-
-# a workflow key that is one single-line string, unescaped, alone on its line but for a comment
-_PLAIN_WORKFLOW = re.compile(
-    r"^\s*[\"']?workflow[\"']?\s*=\s*(?:\"(?P<basic>[^\"\\\n]*)\"|'(?P<literal>[^'\n]*)')\s*(?:#[^\n]*)?$",
-    re.MULTILINE,
-)
-
-
-_ARRAY_TOKEN = re.compile(r"\"([^\"\\\n]*)\"|'([^'\n]*)'|(\])|#[^\n]*|[\s,]+|.")
-
-
-def array_strings(rest: str, unreadable: GateError) -> list[str]:
-    """The strings of a TOML array of plain strings, read from just past its [ to its ]: a
-    comment is skipped, quotes or a ] in it included, and anything else stops the gate"""
-    strings: list[str] = []
-    for token in _ARRAY_TOKEN.finditer(rest):
-        double, single, close = token.groups()
-        if close is not None:
-            return strings
-        if double is not None or single is not None:
-            strings.append(double if double is not None else single)
-        elif not token.group().startswith("#") and token.group().strip(" \t\r\n,"):
-            raise unreadable
-    raise unreadable
-
-
-def head_checks(branch: str, read: Callable[[list[str]], str]) -> tuple[str, list[dict[str, Any]]]:
-    """base_head's reading of a branch's head and its checks, through read, which runs `gh api`
-    with the arguments given and returns its output; base_red.py reads a red default branch by
-    it (spec 079), so the two never disagree on which check is red or rerunning"""
-    ref = urllib.parse.quote(branch, safe="")
-    combined = json.loads(read([f"repos/{{owner}}/{{repo}}/commits/{ref}/status?per_page=100"]))
-    sha = combined.get("sha") if isinstance(combined, dict) else None
-    statuses = combined.get("statuses") if isinstance(combined, dict) else None
-    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{7,64}", sha) or not isinstance(statuses, list):
-        raise GateError(f"the status of {branch}'s head is not a combined status: {combined!r}")
-    if len(statuses) < int(combined.get("total_count") or 0):
-        raise GateError(f"{branch}@{sha[:7]} has more than 100 commit statuses; the gate judges no partial list")
-    entries = [status_entry(s, branch) for s in statuses]
-    path = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100&filter=all"
-    lines = read(["--paginate", path, "--jq", ".check_runs[]"]).splitlines()
-    entries += [run_entry(json.loads(line), branch) for line in lines if line.strip()]
-    return sha, [{**entry, "rerunning": rerunning(entry, entries)} for entry in newest_entries(entries)]
-
-
-def rerunning(entry: dict[str, Any], entries: list[dict[str, Any]]) -> bool:
-    """Whether a check not done is a rerun of a failure (#1310): the newest earlier attempt of the
-    same check (its check suite and name) that completed failed, as base_failures reads red. A
-    commit status lists its newest state alone, so it is never a rerun here"""
-    if check_of(entry).done:
-        return False
-    earlier = [e for e in entries if e is not entry and key_of(e) == key_of(entry) and check_of(e).done]
-    if not earlier:
-        return False
-    oldest = datetime.min.replace(tzinfo=timezone.utc)  # noqa: UP017 (3.10)
-    previous = max(earlier, key=lambda e: started_of(e) or oldest)
-    return check_of(previous).conclusion not in NOT_RED
-
-
-def status_entry(status: object, branch: str) -> dict[str, Any]:
-    """A commit status as the rollup's StatusContext, with its target URL"""
-    if not isinstance(status, dict) or not all(isinstance(status.get(k), str) for k in ("context", "state")):
-        raise GateError(f"a commit status on {branch}'s head is not {{context, state}}: {status!r}")
-    return {
-        "context": status["context"],
-        "state": status["state"].upper(),
-        "startedAt": status.get("created_at"),
-        "urls": [str(status.get("target_url") or "")],
-    }
-
-
-def run_entry(run_: object, branch: str) -> dict[str, Any]:
-    """A check run as the rollup's CheckRun, keyed by its check suite, which a rerun of its jobs
-    stays in, with its id (an Actions job's) and its URLs"""
-    suite = run_.get("check_suite") if isinstance(run_, dict) else None
-    if (
-        not isinstance(run_, dict)
-        or not isinstance(run_.get("id"), int)
-        or not all(isinstance(run_.get(k), str) for k in ("name", "status"))
-        or not isinstance(suite, dict)
-        or not isinstance(suite.get("id"), int)
-    ):
-        raise GateError(f"a check run on {branch}'s head is not {{id, name, status, check_suite}}: {run_!r}")
-    return {
-        "workflowName": f"suite {suite['id']}",
-        "name": run_["name"],
-        "status": run_["status"].upper(),
-        "conclusion": str(run_.get("conclusion") or "").upper(),
-        "startedAt": run_.get("started_at"),
-        "urls": [str(run_.get(k) or "") for k in ("html_url", "details_url")],
-        "id": run_["id"],
-        "app": app.get("id") if isinstance(app := run_.get("app"), dict) else None,  # base_red.py's (spec 079)
-    }
-
-
-def repairs_of(body: str, reading: model.Marker | None = None) -> list[str]:
-    """The failed run's URL a pull request repairs: shipmill's own body (D-62) by the `item
-    repairs=` pair that opens it (spec 160); a person's body by the `read repairs=` of the
-    reading bound to it (body_reading). A `Repairs:` line counts for nothing"""
-    if item_marks.signed(body):
-        found = item_marks.read(body, item_marks.HOME)
-        return [] if found is None or found.repairs is None else [found.repairs]
-    named = None if reading is None else reading.values.get("repairs")
-    return [] if not isinstance(named, model.Token) else [named.text]
-
-
-def repaired(entry: dict[str, Any], named: list[str]) -> bool:
-    """Whether a repairs= URL names the failed check: its workflow run's URL, its job's, its check
-    run's, or, for a commit status, its exact target URL"""
-    urls = {u for u in entry["urls"] if u}
-    runs = {int(found.group(1)) for found in map(_ACTIONS_URL.fullmatch, urls) if found is not None}
-    for url in named:
-        actions, check_run = _ACTIONS_URL.fullmatch(url), _CHECK_RUN_URL.fullmatch(url)
-        if url in urls:
-            return True
-        if actions is not None and actions.group(2) is not None:
-            if int(actions.group(2)) == entry.get("id"):
-                return True
-        elif actions is not None and int(actions.group(1)) in runs:
-            return True
-        if check_run is not None and int(check_run.group(1)) == entry.get("id"):
-            return True
-    return False
-
-
-def base_failures(
-    branch: str, sha: str, entries: list[dict[str, Any]], named: list[str]
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """The base head's failed checks no run the pull request repairs names (repairs_of), those one
-    does, and the checks rerunning after a failure there, which are not green yet (D-75, #1310)"""
-    red: list[str] = []
-    repairs: list[str] = []
-    pending: list[str] = []
-    for entry in entries:
-        check = check_of(entry)
-        if check.done and check.conclusion not in NOT_RED:
-            (repairs if repaired(entry, named) else red).append(f"{check.name} failed on {branch}@{sha[:7]}")
-        elif entry.get("rerunning"):
-            pending.append(f"{check.name} rerunning on {branch}@{sha[:7]}")
-    return tuple(red), tuple(repairs), tuple(pending)
+    early: dict[tuple[int, str], Early] = field(default_factory=dict)  # by number and its read
 
 
 def triage_state() -> ModuleType:
     """triage_state.py's logic, imported on first use: no load from a file (S-148-9)"""
     return importlib.import_module("shipmill.state.triage")
-
-
-def commit_messages(data: dict[str, Any], number: int) -> list[tuple[str, str]]:
-    """Each of the PR's commits, its short sha and its whole message, as gh pr view lists them"""
-    commits = data.get("commits")
-    if not isinstance(commits, list):
-        raise GateError(f"gh pr view {number} listed no commits")
-    found = []
-    for commit in commits:
-        if not isinstance(commit, dict) or not isinstance(commit.get("oid"), str):
-            raise GateError(f"a commit of #{number} is not {{oid, messageHeadline, messageBody}}: {commit!r}")
-        message = f"{commit.get('messageHeadline') or ''}\n{commit.get('messageBody') or ''}"
-        found.append((commit["oid"][:7], message))
-    return found
 
 
 # An issue a closing keyword names, read with its body's facts and its comments, so a person's body
@@ -2767,95 +1228,32 @@ CLOSED_ISSUE = (
 )
 
 
+def spec_issue(
+    data: dict[str, Any], number: int, repo: str | None, thread: dict[str, Any], bot_login: str | None
+) -> int | None:
+    """The issue of its repo a pull request that adds a spec was written for (S-053-15); None for one that
+    adds none, or names none, which spec_problems refuses"""
+    if not added_specs(data, number, repo):
+        return None
+    home = dig_repo(thread, number).lower()
+    refs = spec_refs(str(data.get("body") or ""), body_reading(thread, bot_login))
+    return next((n for of, n in refs if of is None or of.lower() == home), None)
+
+
 def closing_problems(
-    data: dict[str, Any], number: int, repo: str | None, thread: dict[str, Any], bot_login: str | None = None
-) -> list[str]:
-    """Why the PR is refused for its closing keywords (D-76, D-79). A commit's keyword counts
-    anywhere in its message, as GitHub closes by it: commit_closes' rule (#988). The title is read
-    by triage_state.py's title_closes, the rule shipped.py reads too: one anywhere outside a code
-    span, naming owner/repo#N naming nothing, as the squash commit it becomes (D-96, #987). The body
-    closes by GitHub's closing references alone (closing_refs, spec 160 E5), never its keywords'
-    text. The title's or a commit's keyword naming the issue the pull request builds part of
-    (parts_of: the `item part_of=` pair, or a person's `read part_of=`), then the title's, a
-    commit's, or a closing reference's naming an open issue of the repo with a check (the
-    `item check=yes` pair of shipmill's body, the `read check=yes` reading of a person's, as
-    triage_state.py's has_check reads it, never a `## Check` section), read once in GraphQL for
-    every number the keywords name; a commit naming owner/repo#N or an issue's URL takes that
-    read even when nothing else is named, since it names the PR's repo. In the same read, a keyword
-    naming an open pull request other than this one (#1321). And, read
-    from the text alone, a title or a commit writing a Dependabot alert as #N (dependabot_alerts)"""
-    ts = triage_state()
-    title_text = str(data.get("title") or "")
-    messages = commit_messages(data, number)
-    alerts = [("the title", n) for n in dependabot_alerts(title_text)]
-    alerts += [(f"commit {sha}", n) for sha, text in messages for n in dependabot_alerts(text)]
-    parts = parts_of(data, thread, bot_login)
-    title = [("the title", n) for n in sorted(ts.title_closes(title_text))]
-    commits = [(f"commit {sha}", ref) for sha, text in messages for ref in commit_closes(ts, text)]
-    in_body = [("the body", n) for n in closing_refs(thread, number)]
-    read: tuple[str, dict[int, dict[str, Any] | None]] | None = None
-    if any(owner is not None for _, (owner, _) in commits):
-        every = {n for _, n in title + in_body} | {n for _, (_, n) in commits}
-        wanted = sorted(n for n in every if 0 < n <= GRAPHQL_INT)
-        read = issues_of(wanted, number, repo, CLOSED_ISSUE, "state") if wanted else ("", {})
-    own = read[0].lower() if read is not None else ""
-    # the title and the commits: what lands as commits under a squash merge
-    landed = title + [(where, n) for where, (owner, n) in commits if owner is None or owner.lower() == own]
-    parted = [(where, n) for where, n in landed if n in parts]
-    problems: list[str] = [
-        Reason(Code.CLOSES_PART_OF, f"{where} closes #{n}, which the pull request builds part of")
-        for where, n in parted
-    ]
-    problems += [
-        Reason(Code.DEPENDABOT_NUMBER, f"{where} writes Dependabot alert #{n}: write alert {n} or its URL")
-        for where, n in alerts
-    ]
-    named = [pair for pair in landed if pair not in parted] + in_body
-    numbers = sorted({n for _, n in named if 0 < n <= GRAPHQL_INT})
-    if not numbers:
-        return problems
-    _, nodes = read if read is not None else issues_of(numbers, number, repo, CLOSED_ISSUE, "state")
-    for where, n in named:
-        node = nodes.get(n)
-        if not isinstance(node, dict) or node.get("state") != "OPEN":
-            continue
-        if node.get("__typename") == "PullRequest" and n != number:
-            problems.append(Reason(Code.CLOSES_PULL_REQUEST, f"{where} closes #{n}, an open pull request"))
-        elif node.get("__typename") == "Issue" and item_rules.has_check(node, bot_login):
-            checked = f"{where} closes #{n}, an open issue with a ## Check: link it with --part-of {n} instead"
-            problems.append(Reason(Code.CLOSES_CHECKED_ISSUE, checked))
-    return problems
+    data: dict[str, Any],
+    number: int,
+    repo: str | None,
+    thread: dict[str, Any],
+    bot_login: str | None = None,
+    spec_issue: int | None = None,
+) -> list[Reason]:
+    """gate_closing's refusals, the numbers a closer names read once in GraphQL"""
 
+    def read(numbers: list[int]) -> Issues:
+        return issues_of(numbers, number, repo, CLOSED_ISSUE, "state")[1]
 
-# a Dependabot alert written as #N (#1321): `Dependabot #N`, `Dependabot alert #N`, `Dependabot
-# alerts #N and #M`, `#N, #M` and `#N, and #M` too, in any case; each #N of it is an alert's number,
-# which GitHub reads as the repo's issue or pull request of that number
-DEPENDABOT = re.compile(
-    r"\bdependabot(?:\s+alerts?)?:?\s+#[0-9]+\b(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)#[0-9]+\b)*", re.IGNORECASE
-)
-
-
-def dependabot_alerts(text: str) -> list[int]:
-    """The alert numbers a text writes as #N after Dependabot, in order, each once"""
-    found: list[int] = []
-    for match in DEPENDABOT.finditer(text):
-        found += [n for n in map(int, re.findall(r"#([0-9]+)", match.group(0))) if n not in found]
-    return found
-
-
-def commit_closes(ts: ModuleType, message: str) -> list[tuple[str | None, int]]:
-    """Each issue a commit message's closing keywords name, as GitHub closes by them once the
-    commit reaches the default branch (D-79, #988): any of triage_state.py's KEYWORDS as a whole
-    word, in any case, an optional colon, whitespace, then #N, owner/repo#N, or an issue's URL
-    https://github.com/owner/repo/issues/N (#993; a /pull/N URL names nothing), anywhere in the
-    message, mid-line, in backticks, and in a fence too. Each with its owner/repo, None for #N; a
-    number past 18 digits (`domain.grammar`'s NUMBER) names nothing"""
-    closer = re.compile(
-        rf"\b{ts.KEYWORDS}:?\s+(?:([\w.-]+/[\w.-]+)?#([0-9]{{1,18}})"
-        r"|https://github\.com/([\w.-]+/[\w.-]+)/issues/([0-9]{1,18}))\b",
-        re.IGNORECASE,
-    )
-    return [(owner or url_owner or None, int(n or url_n)) for owner, n, url_owner, url_n in closer.findall(message)]
+    return gate_closing.closing_problems(data, number, thread, read, bot_login, spec_issue)
 
 
 def retro() -> ModuleType:
@@ -2868,52 +1266,7 @@ def specs_script() -> ModuleType:
     return importlib.import_module("shipmill.scripts.specs")
 
 
-# what the answer is read from (spec 055): a pull request's or an issue's creation and its newest
-# comments, and a pull request's force-pushes; the github-pr-triage eval cases record this read
-THREAD = (
-    "createdAt comments(last: 100) { pageInfo { hasPreviousPage } "
-    "nodes { databaseId author { __typename login } authorAssociation body createdAt lastEditedAt url } }"
-)
-FORCE_PUSHES = (
-    "timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { pageInfo { hasPreviousPage } "
-    "nodes { ... on HeadRefForcePushedEvent { createdAt beforeCommit { oid } } } }"
-)
-# an issue's thread, and its labels: a needs-decision label holds a pull request naming it (#1942)
-OPENED_BY = "author { __typename login } authorAssociation"  # who opened the pull request (S-055-7)
-# an issue's thread with its body, which may name the spec it builds, and who wrote it (S-122-7)
-ISSUE_BODY = f"{THREAD} body lastEditedAt {OPENED_BY} updatedAt"  # updatedAt: the verdict's key (S-159-1)
-ISSUE_THREAD = f"{ISSUE_BODY} labels(first: 100) {{ nodes {{ name }} }}"
-FULL_SHA = re.compile(r"[0-9a-f]{40}")
-# the head a question on a pull request was asked at, in full, is its needs-decision marker's head key
-# (needs-decision.md, question_family.head); a 7-hex prefix is no name, since a commit sharing it can
-# be made to order
-DIFFERS = "answered at {sha7}, and the change differs since"
-NOT_RECOMMENDED = "the answer doesn't take the recommended option"
-RELAY_NOT_COUNTED = "relay not counted: {reason}"  # a relay out of its grammar (D-93)
-NO_HEAD = (
-    "the question names no head: ask again with the `decision ask` command, which names it in the needs-decision "
-    "marker's head key"
-)
-
-
-# Spec 158: the pull request's facts the thread's read takes too, so the item cache gets them in full
-PULL_FACT_FIELDS = (
-    "number title body lastEditedAt state closedAt updatedAt labels(first: 100) { nodes { name } } headRefOid "
-    "baseRefName isDraft mergeStateStatus isCrossRepository assignees(first: 100) { nodes { login } } "
-    "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } repository { nameWithOwner }"
-)
 PULL_FACT_KEYS = ("number", "state", "updatedAt", "labels", "headRefOid", "mergeStateStatus", "repository")
-# S-159-1: the base branch's head commit and its check rollup, which a stored verdict's key holds
-BASE_REF = "baseRef { target { ... on Commit { oid statusCheckRollup { state } } } }"
-
-
-def pull_field(number: int) -> str:
-    """The GraphQL field of pull request number's thread, and its head branch's name (#1943), with
-    its closing references (spec 160 E5), its facts (spec 158) and its base branch's head (spec 159)"""
-    return (
-        f"pullRequest(number: {number}) {{ headRefName {OPENED_BY} {THREAD} {FORCE_PUSHES} {CLOSING_REFS} "
-        f"{PULL_FACT_FIELDS} {BASE_REF} }}"
-    )
 
 
 def record_pull(
@@ -2941,408 +1294,6 @@ def record_pull(
         err.write(f"item cache: read-only: {why}\n")
 
 
-def thread_read(number: int) -> list[str]:
-    """`gh api`'s arguments for the GraphQL read of pull request number's thread"""
-    query = (
-        "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
-        f"{pull_field(number)} }} }}"
-    )
-    return ["graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"query={query}"]
-
-
-def pr_thread(number: int, repo: str | None) -> dict[str, Any]:
-    """The pull request's thread, one GraphQL read; a gh failure exits 1, a shape the gate can't
-    read stops it"""
-    cmd, env = api(thread_read(number), repo)
-    answer = json.loads(gh(cmd, number, env))
-    data = answer.get("data") if isinstance(answer, dict) else None
-    found = data.get("repository") if isinstance(data, dict) else None
-    node = found.get("pullRequest") if isinstance(found, dict) else None
-    if not isinstance(node, dict):
-        raise GateError(f"GitHub's GraphQL gave no thread for #{number}: {answer!r}")
-    cut_off(number, node)
-    return node
-
-
-def named_issues(data: dict[str, Any], number: int, thread: dict[str, Any], bot_login: str | None) -> list[int]:
-    """The issues the pull request names (spec 160 E1, E5): those GitHub's closing references link
-    (closing_refs), those its title closes as the squash commit it becomes (triage_state.py's
-    title_closes, D-96), and the one it builds part of (parts_of). A body's closing keyword or
-    `Part of #N` line counts for nothing beyond what GitHub links"""
-    refs = triage_state().title_closes(str(data.get("title") or ""))
-    refs |= {*closing_refs(thread, number), *parts_of(data, thread, bot_login)}
-    return sorted(n for n in refs if 0 < n <= GRAPHQL_INT and n != number)
-
-
-# GitHub's closing references of a pull request, read with its thread (spec 160 E5)
-CLOSING_REFS = "closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } }"
-
-
-def closing_refs(thread: dict[str, Any], number: int) -> list[int]:
-    """The issues of the pull request's own repo GitHub's closing references link (spec 160 E5):
-    what GitHub reads in its body, or a link by hand, never a keyword's text. The first 100; a
-    shape the gate can't read stops it"""
-    found = thread.get("closingIssuesReferences")
-    nodes = found.get("nodes") if isinstance(found, dict) else None
-    if not isinstance(nodes, list):
-        raise GateError(f"the thread of #{number} has no closingIssuesReferences nodes: {found!r}")
-    own = dig_repo(thread, number).lower()
-    named: set[int] = set()
-    for node in nodes:
-        repository = node.get("repository") if isinstance(node, dict) else None
-        name = repository.get("nameWithOwner") if isinstance(repository, dict) else None
-        if not isinstance(name, str) or not isinstance(node.get("number"), int):
-            raise GateError(f"a closing reference of #{number} names no issue: {node!r}")
-        if name.lower() == own:
-            named.add(node["number"])
-    return sorted(named)
-
-
-def parts_of(data: dict[str, Any], thread: dict[str, Any] | None, bot_login: str | None) -> set[int]:
-    """The issue the pull request builds part of (spec 160 E1): shipmill's own body (D-62) by the
-    `item part_of=` pair opening it, as `shipmill pr open --part-of` writes it; a person's by the
-    `read part_of=` of the reading bound to it (body_reading), a plain #N, as spec_refs reads a
-    spec pull request. A `Part of #N` line counts for nothing"""
-    body = str(data.get("body") or "")
-    if item_marks.signed(body):
-        own = item_marks.part_of(body)
-        return set() if own is None else {own}
-    reading = body_reading(thread, bot_login)
-    ref = None if reading is None else reading.values.get("part_of")
-    return {ref.number} if isinstance(ref, model.ItemRef) and ref.repo == item_marks.HOME else set()
-
-
-Issues = dict[int, dict[str, Any] | None]  # the named issues' threads, by number (None: no such issue)
-
-
-def threads_of(
-    data: dict[str, Any], number: int, repo: str | None, bot_login: str | None = None
-) -> tuple[dict[str, Any], Issues]:
-    """The pull request's thread and then, in one more GraphQL read, the threads of the issues it
-    names (named_issues, which reads GitHub's closing references and the reading of a person's body
-    from the thread), with their labels (ISSUE_THREAD), which the veto (#1309), the answer (spec
-    055), and an issue's open question (#1942) read; without such an issue, pr_thread's read alone"""
-    thread = pr_thread(number, repo)
-    numbers = named_issues(data, number, thread, bot_login)
-    if not numbers:
-        return thread, {}
-    return thread, repository_of(numbers, number, repo, ISSUE_THREAD)[1]
-
-
-# a trusted veto of a decision taken at notify, not handled (D-48, #1309)
-VETOED = "vetoed by @{login} at {at}, not handled"
-# a thread cut off at the newest 100 comments, holding a veto its read can't place (#1330)
-VETO_CUT_OFF = (
-    "the thread of {where} is cut off at 100 comments: a veto in it can't be ruled out handled or not, "
-    "so a person looks"
-)
-
-
-def open_veto_in(ts: ModuleType, read: list[Any], bot_login: str | None, maintainers: Container[str]) -> bool:
-    """Whether a window of a thread's comments holds a veto (triage_state.py's vetoes_or_relays) that
-    no newer veto-handled marker by the --bot-login or an OWNER, MEMBER, or COLLABORATOR in it
-    answers: the decided marker may be older than the window, so such a veto may count (#1330)"""
-    veto, handled = -1, -1
-    for i, comment in enumerate(read):  # triage_state.py's Comment, the reading bound to each (spec 160)
-        handles = thread_marks.opens(comment.body, thread_marks.VETO_HANDLED)
-        if handles and ts.trusted(comment.login, comment.association, bot_login):
-            handled = i
-        elif item_rules.vetoes_or_relays(read[i], bot_login, maintainers):
-            veto = i
-    return veto > handled
-
-
-def vetoes_of(
-    data: dict[str, Any],
-    number: int,
-    thread: dict[str, Any],
-    issues: Issues,
-    bot_login: str | None,
-    maintainers: Container[str],
-) -> tuple[str, ...]:
-    """Each unhandled veto of a decision taken at notify on the pull request or on an issue it closes
-    (GitHub's closing references, closing_refs, or its title's keyword, title_closes), read as
-    triage_state.py reads VETOED (unhandled_veto): after the first decided marker by the --bot-login or
-    an OWNER, MEMBER, or COLLABORATOR, a comment by an OWNER, MEMBER, or COLLABORATOR other than the
-    --bot-login, without the agent marker, whose reading records `veto=yes` (spec 160 section 3), or
-    the --bot-login's relay of a veto naming a login in maintainers, as the relayed answer names one
-    (spec 055; D-103, #1482), with no newer veto-handled marker by such an author; a relayed veto's
-    line names the maintainer. The newest 100 comments of each are read, as for the answer; a thread
-    with older ones unread, where unhandled_veto finds none but the window holds such a veto with no
-    newer veto-handled marker, fails closed with VETO_CUT_OFF, since its decided marker may be older
-    than the window (#1330)"""
-    ts = triage_state()
-    closes = {*ts.title_closes(str(data.get("title") or "")), *closing_refs(thread, number)}
-    nodes = [(f"#{number}", thread)]
-    for n in sorted(closes):
-        issue = issues.get(n)
-        if isinstance(issue, dict) and issue.get("__typename") == "Issue":
-            nodes.append((f"#{n}", issue))
-    found: list[str] = []
-    for where, node in nodes:
-        comments, whole = comments_of(node, where)
-        read = item_rules.comment_tuples(node, bot_login)
-        at = item_rules.unhandled_veto(read, bot_login, maintainers)
-        if at is not None:
-            when = moment(comments[at]["createdAt"], f"a comment of {where}'s createdAt")
-            stamp = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: UP017 (3.10)
-            who = item_rules.relayed_veto(read[at], bot_login, maintainers) or read[at].login
-            found.append(Reason(Code.VETO_OPEN, VETOED.format(login=who, at=stamp)))
-        elif not whole and open_veto_in(ts, read, bot_login, maintainers):
-            found.append(Reason(Code.VETO_CUT_OFF, VETO_CUT_OFF.format(where=where)))
-    return tuple(found)
-
-
-def unread_of(
-    data: dict[str, Any],
-    number: int,
-    thread: dict[str, Any],
-    issues: Issues,
-    bot_login: str | None,
-    recorded: Callable[[], Sequence[datetime]] = tuple,
-) -> tuple[str, ...]:
-    """S-160-13, S-160-14 (spec 160 section 3): the pull request, and each issue it closes or builds
-    part of (named_issues), whose texts the prose rule reads MARKER_MALFORMED or UNREAD: a
-    marker line of shipmill's own that breaks the grammar, or a trusted person's text (its body or
-    a comment, the --bot-login's without the agent marker where no App is set) with no reading
-    bound to it. Each holds the pull request, `#N: unread: @alice's comment of 2026-12-15`, so no
-    answer, veto or hold a person wrote is merged past before triage reads it. The newest 100
-    comments of each are read, from the thread the veto reads; a thread with older comments than
-    those holds it too (UNREAD_CUT_OFF), since an unread comment among them can't be ruled out.
-    S-160-33, S-160-34 (D-199): a legacy text of shipmill's own holds it too (LEGACY_TEXT): on an
-    issue it names until a newer verdict pair of shipmill's own there, on the pull request until a
-    newer review record by the --bot-login (``recorded``, read only then)"""
-    repo = str(dig_repo(thread, number))
-    nodes = [(number, thread)]
-    for n in named_issues(data, number, thread, bot_login):
-        issue = issues.get(n)
-        if isinstance(issue, dict) and issue.get("__typename") == "Issue":
-            nodes.append((n, issue))
-    found: list[str] = []
-    for n, node in nodes:
-        _, whole = comments_of(node, f"#{n}")
-        texts = readings.node_texts(node, repo, bot_login)
-        lift = None if n == number else readings.ISSUE_LIFT
-        held = readings.item_rule_of(texts, bot_login, lift=lift)
-        if held is not None and held.state == model.LEGACY and n == number:
-            held = readings.item_rule_of(texts, bot_login, lift=lift, lifted=recorded())
-        if held is not None:
-            found.append(Reason(PROSE_CODES[held.state], f"#{n}: {held.note}"))
-        if not whole:
-            found.append(Reason(Code.UNREAD_TEXT, UNREAD_CUT_OFF.format(where=f"#{n}")))
-    return tuple(found)
-
-
-# The gate's code for each state the prose rule holds a pull request or its issue with (spec 160)
-PROSE_CODES = {
-    model.MARKER_MALFORMED: Code.MARKER_MALFORMED,
-    model.UNREAD: Code.UNREAD_TEXT,
-    model.LEGACY: Code.LEGACY_TEXT,
-}
-
-
-def recorded_at(number: int, repo: str | None, bot_login: str | None) -> tuple[datetime, ...]:
-    """S-160-33: when each review record of shipmill's own on the pull request was submitted, the
-    review pair opening it (review_marks.verdict): by the --bot-login where it is given, else one
-    carrying the agent marker by a trusted person, not a Bot (D-16, D-62 without the App: sessions
-    write as the maintainer); one read of
-    its reviews"""
-    bot = None if bot_login is None else bot_login.lower()
-    found = []
-    for review in reviews_of(number, repo):
-        login = str((review.get("user") or {}).get("login") or "").lower()
-        body = str(review.get("body") or "")
-        # without the App, a session writes as a trusted person (D-16, D-62): an outsider's or a
-        # Bot's marked review is no record of shipmill's own, as record_of reads it
-        user = review.get("user") or {}
-        person = user.get("type") != "Bot" and author_rules.trusted(
-            str(review.get("author_association")), user.get("login")
-        )
-        own = (person and agent_marker.carries(body)) if bot is None else login == bot
-        if not own or review_marks.verdict(body) is None:
-            continue
-        submitted = review.get("submitted_at")
-        if isinstance(submitted, str) and submitted:
-            found.append(moment(submitted, f"a review of #{number}'s submitted_at"))
-    return tuple(found)
-
-
-# A thread past the newest 100 comments the gate reads: an older comment no reading covers can't be
-# ruled out, so it holds the pull request until a person looks (S-160-13, fail closed)
-UNREAD_CUT_OFF = "{where} has more than 100 comments; only the newest 100 were read"
-
-
-def dig_repo(thread: dict[str, Any], number: int) -> str:
-    """The pull request's repo, owner/name, as its thread's read gives it (PULL_FACT_FIELDS)"""
-    found = thread.get("repository")
-    name = found.get("nameWithOwner") if isinstance(found, dict) else None
-    if not isinstance(name, str) or name.count("/") != 1:
-        raise GateError(f"the thread of #{number} names no repository: {found!r}")
-    return name
-
-
-def comments_of(node: dict[str, Any], where: str) -> tuple[list[dict[str, Any]], bool]:
-    """A thread's comments, oldest first, and whether they are all of them"""
-    comments = node.get("comments")
-    nodes = comments.get("nodes") if isinstance(comments, dict) else None
-    info = comments.get("pageInfo") if isinstance(comments, dict) else None
-    if not isinstance(nodes, list) or not isinstance(info, dict):
-        raise GateError(f"the comments of {where} are not {{nodes, pageInfo}}: {comments!r}")
-    for comment in nodes:
-        if not isinstance(comment, dict) or not all(isinstance(comment.get(k), str) for k in ("body", "createdAt")):
-            raise GateError(f"a comment of {where} is not {{body, createdAt}}: {comment!r}")
-    return nodes, info.get("hasPreviousPage") is False
-
-
-# spec 085: the comments whose first line gives an issue's allowed files, and the gate's lines for them
-ALLOWING = ("Triage: **implement**", "Proposed plan:")
-FILES_SHOWN = 20  # the outside paths printed one a line; the rest are counted
-OUTSIDE = "{path} is outside what {issues} {verb}"
-OUTSIDE_MORE = "and {more} more outside the allowed files"
-CHANGED_SINCE = ", and changed since the answer at {sha7}"  # S-085-14, D-131: why it asks again
-FILES_UNREAD = "#{issue}'s allowed files can't be read: {why}"
-FILES_CUT_OFF = "the thread of #{issue} is cut off at 100 comments: its allowed files can't be read, so a person looks"
-FILES_EDITED = "the allowance on #{issue} changed after this pull request opened"  # S-085-13, D-106
-
-
-@dataclass(frozen=True)
-class Allowance:
-    """What an issue lets an agent's pull request change (spec 085): the paths of its counting
-    comment's `Files:` lines, None when it declares no allowance, or the line saying why they can't
-    be read, which holds the pull request (fail closed)"""
-
-    issue: int
-    paths: tuple[str, ...] | None = None
-    unread: str = ""
-
-
-def allowance(node: object, issue: int, opened: datetime, bot_login: str | None) -> Allowance:
-    """Issue's allowed files, read from its thread as GraphQL gives it (THREAD): the newest comment
-    whose first line past its leading marker lines (allowing_line) starts `Triage: **implement**` or
-    `Proposed plan:`, by the --bot-login or an
-    OWNER, MEMBER, or COLLABORATOR (retro.py's trusted), created before the pull request opened
-    (opened). Each of its lines outside a fence that starts `Files:`, after an optional list bullet,
-    adds its backticked paths (metrics.py's FILES_LINE and BACKTICKED, the plan's reading); such a
-    line naming no path, or an empty, absolute, or `..` one, can't be read. A counting comment with
-    no `Files:` line, no counting comment, or a number that is no issue declares none, save a thread
-    cut off at its newest 100 comments with no counting comment among them, which can't be read.
-    A counting comment edited when or after the pull request opened (its lastEditedAt; absent or
-    null, never edited) holds it with FILES_EDITED, whatever the edit says (S-085-13, D-106)"""
-    if not isinstance(node, dict) or node.get("__typename") != "Issue":
-        return Allowance(issue)
-    rt = retro()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    comments, whole = comments_of(node, f"#{issue}")
-    counting = [
-        c
-        for c in comments
-        if allowing_line(c["body"]).startswith(ALLOWING)
-        and rt.trusted(c, bots)
-        and moment(c["createdAt"], f"a comment of #{issue}'s createdAt") < opened
-    ]
-    if not counting:
-        cut_off = Reason(Code.ALLOWANCE_CUT_OFF, FILES_CUT_OFF.format(issue=issue))
-        return Allowance(issue) if whole else Allowance(issue, unread=cut_off)
-    if any(edited_since(c, issue, opened) for c in counting):
-        return Allowance(issue, unread=Reason(Code.ALLOWANCE_EDITED, FILES_EDITED.format(issue=issue)))
-    paths, why = files_lines(counting[-1]["body"])
-    if why:
-        return Allowance(issue, unread=Reason(Code.ALLOWANCE_UNREADABLE, FILES_UNREAD.format(issue=issue, why=why)))
-    return Allowance(issue, paths)
-
-
-def files_lines(body: str) -> tuple[tuple[str, ...] | None, str]:
-    """The allowed files a counting comment's body names, and why they can't be read ("" when
-    they can): each of its lines outside a fence that starts `Files:`, after an optional list
-    bullet (metrics.py's FILES_LINE), adds its backticked paths (BACKTICKED); the first such line
-    files_problem refuses gives the why. None with no `Files:` line. shipmill gh's write-side check
-    reads a verdict by it too, before it is posted (#2708)"""
-    paths: list[str] = []
-    count = 0
-    for line in unfenced(body):
-        found = FILES_LINE.match(line)
-        if found is None:
-            continue
-        count += 1
-        named = BACKTICKED.findall(found.group("paths"))
-        why = files_problem(named)
-        if why:
-            return None, why
-        paths += named
-    return (tuple(paths) if count else None), ""
-
-
-def allowing_line(body: str) -> str:
-    """The line of a comment ALLOWING is matched against: its first line past the leading
-    `<!-- shipmill:... -->` marker lines (marker_text.marker_line), each with the visible line
-    right above it (spec 160), so a `Proposed plan:` written under the needs-decision pair, as
-    `shipmill triage verdict plan` writes it, counts (#1594); a marker after text, or another HTML
-    comment, is the line itself"""
-    lines = body.lstrip().split("\n")
-    lead = 0
-    while lead < len(lines):
-        if marker_text.marker_line(lines[lead]):
-            lead += 1
-        elif lead + 1 < len(lines) and lines[lead].strip() and marker_text.marker_line(lines[lead + 1]):
-            lead += 2  # a marker's visible line, then the marker
-        else:
-            break
-    first: str = retro().first_line("\n".join(lines[lead:]))
-    return first
-
-
-def edited_since(comment: dict[str, Any], issue: int, opened: datetime) -> bool:
-    """Whether comment was edited when or after the pull request opened: its lastEditedAt, which
-    THREAD asks and GitHub gives as null for a comment never edited; a value that is no timestamp
-    stops the gate"""
-    raw = comment.get("lastEditedAt")
-    return raw is not None and moment(raw, f"a comment of #{issue}'s lastEditedAt") >= opened
-
-
-def files_problem(named: list[str]) -> str:
-    """Why a `Files:` line's backticked paths can't be read, or "" when they can"""
-    if not named:
-        return "`Files:` names no path in backticks"
-    for path in named:
-        if not path.strip():
-            return "`Files:` names an empty path"
-        if path.startswith("/"):
-            return f"`Files:` names an absolute path, `{path}`"
-        if ".." in path:
-            return f"`Files:` names a path holding `..`, `{path}`"
-    return ""
-
-
-# #1943: an agent branch's name, <prefix>/<N>-<slug> (D-91's shape, such as fix/1943-y), names issue N
-BRANCH_ISSUE = re.compile(r"[A-Za-z0-9._-]+/([1-9][0-9]*)-[A-Za-z0-9._-]+")
-
-
-def branch_issue(thread: dict[str, Any], number: int) -> int | None:
-    """The issue the pull request's head branch names, `<prefix>/<N>-<slug>` (BRANCH_ISSUE), from its
-    headRefName, which pull_field asks and GitHub answers whenever asked: a thread without the field
-    (a read that didn't ask it), a name of another shape, or the pull request's own number names
-    none, and a name that is no string stops the gate (#1943)"""
-    if "headRefName" not in thread:
-        return None
-    name = thread["headRefName"]
-    if not isinstance(name, str):
-        raise GateError(f"#{number}'s headRefName is not a branch name: {name!r}")
-    found = BRANCH_ISSUE.fullmatch(name)
-    if found is None:
-        return None
-    issue = int(found.group(1))
-    return issue if issue <= GRAPHQL_INT and issue != number else None
-
-
-def scoped_issues(data: dict[str, Any], number: int, thread: dict[str, Any], bot_login: str | None) -> list[int]:
-    """The issues whose allowed files hold the pull request (spec 085): those it closes or builds
-    part of (named_issues) and the one its head branch names (branch_issue), whatever the body
-    links, so a body edited to drop its link drops no hold (#1943)"""
-    named = named_issues(data, number, thread, bot_login)
-    extra = branch_issue(thread, number)
-    return named if extra is None or extra in named else sorted({*named, extra})
-
-
 def with_branch_issue(
     data: dict[str, Any], number: int, repo: str | None, thread: dict[str, Any], issues: Issues
 ) -> Issues:
@@ -3354,30 +1305,6 @@ def with_branch_issue(
     return {**issues, **issues_of([extra], number, repo, ISSUE_BODY)[1]}
 
 
-@dataclass(frozen=True)
-class Outside:
-    """The changed paths no declared allowance covers (spec 085), and the issues declaring one"""
-
-    paths: tuple[str, ...]
-    issues: tuple[int, ...]
-
-    def lines(self, lifted: Container[str] = (), answered: str | None = None) -> tuple[str, ...]:
-        """A files: line for each path not lifted, naming every issue that declares an allowance,
-        and, past an answer at the head answered, that the path changed since (S-085-14, D-131),
-        FILES_SHOWN of them, then how many more"""
-        kept = [path for path in self.paths if path not in lifted]
-        names = ", ".join(f"#{issue}" for issue in self.issues)
-        verb = "allows" if len(self.issues) == 1 else "allow"
-        tail = CHANGED_SINCE.format(sha7=answered[:7]) if answered else ""
-        lines = [
-            Reason(Code.FILE_OUTSIDE, OUTSIDE.format(path=path, issues=names, verb=verb) + tail)
-            for path in kept[:FILES_SHOWN]
-        ]
-        if len(kept) > FILES_SHOWN:
-            lines.append(Reason(Code.FILE_OUTSIDE, OUTSIDE_MORE.format(more=len(kept) - FILES_SHOWN)))
-        return tuple(lines)
-
-
 def files_hold(
     data: dict[str, Any],
     number: int,
@@ -3387,114 +1314,12 @@ def files_hold(
     bot_login: str | None,
     base: Base,
 ) -> tuple[tuple[str, ...], Outside | None]:
-    """The files: lines of an agent's open pull request (spec 085), from the threads threads_of read
-    and with_branch_issue's: each scoped issue's (scoped_issues: named, or its branch's) allowance
-    that can't be read, else the changed paths outside the declared allowances (outside_of), with
-    those paths, which an answer may lift one by one (S-085-14, D-131); none when no scoped issue
-    declares one, and then the files aren't read"""
+    """The files: lines of an agent's open pull request (spec 085), by the allowances of its scoped_issues"""
     opened = moment(thread.get("createdAt"), f"#{number}'s createdAt")
-    found = [allowance(issues.get(n), n, opened, bot_login) for n in scoped_issues(data, number, thread, bot_login)]
-    unread = tuple(a.unread for a in found if a.unread)
-    if unread:
-        return unread, None
-    if all(a.paths is None for a in found):
-        return (), None
-    outside = outside_of(found, changed_paths(data, number, repo), base.fragments)
-    return (outside.lines() if outside else ()), outside
-
-
-def outside_of(allowances: Iterable[Allowance], changed: Iterable[str], fragments: str | None) -> Outside | None:
-    """Each changed path no declared allowance covers (metrics.py's covered: equal, under a path
-    ending in `/`, or a match by spec 061's grammar), a file directly inside the fragments folder
-    always covered, with every issue that declares one; None when none declares one"""
-    declared = [a for a in allowances if a.paths is not None]
-    if not declared:
-        return None
-    union = [p for a in declared for p in a.paths or ()]
-
-    def fragment(path: str) -> bool:
-        return fragments is not None and PurePosixPath(path).parent.as_posix() == fragments
-
-    outside = [path for path in dict.fromkeys(changed) if not covered(path, union) and not fragment(path)]
-    return Outside(tuple(outside), tuple(sorted(a.issue for a in declared)))
-
-
-# S-122-7, S-122-8, D-139: the files an approved spec its issue builds allows to its build
-SPEC_PATH = re.compile(r"docs/specs/[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md")
-NAMING_SECTIONS = frozenset({"Behaviour", "Acceptance criteria"})
-SECTION_HEADING = re.compile(r"^## (.+?)\s*$")
-GLOB_CHARS = ("*", "?", "[", "{")
-
-
-def spec_paths(text: str) -> list[str]:
-    """The relative paths a spec writes in code spans in its Behaviour or Acceptance criteria
-    section: a span with no white space or glob character that files_problem reads as a path, and
-    holds a `/` or ends in a file's extension (specs.py's EXTENSION); a folder, ending in `/`, is none"""
-    sp = specs_script()
-    section, lines = "", []
-    for line in text.splitlines():
-        heading = SECTION_HEADING.match(line)
-        if heading is not None:
-            section = heading.group(1)
-        elif section in NAMING_SECTIONS:
-            lines.append(line)
-    found = []
-    for _, span in sp.SPAN.findall("\n".join(lines)):
-        span = span.strip()
-        if not span or any(c.isspace() for c in span) or any(c in span for c in GLOB_CHARS):
-            continue
-        if files_problem([span]) or span.startswith("-") or span.endswith("/"):
-            continue
-        if "/" in span or sp.EXTENSION.match(span):
-            found.append(span)
-    return found
-
-
-NOT_TESTS = frozenset({"conftest.py", "__init__.py"})  # fixtures and package setup every test runs
-
-
-def is_test_file(path: str) -> bool:
-    """A test file (S-122-8): under a tests/ directory, or named test_* or *_test.*; never one
-    under .github/ (a workflow), nor a conftest.py or __init__.py, which other tests import"""
-    pure = PurePosixPath(path)
-    if pure.parts[0] == ".github" or pure.name in NOT_TESTS:
-        return False
-    return "tests" in pure.parts[:-1] or pure.name.startswith("test_") or pure.stem.endswith("_test")
-
-
-def proven_ids(text: str) -> set[str]:
-    """The criterion ids text's lines name as specs.py coverage reads a test's name or a
-    `proves:` line"""
-    sp = specs_script()
-    ids = set()
-    for pattern in (sp.PY_NAME, sp.GO_NAME, sp.RS_NAME):
-        ids |= {f"S-{int(m.group(2)):03d}-{int(m.group(3))}" for m in pattern.finditer(text)}
-    for m in sp.JS_NAME.finditer(text):
-        spec, k = (m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(6))
-        ids.add(f"S-{int(spec):03d}-{int(k)}")
-    for pattern in (sp.HASH_PROVES, sp.SLASH_PROVES):
-        for line in pattern.finditer(text):
-            ids |= {f"S-{int(a):03d}-{int(b)}" for a, b in sp.PROVEN_ID.findall(line.group(1))}
-    return ids
-
-
-def issue_builds(node: dict[str, Any], bot_login: str | None) -> str | None:
-    """The spec file an issue builds part of (S-122-7, #3039): the `item builds=` pair opening
-    shipmill's own body (D-62, the App's where a --bot-login names it), or the `read builds=`
-    reading bound to a person's body at its edited time, so an edit after the reading binds none;
-    never a path its prose names. None for any other issue, or a path that is no spec file"""
-    texts = readings.node_texts(node, item_marks.HOME, bot_login)
-    body = next((text for text in texts if text.of.id is None), None)
-    if body is None:
-        return None
-    if body.own:
-        found = item_marks.of_text(body)
-        path = None if found is None else found.builds
-    else:
-        reading = readings.body_reading(texts)
-        named = None if reading is None else reading.values.get("builds")
-        path = named.text if isinstance(named, model.Token) else None
-    return path if path is not None and SPEC_PATH.fullmatch(path) else None
+    nodes = {n: issues.get(n) for n in scoped_issues(data, number, thread, bot_login)}
+    changed = functools.partial(changed_paths, data, number, repo)
+    ask = f"{shipmill.UVX} decision ask {number} --to <maintainer> --zone {gate_answer.SCOPE}"
+    return gate_files.files_hold(nodes, opened, changed, base.settings.fragments, bot_login, ask)
 
 
 def spec_allowed(
@@ -3506,95 +1331,18 @@ def spec_allowed(
     checkout: str,
     bot_login: str | None,
 ) -> Outside:
-    """outside without the paths an approved spec allows its build (S-122-7, S-122-8, D-139): for
-    each scoped issue that builds a spec file (issue_builds) whose text on origin/<base> says
-    `status: approved` or `status: built`, each path its Behaviour or Acceptance criteria name in a
-    code span (spec_paths), covered as an allowed path is, and a test file whose own change adds a
-    test named for one of its criteria. A head the checkout can't read lifts no test file"""
+    """outside without the paths an approved spec on origin/<base> allows its build (S-122-7, S-122-8). A
+    head the checkout can't read lifts no test file"""
     base_ref = base_of(data, checkout)
     read = file_in(checkout)
-    named: list[str] = []
-    criteria: set[str] = set()
-    sp = specs_script()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    for n in scoped_issues(data, number, thread, bot_login):
-        node = issues.get(n)
-        if not isinstance(node, dict) or node.get("__typename") != "Issue":
-            continue
-        # an outsider's body widens nothing, read or not (S-085-13's reading, D-106)
-        if not retro().trusted(node, bots):
-            continue
-        spec = issue_builds(node, bot_login)
-        if spec is not None:
-            text = read(base_ref, spec)
-            if text is None or spec_status(text) not in APPROVED_STATUSES:
-                continue
-            named += spec_paths(text)
-            spec_id = f"S-{int(spec.split('/')[-1].split('-')[0]):03d}"
-            for line in text.splitlines():
-                found = sp.CRITERION.match(line)
-                if found is not None and f"S-{found.group(1)}" == spec_id:
-                    criteria.add(f"{spec_id}-{int(found.group(2))}")
-    if not named and not criteria:
-        return outside
-    own: list[dict[bytes, LineChange] | None] = []
+    own = functools.cache(lambda: own_lines(checkout, base_ref, str(data["headRefOid"])) or {})
 
-    def proves(path: str) -> bool:
-        if not criteria or not is_test_file(path):
-            return False
-        if not own:
-            own.append(own_lines(checkout, base_ref, str(data["headRefOid"])))
-        lines = own[0]
-        change = lines.get(diff_key(path)) if lines is not None else None
-        if change is None:
-            return False
-        added = b"\n".join(change[2]).decode("utf-8", "replace")
-        return bool(proven_ids(added) & criteria)
+    def added(path: str) -> str:
+        change = own().get(patch.diff_key(path))
+        return "" if change is None else b"\n".join(change[2]).decode("utf-8", "replace")
 
-    kept = tuple(p for p in outside.paths if not covered(p, named) and not proves(p))
-    return Outside(kept, outside.issues)
-
-
-def files_outside(allowances: Iterable[Allowance], changed: Iterable[str], fragments: str | None) -> tuple[str, ...]:
-    """outside_of's files: lines, FILES_SHOWN of them, then how many more"""
-    outside = outside_of(allowances, changed, fragments)
-    return outside.lines() if outside else ()
-
-
-def changed_paths(data: dict[str, Any], number: int, repo: str | None) -> tuple[str, ...]:
-    """Every path the pull request changes, past gh pr view's first hundred too, and each renamed
-    file's old path, from the files API (spec 085)"""
-    data["files"] = all_files(data, number, repo)
-    if "previous" not in data:
-        data["statuses"] = files_api(data, number, repo)
-    return (*data["files"], *data["previous"])
-
-
-# #1767: the gate's line for a plan that misses the goals its issue's triage verdict serves
-SERVES_MISSED = "`Serves:` names {serves}, but the triage verdict on #{issue} serves {goals}: name one of its goals"
-
-
-def verdict_goals(node: object, issue: int, opened: datetime, bot_login: str | None) -> tuple[str, ...]:
-    """The goals issue's triage verdict serves (#1767), read from its thread as GraphQL gives it
-    (THREAD): the newest comment a verdict pair opens (spec 160, `verdicts`), by the --bot-login or
-    an OWNER, MEMBER, or COLLABORATOR (retro.py's trusted), created before the pull request opened,
-    the allowance's newest-wins rule (spec 085, D-106); the goal ids its marker's `serves` names.
-    None without such a comment (a thread cut off at 100 comments with none among them too), a
-    verdict naming no goal (a bug fix), or a number that is no issue: the plan is then read as
-    before"""
-    if not isinstance(node, dict) or node.get("__typename") != "Issue":
-        return ()
-    rt = retro()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    comments, _ = comments_of(node, f"#{issue}")
-    found = [
-        read
-        for c in comments
-        if (read := verdicts.read(c["body"], verdicts.REPO)) is not None
-        and rt.trusted(c, bots)
-        and moment(c["createdAt"], f"a comment of #{issue}'s createdAt") < opened
-    ]
-    return tuple(goal.goal for goal in found[-1].serves) if found else ()
+    nodes = [issues.get(n) for n in scoped_issues(data, number, thread, bot_login)]
+    return gate_files.spec_allowed(outside, nodes, bot_login, functools.partial(read, base_ref), added)
 
 
 def serves_missed(
@@ -3604,217 +1352,45 @@ def serves_missed(
     issues: Issues,
     bot_login: str | None,
     ids: frozenset[str],
-) -> tuple[str, ...]:
-    """The refused: lines of an agent's pull request whose plan's `Serves:` names none of the goals
-    an issue's triage verdict serves (verdict_goals) that the direction still lists (ids; a plan
-    can't name an unlisted one), one for each such issue it closes or builds part of, from the
-    threads threads_of read (#1767); none for a plan without one `Serves:` line, which
-    plan_problems refuses already"""
-    serves = plan_serves(str(data.get("body") or ""))
-    if serves is None:
-        return ()
-    named = {part.strip() for part in _QUALITY_IDS.sub(QUALITY_BAR, serves).split(",")}
+) -> tuple[Reason, ...]:
+    """The refused: lines of a plan that serves none of the goals its issues' verdicts name (#1767)"""
     opened = moment(thread.get("createdAt"), f"#{number}'s createdAt")
-    found: list[str] = []
-    for n in named_issues(data, number, thread, bot_login):
-        goals = tuple(g for g in verdict_goals(issues.get(n), n, opened, bot_login) if g in ids)
-        if goals and not named.intersection(goals):
-            missed = SERVES_MISSED.format(serves=serves, issue=n, goals=", ".join(goals))
-            found.append(Reason(Code.SERVES_OTHER_GOAL, missed))
-    return tuple(found)
-
-
-def newest_question(comments: list[dict[str, Any]], bots: frozenset[str]) -> int | None:
-    """The index of the newest needs-decision question, as retro.py reads one: it carries the
-    needs-decision marker, by an OWNER, MEMBER, or COLLABORATOR or the --bot-login"""
-    rt = retro()
-    for i in range(len(comments) - 1, -1, -1):
-        if is_question(comments[i]["body"]) and rt.trusted(comments[i], bots):
-            return i
-    return None
-
-
-# #1942: an issue the pull request names that waits on its needs-decision question holds it
-WAITS_ON_QUESTION = "#{issue} waits on its question"
-
-
-def label_names(node: dict[str, Any], where: str) -> model.Labels:
-    """An issue's labels, from its labels as ISSUE_THREAD asks them, which GitHub answers
-    whenever asked, compared case-blind as GitHub compares them (spec 151): a node without the
-    field (a read that didn't ask it) has none, and any other shape the gate can't read stops it"""
-    if "labels" not in node:
-        return model.Labels()
-    labels = node["labels"]
-    nodes = labels.get("nodes") if isinstance(labels, dict) else None
-    if not isinstance(nodes, list) or not all(
-        isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"] for n in nodes
-    ):
-        raise GateError(f"the labels of {where} are not {{nodes: [{{name}}]}}: {labels!r}")
-    return model.Labels.of(n["name"] for n in nodes)
-
-
-def open_questions(
-    data: dict[str, Any], number: int, issues: Issues, bot_login: str | None, maintainers: Container[str]
-) -> tuple[str, ...]:
-    """The needs-decision lines of a pull request, whoever opened it, naming each issue it closes or
-    builds part of (named_issues) that carries the needs-decision label (triage_state.py's
-    DECISION_LABEL) while its newest question (newest_question: by the --bot-login or an OWNER,
-    MEMBER, or COLLABORATOR) has no answer after it as retro.py's answers_at reads one (a trusted
-    person's reply, or the --bot-login's relay naming a maintainer), from the threads threads_of
-    read (#1942). A thread cut off at 100 comments with no question among them holds it too, since
-    its question may be older; an issue without the label, or a number that is no issue, holds
-    nothing. Only the answer on that issue, or the label coming off, lifts it: an answer on the pull
-    request doesn't"""
-    rt = retro()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    label = item_rules.DECISION_LABEL
-    found: list[str] = []
-    for n in sorted(issues):  # threads_of read the named issues' threads (named_issues)
-        node = issues.get(n)
-        if not isinstance(node, dict) or node.get("__typename") != "Issue":
-            continue
-        if label not in label_names(node, f"#{n}"):
-            continue
-        comments, whole = comments_of(node, f"#{n}")
-        read = rt.readings_of(comments, bots)
-        comments = rt.live(comments, bots)
-        asked = newest_question(comments, bots)
-        if asked is None:
-            if not whole:
-                found.append(WAITS_ON_QUESTION.format(issue=n))
-            continue
-        if rt.answered_before(comments, asked, bots, maintainers, read=read) is not None:
-            continue  # D-182: it asks again what the maintainer already answered
-        question = rt.comment_id(comments[asked])
-        if rt.newest_answer_at(comments[asked + 1 :], bots, maintainers, question, read=read) is None:
-            found.append(WAITS_ON_QUESTION.format(issue=n))
-    return tuple(found)
-
-
-def issue_question(
-    data: dict[str, Any],
-    number: int,
-    repo: str | None,
-    bots: frozenset[str],
-    thread: dict[str, Any],
-    bot_login: str | None,
-    issues: Issues | None = None,
-) -> tuple[list[dict[str, Any]], int, Mapping[int, Any]] | None:
-    """The newest question on an issue the pull request names (named_issues: it closes it, or builds
-    part of it), with that issue's comments and the reading bound to each of its whole thread
-    (retro.py's readings_of): one GraphQL read, or none when issues holds threads_of's read of them;
-    None without one"""
-    numbers = named_issues(data, number, thread, bot_login)
-    if not numbers:
-        return None
-    nodes = issues_of(numbers, number, repo, THREAD)[1] if issues is None else issues
-    newest: tuple[datetime, list[dict[str, Any]], int, Mapping[int, Any]] | None = None
-    for n in numbers:
-        node = nodes.get(n)
-        if not isinstance(node, dict) or node.get("__typename") != "Issue":
-            continue
-        comments, _ = comments_of(node, f"#{n}")
-        read = retro().readings_of(comments, bots)
-        comments = retro().live(comments, bots)
-        asked = newest_question(comments, bots)
-        if asked is None:
-            continue
-        at = moment(comments[asked]["createdAt"], f"a comment of #{n}'s createdAt")
-        if newest is None or at > newest[0]:
-            newest = (at, comments, asked, read)
-    return None if newest is None else (newest[1], newest[2], newest[3])
-
-
-def asked_at(question: str) -> str | None:
-    """The full head a question names in its needs-decision marker's head key; None without one
-    (S-055-5): a commit's date is its author's to set, a force-push's beforeCommit may be a head
-    pushed after the answer, and a 7-hex prefix can be matched by a commit made to order, so none
-    of them names what was answered"""
-    return question_family.head(question)
-
-
-def takes_recommended_reply(said: str) -> bool:
-    """Whether an answer, as retro.py's answers_at gives it, takes the question's recommended
-    option (S-055-8, spec 160 section 4): a relay's option=1 (S-160-24) or a person's reading of
-    `question= option=1`, retro.py's takes; no reply's or question's text is read"""
-    return bool(retro().takes(said))
-
-
-def has_commit(checkout: str, sha: str) -> bool:
-    """Whether the checkout holds the commit, fetched from origin when it doesn't yet"""
-    if quiet(checkout, "cat-file", "-e", f"{sha}^{{commit}}") is not None:
-        return True
-    quiet(checkout, "fetch", "--quiet", "origin", sha)
-    return quiet(checkout, "cat-file", "-e", f"{sha}^{{commit}}") is not None
-
-
-def own_change(checkout: str, base_ref: str, sha: str, leaving: tuple[str, ...] = ()) -> str:
-    """The pull request's own change at a head: the patch from its merge-base with the base to it,
-    leaving out the files named"""
-    merge_base = git(checkout, "merge-base", base_ref, sha).strip()
-    paths = ("--", ".", *(f":(exclude,literal){path}" for path in leaving)) if leaving else ()
-    return git(checkout, "diff", "--no-color", "--no-ext-diff", merge_base, sha, *paths)
-
-
-def same_approval(checkout: str, base_ref: str, spec: str, answered: str, head: str) -> bool:
-    """specs.py same-approval (D-81): exit 0 covers the judged head, any other exit doesn't"""
-    cmd = [*SPECS_COMMAND, "same-approval", "--base", base_ref, spec, answered, head]
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=checkout).returncode == 0
-
-
-APPROVED_STATUSES = ("approved", "built")  # a spec whose Behaviour a change asks about (D-81, #1311)
-CHANGES_APPROVED = "{spec} changes approved Behaviour"
-# the sections filled in on an approved spec after its approval, which same-approval reads as a
-# change but which ask nothing here: Issues, by the split's docs PR (spec-gate.md, Split it, step 5),
-# and Verification, by the build PR beside its status: line (spec-gate.md, Verify the whole spec)
-FILLED_AFTER_APPROVAL = frozenset({"Issues", "Verification"})
-
-
-def modified_specs(data: dict[str, Any], number: int, repo: str | None) -> tuple[str, ...]:
-    """The spec files the PR modifies (the files API's `status: modified`), read as added_specs
-    reads the ones it adds, and from the same read"""
-    added_specs(data, number, repo)
-    statuses: dict[str, str] = data.get("statuses") or {}
-    return tuple(f for f, status in statuses.items() if status == "modified" and SPEC_PATH.fullmatch(f))
-
-
-def spec_status(text: str) -> str | None:
-    """A spec's status, its first `status: <word>` line, as specs.py reads it; None without one"""
-    for line in text.splitlines():
-        found = specs_script().STATUS.match(line)
-        if found is not None:
-            status: str = found.group(1)
-            return status
-    return None
+    nodes = {n: issues.get(n) for n in named_issues(data, number, thread, bot_login)}
+    return gate_plan.serves_missed(plan_serves(str(data.get("body") or "")), nodes, opened, bot_login, ids)
 
 
 def approved_edits(data: dict[str, Any], number: int, repo: str | None, checkout: str) -> list[str]:
-    """Each approved or built spec the PR changes past its format (D-81, #1311): for every spec file
-    it modifies whose text on origin/<base> says `status: approved` or `status: built`, specs.py
-    same-approval --base origin/<base> compares the PR's own change to it, base against head (the
-    merge-base as the answered head, whose own change is none). Exit 0, only format or the status:
-    line, keeps the verdict, and so does exit 1 when every section it names is Issues or
-    Verification, which the split's docs PR and the build PR fill in; any other section asks. An
-    approved spec the PR renames (the files API's previous_filename) asks by its old path, unread:
-    same-approval reads one path at both commits. A spec PR's added spec is spec_problems'"""
+    """Each approved or built spec on origin/<base> the PR changes past its format (D-81, #1311), as specs.py
+    same-approval compares its own change to it, base against head (the merge-base as the answered head,
+    whose own change is none): exit 1 asks (D-233)"""
     approved, moved = approved_on_base(data, number, repo, checkout)
-    found = [CHANGES_APPROVED.format(spec=s) for s in moved]
     if not approved:
-        return found
+        return gate_specs.approved_edits((), moved, lambda spec: False)
     base_ref = base_of(data, checkout)
     head = str(data["headRefOid"])
     if not has_commit(checkout, head):
-        raise GateError(f"#{number}'s head {head[:7]} is not in {checkout}: run `git -C {checkout} fetch origin`")
+        fetch = f"git -C {checkout} fetch origin refs/pull/{number}/head"  # a fork's head is on no branch (#3260)
+        raise GateError(f"#{number}'s head {head[:7]} is not in {checkout}: run `{fetch}`")
     merge_base = git(checkout, "merge-base", base_ref, head).strip()
-    for spec in approved:
+
+    def changed(spec: str) -> bool:
         cmd = [*SPECS_COMMAND, "same-approval", "--base", base_ref, spec, merge_base, head]
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=checkout)
         if proc.returncode not in (0, 1):
             raise GateError(f"specs.py same-approval {spec} failed for #{number}: {proc.stderr.strip()}")
-        sections = {line[3:].strip() for line in proc.stdout.splitlines() if line.startswith("## ")}
-        if proc.returncode == 1 and not sections <= FILLED_AFTER_APPROVAL:
-            found.append(CHANGES_APPROVED.format(spec=spec))
-    return found
+        return proc.returncode == 1
+
+    return gate_specs.approved_edits(approved, moved, changed)
+
+
+def changes_approved(spec: str) -> str:
+    """The ask of an approved spec changed past its format, as approved_edits words it"""
+    return CHANGES_APPROVED.format(spec=spec)
+
+
+def spec_paths_of(data: dict[str, Any]) -> tuple[str, ...]:
+    """The paths a spec's ask may name: every file the PR changes, and a renamed one's old path"""
+    return (*(data.get("files") or ()), *(data.get("previous") or ()))
 
 
 def approved_on_base(data: dict[str, Any], number: int, repo: str | None, checkout: str) -> tuple[list[str], list[str]]:
@@ -3833,711 +1409,17 @@ def approved_on_base(data: dict[str, Any], number: int, repo: str | None, checko
     return [s for s in candidates if approved(s)], [s for s in moved if approved(s)]
 
 
-def file_in(checkout: str) -> Callable[[str, str], str | None]:
-    """A reader of a file's text at a commit of the checkout, None when the commit hasn't it"""
-
-    def read(commit: str, path: str) -> str | None:
-        if quiet(checkout, "cat-file", "-e", f"{commit}:{path}") is None:
-            return None
-        return git(checkout, "show", f"{commit}:{path}")
-
-    return read
-
-
-def log_entries(text: str) -> dict[str, str]:
-    """A decisions log by entry: each `## D-n: <title>` heading's D-n to its lines, the heading's
-    included, and "" to the lines before the first; blank lines at either end of one dropped"""
-    found: dict[str, list[str]] = {"": []}
-    key = ""
-    for line in text.splitlines():
-        heading = specs_script().DECISION_HEADING.match(line)
-        if heading is not None:
-            key = f"D-{int(heading.group(1))}"
-            found.setdefault(key, [])  # an id twice reads as one entry of both: a change all the same
-        found[key].append(line.rstrip())
-    return {k: "\n".join(lines).strip("\n") for k, lines in found.items()}
-
-
-def renumbered(text: str, moved: dict[int, int]) -> str:
-    """text with each D-n moved names written as the D-n it moved to, in one pass; any other id
-    stays as written (a zero-padded D-01 too)"""
-    ids: re.Pattern[str] = specs_script().DECISION_ID
-    return ids.sub(lambda m: f"D-{moved[int(m.group(1))]}" if int(m.group(1)) in moved else m.group(0), text)
-
-
-def log_change(
-    read: Callable[[str, str], str | None], merge_base: str, sha: str, log: str, moved: dict[int, int]
-) -> dict[str, tuple[str | None, str | None]]:
-    """The pull request's own change to a decisions log at a head, by entry: each entry it adds,
-    edits, or removes, before and after, its text at the head with the D-n ids moved renumbered"""
-    before = log_entries(read(merge_base, log) or "")
-    after = log_entries(renumbered(read(sha, log) or "", moved))
-    return {k: (before.get(k), after.get(k)) for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
-
-
-def file_patches(patch: str) -> list[str]:
-    """A patch split by file, each piece from its `diff --git` line"""
-    return [piece for piece in re.split(r"(?m)^(?=diff --git )", patch) if piece]
-
-
-def without_index(piece: str) -> str:
-    """A file's patch without its `index <blob>..<blob>` line, which names the blobs' hashes"""
-    return re.sub(r"(?m)^index [0-9a-f]+\.\.[0-9a-f]+.*\n", "", piece, count=1)
-
-
-def same_patches(answered: str, head: str, moved: dict[int, int]) -> bool:
-    """Whether two own changes' patches are the same, file by file: byte for byte, or, for a text
-    file whose lines cite a D-n moved, the same once the answered side's ids are renumbered, the
-    index line aside (the renumbering changes the blob)"""
-    then, now = file_patches(answered), file_patches(head)
-    if len(then) != len(now):
-        return False
-    for before, after in zip(then, now, strict=True):
-        mapped = renumbered(before, moved)
-        if mapped == before or "\n@@ " not in mapped:  # nothing moved, or binary: byte for byte
-            if before != after:
-                return False
-        elif without_index(mapped) != without_index(after):
-            return False
-    return True
-
-
-def same_change(checkout: str, base_ref: str, answered: str, head: str, specs: tuple[str, ...]) -> bool:
-    """Whether the answered head's own change is the judged head's, each against its own merge-base:
-    a spec PR's spec files by same-approval (D-81), the decisions log by entry, every other file's
-    patch byte for byte, or, when main changed one of those files since, the judged head being what
-    git itself makes of the answered head on its new base (own_merge, #2074). A D-n the PR claims
-    (a heading its change to the log adds) renumbered by a
-    rebase (D-49) is format, matched by its title as same-approval matches it: the one id mapping
-    old to new is applied to the answered side's log and other files, so an entry that differs
-    only in its id, and the lines citing it, read the same, while a changed entry, a second new
-    one, or a line citing another decision differs; when main changed a file citing it too, git's
-    merge reads the same once the lines the PR added citing it are renumbered (#2389). A head the
-    checkout can't read isn't"""
-    if not has_commit(checkout, answered) or not has_commit(checkout, head):
-        return False
-    if not all(same_approval(checkout, base_ref, spec, answered, head) for spec in specs):
-        return False
-    sp, read = specs_script(), file_in(checkout)
-    answered_base = git(checkout, "merge-base", base_ref, answered).strip()
-    head_base = git(checkout, "merge-base", base_ref, head).strip()
-    moved = sp.renumbering(sp.claimed(answered_base, answered, read), sp.claimed(head_base, head, read))
-    logs = tuple(log.as_posix() for log in sp.DECISION_LOGS)
-    for log in logs:
-        if log_change(read, answered_base, answered, log, moved) != log_change(read, head_base, head, log, {}):
-            return False
-    leaving = (*specs, *logs)
-    if same_patches(
-        own_change(checkout, base_ref, answered, leaving), own_change(checkout, base_ref, head, leaving), moved
-    ):
-        return True
-    return own_merge(checkout, head_base, answered, head, leaving, moved)
-
-
-def own_merge(
-    checkout: str,
-    head_base: str,
-    answered: str,
-    head: str,
-    leaving: tuple[str, ...],
-    moved: dict[int, int] | None = None,
-) -> bool:
-    """Whether the judged head is what git itself makes of the answered head on the judged head's
-    base (#2074): `git merge-tree --write-tree` merges the answered head into head_base, the judged
-    head's merge-base with the base, without a conflict, and the tree it writes has every file as
-    the judged head has it, the files named aside, which same_change reads its own way. So a
-    rebase or a merge of the base that git did on its own keeps the same own change, whatever
-    main changed in the pull request's files since, and a line, a file, or a place in a file that
-    differs from git's merge doesn't. With moved, the D-n ids the rebase moved (D-49), two
-    things more read the same (#2389), since main took the id the PR claimed: a conflict only in
-    the files named, the decisions log both appended an entry to, and a file that differs from
-    git's merge only where a line the answered head's own change put there cites a moved id,
-    written there as the id it moved to (only_renumbered). Any other
-    conflict, which someone resolved (S-055-20's case), a git that can't write the tree (before
-    2.38), or any other failure reads as a difference. The names are read as bytes, as git wrote
-    them: quiet() strips white space, and a file named as one of the files named after a space
-    would pass for it"""
-    moved = moved or {}
-    aside = {path.encode() for path in leaving}
-    cmd = ["git", "-C", checkout, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
-    merging = subprocess.run([*cmd, head_base, answered], capture_output=True)
-    tree, *conflicted = merging.stdout.split(b"\0")
-    # a conflict only in the files same_change reads its own way, over a claim main took
-    spared = merging.returncode == 1 and bool(moved) and all(path in aside for path in conflicted if path)
-    if not tree or not (merging.returncode == 0 or spared):
-        return False
-    cmd = ["git", "-C", checkout, "diff", "--no-renames", "--name-only", "-z", tree.decode(), head]
-    differing = subprocess.run(cmd, capture_output=True)
-    if differing.returncode != 0:
-        return False
-    left = [path for path in differing.stdout.split(b"\0") if path and path not in aside]
-    if not left:
-        return True
-    if not moved:
-        return False
-    return all(only_renumbered(checkout, head_base, tree.decode(), head, path, moved) for path in left)
-
-
-# a hunk's first line removed and its lines removed, its first line added and its lines added
-Hunk = tuple[int, list[str], int, list[str]]
-HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-
-
-def hunks(checkout: str, old: str, new: str, path: bytes, lines_only: bool) -> list[Hunk] | None:
-    """The hunks of a text file's change from old to new, without context; None when git fails
-    or for a binary file, and, lines_only, for a file added, removed, or whose mode or newline at
-    its end changed, which no line pair shows"""
-    proc = subprocess.run(["git", "-C", checkout, *LINE_DIFF, old, new, "--", os.fsdecode(path)], capture_output=True)
-    if proc.returncode != 0:
-        return None
-    found: list[Hunk] = []
-    for raw in proc.stdout.split(b"\n"):
-        line = raw.decode(errors="surrogateescape")
-        if line.startswith(("Binary files ", "GIT binary patch")):
-            return None
-        if lines_only and line.startswith(("\\", *(mode.decode() for mode in MODE_LINES))):
-            return None
-        if line.startswith("@@ "):
-            header = HUNK_HEADER.match(line)
-            if header is None:
-                return None
-            found.append((int(header.group(1)), [], int(header.group(2)), []))
-        elif found and line.startswith("-"):
-            found[-1][1].append(line[1:])
-        elif found and line.startswith("+"):
-            found[-1][3].append(line[1:])
-    return found
-
-
-def only_renumbered(checkout: str, head_base: str, merged: str, head: str, path: bytes, moved: dict[int, int]) -> bool:
-    """Whether a file of the judged head differs from git's merge of the answered head (merged,
-    a tree) only by the moved D-n ids (#2389): each hunk of git diff between them removes lines
-    and adds as many, each the removed line with a moved id written as the id it moved to, and
-    every line removed is, by its place in merged, one git's merge put there over head_base: the
-    answered head's own. So a line of main's, such as one citing the D-n main took, renumbered,
-    even one written as a line of the PR's, a changed line beyond the id, a line citing another
-    decision, or a line more or fewer still differs"""
-    change = hunks(checkout, merged, head, path, lines_only=True)
-    own = hunks(checkout, head_base, merged, path, lines_only=False)
-    if not change or own is None:
-        return False
-    own_places = {start + i for _, _, start, added in own for i in range(len(added))}
-    for start, removed, _, added in change:
-        if len(removed) != len(added) or not {start + i for i in range(len(removed))} <= own_places:
-            return False
-        if any(renumbered(old, moved) != new or old == new for old, new in zip(removed, added, strict=True)):
-            return False
-    return True
-
-
-CARRIED = "answer carried over from {sha7}: only main's changes since"  # S-055-20, D-108
-# the change between two commits as lines, the hunks' positions and context left out
-LINE_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0")
-MODE_LINES = (b"new file mode ", b"deleted file mode ", b"old mode ", b"new mode ")
-LineChange = tuple[list[bytes], list[bytes], list[bytes]]  # a file's mode lines, lines removed, lines added
-
-
-def line_changes(checkout: str, old: str, new: str) -> dict[bytes, LineChange] | None:
-    """The lines git diff removes and adds from old to new, file by file (each file by its
-    `diff --git` line), with its mode lines, each list sorted, so where a hunk falls doesn't count;
-    a `\\ No newline at end of file` marker stays with its line. None when git fails, or for a
-    binary file, whose change no line shows (fail closed, D-108)"""
-    proc = subprocess.run(["git", "-C", checkout, *LINE_DIFF, old, new, "--"], capture_output=True)
-    if proc.returncode != 0:
-        return None
-    files: dict[bytes, LineChange] = {}
-    current: LineChange | None = None
-    last: list[bytes] | None = None  # the list the previous hunk line went to
-    hunk = False
-    for line in proc.stdout.split(b"\n"):
-        if line.startswith(b"diff --git "):
-            current, last, hunk = ([], [], []), None, False
-            files[line] = current
-        elif current is None:
-            if line:
-                return None  # output git didn't start with a file: not read
-        elif line.startswith(b"@@"):
-            hunk = True
-        elif not hunk:
-            if line.startswith((b"Binary files ", b"GIT binary patch")):
-                return None
-            if line.startswith(MODE_LINES):
-                current[0].append(line)
-        elif line.startswith((b"-", b"+")):
-            last = current[1] if line.startswith(b"-") else current[2]
-            last.append(line[1:])
-        elif line.startswith(b"\\") and last:
-            last[-1] += b"\n\\"
-    for change in files.values():
-        for lines in change:
-            lines.sort()
-    return files
-
-
-def main_change_only(checkout: str, base_ref: str, answered: str, head: str, specs: tuple[str, ...]) -> bool:
-    """Whether the change from the answered head to the judged head is exactly main's change
-    between their merge-bases with the base, file by file on the lines git diff removes and adds
-    (line_changes), and every spec named passes specs.py same-approval between the two heads
-    (S-055-20, D-108): a rebase that only resolved conflicts with main. same-approval alone
-    carries nothing, and a git read that fails, or a binary file, reads as a difference"""
-    if not has_commit(checkout, answered) or not has_commit(checkout, head):
-        return False
-    answered_base = quiet(checkout, "merge-base", base_ref, answered)
-    head_base = quiet(checkout, "merge-base", base_ref, head)
-    if not answered_base or not head_base:
-        return False
-    if not all(same_approval(checkout, base_ref, spec, answered, head) for spec in specs):
-        return False
-    ours = line_changes(checkout, answered, head)
-    return ours is not None and ours == line_changes(checkout, answered_base, head_base)
-
-
-# S-122-1, D-136: an answer carried over main's change and pins moved to the base's plugin version
-CARRIED_PINS = "answer carried over from {sha7}: only main's changes and pins moved to {version} since"
-PLUGIN_JSON = ".claude-plugin/plugin.json"
-PIN_TEXT = b"uvx shipmill" + b"=="  # split so the release stamp leaves it alone
-PIN = re.compile(re.escape(PIN_TEXT) + rb"([0-9A-Za-z.+-]+)")  # a pin: the text, then its version
-Block = tuple[list[bytes], list[bytes]]  # a hunk's change block: a run of removed lines, then of added
-LineBlocks = tuple[list[bytes], list[Block]]  # a file's mode lines and its change blocks, in order
-
-
-def plugin_version(checkout: str, commit: str) -> str | None:
-    """The version .claude-plugin/plugin.json names at commit; None when the file is missing,
-    isn't a JSON object, or names no version as a string"""
-    if quiet(checkout, "cat-file", "-e", f"{commit}:{PLUGIN_JSON}") is None:
-        return None
-    try:
-        found = json.loads(git(checkout, "show", f"{commit}:{PLUGIN_JSON}"))
-    except ValueError:
-        return None
-    version = found.get("version") if isinstance(found, dict) else None
-    return version if isinstance(version, str) and version else None
-
-
-def line_blocks(checkout: str, old: str, new: str) -> dict[bytes, LineBlocks] | None:
-    """The change from old to new file by file, as line_changes reads it but in order: each
-    file's mode lines and its change blocks, a block a run of removed lines followed directly by a
-    run of added lines; None when git fails, or for a binary file (fail closed)"""
-    proc = subprocess.run(["git", "-C", checkout, *LINE_DIFF, old, new, "--"], capture_output=True)
-    if proc.returncode != 0:
-        return None
-    files: dict[bytes, LineBlocks] = {}
-    current: LineBlocks | None = None
-    block: Block | None = None
-    last: list[bytes] | None = None
-    hunk = False
-    for line in proc.stdout.split(b"\n"):
-        if line.startswith(b"diff --git "):
-            current, block, last, hunk = ([], []), None, None, False
-            files[line] = current
-        elif current is None:
-            if line:
-                return None
-        elif line.startswith(b"@@"):
-            hunk, block = True, None
-        elif not hunk:
-            if line.startswith((b"Binary files ", b"GIT binary patch")):
-                return None
-            if line.startswith(MODE_LINES):
-                current[0].append(line)
-        elif line.startswith((b"-", b"+")):
-            removing = line.startswith(b"-")
-            if block is None or (removing and block[1]):  # a removed line after added ones starts a block
-                block = ([], [])
-                current[1].append(block)
-            last = block[0] if removing else block[1]
-            last.append(line[1:])
-        elif line.startswith(b"\\") and last:
-            last[-1] += b"\n\\"
-    return files
-
-
-def pin_pair(old: bytes, new: bytes, version: bytes) -> bool:
-    """Whether a removed and an added line are a pin pair (S-122-1): equal once each pin's
-    version is set aside, the same number of pins, at least one version moved, and every pin on
-    the added line naming version"""
-    before, after = PIN.findall(old), PIN.findall(new)
-    if not after or len(before) != len(after) or before == after:
-        return False
-    if PIN.sub(PIN_TEXT, old) != PIN.sub(PIN_TEXT, new):
-        return False
-    return all(v == version for v in after)
-
-
-def only_pins_left(blocks: list[Block], mains: LineChange, version: bytes) -> bool:
-    """Whether a file's change blocks are main's lines plus pin pairs: main's removed and added
-    lines are set aside first, each once, in order; every line left pairs at its offset in a
-    block whose runs have the same length with a line left on the other side as a pin pair"""
-    removed, added = Counter(mains[1]), Counter(mains[2])
-
-    def aside(lines: list[bytes], left: Counter[bytes]) -> list[bool]:
-        marks = []
-        for line in lines:
-            marks.append(left[line] > 0)
-            if left[line] > 0:
-                left[line] -= 1
-        return marks
-
-    marked = [(aside(r, removed), aside(a, added)) for r, a in blocks]
-    if +removed or +added:  # a line of main's change the change since doesn't carry
-        return False
-    for (r, a), (r_aside, a_aside) in zip(blocks, marked, strict=True):
-        for i, line in enumerate(r):
-            if r_aside[i]:
-                continue
-            if len(r) != len(a) or a_aside[i] or not pin_pair(line, a[i], version):
-                return False
-        for i in range(len(a)):
-            if not a_aside[i] and (len(r) != len(a) or r_aside[i]):
-                return False
-    return True
-
-
-def pins_moved(checkout: str, base_ref: str, answered: str, head: str, specs: tuple[str, ...]) -> str | None:
-    """The plugin version when the change from the answered head to the judged head is main's
-    change between their merge-bases plus pin pairs moving a pin to the version
-    .claude-plugin/plugin.json names at the judged head's merge-base, and every spec named passes
-    specs.py same-approval between the two heads (S-122-1, D-136); None otherwise: a line in no
-    pin pair, a pin moved to another version, a line moved, a binary file, a git read that fails,
-    a base with no plugin version"""
-    if not has_commit(checkout, answered) or not has_commit(checkout, head):
-        return None
-    answered_base = quiet(checkout, "merge-base", base_ref, answered)
-    head_base = quiet(checkout, "merge-base", base_ref, head)
-    if not answered_base or not head_base:
-        return None
-    version = plugin_version(checkout, head_base)
-    if version is None:
-        return None
-    if not all(same_approval(checkout, base_ref, spec, answered, head) for spec in specs):
-        return None
-    mains = line_changes(checkout, answered_base, head_base)
-    ours = line_blocks(checkout, answered, head)
-    if mains is None or ours is None or not set(mains) <= set(ours):
-        return None
-    for key, (modes, blocks) in ours.items():
-        main = mains.get(key, ([], [], []))
-        if sorted(modes) != main[0] or not only_pins_left(blocks, main, version.encode()):
-            return None
-    return version
-
-
-def pins_aside(lines: list[bytes]) -> list[bytes]:
-    """Lines with each pin's version set aside, sorted again"""
-    return sorted(PIN.sub(PIN_TEXT, line) for line in lines)
-
-
-def own_lines(checkout: str, base_ref: str, sha: str) -> dict[bytes, LineChange] | None:
-    """A head's own change as line_changes reads it, from its merge-base with the base; None when
-    git can't read it or a file is binary (fail closed)"""
-    if not has_commit(checkout, sha):
-        return None
-    merge_base = quiet(checkout, "merge-base", base_ref, sha)
-    return line_changes(checkout, merge_base, sha) if merge_base else None
-
-
-def diff_key(path: str) -> bytes:
-    """The `diff --git` line line_changes keys a file by, for a path git writes unquoted"""
-    return f"diff --git a/{path} b/{path}".encode()
-
-
-@dataclass(frozen=True)
-class Since:
-    """What changed from the answered head's own change to the judged head's, file by file on the
-    lines git diff removes and adds (line_changes), each against its own merge-base (S-085-14, D-131)"""
-
-    then: dict[bytes, LineChange]
-    now: dict[bytes, LineChange]
-
-    def same(self, path: str, pins: bool = False) -> bool:
-        """Whether both heads change path, and its own change is the same at both; with pins,
-        once each pin's version is set aside, for an answer carried over moved pins (S-122-3)"""
-        key = diff_key(path)
-        if key not in self.then or key not in self.now:
-            return False
-        then, now = self.then[key], self.now[key]
-        if pins:
-            pairs = zip(then[1:], now[1:], strict=True)
-            return then[0] == now[0] and all(pins_aside(a) == pins_aside(b) for a, b in pairs)
-        return then == now
-
-    def touched(self, path: str) -> bool:
-        """Whether the answered head's own change changes path (S-167-1): the file was in the
-        scope its answer accepted"""
-        return diff_key(path) in self.then
-
-
-def since(checkout: str, base_ref: str, answered: str, head: str) -> Since | None:
-    """Since between two heads, None when either can't be read"""
-    then, now = own_lines(checkout, base_ref, answered), own_lines(checkout, base_ref, head)
-    return None if then is None or now is None else Since(then, now)
-
-
-def acceptance(
-    data: dict[str, Any],
-    number: int,
-    repo: str | None,
-    bot_login: str | None,
-    checkout: str,
-    maintainers: Maintainers,
-    thread: dict[str, Any] | None = None,
-    issues: Issues | None = None,
-) -> Answer:
-    """Whether the maintainer's answer covers the judged head (spec 055), and, when it doesn't,
-    the needs-decision line that says why (None for no line), and whether it covers the head by
-    the head its question names or by its same change, which lifts every files: line of spec 085;
-    and the head the question of an answer that counts names, at which each files: line whose
-    file's own change is the same lifts (S-085-14, D-131): an answer on an issue before the pull
-    request opened covers every head for the other asks, as does one carried over a rebase
-    (S-055-20, D-108), and those lift a files: line only that way.
-    The newest question on the pull
-    request, else, for a pull request the --bot-login or an OWNER, MEMBER, or COLLABORATOR
-    opened, on an issue it closes or builds part of; its newest trusted answer, by
-    retro.py's newest_answer_at (a relay by the --bot-login counts when it names one of
-    maintainers, D-89, and no other comment than the question on its question=, #2625), so a
-    bare number after words takes the option and words after a bare number hold it again; a
-    relay out of its grammar not counted, `relay not counted: format`
-    (its relay marker's refused=, D-93, S-160-24); its whole reply taking the (recommended) option,
-    by takes_recommended_reply; given on an issue before the pull request opened, or at the
-    head the question names in full (its needs-decision marker's head key) or one whose own
-    change is the judged head's, or carried over from that head when the change since it is only
-    main's (main_change_only, S-055-20, D-108), the covered answer's line then CARRIED. Anything
-    else leaves the question open. A withdrawn question is skipped (retro.py's live), and a
-    question with no answer that asks again what an earlier one asked (retro.py's answered_before)
-    is judged by that question's answer when it covers the head (D-182, #2737). thread is the pull
-    request's, and issues the threads of the issues it names, when this pass already read them"""
-    rt = retro()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    thread = pr_thread(number, repo) if thread is None else thread
-    comments, whole = comments_of(thread, f"#{number}")
-    read = rt.readings_of(comments, bots)
-    comments = rt.live(comments, bots)  # D-182: a withdrawn question is skipped
-    asked = newest_question(comments, bots)
-    on_issue = False
-    if asked is None:
-        if not whole:
-            return Answer(False)  # its own question may be older than the comments read
-        if not rt.trusted(thread, bots):
-            return Answer(False)  # anyone may write `Fixes #N` in a body: an outsider's PR asks its own
-        found = issue_question(data, number, repo, bots, thread, bot_login, issues)
-        if found is None:
-            return Answer(False)
-        (comments, asked, read), on_issue = found, True
-    # D-182, #2737: a question asking again what the maintainer already answered, with no answer of
-    # its own, is judged by that answer when it covers the head; else the open question stands
-    before = rt.answered_before(comments, asked, bots, maintainers, read=read)
-    if before is not None:
-        judged = answer_to(
-            data, number, repo, checkout, thread, comments, before, on_issue, bot_login, maintainers, read
-        )
-        if judged.covered:
-            return judged
-    return answer_to(data, number, repo, checkout, thread, comments, asked, on_issue, bot_login, maintainers, read)
-
-
-def answer_to(
-    data: dict[str, Any],
-    number: int,
-    repo: str | None,
-    checkout: str,
-    thread: dict[str, Any],
-    comments: list[dict[str, Any]],
-    asked: int,
-    on_issue: bool,
-    bot_login: str | None,
-    maintainers: Maintainers,
-    read: Mapping[int, Any],
-) -> Answer:
-    """acceptance's reading of the answer to the question at asked in comments (live's, on the
-    pull request, or on the issue it names when on_issue), as acceptance says; read is the
-    reading bound to each comment of the whole thread (retro.py's readings_of)"""
-    rt = retro()
-    bots = frozenset({bot_login}) if bot_login else frozenset()
-    later = comments[asked + 1 :]
-    # #2625: a relay naming another comment than the question, by its question=, answers it not
-    answer = rt.newest_answer_at(later, bots, maintainers, rt.comment_id(comments[asked]), read=read)
-    if answer is None:
-        return Answer(False)
-    index = answer[0]
-    refused = rt.relay_refused(later[index], bots)  # S-160-24: the relay marker's refused=
-    if refused is not None:
-        return Answer(False, Reason(Code.RELAY_UNCOUNTED, RELAY_NOT_COUNTED.format(reason=refused)))
-    if not takes_recommended_reply(answer[1]):
-        return Answer(False, Reason(Code.ANSWER_NOT_RECOMMENDED, NOT_RECOMMENDED))
-    head = str(data["headRefOid"])
-    answered = asked_at(comments[asked]["body"])
-
-    def covers_head() -> bool:
-        if answered is None:
-            return False
-        if answered == head:
-            return True
-        return same_change(checkout, base_of(data, checkout), answered, head, added_specs(data, number, repo))
-
-    at = moment(later[index]["createdAt"], f"the answer on #{number}'s createdAt")
-    if on_issue and at < moment(thread.get("createdAt"), f"#{number}'s createdAt"):
-        # given before the pull request opened: it covers every head for the other asks, and a
-        # files: line by the head its question names (S-085-14, D-131)
-        return Answer(True, None, covers_head(), answered)
-    if answered is None:
-        return Answer(False, Reason(Code.QUESTION_NO_HEAD, NO_HEAD))
-    if covers_head():
-        return Answer(True, None, True, answered)
-    specs = added_specs(data, number, repo)
-    base_ref = base_of(data, checkout)
-    edited, moved = approved_on_base(data, number, repo, checkout)
-    if not moved and main_change_only(checkout, base_ref, answered, head, (*specs, *edited)):
-        # S-055-20, D-108: it lifts the other asks, and a files: line by its file (S-085-14, D-131)
-        return Answer(True, CARRIED.format(sha7=answered[:7]), False, answered)
-    version = None if moved else pins_moved(checkout, base_ref, answered, head, (*specs, *edited))
-    if version is not None:
-        # S-122-1, D-136: main's change and pins moved to the plugin version: every ask, as above
-        return Answer(True, CARRIED_PINS.format(sha7=answered[:7], version=version), False, answered, True)
-    differs = Reason(Code.ANSWER_DIFFERS, DIFFERS.format(sha7=answered[:7]))
-    return Answer(False, differs, False, answered, question=str(comments[asked]["body"]))
-
-
-# S-122-10, D-140: an answer that doesn't cover the judged head still lifts a spec's asks there
-SAME_ASKED = "answer carried over from {sha7}: the asked files' own change is the same"
-# S-167-1, D-221: a scope answer lifts the files: line of a file its head touched once the judged
-# head's independent review passes
-REVIEWED_SCOPE = "answer carried over from {sha7}: no file beyond the answered ones, and the review of {head7} passed"
-SCOPE = "scope"
-# S-167-2, S-167-4: a record of the judged head that refuses keeps the files: lines asked; any
-# other reason it isn't reviewed yet waits on the review instead
-REFUSING = (Code.REVIEW_REFUSES, Code.REVIEW_UNCONFIRMED)
-APPROVAL_ZONES = ("scope", "accepted-spec")
-
-
-def spec_asks_lifted(judged: Gate, data: dict[str, Any], checkout: str, answered: str, question: str) -> Gate:
-    """The judged head's asks with each spec ask lifted whose spec file passes specs.py
-    same-approval between the answered head and the judged head (S-122-10, D-140): a scope or
-    accepted-spec ask for a spec whose status becomes approved, when it read approved at the
-    answered head too and the answered question's zone line names scope or accepted-spec, so an
-    answer to another question approves no spec, and a `<spec> changes approved Behaviour` ask. A
-    head the checkout can't read lifts nothing"""
-    head = judged.head
-    if not has_commit(checkout, answered) or not has_commit(checkout, head):
-        return judged
-    base_ref = base_of(data, checkout)
-    read = file_in(checkout)
-    known: dict[str, bool] = {}
-
-    def same(spec: str) -> bool:
-        if spec not in known:
-            known[spec] = same_approval(checkout, base_ref, spec, answered, head)
-        return known[spec]
-
-    # classify's ask for each spec the pull request changes whose status becomes approved, by its
-    # zone (spec 067), composed as classify composes it rather than read back from the ask
-    approving = {
-        f"{zone}: {classify.becomes_approved(path)}": path
-        for path in data.get("files") or ()
-        for zone in APPROVAL_ZONES
-    }
-
-    def lifted(ask: str) -> bool:
-        spec = approving.get(ask)
-        if spec is None:
-            return False
-        # a question's zone (needs-decision.md, The needs-decision marker): what the answered question asked
-        zone = question_family.zone(question)
-        if zone is None or zone not in APPROVAL_ZONES:
-            return False
-        return spec_status(read(answered, spec) or "") == "approved" and same(spec)
-
-    asks = tuple(a for a in judged.asks if not lifted(a))
-    edits = {CHANGES_APPROVED.format(spec=s): s for s in specs_of(judged.spec_asks)}
-    spec_asks = tuple(a for a in judged.spec_asks if not (a in edits and same(edits[a])))
-    return replace(judged, asks=asks, spec_asks=spec_asks)
-
-
-def specs_of(spec_asks: Iterable[str]) -> list[str]:
-    """The spec each `<spec> changes approved Behaviour` ask names"""
-    suffix = CHANGES_APPROVED.format(spec="")
-    return [a[: -len(suffix)] for a in spec_asks if a.endswith(suffix)]
-
-
-@dataclass(frozen=True)
-class Answer:
-    """acceptance's reading of the maintainer's answer (spec 055)"""
-
-    covered: bool  # it covers the judged head: the asks lift
-    why: str | None = None  # the line saying why it doesn't, or that it was carried over (S-055-20)
-    at_head: bool = False  # it covers the head by the head its question names or its same change
-    named: str | None = None  # the head the question of an answer that counts names (S-085-14, D-131)
-    pins: bool = False  # carried over pins moved to the plugin version: files compare pins aside (S-122-3)
-    question: str = ""  # the answered question's body, whose zone line says what it asked (S-122-10)
-
-
-# The spec of accepted work at notify (spec 067): the --bot-login's decided comment covers its head
-ACCEPTED_SPEC = "accepted-spec"
-NO_BOT = "no --bot-login names who posts the decided comment, so none counts"
-NOT_DECIDED = (
-    "no decided comment of {bot} on record; post one with the `decision decide` command, which names the head in "
-    "its decided marker's head key"
-)
-OTHER_ZONE = "the newest decided comment of {bot} is for the zone {zone}; post one for accepted-spec naming the head"
-DECIDED_NO_HEAD = (
-    "the decided comment names no head: post it again with the `decision decide` command, which names it in the "
-    "decided marker's head key"
-)
-DECIDED_DIFFERS = "decided at {sha7}, and the change differs since; post a new decided comment naming the head"
-
-
 def notify_zone(zones: tuple[Zone, ...] | None, zone: str) -> bool:
     """Whether classify reports the zone at notify, the level it read from the base"""
     return any(z.zone == zone and z.level == "notify" for z in zones or ())
 
 
-def decided(
-    data: dict[str, Any], number: int, repo: str | None, bot_login: str | None, checkout: str, thread: dict[str, Any]
-) -> str | None:
-    """Why the spec of accepted work at notify isn't decided at the judged head (spec 067), or None
-    when it is: the --bot-login's newest decided comment on the pull request, its zone accepted-spec,
-    naming in full in its decided marker's head key the judged head or a head whose own
-    change is the judged head's (same_change: the spec files by specs.py same-approval, D-81, the
-    decisions log by entry, a claimed D-n renumbered read the same, every other file byte for
-    byte or by git's own merge). A decided comment by anyone else never counts, the maintainer's too:
-    the maintainer approves by an answer (D-49)"""
-    if not bot_login:
-        return NO_BOT
-    rt = retro()
-    comments, _ = comments_of(thread, f"#{number}")
-    bot = bot_login.lower()
-    mine = [
-        found
-        for c in comments
-        if bot in rt.login_names(c.get("author")) and (found := question_family.decided(c["body"])) is not None
-    ]
-    if not mine:
-        return NOT_DECIDED.format(bot=bot_login)
-    newest = mine[-1]
-    if newest.zone != ACCEPTED_SPEC:
-        return OTHER_ZONE.format(bot=bot_login, zone=newest.zone)
-    named = newest.head
-    if named is None:
-        return DECIDED_NO_HEAD
-    head = str(data["headRefOid"])
-    if named == head:
-        return None
-    if same_change(checkout, base_of(data, checkout), named, head, added_specs(data, number, repo)):
-        return None
-    return DECIDED_DIFFERS.format(sha7=named[:7])
-
-
-def undecided(why: str) -> Reason:
-    """The needs-decision ask of the spec of accepted work that decided reads not decided (spec 067)"""
-    return Reason(Code.ACCEPTED_SPEC_UNDECIDED, f"{ACCEPTED_SPEC}: {why}")
-
-
 # a review of the merging head (spec 055): the records the App writes with `shipmill review record`,
 # read from their opening pairs (`review_marks`, spec 160 part 3d)
 TRUSTED = author_rules.TRUSTED  # D-16, D-29: whose approval is a record; with write access too (D-223)
-DOC_SUFFIXES = (".md", ".mdx", ".rst")  # outside docs/: a .txt there is code (#2406)
-TEST_FOLDERS = frozenset({"tests", "test", "fixtures", "fixture"})  # their markdown is what a test reads (#2406)
-INSTRUCTION_DIRS = ("skills/", ".claude/", ".claude-plugin/")  # the agents' instructions: code to review
-INSTRUCTION_NAMES = frozenset({"CLAUDE.md", "AGENTS.md", "REVIEW.md"})
+# S-167-2, S-167-4: a record of the judged head that refuses keeps the files: lines asked; any other
+# reason it isn't reviewed yet waits on the review instead
+REVIEW_REFUSALS = (Code.REVIEW_REFUSES, Code.REVIEW_UNCONFIRMED)
 NO_REVIEW = "no review of {sha7} on record; review it, then record it with shipmill review record"
 REVIEW_REFUSED = (
     "the newest review of {sha7} on record refuses it on {confirmed} confirmed finding(s); fix them, review it "
@@ -4642,32 +1524,6 @@ def not_independent(writer: str | None, commits: Callable[[], tuple[PullCommit, 
     return ""
 
 
-def documentation(path: str) -> bool:
-    """Whether a changed file is documentation (spec 055): a path under docs/, or, outside it, a
-    name ending .md, .mdx, or .rst with no folder named tests, test, fixtures, or fixture on its
-    path (#2406: requirements.txt and a test's fixture are code); never the agents' instructions"""
-    folders, _, name = path.rpartition("/")
-    if path.startswith(INSTRUCTION_DIRS) or name in INSTRUCTION_NAMES:
-        return False
-    if path.startswith("docs/"):
-        return True
-    return name.endswith(DOC_SUFFIXES) and TEST_FOLDERS.isdisjoint(folders.split("/"))
-
-
-def sets_built(patch: str | None) -> bool:
-    """Whether a spec's patch adds a `status: built` line, as specs.py reads a status (#1486); a
-    patch GitHub omitted (None) reads as one, so a spec the gate can't read needs a review"""
-    if patch is None:
-        return True
-    return any(SPEC_BUILT.fullmatch(line) for line in patch.splitlines())
-
-
-def builds_spec(path: str, patch: str | None) -> bool:
-    """Whether a changed file is a spec its patch sets to built (#1486), the one check docs_only
-    and docs_since both apply to documentation (#2406)"""
-    return bool(SPEC_PATH.fullmatch(path)) and sets_built(patch)
-
-
 def docs_only(data: dict[str, Any], number: int, repo: str | None) -> bool:
     """Whether every file the PR touches is documentation: each path gh pr view lists, past its
     first hundred too, and, read from the files API once they all are, each renamed file's old
@@ -4682,6 +1538,32 @@ def docs_only(data: dict[str, Any], number: int, repo: str | None) -> bool:
         return False
     patches: dict[str, str | None] = data["patch_of"]
     return not any(builds_spec(path, patch) for path, patch in patches.items())
+
+
+def recorded_at(number: int, repo: str | None, bot_login: str | None) -> tuple[datetime, ...]:
+    """S-160-33: when each review record of shipmill's own on the pull request was submitted, the
+    review pair opening it (review_marks.verdict): by the --bot-login where it is given, else one
+    carrying the agent marker by a trusted person, not a Bot (D-16, D-62 without the App: sessions
+    write as the maintainer); one read of
+    its reviews"""
+    bot = None if bot_login is None else bot_login.lower()
+    found = []
+    for review in reviews_of(number, repo):
+        login = str((review.get("user") or {}).get("login") or "").lower()
+        body = str(review.get("body") or "")
+        # without the App, a session writes as a trusted person (D-16, D-62): an outsider's or a
+        # Bot's marked review is no record of shipmill's own, as record_of reads it
+        user = review.get("user") or {}
+        person = user.get("type") != "Bot" and author_rules.trusted(
+            str(review.get("author_association")), user.get("login")
+        )
+        own = (person and agent_marker.carries(body)) if bot is None else login == bot
+        if not own or review_marks.verdict(body) is None:
+            continue
+        submitted = review.get("submitted_at")
+        if isinstance(submitted, str) and submitted:
+            found.append(moment(submitted, f"a review of #{number}'s submitted_at"))
+    return tuple(found)
 
 
 def reviews_of(number: int, repo: str | None) -> list[dict[str, Any]]:
@@ -4755,7 +1637,7 @@ def unreviewed(
     for review in reviews_of(number, repo):
         kind = record_of(review, bot, ts)
         commit = review.get("commit_id")
-        if kind is not None and isinstance(commit, str) and FULL_SHA.fullmatch(commit):
+        if kind is not None and isinstance(commit, str) and SHA.fullmatch(commit):
             records.append((commit, kind, review))
     known: dict[str, bool] = {head: True}
 
@@ -4806,7 +1688,7 @@ def judge(
     the maintainer's answer doesn't lift (spec 053); the asks are lifted only by acceptance, read
     after this (spec 055). A draft is judged for nothing else (D-67); agent, for a draft, says the
     --bot-login authored it, so its line says to mark it ready"""
-    checks = newest_checks(data.get("statusCheckRollup") or ())
+    checks = newest_checks(rollup_entries(data.get("statusCheckRollup")))
     if data["isDraft"]:
         head = data["headRefOid"]
         return Gate(number, data["state"], data["mergeable"], data["baseRefName"], head, checks, draft=True, own=agent)
@@ -5133,10 +2015,9 @@ def rules_of(tool: str | None) -> tuple[str, ...] | None:
         version = importlib.metadata.version("shipmill")
     except importlib.metadata.PackageNotFoundError:
         return None
-    ws = watch_state()
     try:
-        cli: list[str] = ws.shipmill_cli(key_tool(tool))
-    except ws.Refused, OSError, ValueError:
+        cli = shipmill_cli(key_tool(tool))
+    except Refused, OSError, ValueError:
         return None
     return (f"shipmill {version}", " ".join(cli))
 
@@ -5457,8 +2338,9 @@ def judge_all(
         bases = Bases(args.checkout, args.repo, cwd or ".", io.StringIO() if args.json else err)
         classifier = Classifier(bases.checkout, args.tool)
         specs: dict[tuple[int, str, str], tuple[str, ...]] = {}  # by PR, head, and body: a --wait reads each once
-        # the same, the title, and its closing references and part_of, for its closing keywords (D-76, #987)
-        closings: dict[tuple[int, str, str, str, tuple[tuple[int, ...], tuple[int, ...]]], tuple[str, ...]] = {}
+        # the same, the title, its closing references and part_of, and the issue a spec is for (D-76, #987, #3318)
+        links_of = tuple[tuple[int, ...], tuple[int, ...]]
+        closings: dict[tuple[int, str, str, str, links_of, int | None], tuple[str, ...]] = {}
         edits: dict[tuple[int, str], tuple[str, ...]] = {}  # the approved specs each head changes (#1311)
         maintainers: dict[frozenset[str], Maintainers] = {}  # who a relayed answer may name (spec 055)
         pushed: dict[tuple[int, str], tuple[PullCommit, ...]] = {}  # each head's commits, read once (S-118-15)
@@ -5472,16 +2354,12 @@ def judge_all(
         if args.wait:
             probe.moved(args.prs)  # the ETags the first poll compares with, read before the first judgment
 
-        def judged_pr(
-            number: int, data: dict[str, Any], read_at: datetime, reads: PassReads, fork_step: bool = True
-        ) -> Judgment:
-            """Pull request number's judgment in a pass, data its read; fork_step False is a fork's own
-            judgment, which D-218's step reads (D-219): it takes no fork-first step (no recursion), runs the
-            READY-only steps on checks still running too (lands_itself), and stops before the window"""
+        def early(number: int, data: dict[str, Any], read_at: datetime, reads: PassReads) -> Early:
+            """Pull request number's judgment up to its review, on data, its read"""
             base = bases.base(str(data["baseRefName"]))
             own = args.bot_login is not None and author_of(data.get("author") or {}) == args.bot_login
             if data["isDraft"]:  # neither its files nor its zones are read (D-67)
-                return Judgment(judge(data, number, base, own), base)
+                return Early(judge(data, number, base, own), base, data, read_at)
             if base.ids is not None or base.reviews:
                 data["files"] = all_files(data, number, args.repo)
             # the agent marker on a line of its own makes it an agent's, whoever opened it (spec 055, D-62)
@@ -5491,7 +2369,14 @@ def judge_all(
             spec: tuple[str, ...] = ()
             # the PR's thread and its issues', read once a pass for the checks below, and first
             # for a person's spec PR, whose body's reading names its issue (spec 160)
-            read_threads = functools.cache(functools.partial(threads_of, data, number, args.repo, args.bot_login))
+            read_threads = functools.cache(
+                functools.partial(
+                    threads_of,
+                    number,
+                    args.repo,
+                    lambda thread: named_issues(data, number, thread, args.bot_login),
+                )
+            )
             thread: dict[str, Any] | None = None
             issues: Issues | None = None
             if data["state"] == "OPEN":  # a closed PR reads BLOCKED: nothing to read for it
@@ -5502,12 +2387,15 @@ def judge_all(
                 spec = specs[key]
                 pulled, _ = read_threads()  # its closing references and part_of (spec 160 E1, E5)
                 links = (tuple(closing_refs(pulled, number)), tuple(parts_of(data, pulled, args.bot_login)))
-                closing = (*key, str(data.get("title") or ""), links)
+                written_for = spec_issue(data, number, args.repo, pulled, args.bot_login)
+                closing = (*key, str(data.get("title") or ""), links, written_for)
                 if closing not in closings:
-                    closings[closing] = tuple(closing_problems(data, number, args.repo, pulled, args.bot_login))
+                    closings[closing] = tuple(
+                        closing_problems(data, number, args.repo, pulled, args.bot_login, written_for)
+                    )
                 data["closes"] = closings[closing]
             zones = None
-            if base.agents and base.ref is not None:
+            if base.settings.agents and base.ref is not None:
                 zones = classifier.zones(number, base.ref, str(data["headRefOid"]))
             judged = judge(data, number, base, agent, zones, spec)
             if data["state"] == "OPEN" and bases.inside:  # D-81, #1311
@@ -5516,9 +2404,9 @@ def judge_all(
                     edits[edit] = tuple(approved_edits(data, number, args.repo, bases.checkout))
                 judged = replace(judged, spec_asks=edits[edit])
             outside: Outside | None = None  # the files its issues don't allow, by path (spec 085)
-            if base.maintainers not in maintainers:  # one per base read: its permission reads too
-                maintainers[base.maintainers] = Maintainers(base.maintainers, args.repo)
-            who = maintainers[base.maintainers]
+            if base.settings.maintainers not in maintainers:  # one per base read: its permission reads too
+                maintainers[base.settings.maintainers] = Maintainers(base.settings.maintainers, args.repo)
+            who = maintainers[base.settings.maintainers]
             if data["state"] == "OPEN":  # an unhandled veto of a notify decision blocks it (D-48, #1309)
                 thread, issues = read_threads()
                 if not args.no_cache and bases.inside:
@@ -5531,12 +2419,13 @@ def judge_all(
                     )
                 # a maintainer's veto relayed by the --bot-login counts too (D-103, #1482)
                 # a permission it can't read stops the gate there rather than dropping the veto (#1569)
-                vetoes = vetoes_of(data, number, thread, issues, args.bot_login, who.vetoing)
+                titled = triage_state().title_closes(str(data.get("title") or ""))
+                closes = {*titled, *closing_refs(thread, number)}
+                vetoes = vetoes_of(number, thread, issues, closes, args.bot_login, who.vetoing)
                 # an issue it names that waits on its question holds it, whoever opened it (#1942)
-                questions = open_questions(data, number, issues, args.bot_login, who)
+                questions = gate_answer.open_questions(issues, args.bot_login, who)
                 # a text owed a reading that none bound holds it until triage reads it (S-160-13)
                 unread = unread_of(
-                    data,
                     number,
                     thread,
                     issues,
@@ -5555,12 +2444,22 @@ def judge_all(
                 if base.ids is not None:  # the plan serves a goal its issues' verdicts name (#1767)
                     missed = serves_missed(data, number, thread, issues, args.bot_login, base.ids)
                     judged = replace(judged, refused=(*judged.refused, *missed))
+            change = HeadChange(
+                bases.checkout,
+                judged.head,
+                functools.partial(base_of, data, bases.checkout),
+                functools.partial(added_specs, data, number, args.repo),
+                functools.partial(approved_on_base, data, number, args.repo, bases.checkout),
+            )
             if thread is not None and notify_zone(zones, ACCEPTED_SPEC):  # spec 067
-                why = decided(data, number, args.repo, args.bot_login, bases.checkout, thread)
+                why = gate_answer.decided(number, thread, args.bot_login, change)
                 if why is not None:
-                    judged = replace(judged, asks=(*judged.asks, undecided(why)))
-            if judged.verdict == NEEDS_DECISION:  # the answer on GitHub lifts the asks (spec 055)
-                answer = acceptance(data, number, args.repo, args.bot_login, bases.checkout, who, thread, issues)
+                    judged = replace(judged, asks=(*judged.asks, gate_answer.undecided(why)))
+            # the answer on GitHub lifts the asks (spec 055), whatever else holds the pull request: an ask
+            # already answered at a head that conflicts is no ask (#3152)
+            asking = judged.asks or judged.spec_asks or judged.files or judged.questions
+            if thread is not None and issues is not None and asking:
+                answer = gate_answer.acceptance(number, thread, issues, args.bot_login, who, change)
                 files = () if answer.at_head else judged.files
                 reviewed: set[str] = set()  # the files: lines S-167-1 lifted
                 waiting = ""  # S-167-4: why the judged head isn't reviewed yet, its touched lines lifted meanwhile
@@ -5573,7 +2472,11 @@ def judge_all(
                     if read is not None:
                         same = {p for p in outside.paths if read.same(p, answer.pins)}
                         touched = {p for p in outside.paths if p not in same and read.touched(p)}
-                        if touched and not answer.covered and question_family.zone(answer.question) == SCOPE:
+                        if (
+                            touched
+                            and not answer.covered
+                            and question_family.zone(answer.question) == gate_answer.SCOPE
+                        ):
                             # S-167-1, D-221: a file the answered head touched keeps the answered
                             # scope once the judged head's independent review passes
                             at_head = (number, str(data["headRefOid"]))
@@ -5590,7 +2493,7 @@ def judge_all(
                             )
                             if not record:
                                 reviewed = touched
-                            elif not (isinstance(record, Reason) and record.code in REFUSING):
+                            elif not (isinstance(record, Reason) and record.code in REVIEW_REFUSALS):
                                 waiting = record
                         asked = outside.lines(lifted=same | reviewed, answered=answer.named)
                         files = outside.lines(lifted=same | touched, answered=answer.named) if waiting else asked
@@ -5599,31 +2502,61 @@ def judge_all(
                 else:
                     judged = replace(judged, files=files)
                     if answer.named is not None:  # S-122-10, D-140: the spec asks lift on the spec alone
-                        judged = spec_asks_lifted(judged, data, bases.checkout, answer.named, answer.question)
+                        judged = gate_answer.spec_asks_lifted(
+                            judged, spec_paths_of(data), answer.named, answer.question, change, changes_approved
+                        )
                     left = bool(judged.asks or judged.spec_asks or judged.files or judged.questions)
                     if waiting and left:  # S-167-4: anything else left asks, with every files: line
                         judged = replace(judged, files=asked)
                     if waiting and not left:  # S-167-4: the head waits for its review, nothing is asked
                         judged = replace(judged, unreviewed=waiting)
                     elif answer.named is not None and not left and reviewed:
-                        line = REVIEWED_SCOPE.format(sha7=answer.named[:7], head7=judged.head[:7])
+                        line = gate_answer.REVIEWED_SCOPE.format(sha7=answer.named[:7], head7=judged.head[:7])
                         judged = replace(judged, carried=line)
                     elif answer.named is not None and not left:
-                        judged = replace(judged, carried=SAME_ASKED.format(sha7=answer.named[:7]))
+                        judged = replace(judged, carried=gate_answer.SAME_ASKED.format(sha7=answer.named[:7]))
                     elif answer.why and left:
                         judged = replace(judged, asks=(*judged.asks, answer.why))
             if data["state"] == "OPEN":
                 branch = str(data["baseRefName"])
                 if branch not in reads.heads:
-                    reads.heads[branch] = base_head(branch, number, args.repo, base.config)
+                    reads.heads[branch] = base_head(branch, number, args.repo, base.release_workflows)
                 named = repairs_of(str(data.get("body") or ""), body_reading(thread, args.bot_login))
-                red, repairs, rerun = base_failures(branch, reads.heads[branch].sha, reads.heads[branch].entries, named)
-                judged = replace(judged, base_red=red, base_repairs=repairs, base_pending=rerun)
-            # a review of the merging head (spec 055), before the window: QUEUED only takes READY's place
-            if ready(judged, fork_step) and agent and not docs_only(data, number, args.repo):
+                on_base = base_checks(branch, reads.heads[branch].sha, reads.heads[branch].entries, named)
+                judged = replace(
+                    judged, base_red=on_base.red, base_repairs=on_base.repairs, base_pending=on_base.pending
+                )
+
+            def review() -> str:
+                if not agent or docs_only(data, number, args.repo):
+                    return ""
                 at_head = (number, str(data["headRefOid"]))
                 commits = commits_once(pushed, at_head, functools.partial(pull_commits, number, args.repo))
-                why = unreviewed(data, number, args.repo, args.bot_login, bases.checkout, bases.inside, commits)
+                return unreviewed(data, number, args.repo, args.bot_login, bases.checkout, bases.inside, commits)
+
+            def lacks() -> str:
+                branch = str(data["baseRefName"])
+                return behind(branch, reads.heads[branch].sha, judged.head, number, args.repo)
+
+            once = functools.cache
+            return Early(judged, base, data, read_at, own, thread, once(review), once(lacks))
+
+        def judged_pr(
+            number: int, data: dict[str, Any], read_at: datetime, reads: PassReads, fork_step: bool = True
+        ) -> Judgment:
+            """Pull request number's judgment in a pass, data its read; fork_step False is a fork's own
+            judgment, which D-218's step reads (D-219): it takes no fork-first step (no recursion) and runs
+            the READY-only steps on checks still running too (lands_itself)"""
+            read = (number, json.dumps({name: data.get(name) for name in FIELDS.split(",")}, sort_keys=True))
+            if read not in reads.early:
+                reads.early[read] = early(number, data, read_at, reads)
+            first_part = reads.early[read]
+            judged, base, data = first_part.gate, first_part.base, first_part.data
+            made = functools.partial(Judgment, thread=first_part.thread, data=data, read_at=first_part.read_at)
+            if data["isDraft"]:
+                return made(judged, base)
+            # a review of the merging head (spec 055), before the window: QUEUED only takes READY's place
+            if ready(judged, fork_step) and (why := first_part.review()):
                 judged = replace(judged, unreviewed=why)
             # a fork's approved PR lands first, so no other landing or branch update moves its
             # base under it (D-218, #3166): before the behind check, so a held PR asks no update
@@ -5631,7 +2564,8 @@ def judge_all(
                 branch = str(data["baseRefName"])
                 if branch not in reads.firsts:
                     judging = functools.partial(own_judgment, reads)
-                    reads.firsts[branch] = fork_first(branch, number, args.repo, judging, args.bot_login)
+                    forks = GateForks(branch, number, args.repo, args.bot_login, FIELDS)
+                    reads.firsts[branch] = fork_first(forks, judging)
                 first = reads.firsts[branch]
                 if first.forks:  # S-159-3: with no fork's PR open the list holds nothing a key misses
                     unkeyed(f"the open fork pull requests into {branch}")
@@ -5641,41 +2575,40 @@ def judge_all(
             # a head without its base branch's current tip is rebased first, so two PRs green on
             # stale bases never land together (#1944); the tip is the one the base checks read
             if ready(judged, fork_step):
-                branch = str(data["baseRefName"])
-                tip = reads.heads[branch].sha
-                judged = replace(judged, behind=behind(branch, tip, judged.head, number, args.repo))
+                judged = replace(judged, behind=first_part.behind())
             # the App's revert waits for a person below [autonomy] revert = "act" (spec 079)
-            if ready(judged, fork_step) and own and is_revert(str(data.get("body") or "")):
-                judged = replace(judged, revert=revert_hold(base.revert, number, args.repo))
+            if ready(judged, fork_step) and first_part.own and is_revert(str(data.get("body") or "")):
+                judged = replace(judged, revert=revert_hold(base.settings.revert, number, args.repo))
             # an open incident on the latest deploy holds all but a revert or a hotfix (#1481)
-            if ready(judged, fork_step) and base.environments and not lands_through_incident(data, own, base):
+            if (
+                ready(judged, fork_step)
+                and base.settings.environments
+                and not lands_through_incident(data, first_part.own, base)
+            ):
                 judged = replace(judged, incidents=reads.incidents.holds(base, number))
-            if not fork_step:  # D-218: a fork's own judgment needs nothing past here
-                return Judgment(judged, base, judged, thread=thread)
             # S-159-8: the verdict before the window's step is the one kept, with its held labels
             # and the window's last held merge: a reader applies the window on read
             before, last = judged, None
             held: tuple[str, ...] = ()
             # one window per repo, for PRs into the branch its config was read from (spec 056)
-            if data["state"] == "OPEN" and base.window and base.ref == f"origin/{data['baseRefName']}":
+            if data["state"] == "OPEN" and base.settings.window and base.ref == f"origin/{data['baseRefName']}":
                 window = reads.windows.window(base.ref)  # read for every PR there: a failure stops them all
-                if window is not None and judged.verdict == READY:
+                # a fork the window holds can't land first, so it holds nobody (#3260)
+                if window is not None and ready(judged, fork_step):
                     now = datetime.now(timezone.utc)  # noqa: UP017 (3.10)
                     labels = labels_of(number, args.repo)
                     held, last = window.held(labels), window.last_held_merge
                     judged = replace(judged, queued=window.queued(labels, now))
-            return Judgment(judged, base, before, held, last, thread)
+            return made(judged, base, before, held, last)
 
         def own_judgment(reads: PassReads, fork: int, data: dict[str, Any]) -> Judgment:
-            """A fork's own judgment without the fork-first step, once a pass (D-219), data its read:
-            its reads go to no key's inputs, since a judgment beside an open fork keeps nothing"""
-            if fork not in reads.forks:
-                token = INPUTS.set(Inputs())
-                try:
-                    reads.forks[fork] = judged_pr(fork, data, datetime.now(UTC), reads, fork_step=False)
-                finally:
-                    INPUTS.reset(token)
-            return reads.forks[fork]
+            """A fork's own judgment without the fork-first step (D-219), data its read: what it reads
+            goes to the fork's own inputs, which name them when the fork is judged as named too (#3260)"""
+            token = INPUTS.set(inputs_of.setdefault(fork, Inputs()))
+            try:
+                return judged_pr(fork, data, datetime.now(UTC), reads, fork_step=False)
+            finally:
+                INPUTS.reset(token)
 
         while True:
             gates = []
@@ -5688,14 +2621,14 @@ def judge_all(
                 kept.pop(number, None)  # S-159-6: only this pass's judgment is kept
                 inputs = inputs_of.setdefault(number, Inputs())
                 INPUTS.set(inputs)  # what this judgment reads goes to its inputs (S-159-1)
-                data = fetch(number, args.repo)
-                found = judged_pr(number, data, read_at, reads)
+                found = judged_pr(number, fetch(number, args.repo), read_at, reads)
+                data, read_at = found.data, found.read_at or read_at  # the fork's read when judged so before
                 gates.append(found.gate)
                 if found.before is None:  # a draft: nothing kept (D-67)
                     continue
                 judged_reads[number] = (data, found.base)
                 based = reads.heads.get(str(data["baseRefName"]))
-                tip, base_entries = (None, []) if based is None else (based.sha, based.read)
+                tip, base_entries = (None, ()) if based is None else (based.sha, based.read)
                 keyed = verdict_key(
                     number,
                     data,
@@ -5706,7 +2639,7 @@ def judge_all(
                     rules,
                     words,
                     head_checks=found.before.checks,
-                    base_checks=[check_of(e) for e in base_entries],
+                    base_checks=[e.check for e in base_entries],
                 )
                 if keyed is not None:  # S-159-4: kept, and recorded once the run's last pass is done
                     kept[number] = (keyed, stored_verdict(found.before, found.held, found.last, read_at))

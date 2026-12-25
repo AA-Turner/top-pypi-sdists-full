@@ -157,6 +157,10 @@ class GoogleJobInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[
+        list[Literal["companyRatings", "rating", "source"] | str]
+    ]
+    """Optional. Name companyRatings when the listing is no use to you without the employer's ratings. A listing whose google.jobs search was served by a backup source comes without ratings, and is then refused with no charge. An employer that Google shows no ratings for still comes back without them."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -705,11 +709,11 @@ class GoogleJobData(BaseModel):
     company_ratings: list[GoogleJobCompanyRating] | None = Field(
         default=None,
         alias="companyRatings",
-        description="The employer's ratings on review sites, as Google shows them; empty when Google shows none.",
+        description="The employer's ratings on review sites, as Google shows them; empty or missing when Google shows none or a backup source served the google.jobs search.",
     )
     description: str | None = Field(
         default=None,
-        description="The whole job description Google holds, as plain text. A few postings reach Google already shortened by the job board and end in [...]. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="The job description as plain text, usually the whole one Google holds. When a backup source served the google.jobs search, it is the text that search gave, which can be an excerpt of about 400 characters. A few postings reach Google already shortened by the job board and end in [...]. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     extensions: list[str] | None = Field(
         default=None,
@@ -789,7 +793,7 @@ class GoogleJobsItem(BaseModel):
     )
     description: str | None = Field(
         default=None,
-        description="Job description as plain text. Usually the full text, but for some listings (seen on German searches) Google shows only an excerpt of about 400 characters that can stop mid-word; google.job with this listing's listingToken returns the whole description Google holds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Job description as plain text. Usually the full text, but for some listings (seen on German searches) Google shows only an excerpt of about 400 characters that can stop mid-word; google.job with this listing's listingToken usually returns the whole description Google holds, but only this same text when a backup source served the search. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     extensions: list[str] | None = Field(
         default=None,
@@ -803,7 +807,7 @@ class GoogleJobsItem(BaseModel):
     listing_token: str | None = Field(
         default=None,
         alias="listingToken",
-        description="Token for this listing; pass it to google.job as listingToken for the listing with employer ratings. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Token for this listing; pass it to google.job as listingToken for the listing with employer ratings. A listing from a backup source never comes with ratings. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     location: str | None = Field(
         default=None,
@@ -811,7 +815,7 @@ class GoogleJobsItem(BaseModel):
     )
     position: int | None = Field(
         default=None,
-        description="1-based rank of the listing across pages (page 2 starts at 11).",
+        description="1-based rank of the listing across pages (page 2 starts at 11). When a backup source served the search, it starts at 1 again on every page.",
     )
     title: str = Field(
         description="Job title. Populated whenever the provider has data for the entity."
@@ -1443,10 +1447,12 @@ class GoogleNamespace:
         """Google Job
 
         Fetch one Google Jobs listing by the listingToken that google.jobs returns:
-        title, company, location, the site it was found on, the full description,
-        apply links on every board that carries it, the posting details Google shows
+        title, company, location, the site it was found on, the description, apply
+        links on every board that carries it, the posting details Google shows
         (posted, pay, job type, benefits), and the employer's ratings on review
-        sites such as Glassdoor and Indeed when Google shows them.
+        sites such as Glassdoor and Indeed when Google shows them. The description
+        is usually the full text. When the search was served by a backup source, it
+        is the text the search gave, without ratings.
 
         Example:
             res = client.google.job(listingToken="gcb1.eyJ2IjoxLCJvcCI6Imdvb2dsZV9qb2JzX2xpc3RpbmciLCJzY29wZSI6InctN2lTM2lzV09LSUhqZTMwaVR5NkEiLCJxIjoicmVnaXN0ZXJlZCBudXJzZSIsImZjIjoiRXN3QkNvd0JRVXBwVkRSMFRGVnBlamxoVFdaQ2FVZHpiMWh4Y0cxVE1TMDBlV2c1UWxWSFZpMWpjelpYVmtOaFpUSjBXbmRQT0ZCQ01VWXlURFl5TWs0NFgyOVFTM1pEVjFSaU5VRkZhR1JzYTBGTU1IUnRPR0Z2V1ZaemFGUk5XRlJRVTFSU2JETkZSaTFOVUV4eVkwcDJTbGd0YkZWUlZXTktjMHhMYjBWdWFHWjFPRFpZUldoUFFtVnlaRk5tYlhVU0YzbHNYMU5oZEdvM1FYRmhjbWt0WjFBME9UTlJMVkZ6R2lKQlJITnlPV1pVV2pGS05XbENSMnRyUTJkelNqbGhkelpIVnkxT1RscE1NbU5CIiwiZWkiOiJ5bF9TYXRqN0FxYXJpLWdQNDkzUS1RcyIsImlkIjoiMFRHZ0p6WW1XT0drWFZCR0FBQUFBQT09IiwidmVkIjoiMmFoVUtFd2pZaUlQeGlMLVhBeFdtMVFJSEhlTXVOTDhRcDR3Q2VnUUlKUkFCIn0")
@@ -1466,8 +1472,10 @@ class GoogleNamespace:
         listings per call: title, company, location, the site it was found on, the
         full description, apply links on every board that carries it, and the
         posting details Google shows (posted, pay, job type, benefits). Each listing
-        carries a listingToken you can pass to google.job for employer ratings. Send
-        nextCursor back as cursor to walk further pages.
+        carries a listingToken you can pass to google.job for the full description
+        and employer ratings. When a backup source served the search, the
+        description can be shortened and google.job adds neither the rest nor
+        ratings. Send nextCursor back as cursor to walk further pages.
 
         Example:
             res = client.google.jobs(gl="us", hl="en", location="Chicago, IL", query="registered nurse")
@@ -1861,10 +1869,12 @@ class AsyncGoogleNamespace:
         """Google Job
 
         Fetch one Google Jobs listing by the listingToken that google.jobs returns:
-        title, company, location, the site it was found on, the full description,
-        apply links on every board that carries it, the posting details Google shows
+        title, company, location, the site it was found on, the description, apply
+        links on every board that carries it, the posting details Google shows
         (posted, pay, job type, benefits), and the employer's ratings on review
-        sites such as Glassdoor and Indeed when Google shows them.
+        sites such as Glassdoor and Indeed when Google shows them. The description
+        is usually the full text. When the search was served by a backup source, it
+        is the text the search gave, without ratings.
 
         Example:
             res = client.google.job(listingToken="gcb1.eyJ2IjoxLCJvcCI6Imdvb2dsZV9qb2JzX2xpc3RpbmciLCJzY29wZSI6InctN2lTM2lzV09LSUhqZTMwaVR5NkEiLCJxIjoicmVnaXN0ZXJlZCBudXJzZSIsImZjIjoiRXN3QkNvd0JRVXBwVkRSMFRGVnBlamxoVFdaQ2FVZHpiMWh4Y0cxVE1TMDBlV2c1UWxWSFZpMWpjelpYVmtOaFpUSjBXbmRQT0ZCQ01VWXlURFl5TWs0NFgyOVFTM1pEVjFSaU5VRkZhR1JzYTBGTU1IUnRPR0Z2V1ZaemFGUk5XRlJRVTFSU2JETkZSaTFOVUV4eVkwcDJTbGd0YkZWUlZXTktjMHhMYjBWdWFHWjFPRFpZUldoUFFtVnlaRk5tYlhVU0YzbHNYMU5oZEdvM1FYRmhjbWt0WjFBME9UTlJMVkZ6R2lKQlJITnlPV1pVV2pGS05XbENSMnRyUTJkelNqbGhkelpIVnkxT1RscE1NbU5CIiwiZWkiOiJ5bF9TYXRqN0FxYXJpLWdQNDkzUS1RcyIsImlkIjoiMFRHZ0p6WW1XT0drWFZCR0FBQUFBQT09IiwidmVkIjoiMmFoVUtFd2pZaUlQeGlMLVhBeFdtMVFJSEhlTXVOTDhRcDR3Q2VnUUlKUkFCIn0")
@@ -1884,8 +1894,10 @@ class AsyncGoogleNamespace:
         listings per call: title, company, location, the site it was found on, the
         full description, apply links on every board that carries it, and the
         posting details Google shows (posted, pay, job type, benefits). Each listing
-        carries a listingToken you can pass to google.job for employer ratings. Send
-        nextCursor back as cursor to walk further pages.
+        carries a listingToken you can pass to google.job for the full description
+        and employer ratings. When a backup source served the search, the
+        description can be shortened and google.job adds neither the rest nor
+        ratings. Send nextCursor back as cursor to walk further pages.
 
         Example:
             res = client.google.jobs(gl="us", hl="en", location="Chicago, IL", query="registered nurse")

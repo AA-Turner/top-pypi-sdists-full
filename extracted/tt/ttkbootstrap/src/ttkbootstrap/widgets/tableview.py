@@ -643,8 +643,8 @@ class Tableview(ttk.Frame):
         return self._iidmap
 
     @property
-    def cidmap(self) -> dict[str, TableColumn]:
-        """A map of cid to tablecolumn object"""
+    def cidmap(self) -> dict[int, TableColumn]:
+        """A map of cid, as an integer, to tablecolumn object"""
         return self._cidmap
 
     def configure(self, cnf=None, **kwargs) -> Union[Any, None]:
@@ -1266,7 +1266,10 @@ class Tableview(ttk.Frame):
                 The table column object if found, otherwise None.
         """
         if cid is not None:
-            return self._cidmap.get(cid)
+            try:
+                return self._cidmap.get(int(cid))
+            except ValueError:
+                return None
 
         if not visible:
             # original column index
@@ -1276,23 +1279,10 @@ class Tableview(ttk.Frame):
                 return None
         else:
             # visible column index
-            cols = self.view.cget("columns")
-            if len(cols) > 0:
-                cols = [int(x) for x in cols]
-            else:
-                cols = []
-
-            dcols = self.view.cget("displaycolumns")
-            if "#all" in dcols:
-                dcols = cols
-            else:
-                try:
-                    x = int(dcols[index])
-                    for c in self._tablecols:
-                        if c.cid == x:
-                            return c
-                except ValueError:
-                    return None
+            try:
+                return self.tablecolumns_visible[index]
+            except IndexError:
+                return None
 
     def get_rows(self, visible=False, filtered=False, selected=False) -> list[TableRow]:
         """Return a list of TableRow objects.
@@ -1634,7 +1624,7 @@ class Tableview(ttk.Frame):
             index = eo.column.tableindex
             value = value or eo.row.values[index]
         elif cid is not None:
-            column: TableColumn = self.cidmap.get(cid)
+            column: TableColumn = self.cidmap.get(int(cid))
             index = column.tableindex
         else:
             return
@@ -1713,7 +1703,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             column = eo.column.hide()
         elif cid is not None:
-            column: TableColumn = self.cidmap.get(cid)
+            column: TableColumn = self.cidmap.get(int(cid))
             column.hide()
 
     def show_selected_column(self, event=None, cid=None):
@@ -1735,7 +1725,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             eo.column.show()
         elif cid is not None:
-            column = self.cidmap.get(cid)
+            column = self.cidmap.get(int(cid))
             column.show()
 
     def unhide_selected_column(self, event=None, cid=None):
@@ -1943,7 +1933,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             column = eo.column
         elif cid is not None:
-            column = self.cidmap.get(cid)
+            column = self.cidmap.get(int(cid))
         else:
             return
 
@@ -1974,7 +1964,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             column = eo.column
         elif cid is not None:
-            column = self.cidmap.get(cid)
+            column = self.cidmap.get(int(cid))
         else:
             return
 
@@ -2005,7 +1995,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             column = eo.column
         elif cid is not None:
-            column = self.cidmap.get(cid)
+            column = self.cidmap.get(int(cid))
         else:
             return
 
@@ -2035,7 +2025,7 @@ class Tableview(ttk.Frame):
             eo = self._get_event_objects(event)
             column = eo.column
         elif cid is not None:
-            column = self.cidmap.get(cid)
+            column = self.cidmap.get(int(cid))
         else:
             return
 

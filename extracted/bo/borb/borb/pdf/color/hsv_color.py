@@ -1,25 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-Represents an HSV (Hue, Saturation, Value) color.
-
-HSL (Hue, Saturation, Lightness) and HSV are alternative representations of the RGB color model,
-developed in the 1970s by computer graphics researchers to better align with human color perception.
-In these models, colors of each hue are arranged in a radial slice around a central axis of neutral
-colors, ranging from black at the bottom to white at the top.
-
-The HSL representation models how different paints mix in the real world, with the lightness dimension
-resembling varying amounts of black or white paint in the mixture. For instance, to create "light red,"
-a red pigment can be mixed with white paint, corresponding to a high "lightness" value. Fully saturated
-colors are placed around a circle at a lightness value of ½, while lightness values of 0 and 1 correspond
-to fully black and white, respectively.
-
-The HSV representation, on the other hand, models how colors appear under light. The main difference
-between HSL and HSV is that in HSL, maximum lightness results in pure white, while in HSV, maximum
-value (brightness) simulates shining a bright white light on a colored object. For example, shining
-bright white light on a red object makes it appear brighter and more intense, whereas shining a dim
-light on the same object results in a darker appearance.
-"""
+"""Represent HSV colors and convert them to RGB."""
 
 import math
 
@@ -28,26 +9,7 @@ from borb.pdf.color.rgb_color import RGBColor
 
 
 class HSVColor(Color):
-    """
-    Represents an HSV (Hue, Saturation, Value) color.
-
-    HSL (Hue, Saturation, Lightness) and HSV are alternative representations of the RGB color model,
-    developed in the 1970s by computer graphics researchers to better align with human color perception.
-    In these models, colors of each hue are arranged in a radial slice around a central axis of neutral
-    colors, ranging from black at the bottom to white at the top.
-
-    The HSL representation models how different paints mix in the real world, with the lightness dimension
-    resembling varying amounts of black or white paint in the mixture. For instance, to create "light red,"
-    a red pigment can be mixed with white paint, corresponding to a high "lightness" value. Fully saturated
-    colors are placed around a circle at a lightness value of ½, while lightness values of 0 and 1 correspond
-    to fully black and white, respectively.
-
-    The HSV representation, on the other hand, models how colors appear under light. The main difference
-    between HSL and HSV is that in HSL, maximum lightness results in pure white, while in HSV, maximum
-    value (brightness) simulates shining a bright white light on a colored object. For example, shining
-    bright white light on a red object makes it appear brighter and more intense, whereas shining a dim
-    light on the same object results in a darker appearance.
-    """
+    """Store hue in degrees and saturation and value as fractions."""
 
     #
     # CONSTRUCTOR
@@ -69,9 +31,9 @@ class HSVColor(Color):
         """
         super().__init__()
         # fmt: off
-        assert 0 <= hue <= 360, f"Hue out of range: {hue}. Must be between 0 and 360."
-        assert 0 <= saturation <= 1, f"Saturation out of range: {saturation}. Must be between 0 and 1."
-        assert 0 <= value <= 1, f"Value out of range: {value}. Must be between 0 and 1."
+        assert 0 <= hue <= 360, f"'hue' must be between 0 and 360, inclusive (got {hue})."
+        assert 0 <= saturation <= 1, f"'saturation' must be between 0 and 1, inclusive (got {saturation})."
+        assert 0 <= value <= 1, f"'value' must be between 0 and 1, inclusive (got {value})."
         # fmt: on
         self.__hue: float = hue
         self.__saturation: float = saturation
@@ -86,8 +48,7 @@ class HSVColor(Color):
     #
 
     def get_hue(self) -> float:
-        """
-        Retrieve the hue component of the HSV color.
+        """Return the hue component of the HSV color.
 
         This method returns the hue component as a float in the range [0, 360].
 
@@ -96,8 +57,7 @@ class HSVColor(Color):
         return self.__hue
 
     def get_saturation(self) -> float:
-        """
-        Retrieve the saturation component of the HSV color.
+        """Return the saturation component of the HSV color.
 
         This method returns the saturation component as a float in the range [0, 1].
 
@@ -106,8 +66,7 @@ class HSVColor(Color):
         return self.__saturation
 
     def get_value(self) -> float:
-        """
-        Retrieve the value component of the HSV color.
+        """Return the value component of the HSV color.
 
         This method returns the value component as a float in the range [0, 1].
 
@@ -116,15 +75,7 @@ class HSVColor(Color):
         return self.__value
 
     def to_rgb_color(self) -> RGBColor:
-        """
-        Convert the current color representation to RGB format.
-
-        This method transforms the current color into an equivalent RGB (Red, Green, Blue)
-        representation. It returns a new RGBColor object containing the RGB components of
-        the current color.
-
-        :return: A new RGBColor object representing the current color in RGB format.
-        """
+        """Convert the HSV components to a new RGB color."""
         # Normalize hue to the range [0, 360)
         self.__hue %= 360
 
@@ -153,7 +104,7 @@ class HSVColor(Color):
         elif hi == 5:
             r, g, b = self.__value, p, q
         else:
-            raise ValueError("Unexpected value for hi during HSV to RGB conversion.")
+            raise ValueError("Could not convert the hue from HSV to RGB.")
 
         # Convert to integer RGB values using rounding
         return RGBColor(red=round(r * 255), green=round(g * 255), blue=round(b * 255))

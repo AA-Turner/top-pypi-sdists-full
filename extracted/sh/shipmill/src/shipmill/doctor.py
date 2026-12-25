@@ -72,7 +72,7 @@ from shipmill.claude_token import FLAG as TOKEN_FLAG
 from shipmill.claude_token import KEY_FLAG, LIFETIME, MAX_AGE, SETUP, Credential, KeySource, Kind, Token
 from shipmill.config import config_path, policy_branch
 from shipmill.config import read as read_config
-from shipmill.decide import PART_ZONES, VETO_HOURS_KEY, DecisionPolicy, Zone, zones
+from shipmill.domain import ShipmillError
 from shipmill.downstream import (
     INPUTS,
     RUN_NAME_RULE,
@@ -107,12 +107,12 @@ from shipmill.land import BLOCKING_BRANCH, WORK_PREFIX, blocked
 from shipmill.land_job import LOCAL_LAND, calls_local_land, copy_check
 from shipmill.landing import ROW as LANDING
 from shipmill.landing import Branch, Landing, RulesReader, land_environment, landing_checks, opts_in_to_bot_land
-from shipmill.launchd import EVERY_FLAG
 from shipmill.leaks import PRIVATE_FILE, Private, Visibility, checkout_dotenvs, secrets
 from shipmill.model import ItemRef, LabelName, Labels
 from shipmill.plugin import PLUGIN, USER_UPDATE, Fetch, GateCli, PyPI, publish_fix
 from shipmill.plugin import pypi as ask_pypi
 from shipmill.policy import BumpFrom, Lane, Mode, Policy, VersionFiles
+from shipmill.policy.decide import PART_ZONES, VETO_HOURS_KEY, DecisionPolicy, Zone, zones
 from shipmill.product import DIRECTION
 from shipmill.product import check as check_product
 from shipmill.product import read as read_product
@@ -194,14 +194,14 @@ class LeakProbe:
 def read_plugin_rows(repo: str, root: Path) -> list[PluginRow]:
     """watch_state.py's shipmill_rows for the checkout (D-23): the same installs, latest
     release (the marketplace entry's ref, spec 031), and fix text as `shipmill status`, read in this process.
-    The package's shipmill.state.watch (S-148-7), imported only here, so a command that reads no
+    `commands.state_watch` (S-148-7), imported only here, so a command that reads no
     install doesn't import the watch or look for the skills folder"""
-    from shipmill.state import watch
+    from shipmill.commands import state_watch as watch
 
     try:
         rows = watch.shipmill_rows(repo, root, host_wide=False)  # the repo's keyed installs (#764)
-    except SystemExit as exc:  # watch_state's way to refuse input or report a failed command
-        raise ReleaseError(f"watch_state.py stopped: {exc if str(exc) != '2' else 'see the error above'}") from None
+    except ShipmillError as exc:  # the watch's way to refuse input or report a failed command
+        raise ReleaseError(f"watch_state.py stopped: error: {exc}") from None
     except OSError as exc:  # gh or git missing
         raise ReleaseError(str(exc)) from None
     return [PluginRow(r.state, r.subject, r.detail) for r in rows]
@@ -1704,14 +1704,8 @@ def sessions_check(agents: AgentsConfig) -> Check | None:
 
 
 def job_every(job: Mapping[str, object]) -> int | None:
-    """The minutes a launchd job's gate runs its change check at most every: its --every, else
-    (a job written before spec 103) its StartInterval; None when it names neither"""
-    args = job.get("ProgramArguments")
-    if isinstance(args, list) and EVERY_FLAG in args[:-1]:
-        value = args[args.index(EVERY_FLAG) + 1]
-        if isinstance(value, str) and value.isascii() and value.isdecimal():
-            return int(value)
-        raise ReleaseError(f"the launchd job {job.get('Label')!r} passes {EVERY_FLAG} {value!r}, not whole minutes")
+    """The minutes between two ticks of a launchd job, its StartInterval; None when it names none.
+    The --every an older job passes its gate is read by nothing (D-179)"""
     interval = job.get("StartInterval")
     if isinstance(interval, int) and not isinstance(interval, bool):
         return interval // 60

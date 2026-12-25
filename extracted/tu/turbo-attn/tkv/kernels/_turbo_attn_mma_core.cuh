@@ -542,6 +542,58 @@ struct PFragT<__nv_bfloat16> {
 };
 using PFrag = PFragT<__half>;
 
+// Core online softmax update for head g over a 16-token tile: computes the
+// tile max over tokens set in `live`, updates (m_run, d_run), writes the
+// unscaled weights exp(s - m_new) (0 off `live`) into `p`, and returns head
+// g's rescale factor sc = exp(m_old - m_new).
+__device__ __forceinline__ float softmax_update(const float (&s)[4], unsigned live,
+                                                float& m_run, float& d_run, float (&p)[4])
+{
+    const int qd = threadIdx.x & 3;
+    bool in[4];
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) in[i] = (live >> (2 * qd + (i & 1) + (i >> 1) * 8)) & 1u;
+    float mt = -1e30f;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i)
+        if (in[i]) mt = fmaxf(mt, s[i]);
+    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 1));
+    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 2));
+    const float m_new = fmaxf(m_run, mt);
+    const float sc = __expf(m_run - m_new);
+    m_run = m_new;
+    #pragma unroll
+    for (int i = 0; i < 4; ++i) p[i] = in[i] ? __expf(s[i] - m_new) : 0.0f;
+    // One rounding, spelled out: left to ptxas, the contraction differs
+    // between instantiations that must agree bit for bit.
+    d_run = __fmaf_rn(d_run, sc, (p[0] + p[1]) + (p[2] + p[3]));
+    return sc;
+}
+
+// P^T's B fragments in three terms of T for this lane's tokens
+// 2qd, +1 (0) and 2qd + 8, +9 (1), and the O rescale of heads 2qd, 2qd + 1.
+struct PFrag3 {
+    uint32_t h0, m0, l0, h1, m1, l1;
+    float sc_a, sc_b;
+};
+
+// softmax_tile with P weighted by `pw` (this lane's four tokens) and split
+// into three terms of T.
+template <typename T>
+__device__ __forceinline__ PFrag3 softmax_tile3(const float (&s)[4], unsigned live,
+                                                float& m_run, float& d_run, const float (&pw)[4])
+{
+    const int qd = threadIdx.x & 3;
+    float p[4];
+    const float sc = softmax_update(s, live, m_run, d_run, p);
+    PFrag3 f;
+    split3<T>(p[0] * pw[0] * kPScale, p[1] * pw[1] * kPScale, f.h0, f.m0, f.l0);
+    split3<T>(p[2] * pw[2] * kPScale, p[3] * pw[3] * kPScale, f.h1, f.m1, f.l1);
+    f.sc_a = __shfl_sync(kFull, sc, 8 * qd);
+    f.sc_b = __shfl_sync(kFull, sc, 8 * qd + 4);
+    return f;
+}
+
 // Fold a tile's scores into (m_run, d_run) of head g: the tile max over the
 // tokens set in `live` (bit t = token t takes part; it must be nonzero),
 // one rescale, and the weights exp(s - m) (0 off `live`) as P fragments.
@@ -556,27 +608,11 @@ __device__ __forceinline__ PFragT<T> softmax_tile(const float (&s)[4], unsigned 
                                                   const float* pscale = nullptr,
                                                   float* sc_own = nullptr)
 {
-    const int lane = threadIdx.x & 31, qd = lane & 3;
-    bool in[4];
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) in[i] = (live >> (2 * qd + (i & 1) + (i >> 1) * 8)) & 1u;
-    float mt = -1e30f;
-    #pragma unroll
-    for (int i = 0; i < 4; ++i)
-        if (in[i]) mt = fmaxf(mt, s[i]);
-    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 1));
-    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 2));
-    const float m_new = fmaxf(m_run, mt);
-    const float sc = __expf(m_run - m_new);
+    const int qd = threadIdx.x & 3;
+    float p[4];
+    const float sc = softmax_update(s, live, m_run, d_run, p);
     // Head g's own rescale, for a caller whose O rows are this lane's heads.
     if (sc_own != nullptr) *sc_own = sc;
-    m_run = m_new;
-    float p[4];
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) p[i] = in[i] ? __expf(s[i] - m_new) : 0.0f;
-    // One rounding, spelled out: left to ptxas, the contraction differs
-    // between instantiations that must agree bit for bit.
-    d_run = __fmaf_rn(d_run, sc, (p[0] + p[1]) + (p[2] + p[3]));
     if (pscale != nullptr) {
         #pragma unroll
         for (int i = 0; i < 4; ++i) p[i] *= pscale[i];
@@ -701,6 +737,68 @@ __device__ __forceinline__ void store_o(const float (&o)[D / 16][4], float fa, f
                                         float* dst, int dst_stride)
 {
     store_o_map<D>(o, fa, fb, dst, dst_stride, [](int mb, int r) { return mb * 16 + r; });
+}
+
+// ── Inter-warp / group merge & sub-tile helpers ─────────────────────────
+
+// Bit t: token t0 + t of the 16-token sub-tile lies in [lo, hi).
+__device__ __forceinline__ unsigned range_bits(int t0, int lo, int hi)
+{
+    const int a = min(max(lo - t0, 0), kSub);
+    const int b = min(max(hi - t0, 0), kSub);
+    return b > a ? (((1u << b) - 1u) & ~((1u << a) - 1u)) : 0u;
+}
+
+// First 16-token sub-tile >= floor(lo / kSub) * kSub owned by group `grp` of
+// `kGroups` (by absolute sub-tile index mod kGroups).
+template <int kGroups>
+__device__ __forceinline__ int first_subtile(int lo, int grp)
+{
+    const int s0 = (lo / kSub) * kSub;
+    return s0 + ((grp - (s0 / kSub) % kGroups + kGroups) % kGroups) * kSub;
+}
+
+// Rescale this group/warp's O to the inter-group max across [0, kGroups) and
+// store into `dst` [kHeads][dst_stride]. `m_of(k, h)` returns group k's
+// running max for local head h in 0..kHeads-1.
+template <int D, int kGroups, typename MOf, typename DimOf>
+__device__ __forceinline__ void store_o_merge_map(const float (&o)[D / 16][4], int my_group,
+                                                  MOf&& m_of, float* dst, int dst_stride,
+                                                  DimOf&& dim_of)
+{
+    const int qd = threadIdx.x & 3;
+    const int ha = 2 * qd, hb = ha + 1;
+    float ma = -1e30f, mbx = -1e30f;
+    #pragma unroll
+    for (int k = 0; k < kGroups; ++k) {
+        ma = fmaxf(ma, m_of(k, ha));
+        mbx = fmaxf(mbx, m_of(k, hb));
+    }
+    store_o_map<D>(o, __expf(m_of(my_group, ha) - ma), __expf(m_of(my_group, hb) - mbx),
+                   dst, dst_stride, static_cast<DimOf&&>(dim_of));
+}
+
+template <int D, int kGroups, typename MOf>
+__device__ __forceinline__ void store_o_merge(const float (&o)[D / 16][4], int my_group,
+                                              MOf&& m_of, float* dst, int dst_stride)
+{
+    store_o_merge_map<D, kGroups>(o, my_group, static_cast<MOf&&>(m_of), dst, dst_stride,
+                                  [](int mb, int r) { return mb * 16 + r; });
+}
+
+// Inter-warp/group LSE merge across [0, kGroups): max then __fmaf_rn in
+// group order so decode and verify agree bit for bit.
+template <int kGroups, typename MOf, typename DOf>
+__device__ __forceinline__ void merge_lse(MOf&& m_of, DOf&& d_of, float* dst_lse)
+{
+    float m = -1e30f;
+    #pragma unroll
+    for (int k = 0; k < kGroups; ++k) m = fmaxf(m, m_of(k));
+    float d = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < kGroups; ++k) d = __fmaf_rn(d_of(k), __expf(m_of(k) - m), d);
+    dst_lse[0] = m;
+    dst_lse[1] = d;
 }
 
 // ── cp.async ─────────────────────────────────────────────────────────────

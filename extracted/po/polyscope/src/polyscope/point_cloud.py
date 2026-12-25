@@ -5,8 +5,20 @@ import polyscope_bindings as psb
 
 from polyscope.core import glm3
 from polyscope.enums import to_enum, from_enum
-from polyscope.structure import Structure
+from polyscope.floating_quantities import IntegerLabelQuantity
+from polyscope.managed_buffer import ManagedBuffer
+from polyscope.quantity import (
+    ScalarQuantity,
+    ColorQuantity,
+    VectorQuantity,
+    ParameterizationQuantity,
+    _register_quantity_type,
+)
+from polyscope.structure import Structure, _register_structure_type
 from polyscope.common import (
+    as_numpy_array,
+    as_validated_array,
+    validate_input,
     QuantityArgsBase,
     process_quantity_args,
     ScalarQuantityArgs,
@@ -22,15 +34,38 @@ from polyscope.common import (
     ParameterizationArgsBase,
     process_parameterization_args,
     check_all_args_processed,
+    process_integer_label_args,
 )
 
 import numpy as np
-from numpy.typing import NDArray, ArrayLike
+from numpy.typing import ArrayLike
 
 if sys.version_info >= (3, 11):
     from typing import Unpack
 else:
     from typing_extensions import Unpack
+
+
+class PointCloudScalarQuantity(ScalarQuantity):
+    pass
+
+
+class PointCloudColorQuantity(ColorQuantity):
+    pass
+
+
+class PointCloudVectorQuantity(VectorQuantity):
+    pass
+
+
+class PointCloudParameterizationQuantity(ParameterizationQuantity):
+    pass
+
+
+_register_quantity_type(psb.PointCloudScalarQuantity, PointCloudScalarQuantity)
+_register_quantity_type(psb.PointCloudColorQuantity, PointCloudColorQuantity)
+_register_quantity_type(psb.PointCloudVectorQuantity, PointCloudVectorQuantity)
+_register_quantity_type(psb.PointCloudParameterizationQuantity, PointCloudParameterizationQuantity)
 
 
 class PointCloud(Structure):
@@ -61,21 +96,12 @@ class PointCloud(Structure):
             assert name is not None
             assert points is not None
 
-            points_arr = np.asarray(points)
-            self.check_shape(points_arr)
+            points_arr = as_validated_array(points, (None, (2, 3)), name="points")
 
             if points_arr.shape[1] == 3:
                 self.bound_instance = psb.register_point_cloud(name, points_arr)
-            elif points_arr.shape[1] == 2:
-                self.bound_instance = psb.register_point_cloud2D(name, points_arr)
             else:
-                raise ValueError("bad point cloud shape")
-
-    def check_shape(self, points: NDArray) -> None:
-        # Helper to validate arrays
-
-        if (len(points.shape) != 2) or (points.shape[1] not in (2, 3)):
-            raise ValueError("Point cloud positions should have shape (N,3); shape is " + str(points.shape))
+                self.bound_instance = psb.register_point_cloud2D(name, points_arr)
 
     def n_points(self) -> int:
         return self.bound_instance.n_points()
@@ -87,17 +113,50 @@ class PointCloud(Structure):
     def get_point_render_mode(self) -> str:
         return from_enum(self.bound_instance.get_point_render_mode())
 
+    @property
+    def points(self) -> ManagedBuffer:
+        return ManagedBuffer(self.bound_instance.points)
+
     # Update
     def update_point_positions(self, points: ArrayLike) -> None:
-        points_arr = np.asarray(points)
-        self.check_shape(points_arr)
-
-        if points_arr.shape[1] == 3:
-            self.bound_instance.update_point_positions(points_arr)
-        elif points_arr.shape[1] == 2:
-            self.bound_instance.update_point_positions2D(points_arr)
+        """
+        Update point positions from a numpy-like or CUDA-resident array. Point count must stay the same
+        (use `update_points()` to change the number of points).
+        """
+        is_gpu = validate_input(
+            points,
+            (self.n_points(), (2, 3)),
+            device_shape=(None, 3),
+            name="points",
+            hint="Use update_points() to change the number of points.",
+        )
+        if is_gpu:
+            self.points.update_data_from_device(points, require_same_size=True)
         else:
-            raise ValueError("bad point cloud shape")
+            pts_arr = as_numpy_array(points, dtype=np.float32)
+            if pts_arr.shape[1] == 3:
+                self.bound_instance.update_point_positions(pts_arr)
+            else:
+                self.bound_instance.update_point_positions2D(pts_arr)
+
+    def update_points(self, points: ArrayLike) -> None:
+        """Update point positions from a numpy-like or CUDA-resident array; point count may change."""
+        is_gpu = validate_input(points, (None, (2, 3)), device_shape=(None, 3), name="points")
+        if is_gpu:
+            self.points.update_data_from_device(points)
+        else:
+            pts_arr = as_numpy_array(points, dtype=np.float32)
+            if pts_arr.shape[1] == 3:
+                self.bound_instance.update_points(pts_arr)
+            else:
+                self.bound_instance.update_points2D(pts_arr)
+
+    def reserve_point_capacity(self, n_points: int) -> None:
+        """
+        Reserve capacity so that future calls to update_points() do not reallocate. This does not
+        change the current point count, and is optional (otherwise amortized doubling will be used).
+        """
+        self.bound_instance.reserve_point_capacity(n_points)
 
     # Custom radius quantity
     def set_point_radius_quantity(self, quantity_name: str, autoscale: bool = True) -> None:
@@ -140,6 +199,14 @@ class PointCloud(Structure):
         struct_result = self.bound_instance.interpret_pick_result(pick_result.raw_result)
         pick_result.structure_data["index"] = struct_result.index
 
+    ## Index labels
+
+    def add_index_labels(self, name: str | None = None, **option_args: Any) -> IntegerLabelQuantity:
+        """Label every point with its index, as an integer label quantity attached to this point cloud."""
+        q = IntegerLabelQuantity(self.bound_instance.add_index_labels(name), self)
+        process_integer_label_args(self, q, option_args)
+        return q
+
     ## Quantities
 
     # Scalar
@@ -149,32 +216,34 @@ class PointCloud(Structure):
         values: ArrayLike,
         datatype: Literal["standard", "symmetric", "magnitude", "categorical"] | str = "standard",
         **scalar_args: Unpack[ScalarQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 1 or values_arr.shape[0] != self.n_points():
-            raise ValueError("'values' should be a length-N array")
+    ) -> PointCloudScalarQuantity:
+        values_arr = as_validated_array(values, (self.n_points(),), name="values")
 
-        q = self.bound_instance.add_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype))
+        q = PointCloudScalarQuantity(
+            self.bound_instance.add_scalar_quantity(name, values_arr, to_enum(psb.DataType, datatype)), self
+        )
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, scalar_args))
         process_scalar_args(self, q, cast(ScalarArgsBase, scalar_args))
         check_all_args_processed(self, q, scalar_args)
+        return q
 
     # Color
-    def add_color_quantity(self, name: str, values: ArrayLike, **color_args: Unpack[ColorQuantityArgs]) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 2 or values_arr.shape[0] != self.n_points() or values_arr.shape[1] != 3:
-            raise ValueError("'values' should be an Nx3 array")
+    def add_color_quantity(
+        self, name: str, values: ArrayLike, **color_args: Unpack[ColorQuantityArgs]
+    ) -> PointCloudColorQuantity:
+        values_arr = as_validated_array(values, (self.n_points(), 3), name="values")
 
-        q = self.bound_instance.add_color_quantity(name, values_arr)
+        q = PointCloudColorQuantity(self.bound_instance.add_color_quantity(name, values_arr), self)
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, color_args))
         process_color_args(self, q, cast(ColorArgsBase, color_args))
         check_all_args_processed(self, q, color_args)
+        return q
 
     # Vector
     def add_vector_quantity(
@@ -183,21 +252,22 @@ class PointCloud(Structure):
         values: ArrayLike,
         vectortype: Literal["standard", "ambient"] | str = "standard",
         **vector_args: Unpack[VectorQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 2 or values_arr.shape[0] != self.n_points() or values_arr.shape[1] not in [2, 3]:
-            raise ValueError("'values' should be an Nx3 array (or Nx2 for 2D)")
+    ) -> PointCloudVectorQuantity:
+        values_arr = as_validated_array(values, (self.n_points(), (2, 3)), name="values")
 
         if values_arr.shape[1] == 2:
-            q = self.bound_instance.add_vector_quantity2D(name, values_arr, to_enum(psb.VectorType, vectortype))
-        elif values_arr.shape[1] == 3:
-            q = self.bound_instance.add_vector_quantity(name, values_arr, to_enum(psb.VectorType, vectortype))
+            raw_q = self.bound_instance.add_vector_quantity2D(name, values_arr, to_enum(psb.VectorType, vectortype))
+        else:
+            raw_q = self.bound_instance.add_vector_quantity(name, values_arr, to_enum(psb.VectorType, vectortype))
+
+        q = PointCloudVectorQuantity(raw_q, self)
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, vector_args))
         process_vector_args(self, q, cast(VectorArgsBase, vector_args))
         check_all_args_processed(self, q, vector_args)
+        return q
 
     # Parameterization
     def add_parameterization_quantity(
@@ -206,21 +276,22 @@ class PointCloud(Structure):
         values: ArrayLike,
         coords_type: Literal["unit", "world"] | str = "unit",
         **parameterization_args: Unpack[ParameterizationQuantityArgs],
-    ) -> None:
-        values_arr = np.asarray(values)
-        if len(values_arr.shape) != 2 or values_arr.shape[0] != self.n_points() or values_arr.shape[1] != 2:
-            raise ValueError("'values' should be an Nx2 array")
+    ) -> PointCloudParameterizationQuantity:
+        values_arr = as_validated_array(values, (self.n_points(), 2), name="values")
 
         # parse the coords type in to an enum
         coords_type_enum = to_enum(psb.ParamCoordsType, coords_type)
 
-        q = self.bound_instance.add_parameterization_quantity(name, values_arr, coords_type_enum)
+        q = PointCloudParameterizationQuantity(
+            self.bound_instance.add_parameterization_quantity(name, values_arr, coords_type_enum), self
+        )
 
         # process and act on additional arguments
         # note: each step modifies the args dict and removes processed args
         process_quantity_args(self, q, cast(QuantityArgsBase, parameterization_args))
         process_parameterization_args(self, q, cast(ParameterizationArgsBase, parameterization_args), is_surface=False)
         check_all_args_processed(self, q, parameterization_args)
+        return q
 
 
 def register_point_cloud(
@@ -275,3 +346,6 @@ def get_point_cloud(name: str) -> PointCloud:
 def has_point_cloud(name: str) -> bool:
     """Check if a point cloud exists by name"""
     return psb.has_point_cloud(name)
+
+
+_register_structure_type(psb.PointCloud, "Point Cloud", lambda inst: PointCloud(instance=inst))

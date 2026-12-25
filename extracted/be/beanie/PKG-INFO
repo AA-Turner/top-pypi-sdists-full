@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: beanie
-Version: 2.2.1
+Version: 2.4.0
 Summary: Asynchronous Python ODM for MongoDB
 Keywords: mongodb,odm,orm,pydantic,mongo,async,python
 Author-email: Roman Right <roman-right@protonmail.com>
-Requires-Python: >=3.10,<3.14
+Requires-Python: >=3.10,<3.16
 Description-Content-Type: text/markdown
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Development Status :: 5 - Production/Stable
@@ -20,10 +20,11 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 License-File: LICENSE
 Requires-Dist: pydantic>=2.4,<3.0
 Requires-Dist: click>=7
-Requires-Dist: lazy-model>=0.4.0,<1.0.0
 Requires-Dist: pymongo>=4.18.3,<5.0.0
 Requires-Dist: typing-extensions>=4.7
 Requires-Dist: dnspython>=2.9.2; python_version >= '3.11'
@@ -51,6 +52,7 @@ Requires-Dist: dnspython>=2.7.0 ; extra == "test" and ( python_version < '3.11')
 Requires-Dist: dnspython>=2.9.2 ; extra == "test" and ( python_version >= '3.11')
 Requires-Dist: ruff==0.14.14 ; extra == "test"
 Requires-Dist: pyright>=0 ; extra == "test"
+Requires-Dist: mypy>=1.11 ; extra == "test"
 Requires-Dist: asgi-lifespan>=1.0.1 ; extra == "test"
 Requires-Dist: httpx>=0.23.0 ; extra == "test"
 Requires-Dist: fastapi<0.130.0 ; extra == "test"

@@ -24,25 +24,23 @@ void bind_point_cloud(nb::module_& m) {
   bindVectorQuantity<ps::PointCloudVectorQuantity>(m, "PointCloudVectorQuantity");
 
   // Parameterization quantities
-  nb::class_<ps::PointCloudParameterizationQuantity>(m, "PointCloudParameterizationQuantity")
-      .def("set_enabled", &ps::PointCloudParameterizationQuantity::setEnabled, "Set enabled")
-      .def("set_style", &ps::PointCloudParameterizationQuantity::setStyle, "Set style")
-      .def("set_grid_colors", &ps::PointCloudParameterizationQuantity::setGridColors, "Set grid colors")
-      .def("set_checker_colors", &ps::PointCloudParameterizationQuantity::setCheckerColors, "Set checker colors")
-      .def("set_checker_size", &ps::PointCloudParameterizationQuantity::setCheckerSize, "Set checker size")
-      .def("set_color_map", &ps::PointCloudParameterizationQuantity::setColorMap, "Set color map")
-    ;
+  bindParameterizationQuantity<ps::PointCloudParameterizationQuantity>(m, "PointCloudParameterizationQuantity");
 
   // == Main class
   bindStructure<ps::PointCloud>(m, "PointCloud")
 
     // basics
+    .def_ro("points", &ps::PointCloud::points, nb::rv_policy::reference)
     .def("update_point_positions", &ps::PointCloud::updatePointPositions<Eigen::MatrixXf>, "Update point positions")
     .def("update_point_positions2D", &ps::PointCloud::updatePointPositions2D<Eigen::MatrixXf>, "Update point positions")
+    .def("update_points", &ps::PointCloud::updatePoints<Eigen::MatrixXf>, "Update points (count may change)")
+    .def("update_points2D", &ps::PointCloud::updatePoints2D<Eigen::MatrixXf>, "Update 2D points (count may change)")
+    .def("reserve_point_capacity", &ps::PointCloud::reservePointCapacity, nb::arg("n_points"), "Reserve point capacity")
     .def("n_points", &ps::PointCloud::nPoints, "# points")
 
     // options
     .def("set_radius", &ps::PointCloud::setPointRadius, "Set radius")
+    .def("add_index_labels", [](ps::PointCloud& s, std::optional<std::string> name) { return name ? s.addIndexLabels(*name) : s.addIndexLabels(); }, nb::arg("name") = nb::none(), nb::rv_policy::reference)
     .def("get_radius", &ps::PointCloud::getPointRadius, "Get radius")
     .def("set_color", &ps::PointCloud::setPointColor, "Set color")
     .def("get_color", &ps::PointCloud::getPointColor, "Get color")

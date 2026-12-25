@@ -21,23 +21,25 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from shipmill import command_marks, item_rules, label_registry, model, triage_states
-from shipmill.claims import Claim
-from shipmill.domain import gate_records
+from shipmill.domain import grammar
+from shipmill.domain.gate import gate_records
+from shipmill.domain.gate.claim import Claim
 
-# S-169-21: the gate's records are the core's, their types in `domain.gate_records` and their codec in
+# S-169-21: the gate's records are the core's, their types in `domain.gate.gate_records` and their codec in
 # `store.gate_records`; kept here under their old names for the gate and every reader of the walk's
-from shipmill.domain.gate_records import CAUSED as CAUSED
-from shipmill.domain.gate_records import LANDED as LANDED
-from shipmill.domain.gate_records import NOT_TAKEN as NOT_TAKEN
-from shipmill.domain.gate_records import NOT_TAKEN_JOURNAL as NOT_TAKEN_JOURNAL
-from shipmill.domain.gate_records import NOT_TAKEN_NAMED as NOT_TAKEN_NAMED
-from shipmill.domain.gate_records import Backoff as Backoff
-from shipmill.domain.gate_records import Flight as Flight
-from shipmill.domain.gate_records import Landed as Landed
-from shipmill.domain.gate_records import NotTaken as NotTaken
-from shipmill.domain.gate_records import Waits as Waits
+from shipmill.domain.gate.gate_records import CAUSED as CAUSED
+from shipmill.domain.gate.gate_records import LANDED as LANDED
+from shipmill.domain.gate.gate_records import NOT_TAKEN as NOT_TAKEN
+from shipmill.domain.gate.gate_records import NOT_TAKEN_JOURNAL as NOT_TAKEN_JOURNAL
+from shipmill.domain.gate.gate_records import NOT_TAKEN_NAMED as NOT_TAKEN_NAMED
+from shipmill.domain.gate.gate_records import Backoff as Backoff
+from shipmill.domain.gate.gate_records import Flight as Flight
+from shipmill.domain.gate.gate_records import Landed as Landed
+from shipmill.domain.gate.gate_records import NotTaken as NotTaken
+from shipmill.domain.gate.gate_records import Waits as Waits
 from shipmill.errors import ReleaseError
 from shipmill.findings import HELD_ISSUES, ISSUES, PRS_OPEN, Finding, fingerprint, in_progress, waiting_items
+from shipmill.forge.graphql_pages import advance
 
 # #3178: handed.json's hands and tick.json's keys moved to gate_files, which reads no GitHub; kept
 # here under their old names for the gate and every reader that imports them from the walk
@@ -63,9 +65,9 @@ from shipmill.gate_files import malformed as malformed
 from shipmill.gate_files import moment as moment
 from shipmill.item_list import Listed as ListedItem
 from shipmill.item_list import Listing
-from shipmill.land_window import LandWindow
 from shipmill.model import ItemRef
 from shipmill.permission_notice import Notice
+from shipmill.policy.land_window import LandWindow
 from shipmill.start import (
     Candidate,
     Clause,
@@ -457,7 +459,7 @@ def row_of(data: object) -> Finding:
 # -- subjects (spec 061) ----------------------------------------------------------------------
 
 SUBJECTED = frozenset({PRS_OPEN, AGENT_DRAFT, "VETOED"})  # with each ISSUES row of a triage state
-NUMBER = re.compile(r"#(\d+)")
+NUMBER = re.compile(rf"#({grammar.NUMBER})")
 
 
 def subjects(item: Finding) -> tuple[int, ...] | None:
@@ -566,7 +568,7 @@ class Pull:
 
 @dataclass(frozen=True, slots=True)
 class Handed(gate_records.Handed):
-    """handed.json's hands (`domain.gate_records.Handed`, which says what it holds) with what
+    """handed.json's hands (`domain.gate.gate_records.Handed`, which says what it holds) with what
     judges the walk's items by them"""
 
     @classmethod
@@ -781,7 +783,8 @@ def check(
     data = repository(graphql(change_query(names), variables), "the change check")
     nodes = {n: list(nodes_of(data, n)) for n in names}
     more = {n: data[n]["pageInfo"] for n in names}
-    while pending := {n: str(p["endCursor"]) for n, p in more.items() if p["hasNextPage"]}:
+    seen: dict[str, set[str]] = {n: set() for n in names}  # #3496: a cursor that doesn't move on is refused
+    while pending := {n: advance(p["endCursor"], seen[n], n) for n, p in more.items() if p["hasNextPage"]}:
         wanted = {k: variables[k] for k in query_variables(tuple(pending))}
         page = repository(graphql(change_query(tuple(pending), pending, first=False), wanted), "a page")
         for n in pending:

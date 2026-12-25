@@ -209,4 +209,18 @@ struct TqIndexKeyStoreArgs {
     int num_pages;
     unsigned char* out;
     int64_t out_s0;
+    // Optional fused write + page-pool + RMSNorm before RoPE + Hadamard + int8
+    // store: when index_view != nullptr, row r of `rows` is written to
+    // index_view[page, pos_in_page] (for slot = slots[r], page = slot / ratio),
+    // all `ratio` rows of that page are averaged in fp32 and rounded to bf16,
+    // normalized with `norm_w` (fp32 folded weight) and `eps`, and then stored
+    // as an int8 slot in out[page]. Callers must ensure distinct pages per row.
+    void* index_view;         // (P, ratio, 128) bf16, nullable
+    int64_t index_s0;         // page stride in bf16 elements
+    int64_t index_s1;         // slot-in-page stride in bf16 elements
+    const void* slots;        // (n,) int32 or int64
+    const float* norm_w;      // (128,) fp32 folded RMSNorm weight
+    float eps;
+    int ratio;
+    int slots_is_i64;
 };

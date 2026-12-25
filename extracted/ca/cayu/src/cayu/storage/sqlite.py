@@ -352,6 +352,7 @@ from cayu.sessions.pending_action_contracts import (
     MAX_PENDING_ACTION_TOOL_CALLS,
     PendingActionIssue,
     PendingActionListResult,
+    PendingActionPageBudget,
     PendingActionQuery,
     enforce_pending_action_result_size,
 )
@@ -3820,6 +3821,35 @@ class SQLiteSessionStore(
                     )
                 if to_status is SessionStatus.RUNNING:
                     self._require_external_wait_admission_unlocked(loaded)
+                from cayu.sessions._standing_admission import current_standing_admission
+
+                standing = current_standing_admission()
+                if standing is not None:
+                    pending = (
+                        self._connection.execute(
+                            "SELECT 1 FROM cayu_session_message_queue "
+                            "WHERE session_id = ? AND status = 'queued' "
+                            "UNION ALL SELECT 1 FROM cayu_session_operations "
+                            "WHERE session_id = ? AND idempotency_key = ? LIMIT 1",
+                            (session_id, session_id, MODEL_COMPLETION_ACTIVE_STAGE_STORAGE_KEY),
+                        ).fetchone()
+                        is not None
+                    )
+                    cursor = transcript_ops.transcript_cursor(self._connection, session_id)
+                    checkpoint = self._load_checkpoint_unlocked(session_id)
+                    standing.require_locked(
+                        self,
+                        loaded,
+                        checkpoint,
+                        pending=pending,
+                        cursor=cursor,
+                        admission=admission,
+                        decision=prepared_execution_profile_decision,
+                        ceiling=prepared_tool_capability_ceiling,
+                    )
+                    expected_latest_interaction_event_id = (
+                        standing.grant.previous.completion_event_id
+                    )
                 if expected_latest_interaction_event_id is not None:
                     latest_interaction_row = self._connection.execute(
                         "SELECT event.latest_event_sequence, retained.event_id "
@@ -3924,12 +3954,17 @@ class SQLiteSessionStore(
                     model_transition=prepared_model_transition,
                     execution_profile_metadata=transition_metadata,
                 )
-                transition_metadata = _session_metadata_after_tool_capability_ceiling_admission(
-                    loaded,
-                    prepared_tool_capability_ceiling,
-                    transition_metadata=transition_metadata,
-                    require_existing_ceiling=prepared_execution_profile is not None,
-                )
+                if standing is not None and standing.grant.additions:
+                    transition_metadata = standing.metadata(
+                        transition_metadata, prepared_tool_capability_ceiling
+                    )
+                else:
+                    transition_metadata = _session_metadata_after_tool_capability_ceiling_admission(
+                        loaded,
+                        prepared_tool_capability_ceiling,
+                        transition_metadata=transition_metadata,
+                        require_existing_ceiling=prepared_execution_profile is not None,
+                    )
                 transition_metadata = (
                     deadline_replacement.session_metadata_after_execution_deadline_admission(
                         loaded,
@@ -5439,9 +5474,9 @@ class SQLiteSessionStore(
         return await self._run_read(statement)
 
     async def _load_historical_interaction_settlement_record(
-        self, session_id: str, event_id: str
+        self, session_id: str, event_id: str, *, terminal: bool = False
     ) -> dict[str, Any] | None:
-        key = _interaction_transition_storage_key(event_id)
+        key = self._historical_settlement_key(event_id, terminal=terminal)
 
         def statement(connection: sqlite3.Connection) -> dict[str, Any] | None:
             row = connection.execute(
@@ -8672,16 +8707,19 @@ class SQLiteSessionStore(
                 overcomplex_ids: set[str] = set()
                 preflight_eligible_ids: list[str] = []
                 preflight_processable_ids: list[str] = []
-                preflight_source_bytes = 0
+                preflight_budget = PendingActionPageBudget(query.max_result_bytes)
                 preflight_stopped_for_bytes = False
                 for session_id in inspected_ids:
+                    if preflight_budget.spent:
+                        preflight_stopped_for_bytes = True
+                        break
                     checkpoint_preflight = checkpoint_preflight_by_session_id.get(session_id)
                     if checkpoint_preflight is None:
                         oversized_ids.add(session_id)
                         preflight_processable_ids.append(session_id)
                         continue
                     pending_state_bytes, pending_tool_call_count = checkpoint_preflight
-                    if pending_state_bytes > query.max_result_bytes:
+                    if pending_state_bytes > preflight_budget.max_source_bytes:
                         oversized_ids.add(session_id)
                         preflight_processable_ids.append(session_id)
                         continue
@@ -8689,10 +8727,11 @@ class SQLiteSessionStore(
                         overcomplex_ids.add(session_id)
                         preflight_processable_ids.append(session_id)
                         continue
-                    if preflight_source_bytes + pending_state_bytes > query.max_result_bytes:
+                    if not preflight_budget.admits(
+                        pending_state_bytes, first=not preflight_processable_ids
+                    ):
                         preflight_stopped_for_bytes = True
                         break
-                    preflight_source_bytes += pending_state_bytes
                     preflight_eligible_ids.append(session_id)
                     preflight_processable_ids.append(session_id)
 
@@ -8722,9 +8761,12 @@ class SQLiteSessionStore(
 
                 processable_ids: list[str] = []
                 materializable_ids: list[str] = []
-                materialized_source_bytes = 0
+                budget = PendingActionPageBudget(query.max_result_bytes)
                 stopped_for_bytes = preflight_stopped_for_bytes
                 for session_id in preflight_processable_ids:
+                    if budget.spent:
+                        stopped_for_bytes = True
+                        break
                     session = candidate_sessions[session_id]
                     if (
                         session_id in oversized_ids
@@ -8734,7 +8776,7 @@ class SQLiteSessionStore(
                     ):
                         processable_ids.append(session_id)
                         continue
-                    session_size = JsonUtf8SizeCounter(query.max_result_bytes)
+                    session_size = JsonUtf8SizeCounter(budget.max_source_bytes)
                     session_fits = session_size.value(session)
                     source_metadata = source_metadata_by_session_id.get(session_id)
                     if not session_fits or source_metadata is None:
@@ -8743,16 +8785,15 @@ class SQLiteSessionStore(
                         continue
                     stored_source_bytes = source_metadata[0]
                     candidate_bytes = (
-                        query.max_result_bytes - session_size.remaining + stored_source_bytes
+                        budget.max_source_bytes - session_size.remaining + stored_source_bytes
                     )
-                    if candidate_bytes > query.max_result_bytes:
+                    if candidate_bytes > budget.max_source_bytes:
                         oversized_ids.add(session_id)
                         processable_ids.append(session_id)
                         continue
-                    if materialized_source_bytes + candidate_bytes > query.max_result_bytes:
+                    if not budget.admits(candidate_bytes, first=not processable_ids):
                         stopped_for_bytes = True
                         break
-                    materialized_source_bytes += candidate_bytes
                     materializable_ids.append(session_id)
                     processable_ids.append(session_id)
 
@@ -8819,7 +8860,7 @@ class SQLiteSessionStore(
                         issues.append(
                             PendingActionIssue.source_too_large(
                                 session,
-                                max_bytes=query.max_result_bytes,
+                                max_bytes=budget.max_source_bytes,
                             )
                         )
                         inspected_count += 1

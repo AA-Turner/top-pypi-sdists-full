@@ -87,7 +87,7 @@ def _create_account(otp_secret: OTPSecret, cleaned_email: str) -> Optional[Custo
         return None
     try:
         with transaction.atomic():
-            user, _ = CustomUser.objects.register_user(cleaned_email, source_url=otp_secret.source_url or None)
+            user, user.just_registered = CustomUser.objects.register_user(cleaned_email, source_url=otp_secret.source_url or None)
     except IntegrityError:  # another sign-in (Google, a second code) created it a moment ago
         return CustomUser.objects.by_email(cleaned_email)
     logger.info("Created user %s after its address was proven", user.pk)
@@ -297,8 +297,8 @@ def _verify_real_otp(
             logger.warning(
                 f"[DELETED ACCOUNT] OTP verified but there is no active account: {cleaned_email}"
             )
-            if refused:
-                OTPVerifyThrottle.record_failure(cleaned_email)  # closed registration: a hit looks like any wrong code
+            if user is None:
+                OTPVerifyThrottle.record_failure(cleaned_email)  # no account: a hit looks like any wrong code
             notify_failed_otp_attempt(
                 cleaned_email, ip_address=ip_address,
                 reason="No active account, or registration is closed",

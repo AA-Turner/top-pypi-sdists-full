@@ -15,7 +15,6 @@ first by the leak check and fed to gh's stdin, its args unchanged (spec 081, `se
 (`run_gh`, #2490).
 """
 
-import datetime as dt
 import io
 import json
 import os
@@ -26,19 +25,18 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Protocol, TextIO, cast
 from urllib.parse import unquote
 
 from shipmill import UVX, cli_command, command_marks, gh_call, item_marks, marker_text, verdicts
 from shipmill.agent_marker import BODY_LIMIT, carries, closed_with, decided_by, marked, stripped
 from shipmill.agents import MergeMethod
-from shipmill.classify import Pulls
 from shipmill.config import CONFIG_PATH, read_unchecked
-from shipmill.credit import NO_SESSION, ORIGIN_KEY, SESSION_ID, SESSION_KEY, Origin
+from shipmill.domain.items.allowed_files import ALLOWING, allowing_line
+from shipmill.domain.items.origin import GATE_ENV, Origin, OriginLines, edited_origin, sent_origin, with_origin
+from shipmill.domain.marks.hand import OPERATION_WRITES
 from shipmill.errors import ReleaseError
 from shipmill.forge.budget import run_relayed
-from shipmill.forge.call_path import BUCKET_ENV
 from shipmill.forge.gh_kind import API_FIELDS as _API_FIELDS
 from shipmill.forge.gh_kind import API_LONG as _API_LONG
 from shipmill.forge.gh_kind import API_SHORT as _API_SHORT
@@ -59,9 +57,7 @@ from shipmill.leaks import Text
 from shipmill.model import (
     AGENT_KIND,
     FILED_KIND,
-    LOGIN,
     MARKS,
-    MENTIONED,
     Change,
     Created,
     ItemClosed,
@@ -73,9 +69,9 @@ from shipmill.model import (
     Malformed,
     Marker,
     Reopened,
-    Writer,
 )
-from shipmill.operations import Code, Next, Refusal, collect, refuse
+from shipmill.operations import Code, Next, refuse
+from shipmill.ops.change_zones import Pulls
 from shipmill.question_family import DECISION_BY_NAMED, first_line, is_decided, is_question, is_relay
 
 GhRunner = Callable[[Sequence[str], Mapping[str, str]], int]  # argv and env in, gh's exit code out
@@ -337,31 +333,6 @@ def read_refusal(args: Sequence[str]) -> str | None:
     if sub is None or sub not in subs:
         return f"gh {group}" if sub is None else f"gh {group} {sub}"
     return None
-
-
-def as_host(environ: Mapping[str, str]) -> dict[str, str]:
-    """gh's env with no App: the caller's, less a GH_TOKEN set but empty, so gh uses the
-    host's login as the repo chose rather than by a silent fallback"""
-    env = dict(environ)
-    if env.get("GH_TOKEN") == "":
-        del env["GH_TOKEN"]
-    return env
-
-
-def as_app(environ: Mapping[str, str], token: str, bucket: str | None = None) -> dict[str, str]:
-    """gh's env as the App: the caller's, with GH_TOKEN replaced by the App's token and, given,
-    SHIPMILL_GH_BUCKET naming the App's bucket beside it (`app-<id>-<owner>`, S-155-3), so
-    `forge.call` charges its calls to that bucket"""
-    env = {**environ, "GH_TOKEN": token}
-    if bucket is not None:
-        env[BUCKET_ENV] = bucket
-    return env
-
-
-def as_person(environ: Mapping[str, str], token: str) -> dict[str, str]:
-    """gh's env as a person, with their own token: the App's env less its bucket, since a
-    person's token spends none of shipmill's (spec 051, D-188)"""
-    return {**{name: value for name, value in environ.items() if name != BUCKET_ENV}, "GH_TOKEN": token}
 
 
 # -- S-030-13: the merges `shipmill gh` holds ---------------------------------------------------
@@ -1561,45 +1532,6 @@ def current_record(capture: GhCapture, binary: Path, env: Mapping[str, str], rec
 
 # -- Spec 160 part 3d (D2): a kind no session writes goes through the operation that writes it ----
 
-# The command each kind whose `model.MARKS` writers lack the session is written by, which a
-# WRITER_BY_OPERATION refusal names; a kind left out fails at import, so a kind added to the
-# registry is never left unguarded
-OPERATION_WRITES: Mapping[str, str] = MappingProxyType(
-    {
-        "needs-decision": "decision ask",
-        "relay-refused": "decision ask --relay-refused <reason>",
-        "decided": "decision decide",
-        "answers": "decision answer",
-        "relay": "decision answer",
-        "decision-note": "decision note",
-        "status": "progress",
-        "reverted": "revert open",
-        "waits-on": "wait",
-        "review": "review record",
-        "findings": "review record --findings",
-        "writer": "review record --writer",
-        "propose": "propose",
-        "tag": "propose",
-        "incident": "operate",
-        "pool-review": "pool review",
-        "pool-run": "pool review",
-        "pool-state": "pool review",
-        "upgrade": "upgrade --propose",
-        "permission": "gate",
-        "readings": "readings record",
-        "read": "readings record",
-        FILED_KIND: "gh issue create",  # S-165-2: from the session's environment, never the body
-    }
-)
-_UNGUARDED = sorted(
-    k.name for k in MARKS.values() if Writer.SESSION not in k.writers and k.name not in OPERATION_WRITES
-)
-if _UNGUARDED:
-    raise ReleaseError(f"app_gh.OPERATION_WRITES names no command for {', '.join(_UNGUARDED)}, which no session writes")
-_STALE = sorted(k for k in OPERATION_WRITES if k not in MARKS or Writer.SESSION in MARKS[k].writers)
-if _STALE:
-    raise ReleaseError(f"app_gh.OPERATION_WRITES names {', '.join(_STALE)}, which a session writes or no kind is")
-
 
 @dataclass(frozen=True, slots=True)
 class ComposedPairs:
@@ -1624,7 +1556,6 @@ class ComposedPairs:
 
 
 NO_PAIRS = ComposedPairs()
-STATUS_PAIRS = ComposedPairs.of("status")  # spec 090: `--status` and `progress` compose the status comment's pair
 FILED_PAIRS = ComposedPairs.of(FILED_KIND)  # S-165-2: `issue create`'s own pair, which `marked_args` composed
 # S-165-2: what `marked_args` checks an issue's body for before it writes the `filed` pair: that kind alone, the
 # rest left to `hold_writer_by_operation`, which knows the kinds the write's route composed
@@ -1779,139 +1710,15 @@ def hold_edit_by_operation(
 
 # -- Spec 119: a pull request's body carries its origin -------------------------------------------
 
-GATE_ENV = "SHIPMILL_GATE"  # `1` in a session `shipmill gate` started, as the delivery hook reads it (D-82)
-SESSION_ENV = "SHIPMILL_SESSION"  # the id `shipmill gate` started its headless session with
-# its key read without case, as credit.carried_origin reads a merge's, so a body reads alike at create and merge
-_ORIGIN_LINE = re.compile(rf"({SESSION_KEY}|{ORIGIN_KEY}):(.*)", re.IGNORECASE)
-_ORIGIN_KEYS = {SESSION_KEY.lower(): SESSION_KEY, ORIGIN_KEY.lower(): ORIGIN_KEY}
-_WRITTEN = frozenset({Origin.GATE, Origin.STEERED, Origin.HAND})  # a body names these; unknown only a merge writes
 # the end of an issue's or a pull request's REST path, `repos/<owner>/<name>/<kind>/<n>`, as `BodyEdit.record` gives it
 _RECORD_PATH = re.compile(r"/(issues|pulls)/[0-9]+\Z", re.IGNORECASE)  # as _API_EDITS reads it
 
 
-@dataclass(frozen=True, slots=True)
-class SessionId:
-    """The `Shipmill-Session` value: a session's id as a lowercase UUID, or none"""
-
-    value: str | None
-
-    def __post_init__(self) -> None:
-        if self.value is not None and SESSION_ID.fullmatch(self.value) is None:
-            raise ReleaseError(f"{self.value!r} is no session id: a lowercase UUID (8-4-4-4-12 hex) or {NO_SESSION}")
-
-    @classmethod
-    def of_env(cls, environ: Mapping[str, str]) -> SessionId:
-        """The id the gate put in SESSION_ENV, none without one (a session of an older gate);
-        a UUID in either case is the same id, written lowercase; anything else exits 2"""
-        given = environ.get(SESSION_ENV)
-        if given is None:
-            return cls(None)
-        if SESSION_ID.fullmatch(given.lower()) is None:
-            raise ReleaseError(
-                f"{SESSION_ENV} is {given!r}, no session id; shipmill gate sets it to its session's UUID (spec 119)"
-            )
-        return cls(given.lower())
-
-    def __str__(self) -> str:
-        return NO_SESSION if self.value is None else self.value
-
-
-@dataclass(frozen=True, slots=True)
-class OriginLines:
-    """A pull request's origin as its body carries it, `Shipmill-Session:` and `Shipmill-Origin:`
-    lines (spec 119)"""
-
-    session: SessionId
-    origin: Origin
-
-    @property
-    def text(self) -> str:
-        return f"{SESSION_KEY}: {self.session}\n{ORIGIN_KEY}: {self.origin}"
-
-    @property
-    def named(self) -> str:
-        """The two values as a refusal names them"""
-        return f"`{SESSION_KEY}: {self.session}` and `{ORIGIN_KEY}: {self.origin}`"
-
-
-def _origin_values(body: str) -> dict[str, list[str]]:
-    """The values of every line of body that is, stripped, a `Shipmill-Session:` or
-    `Shipmill-Origin:` line, its key read without case, by key, each value stripped"""
-    found: dict[str, list[str]] = {SESSION_KEY: [], ORIGIN_KEY: []}
-    for line in body.splitlines():
-        matched = _ORIGIN_LINE.fullmatch(line.strip())
-        if matched is not None:
-            found[_ORIGIN_KEYS[matched.group(1).lower()]].append(matched.group(2).strip())
-    return found
-
-
-def carries_origin(body: str) -> bool:
-    """Whether any line of body is a `Shipmill-Session:` or `Shipmill-Origin:` line"""
-    return any(_origin_values(body).values())
-
-
-def read_origin(body: str) -> tuple[OriginLines | None, list[str]]:
-    """S-119-1: the origin lines of body, each key on a line of its own once and well formed;
-    else None and each problem, led by its key: a line missing or given more than once, an
-    origin other than gate, steered, or hand, a session other than a lowercase UUID or none,
-    steered with none, and hand with a UUID"""
-    found = _origin_values(body)
-    problems: list[str] = []
-    for key in (SESSION_KEY, ORIGIN_KEY):
-        if not found[key]:
-            problems.append(f"{key}: missing")
-        elif len(found[key]) > 1:
-            problems.append(f"{key}: given {len(found[key])} times; write it once")
-    session: SessionId | None = None
-    origin: Origin | None = None
-    if len(found[SESSION_KEY]) == 1:
-        value = found[SESSION_KEY][0]
-        if value == NO_SESSION or SESSION_ID.fullmatch(value) is not None:
-            session = SessionId(None if value == NO_SESSION else value)
-        else:
-            problems.append(
-                f"{SESSION_KEY}: {value!r} is out of form; write the session's id as a lowercase UUID, or none"
-            )
-    if len(found[ORIGIN_KEY]) == 1:
-        value = found[ORIGIN_KEY][0]
-        if value in _WRITTEN:
-            origin = Origin(value)
-        else:
-            problems.append(f"{ORIGIN_KEY}: {value!r} is out of form; write gate, steered, or hand")
-    if session is not None and origin is Origin.STEERED and session.value is None:
-        problems.append(f"{SESSION_KEY}: none with {ORIGIN_KEY}: steered; a steered session writes its own id")
-    if session is not None and origin is Origin.HAND and session.value is not None:
-        problems.append(f"{SESSION_KEY}: a session's id with {ORIGIN_KEY}: hand; by hand, write none")
-    if problems or session is None or origin is None:
-        return None, problems
-    return OriginLines(session, origin), []
-
-
-def with_origin(body: str, lines: OriginLines) -> str:
-    """body with lines as its text's last paragraph, above the agent marker when body carries
-    it, which then ends the body as `marked` writes it"""
-    text = stripped(body).rstrip()
-    out = f"{text}\n\n{lines.text}" if text else lines.text
-    return marked(out) if carries(body) else out
-
-
-def _refused_origin(what: str, problems: Sequence[str]) -> ReleaseError:
-    listed = "\n".join(f"  {problem}" for problem in problems)
-    return ReleaseError(
-        f"{what} is refused: the body's origin lines don't hold (spec 119); a person's session writes "
-        f"`{SESSION_KEY}: <its session id>` and `{ORIGIN_KEY}: steered`, a person with no session "
-        f"`{SESSION_KEY}: none` and `{ORIGIN_KEY}: hand`, each on a line of its own:\n{listed}"
-    )
-
-
 def origin_args(args: Sequence[str], environ: Mapping[str, str]) -> list[str]:
     """S-119-1, S-119-2, S-119-4: gh's args once `marked_args` made them, for a pull request
-    `gh pr create` or `gh api`'s POST on `repos/<owner>/<repo>/pulls` opens, by the origin lines
-    of the body it would send. In a gate session (GATE_ENV is `1`) a body with neither line gets
-    both above the agent marker, the session from SESSION_ENV with origin gate, and one whose
-    lines name another session or origin exits 2. Elsewhere the body must carry both lines well
-    formed, and origin gate exits 2. Every other call's args are returned as given, and a
-    refusal comes before gh runs"""
+    `gh pr create` or `gh api`'s POST on `repos/<owner>/<repo>/pulls` opens, with the body
+    `sent_origin` gives it. Every other call's args are returned as given, and a refusal comes
+    before gh runs"""
     api = created_pull_body(args)
     if api is not None:
         what, body = api
@@ -1925,34 +1732,9 @@ def origin_args(args: Sequence[str], environ: Mapping[str, str]) -> list[str]:
             )
     else:
         return list(args)
-    if environ.get(GATE_ENV) != "1":
-        found, problems = read_origin(body)
-        if found is None:
-            raise _refused_origin(what, problems)
-        if found.origin is Origin.GATE:
-            raise ReleaseError(
-                f"{what} is refused: `{ORIGIN_KEY}: gate` is written only by a session shipmill gate started "
-                f"({GATE_ENV}=1), and this one isn't (spec 119); write steered with your session's id, or hand "
-                "with none"
-            )
+    text = sent_origin(what, body, environ)
+    if text is None:
         return list(args)
-    gate = OriginLines(SessionId.of_env(environ), Origin.GATE)
-    if carries_origin(body):
-        found, problems = read_origin(body)
-        if found is None:
-            raise _refused_origin(what, problems)
-        if found != gate:
-            raise ReleaseError(
-                f"{what} is refused: the body names {found.named}, but this session shipmill gate started is "
-                f"{gate.named} (spec 119); drop the two lines and shipmill gh writes them"
-            )
-        return list(args)
-    text = with_origin(body, gate)
-    if len(text) > BODY_LIMIT:
-        raise ReleaseError(
-            f"{what}'s body, with its origin lines (spec 119), is {len(text):,} characters, over GitHub's limit of "
-            f"{BODY_LIMIT:,}; shorten it"
-        )
     if api is not None:
         kept, _, tail = _split(args[1:], _Flags(_API_LONG, _API_SHORT), lambda n, v: _field(n, v) == "body")
         return ["api", *kept, "-f", f"body={text}", *tail]
@@ -1961,28 +1743,10 @@ def origin_args(args: Sequence[str], environ: Mapping[str, str]) -> list[str]:
 
 
 def kept_origin(edit: BodyEdit, current: CurrentRecord) -> OriginLines | None:
-    """S-119-6: the origin lines a pull request's body edit adds back: the current body's, when
-    it carries a well-formed pair and the new body names neither key; None when there is
-    nothing to add, for an edit of any other record, and for a pull request whose current body
-    carries no pair (opened before spec 119). A pull request's body edited at the issues path
-    is a pull request's edit too (#2744). A new body whose lines aren't the current body's pair
-    exits 2"""
-    if current.kind is not Kind.PULL:
-        return None
-    was, _ = read_origin(current.body)
-    if was is None:
-        return None
-    if not carries_origin(edit.body):
-        return was
-    now, problems = read_origin(edit.body)
-    if now is None:
-        raise _refused_origin(edit.what, problems)
-    if now != was:
-        raise ReleaseError(
-            f"{edit.what} is refused: the new body names {now.named}, but the pull request's current body names "
-            f"{was.named}, and an edit keeps its origin (spec 119); drop the two lines and shipmill gh keeps them"
-        )
-    return None
+    """S-119-6: the origin lines `edited_origin` adds back to a pull request's body edit; None for an
+    edit of any other record. A pull request's body edited at the issues path is a pull request's
+    edit too (#2744)"""
+    return edited_origin(edit.what, current.body, edit.body) if current.kind is Kind.PULL else None
 
 
 # -- #1313: a parent closes only once no person's sub-issue is left open under it ----------------
@@ -2340,10 +2104,8 @@ def write_repo(args: Sequence[str], default: str | None) -> str | None:
     return None if matched is None else matched.group(1)
 
 
-# -- S-030-25, D-104: the decided marker, and the advisory ids decision decide reads ---------------
+# -- S-030-25: the decided marker ------------------------------------------------------------------
 
-# a CVE or GitHub advisory id, in any case: GHSA's three groups of four use GitHub's 32 letters and digits
-ADVISORY = re.compile(r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b", re.IGNORECASE)
 # a BodyEdit's path of an issue's or a pull request's comment, in any case, as _API_EDITS reads it
 _COMMENT_EDIT = re.compile(r"issues/comments/([0-9]+)", re.IGNORECASE)
 _API_ITEM_COMMENTS = re.compile(r"repos/([^/]+/[^/]+)/issues/([0-9]+)/comments/?", re.IGNORECASE)
@@ -2506,7 +2268,6 @@ def hold_record_by_operation(args: Sequence[str], composed_record: bool, edit: B
     passes; any other edit reads nothing"""
     if composed_record:
         return
-    from shipmill.pr_plan import _gate  # pr_plan imports this module
 
     cli = cli_command()
     if edit is not None:
@@ -2543,9 +2304,8 @@ def hold_record_by_operation(args: Sequence[str], composed_record: bool, edit: B
             "zone's level and the item for a known vulnerability first (spec 150, D-104), never by hand",
             f'{cli} decision decide {n} --to <login> --zone <id> --text "<decision>" --why "<why>" --not-taken "<x>"',
         )
-    gate = _gate()
     # spec 160: the readers read an implement verdict from its pair, so a pair by hand is one too
-    if gate.allowing_line(written.body).startswith(gate.ALLOWING) or verdicts.word(body) == "implement":
+    if allowing_line(written.body).startswith(ALLOWING) or verdicts.word(body) == "implement":
         raise refuse(
             Code.VERDICT_BY_OPERATION,
             f"{written.what} is refused: a `Triage: **implement**` or `Proposed plan:` verdict, or a `verdict "
@@ -2567,17 +2327,8 @@ def hold_record_by_operation(args: Sequence[str], composed_record: bool, edit: B
 # -- Spec 090: a session's progress on an item goes in its one status comment ---------------------
 
 STATUS = "--status"  # shipmill's own flag of `gh issue comment` and `gh pr comment`, never passed to gh
-STATUS_MARKER = command_marks.STATUS_LINE  # the status pair's marker line, which its text may not hold
 _STATUS_REFUSED = ("--edit-last", "--delete-last", "--create-if-none", "--web", "-w", "--editor", "-e")
 _STATUS_WHY = "it writes the item's one status comment, creating it once and editing it after (spec 090)"
-# a login as GitHub serves one, bare, read in prose (model.MENTIONED): not inside a word, an email, a
-# path, or a mention's own text
-_BARE_MENTION = re.compile(rf"(?<![A-Za-z0-9_`@/.+-])@(?P<login>{MENTIONED})(?![A-Za-z0-9_-])(?!\[bot\])")
-_FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
-_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-# every page of an item's comments, oldest first, one JSON line each: (id, author's login, body)
-_STATUS_JQ = '.[] | [.id, (.user.login // "ghost"), (.body // "")] | @json'
 
 
 @dataclass(frozen=True, slots=True)
@@ -2603,33 +2354,13 @@ class StatusWrite:
         return repo
 
 
-def bare_mention(text: str) -> str | None:
-    """The first login text mentions bare, outside a code span, a fenced block, and an HTML
-    comment, as GitHub notifies it (D-61); None when it mentions nobody. An email, a path, and an
-    App's `@<slug>[bot]` mention nobody"""
-    kept: list[str] = []
-    fenced: str | None = None
-    for line in text.splitlines():
-        fence = _FENCE_LINE.match(line)
-        closes = fenced is not None and fence is not None and fence.group(1)[0] == fenced[0]
-        if fence is not None and (fenced is None or closes and len(fence.group(1)) >= len(fenced)):
-            fenced = fence.group(1) if fenced is None else None
-            continue
-        if fenced is None:
-            kept.append(line)
-    plain = _CODE_SPAN.sub(" ", _HTML_COMMENT.sub(" ", "\n".join(kept)))
-    found = _BARE_MENTION.search(plain)
-    return None if found is None else found["login"]
-
-
 def status_write(args: Sequence[str], read: BodyRead) -> tuple[StatusWrite | None, list[str]]:
     """S-090-1, S-090-4: the status write shipmill's `--status` asks for, and gh's args without
     it; None and args as given without the flag (one that is another flag's value, such as a
     body, is no flag). It exits 2 before anything is read or written: on any command but `issue
     comment` and `pr comment`; given twice or with a value; with no --body or --body-file, or both;
-    with --edit-last, --delete-last, --create-if-none, --web, or --editor; naming no one item by
-    its number or URL; and when the text has a line that is the status marker or mentions a login
-    bare. With --help gh prints its help and writes nothing. Nothing after `--` is a flag"""
+    with --edit-last, --delete-last, --create-if-none, --web, or --editor; or naming no one
+    item by its number or URL. With --help gh prints its help and writes nothing. Nothing after `--` is a flag"""
     head = list(args[: args.index("--")]) if "--" in args else list(args)
     if not any(arg == STATUS or arg.startswith(f"{STATUS}=") for arg in head):
         return None, list(args)
@@ -2684,137 +2415,7 @@ def status_write(args: Sequence[str], read: BodyRead) -> tuple[StatusWrite | Non
         )
     name, value = bodies[-1]
     text = value if name in ("--body", "-b") else read(name, value)
-    collect(*status_refusals(f"{what} {number} {STATUS}", text))
     return StatusWrite(what, repo, number, text), rest
-
-
-def status_refusals(what: str, text: str) -> list[Refusal]:
-    """S-147-2: every rule a status comment's text breaks, each with its code, independent ones
-    together (S-143-4): an empty text (BAD_ARGUMENTS), a line that is the status marker
-    (MARKER_IN_TEXT), a login mentioned bare (MENTION), and a whole body over GitHub's limit
-    (TOO_LONG); none when the text may be written. what names the write, such as `shipmill
-    progress 12`"""
-    if not text.strip():
-        return [Refusal(Code.BAD_ARGUMENTS, f"{what} is refused: its text is empty; give the progress to write")]
-    found: list[Refusal] = []
-    if any(line.strip() == STATUS_MARKER for line in text.splitlines()):
-        found.append(
-            Refusal(
-                Code.MARKER_IN_TEXT,
-                f"{what} is refused: its text has a line `{STATUS_MARKER}`, the line shipmill puts first; give the "
-                "text alone",
-            )
-        )
-    login = bare_mention(text)
-    if login is not None:
-        found.append(
-            Refusal(
-                Code.MENTION,
-                f"{what} is refused: its text mentions @{login} bare, which emails them for progress that doesn't "
-                f"wait on them (D-61); write the login in a code span: `@{login}`",
-            )
-        )
-    size = len(status_body(text, dt.datetime.now(dt.UTC)))
-    if size > BODY_LIMIT:
-        found.append(
-            Refusal(
-                Code.TOO_LONG,
-                f"{what} is refused: the status comment would be {size:,} characters, over GitHub's limit of "
-                f"{BODY_LIMIT:,}; shorten the text",
-            )
-        )
-    return found
-
-
-def status_body(text: str, now: dt.datetime) -> str:
-    """S-090-2: the status comment's whole body: the status pair (spec 160), `Updated
-    <YYYY-MM-DD HH:MM> UTC` at now in UTC, a blank line, the text without any agent marker, and
-    the agent marker as its last line, once"""
-    when = now.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M")
-    return marked(f"{command_marks.STATUS_PAIR}\nUpdated {when} UTC\n\n{stripped(text).strip()}")
-
-
-def is_status(body: str) -> bool:
-    """Whether a comment opens with the status pair, in a text carrying the agent marker"""
-    return command_marks.is_status(body)
-
-
-def own_status(comments: Sequence[tuple[int, str, str]], login: str) -> int | None:
-    """S-090-3: the id of the writer's status comment among comments (id, author's login, body),
-    oldest first: the oldest the status pair opens (spec 160; a legacy one is unread), whose author is login
-    (case ignored), and whose body carries the agent marker; None when there is none. A marker
-    comment by anyone else, or without the agent marker, is a person's text (D-62)"""
-    return next(
-        (
-            comment_id
-            for comment_id, author, body in comments
-            if is_status(body) and author.lower() == login.lower() and carries(body)
-        ),
-        None,
-    )
-
-
-def status_comments(
-    capture: GhCapture, binary: Path, env: Mapping[str, str], write: StatusWrite, repo: str
-) -> list[tuple[int, str, str]]:
-    """S-090-3: every comment of the item, every page, oldest first, as (id, author's login,
-    body), read through gh with env, the identity the write goes out as. Comments that can't be
-    read exit 2, since creating then could leave a second status comment (S-090-4)"""
-    path = f"repos/{repo}/issues/{write.number}/comments"
-
-    def refused(why: str) -> ReleaseError:
-        return ReleaseError(
-            f"{write.what} {write.number} {STATUS} is refused: {repo}#{write.number}'s comments can't be read ({why}), "
-            "and writing without them could leave a second status comment (spec 090); nothing was written"
-        )
-
-    code, out = capture([str(binary), "api", "--paginate", path, "--jq", _STATUS_JQ], env)
-    if code != 0:
-        raise refused(f"gh api {path} exited {code}")
-    found: list[tuple[int, str, str]] = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            raise refused("gh's answer isn't JSON") from None
-        if (
-            not isinstance(row, list)
-            or len(row) != 3
-            or not isinstance(row[0], int)
-            or isinstance(row[0], bool)
-            or not all(isinstance(part, str) for part in row[1:])
-        ):
-            raise refused(f"gh printed {line[:80]!r}, not a comment")
-        found.append((row[0], row[1], row[2]))
-    return found
-
-
-def status_login(capture: GhCapture, binary: Path, env: Mapping[str, str], write: StatusWrite) -> str:
-    """S-090-3: the host's gh login, `gh api user --jq .login`, which a status write as the host
-    goes out as; exit 2 when it can't be read"""
-    code, out = capture([str(binary), "api", "user", "--jq", ".login"], env)
-    login = out.strip()
-    if code != 0 or LOGIN.fullmatch(login) is None:
-        why = f"gh api user exited {code}" if code != 0 else f"gh printed {login[:80]!r}"
-        raise ReleaseError(
-            f"{write.what} {write.number} {STATUS} is refused: the host's gh login, whose status comment it edits, "
-            f"can't be read ({why}); nothing was written"
-        )
-    return login
-
-
-def status_args(
-    write: StatusWrite, repo: str, login: str, comments: Sequence[tuple[int, str, str]], body: str
-) -> list[str]:
-    """S-090-1: gh's args for the status write: a PATCH of the writer's status comment among
-    comments when there is one, else a create on the item's comments, each with body as its one
-    `body` field"""
-    found = own_status(comments, login)
-    if found is None:
-        return ["api", f"repos/{repo}/issues/{write.number}/comments", "-f", f"body={body}"]
-    return ["api", "-X", "PATCH", f"repos/{repo}/issues/comments/{found}", "-f", f"body={body}"]
 
 
 # -- S-158-37 (D-217): a hand-run route names its changes from its arguments and gh's output -----

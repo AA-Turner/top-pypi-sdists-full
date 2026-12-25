@@ -22,14 +22,12 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyNotImplementedError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyshacl_turbo_engine::oxigraph::io::RdfFormat;
-use pyshacl_turbo_engine::oxigraph::{
-    io::{RdfParser, RdfSerializer},
-    model::*,
-};
+use pyshacl_turbo_engine::oxigraph::model::*;
 use pyshacl_turbo_engine::{
-    CompiledShapes, Error, Options, RegexPolicy, parse_dataset, parse_graph, serialize_graph,
+    CompileOptions, CompiledShapes, Error, Options, RdfSyntax, RegexPolicy, parse_dataset,
+    parse_graph, serialize_graph,
 };
+use turbo_rdf_io::{DocumentParser, DocumentWriter, ParseError, UnknownSyntax, WriteError};
 
 pub use regex_policy::{
     NativeRegexPolicy, RegexCompilationPolicy, compilation_policy, registered_regex_policy,
@@ -60,12 +58,12 @@ fn error(error: Error) -> PyErr {
 /// A focus node or shape selected by the caller: an IRI string, or any RDF
 /// term as an exact term record `(kind, value, datatype, language)`.
 #[derive(FromPyObject)]
-enum Selected {
+pub enum Selected {
     Iri(String),
     Term(terms::Record),
 }
 
-fn selected_terms(values: Vec<Selected>) -> pyshacl_turbo_engine::Result<Vec<Term>> {
+pub fn selected_terms(values: Vec<Selected>) -> pyshacl_turbo_engine::Result<Vec<Term>> {
     values
         .into_iter()
         .map(|value| match value {
@@ -79,7 +77,7 @@ fn selected_terms(values: Vec<Selected>) -> pyshacl_turbo_engine::Result<Vec<Ter
 
 /// An RDF syntax name accepted at the Python boundary, resolved before any parse.
 pub struct InputFormat {
-    rdf: RdfFormat,
+    rdf: RdfSyntax,
     store_strings: bool,
 }
 
@@ -95,25 +93,21 @@ impl InputFormat {
 
     /// Resolve a Python-facing syntax name; unknown names are `NotImplementedError`.
     pub fn named(name: &str) -> PyResult<Self> {
-        let rdf = match name {
-            "turtle" | "ttl" => Ok(RdfFormat::Turtle),
-            "nt" | "ntriples" => Ok(RdfFormat::NTriples),
-            "nquads" | "nq" | "oxigraph-nquads" => Ok(RdfFormat::NQuads),
-            "trig" => Ok(RdfFormat::TriG),
-            "xml" | "rdfxml" => Ok(RdfFormat::RdfXml),
-            "n3" => Ok(RdfFormat::N3),
-            "json-ld" | "jsonld" => Ok(RdfFormat::JsonLd {
-                profile: Default::default(),
-            }),
-            _ => Err(PyNotImplementedError::new_err(format!(
-                "Unsupported RDF format: {name}"
-            ))),
-        }?;
-        Ok(Self {
-            rdf,
-            store_strings: name == "oxigraph-nquads",
-        })
+        let store_strings = name == "oxigraph-nquads";
+        let rdf = if store_strings { "nquads" } else { name }
+            .parse()
+            .map_err(|error: UnknownSyntax| PyNotImplementedError::new_err(error.to_string()))?;
+        Ok(Self { rdf, store_strings })
     }
+}
+
+/// Why one document could not be rewritten as N-Quads.
+#[derive(Debug, thiserror::Error)]
+enum DocumentError {
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+    #[error(transparent)]
+    Write(WriteError),
 }
 
 #[pyfunction]
@@ -125,36 +119,21 @@ fn parse_rdf(
 ) -> PyResult<(String, Vec<(String, String)>)> {
     let format = InputFormat::named(rdf_format)?;
     py.detach(|| {
-        let mut parser = RdfParser::from_format(format.rdf);
-        if let Some(base) = base {
-            parser = parser
-                .with_base_iri(base)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        }
-        let mut parser = parser.for_slice(source.as_bytes());
-        let mut writer = RdfSerializer::from_format(RdfFormat::NQuads).for_writer(Vec::new());
-        for quad in parser.by_ref() {
-            let quad = quad.map_err(|e| PyValueError::new_err(e.to_string()))?;
-            let quad = if format.store_strings {
-                pyshacl_turbo_engine::store_quad(quad)
-            } else {
-                quad
-            };
-            writer
-                .serialize_quad(&quad)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        }
-        let prefixes = parser
-            .prefixes()
-            .map(|(p, n)| (p.to_owned(), n.to_owned()))
-            .collect();
-        let output = writer
-            .finish()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok((
-            String::from_utf8(output).map_err(|e| PyValueError::new_err(e.to_string()))?,
-            prefixes,
-        ))
+        let value_error = |error: &dyn std::fmt::Display| PyValueError::new_err(error.to_string());
+        let mut writer = DocumentWriter::new(RdfSyntax::NQuads);
+        let prefixes = DocumentParser::new(format.rdf)
+            .with_base_iri(base)
+            .parse(source, |quad| {
+                if format.store_strings {
+                    writer.write(&pyshacl_turbo_engine::store_quad(quad.into_owned()))
+                } else {
+                    writer.write(quad)
+                }
+                .map_err(DocumentError::Write)
+            })
+            .map_err(|error: DocumentError| value_error(&error))?;
+        let output = writer.finish().map_err(|error| value_error(&error))?;
+        Ok((output, prefixes))
     })
 }
 
@@ -172,11 +151,12 @@ fn additions(
         .detach(|| {
             before.with_readonly(|before| {
                 let after = after.parse()?;
-                let additions = after
-                    .iter()
-                    .filter(|q| !before.contains(*q))
-                    .map(|q| q.into_owned())
-                    .collect();
+                let mut additions = Dataset::new();
+                for quad in after.iter() {
+                    if !before.contains(quad)? {
+                        additions.insert(quad);
+                    }
+                }
                 terms::Output::graph(&additions, direct)
             })
         })
@@ -189,7 +169,7 @@ fn inoculate(py: Python<'_>, source: &str, rdf_format: &str, ontology: &str) -> 
     let rdf_format = InputFormat::named(rdf_format)?;
     py.detach(|| {
         let mut data = rdf_format.parse(source, None)?;
-        let ontology = parse_graph(ontology, RdfFormat::NTriples, None)?;
+        let ontology = parse_graph(ontology, RdfSyntax::NTriples, None)?;
         pyshacl_turbo_engine::inoculate(&mut data, &ontology);
         serialize_graph(&data)
     })
@@ -351,7 +331,7 @@ type ReportOutput = (bool, Py<PyAny>, String, Option<Py<PyAny>>, Vec<String>);
 #[pymethods]
 impl PyCompiledShapes {
     #[staticmethod]
-    #[pyo3(signature = (source, advanced, numeric_booleans, namespaces, *, _policy, conditional_shapes=false, conformance="current"))]
+    #[pyo3(signature = (source, advanced, numeric_booleans, namespaces, *, _policy, conditional_shapes=false, conformance="current", use_shapes=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn from_input(
         py: Python<'_>,
@@ -362,21 +342,21 @@ impl PyCompiledShapes {
         _policy: Py<NativeRegexPolicy>,
         conditional_shapes: bool,
         conformance: &str,
+        use_shapes: Vec<Selected>,
     ) -> PyResult<Self> {
         let conformance = conformance::resolve(conformance)?;
         let policy = compilation_policy(py, _policy)?;
-        let compile = if conditional_shapes {
-            CompiledShapes::compile_conditional_shapes_with_host_policy
-        } else {
-            CompiledShapes::compile_with_host_policy
-        };
         let result = py.detach(|| {
             Ok(Self {
                 conformance,
-                inner: Arc::new(compile(
+                inner: Arc::new(CompiledShapes::compile_options_with_host_policy(
                     source.source()?,
-                    advanced,
-                    numeric_booleans,
+                    CompileOptions {
+                        advanced,
+                        numeric_booleans,
+                        conditional_shapes,
+                        use_shapes: selected_terms(use_shapes)?,
+                    },
                     &namespaces,
                     python_decimal_digit,
                     policy.scalar(),
@@ -388,7 +368,7 @@ impl PyCompiledShapes {
     }
 
     #[new]
-    #[pyo3(signature = (source, rdf_format, base, advanced, numeric_booleans, namespaces, *, _policy, conditional_shapes=false, conformance="current"))]
+    #[pyo3(signature = (source, rdf_format, base, advanced, numeric_booleans, namespaces, *, _policy, conditional_shapes=false, conformance="current", use_shapes=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         source: &str,
@@ -400,16 +380,12 @@ impl PyCompiledShapes {
         _policy: Bound<'_, NativeRegexPolicy>,
         conditional_shapes: bool,
         conformance: &str,
+        use_shapes: Vec<Selected>,
     ) -> PyResult<Self> {
         let conformance = conformance::resolve(conformance)?;
         let py = _policy.py();
         let policy = compilation_policy(py, _policy.unbind())?;
         let rdf_format = InputFormat::named(rdf_format)?;
-        let compile = if conditional_shapes {
-            CompiledShapes::compile_conditional_shapes_with_host_policy
-        } else {
-            CompiledShapes::compile_with_host_policy
-        };
         let result = py.detach(|| {
             let graph = pyshacl_turbo_engine::IndexedShapesSource::parse_graph(
                 source,
@@ -418,11 +394,38 @@ impl PyCompiledShapes {
             )?;
             Ok(Self {
                 conformance,
-                inner: Arc::new(compile(
+                inner: Arc::new(CompiledShapes::compile_options_with_host_policy(
                     graph,
-                    advanced,
-                    numeric_booleans,
+                    CompileOptions {
+                        advanced,
+                        numeric_booleans,
+                        conditional_shapes,
+                        use_shapes: selected_terms(use_shapes)?,
+                    },
                     &namespaces,
+                    python_decimal_digit,
+                    policy.scalar(),
+                    policy.resolver(),
+                )?),
+            })
+        });
+        policy.finish(result)
+    }
+
+    /// This program limited to `use_shapes`, compiled from its retained source.
+    #[pyo3(signature = (use_shapes, *, _policy))]
+    fn select(
+        &self,
+        py: Python<'_>,
+        use_shapes: Vec<Selected>,
+        _policy: Py<NativeRegexPolicy>,
+    ) -> PyResult<Self> {
+        let policy = compilation_policy(py, _policy)?;
+        let result = py.detach(|| {
+            Ok(Self {
+                conformance: self.conformance.clone(),
+                inner: Arc::new(self.inner.select(
+                    selected_terms(use_shapes)?,
                     python_decimal_digit,
                     policy.scalar(),
                     policy.resolver(),

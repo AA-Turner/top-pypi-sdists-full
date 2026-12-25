@@ -1,17 +1,24 @@
 """Alarm information for calendar components."""
 
 import datetime
-import enum
-from typing import Optional, Self, Union
+import logging
+from typing import Any, Self
 
-from pydantic import Field, field_serializer, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .component import ComponentModel
+from .parse_context import get_parse_context
+from .parsing.component import ParsedComponent
+from .parsing.property import ParsedProperty, ParsedPropertyParameter
 from .types import Attachment, CalAddress, CaseInsensitiveEnum, ExtraProperty
-from .types.data_types import serialize_field
+from .util import normalize_datetime, to_utc
 
 
-__all__ = ["Alarm", "Action"]
+__all__ = ["Alarm", "Action", "Related"]
+
+_LOGGER = logging.getLogger(__name__)
+
+_RELATED = "RELATED"
 
 
 class Action(CaseInsensitiveEnum):
@@ -34,6 +41,16 @@ class Action(CaseInsensitiveEnum):
     """
 
 
+class Related(CaseInsensitiveEnum):
+    """Whether a relative trigger is measured from the start or the end."""
+
+    START = "START"
+    """The trigger offset is relative to DTSTART. This is the default."""
+
+    END = "END"
+    """The trigger offset is relative to DTEND."""
+
+
 class Alarm(ComponentModel):
     """An alarm component for a calendar.
 
@@ -44,16 +61,24 @@ class Alarm(ComponentModel):
     action: str
     """Action to be taken when the alarm is triggered."""
 
-    trigger: Union[datetime.timedelta, datetime.datetime]
+    trigger: datetime.timedelta | datetime.datetime
     """May be either a relative time or absolute time."""
 
-    duration: Optional[datetime.timedelta] = None
+    trigger_related: Related = Related.START
+    """Whether a relative `trigger` is measured from the start or the end.
+
+    Read from the `RELATED` parameter on `TRIGGER`, and written back out as
+    that parameter rather than as a property of its own. Absolute triggers
+    ignore it.
+    """
+
+    duration: datetime.timedelta | None = None
     """A duration in time for the alarm.
 
     If duration is specified then repeat must also be specified.
     """
 
-    repeat: Optional[int] = None
+    repeat: int | None = None
     """The number of times an alarm should be repeated.
 
     If repeat is specified then duration must also be specified.
@@ -63,14 +88,14 @@ class Alarm(ComponentModel):
     # Properties for DISPLAY and EMAIL actions
     #
 
-    description: Optional[str] = None
+    description: str | None = None
     """A description of the notification or email body."""
 
     #
     # Properties for EMAIL actions
     #
 
-    summary: Optional[str] = None
+    summary: str | None = None
     """A summary for the email action."""
 
     attendees: list[CalAddress] = Field(alias="attendee", default_factory=list)
@@ -81,6 +106,16 @@ class Alarm(ComponentModel):
 
     extras: list[ExtraProperty] = Field(default_factory=list)
 
+    @field_validator("trigger", mode="after")
+    @classmethod
+    def _normalize_absolute_trigger_utc(
+        cls, value: datetime.timedelta | datetime.datetime
+    ) -> datetime.timedelta | datetime.datetime:
+        """Normalize absolute DATE-TIME triggers to UTC per RFC 5545 §3.8.6.3."""
+        if isinstance(value, datetime.datetime):
+            return to_utc(normalize_datetime(value))
+        return value
+
     @model_validator(mode="after")
     def parse_display_required_fields(self) -> Self:
         """Validate required fields for display actions."""
@@ -88,8 +123,44 @@ class Alarm(ComponentModel):
         if action.upper() != Action.DISPLAY:
             return self
         if self.description is None:
-            raise ValueError(f"Description value is required for action {action}")
+            if get_parse_context().compat.allow_missing_alarm_description:
+                # RFC 5545 §3.6.6 requires DESCRIPTION on DISPLAY alarms, but
+                # some real-world feeds (e.g., municipal waste calendars) omit
+                # it. Default to an empty string so re-serialized ICS is valid.
+                _LOGGER.debug(
+                    "VALARM with action %s is missing DESCRIPTION; "
+                    "defaulting to empty string per compat mode",
+                    action,
+                )
+                self._set_field_unvalidated("description", "")
+            else:
+                raise ValueError(f"Description value is required for action {action}")
         return self
+
+    def __encode_component__(self, name: str) -> ParsedComponent:
+        """Encode alarm component, adding VALUE=DATE-TIME and RELATED on TRIGGER."""
+        component = super().__encode_component__(name)
+        component.properties = [
+            prop for prop in component.properties if prop.name != "trigger_related"
+        ]
+        for prop in component.properties:
+            if prop.name != "trigger":
+                continue
+            if isinstance(self.trigger, datetime.datetime):
+                # RFC 5545 §3.8.6.3: TRIGGER defaults to DURATION, so absolute
+                # DATE-TIME triggers must specify VALUE=DATE-TIME.
+                prop.params = [
+                    ParsedPropertyParameter(name="VALUE", values=["DATE-TIME"]),
+                    *(prop.params or ()),
+                ]
+            elif self.trigger_related != Related.START:
+                prop.params = [
+                    *(prop.params or ()),
+                    ParsedPropertyParameter(
+                        name=_RELATED, values=[self.trigger_related.value]
+                    ),
+                ]
+        return component
 
     @model_validator(mode="after")
     def parse_email_required_fields(self) -> Self:
@@ -112,4 +183,76 @@ class Alarm(ComponentModel):
             )
         return self
 
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_trigger_related(cls, values: Any) -> Any:
+        """Lift the RELATED parameter off TRIGGER into its own field."""
+        if not isinstance(values, dict):
+            return values
+        # Only ics parsing puts ParsedProperty here; a directly constructed
+        # Alarm passes the resolved value and has nothing to lift.
+        trigger = values.get("trigger")
+        if not isinstance(trigger, list):
+            return values
+        for prop in trigger:
+            if not isinstance(prop, ParsedProperty):
+                continue
+            if not (related := prop.get_parameter_value(_RELATED)):
+                continue
+            if related.upper() not in Related.__members__:
+                # Before this parameter was read at all, an unrecognised value
+                # was simply ignored. Rejecting the calendar over it would be
+                # stricter than the parser used to be.
+                _LOGGER.debug("Ignoring unknown TRIGGER RELATED value %s", related)
+                continue
+            return {**values, "trigger_related": related.upper()}
+        return values
+
+    def trigger_times(
+        self,
+        dtstart: datetime.datetime | datetime.date,
+        dtend: datetime.datetime | datetime.date | None = None,
+    ) -> list[datetime.datetime]:
+        """Resolve this alarm's trigger into absolute datetimes.
+
+        A list is returned because `REPEAT` and `DURATION` together produce
+        more than one time. It is sorted chronologically.
+
+        `dtstart` and `dtend` accept dates as well as datetimes, so an all day
+        event resolves against midnight in the local timezone.
+
+        Raises:
+            ValueError: if the trigger is relative to the end and no end was
+                given.
+        """
+        if isinstance(self.trigger, datetime.datetime):
+            # rfc5545 requires an absolute trigger to be UTC, but this library
+            # is deliberately lenient about what it will read. A naive value
+            # here would be uncomparable against the aware times every other
+            # branch produces, so callers sorting a mixed list would hit a
+            # TypeError. Aware values pass through untouched.
+            first = normalize_datetime(self.trigger)
+        else:
+            if self.trigger_related == Related.END:
+                if dtend is None:
+                    raise ValueError(
+                        "Alarm trigger is relative to the end, but no end was given"
+                    )
+                anchor = dtend
+            else:
+                anchor = dtstart
+            anchor_dt = normalize_datetime(anchor)
+            first = (to_utc(anchor_dt) + self.trigger).astimezone(anchor_dt.tzinfo)
+
+        times = [first]
+        if self.repeat and self.duration:
+            first_utc = to_utc(first)
+            times.extend(
+                (first_utc + self.duration * (i + 1)).astimezone(first.tzinfo)
+                for i in range(self.repeat)
+            )
+        # A negative DURATION is malformed but readable, and would otherwise
+        # contradict the ordering promised above. Sort by UTC instant so
+        # PEP 495 fall-back fold=0/fold=1 times order chronologically.
+        times.sort(key=to_utc)
+        return times

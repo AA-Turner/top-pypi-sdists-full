@@ -23,6 +23,19 @@ def is_async_ack_declared(client: Any) -> bool | None:
     return ASYNC_ACK_FEATURE in cached if isinstance(cached, frozenset) else None
 
 
+def has_late_answers(client: Any) -> bool:
+    """Whether ``client`` itself got a metrics answer from before its points were stored (a 202)."""
+    posts = getattr(getattr(client, "transport", None), "metrics_posts", None)
+    return bool(getattr(posts, "has_late_answers", False))
+
+
+def can_hold_unstored_data(client: Any) -> bool:
+    """Whether a run ``client`` wrote may have points answered before they were stored, so its close checks what became
+    of them. A client that never asked its server's features cannot tell: yes. One that got such an answer: yes,
+    whatever it believed (a server deployed since)."""
+    return has_late_answers(client) or is_async_ack_declared(client) is not False
+
+
 def get_async_ack_headers(client: Any) -> dict[str, str] | None:
     """The header for a queued telemetry POST through ``client``: sent unless the client knows its
     server does not declare `ASYNC_ACK_FEATURE`. A server without the ingest queue ignores it, and

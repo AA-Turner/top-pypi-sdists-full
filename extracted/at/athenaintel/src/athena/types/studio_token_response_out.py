@@ -25,7 +25,7 @@ class StudioTokenResponseOut(UniversalBaseModel):
 
     audience: StudioTokenResponseOutAudience = pydantic.Field()
     """
-    The service the token is for, as the token's audience identifier: the editing service of spreadsheets, of Word documents or of decks, or 'pptx-studio-source', the deck editing service reading this asset for a deck (a recording, or a source asked for with 'audience'). 'graphic-studio' is the drawing service of graphics, minted only for an agent's run where graphics are offered, and 'motion-graphic-studio' that of motion graphics, minted the same way. Compare it with the service you call before sending the token.
+    The service the token is for, as the token's audience identifier: the editing service of spreadsheets, of Word documents or of decks, or 'pptx-studio-source', the deck editing service reading this asset for a deck (a recording, or a source asked for with 'audience'). 'graphic-studio' is the drawing service of graphics, minted only for an agent's run where graphics are offered, and 'motion-graphic-studio' that of motion graphics, minted the same way, as are 'film-studio', 'audio-mix-studio', 'design-studio', 'animation-studio' and 'layout-studio'. Compare it with the service you call before sending the token.
     """
 
     base_url: typing.Optional[str] = pydantic.Field(default=None)

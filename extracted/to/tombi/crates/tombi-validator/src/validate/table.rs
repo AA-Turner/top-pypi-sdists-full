@@ -137,9 +137,15 @@ impl Validate for tombi_document_tree_syntax::Table<'_> {
                     .await;
             }
 
-            let (lint_rules, lint_rules_diagnostics) =
+            let (lint_rules, mut lint_rules_diagnostics) =
                 get_tombi_table_comment_directive_and_diagnostics(self, accessors).await;
 
+            crate::validate::handle_unused_type_mismatch_noqa(
+                &mut lint_rules_diagnostics,
+                current_schema,
+                self.comment_directives(),
+                lint_rules.as_ref().map(|rules| &rules.common),
+            );
             let result = if let Some(current_schema) = current_schema {
                 match current_schema.schema_view.as_ref() {
                     SchemaView::Table(table_schema) => {
@@ -1050,7 +1056,9 @@ async fn validate_table(
         }
     }
 
-    if total_diagnostics.is_empty() && table_schema.deprecation.is_some() {
+    if crate::validate::has_no_reportable_diagnostics(&total_diagnostics)
+        && table_schema.deprecation.is_some()
+    {
         handle_deprecated(
             &mut total_diagnostics,
             table_schema.deprecation.as_ref(),

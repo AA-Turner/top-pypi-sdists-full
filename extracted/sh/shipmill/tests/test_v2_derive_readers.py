@@ -1,5 +1,5 @@
-"""#3429: `docs/v2-architecture.md` section 2 holds `domain.walk.derive` as the one derivation of an
-item's state and holder every reader uses (D-191), and `domain.source.ItemSource` as the one way a
+"""#3429: `docs/v2-architecture.md` section 2 holds `domain.items.walk.derive` as the one derivation of an
+item's state and holder every reader uses (D-191), and `domain.items.source.ItemSource` as the one way a
 reader asks for items' facts. While spec 169 moves the readers, two lists name the modules that
 don't yet, the way `tests/test_v2_imports.py` holds the import rule:
 
@@ -7,7 +7,8 @@ don't yet, the way `tests/test_v2_imports.py` holds the import rule:
   uses one of the old derivations, `DERIVATIONS`, rather than `derive`. Inside `domain/` they are
   what `derive` is built from, so a use there is none
 - `READS_FORGE_ALONE`: each module outside `forge/`, `store/` and `domain/` that uses the forge's
-  item reads, `FORGE_ITEM_READS`, and never names `ItemSource` (or `ItemWrites`, an `ItemSource`)
+  item reads, `FORGE_ITEM_READS`, and never names `ItemSource` (or `ItemWrites` or `ItemStore`, each
+  an `ItemSource`)
 
 An AST walk finds a use: a name or an attribute that resolves, through the module's imports at any
 depth (inside functions and `TYPE_CHECKING` too), their aliases and a plain `x = y` rebinding, to a
@@ -40,17 +41,22 @@ SKILLS = SRC.parent.parent / "skills"
 
 DERIVATIONS = frozenset(
     {
-        "shipmill.domain.item_rules.classify_open",
-        "shipmill.domain.item_rules.read_state",
-        "shipmill.domain.item_rules.held_by",
-        "shipmill.state.triage.classify_open",
+        "shipmill.domain.items.item_rules.classify_open",
+        "shipmill.domain.items.item_rules.read_state",
+        "shipmill.domain.items.item_rules.held_by",
     }
 )
-"""The old derivations of an item's state or holder, by full name; `item_graph.held_by`, an edge's
+"""The old derivations of an item's state or holder, by full name; `graph_build.held_by`, an edge's
 lookup, is another function"""
 
-ITEM_SOURCE = frozenset({"shipmill.domain.source.ItemSource", "shipmill.domain.source.ItemWrites"})
-"""The read path of items' facts (spec 158)"""
+ITEM_SOURCE = frozenset(
+    {
+        "shipmill.domain.items.source.ItemSource",
+        "shipmill.domain.items.source.ItemWrites",
+        "shipmill.ops.item_answer.ItemStore",
+    }
+)
+"""The read path of items' facts (spec 158), and the protocols that extend it"""
 
 FORGE_ITEM_READS = (
     "shipmill.forge.triage_facts",
@@ -62,11 +68,6 @@ FORGE_ITEM_READS = (
 
 DERIVES_ALONE: tuple[tuple[str, str], ...] = (
     (
-        "shipmill.state.triage",
-        "its `classify_open` wraps `domain.item_rules.classify_open` with the clock for the old triage"
-        " read's callers; removed by spec 169 slice 8, `state triage`, which deletes `state/triage.py`",
-    ),
-    (
         "shipmill.walk",
         "the walk reads each issue's holder with `held_by` over the triage read's rows, its snapshot's"
         " too; removed by v2 phase 4.3, the gate and its tick, whose pull request deletes `walk.py`",
@@ -76,10 +77,15 @@ DERIVES_ALONE: tuple[tuple[str, str], ...] = (
 
 READS_FORGE_ALONE: tuple[tuple[str, str], ...] = (
     (
+        "shipmill.commands.state_triage",
+        "the triage read, moved from `state/triage.py` by spec 169 slice 8 with its reads as they were: one"
+        " read of the whole backlog that writes the item cache and patches the gate's snapshot; removed by"
+        " v2 phase 4.3, the gate and its tick",
+    ),
+    (
         "shipmill.cli",
-        "the old CLI builds the read path itself: `GitHubReads` and `GitHubDirection` for the item cache"
-        " and `item_list`'s `GraphQL` and `branch_head` for its commands; removed by v2 phase 4.6, with the"
-        " old CLI",
+        "the old CLI reads an item with `item_list`'s `GraphQL` for its commands; removed by v2 phase 4.6,"
+        " with the old CLI",
     ),
     (
         "shipmill.gate",
@@ -93,14 +99,8 @@ READS_FORGE_ALONE: tuple[tuple[str, str], ...] = (
     ),
     (
         "shipmill.state.triage",
-        "the old triage read takes its facts from `forge.triage_facts` and `forge.triage_reads` over one"
-        " read; removed by spec 169 slice 8, `state triage`, which deletes `state/triage.py`",
-    ),
-    (
-        "shipmill.state.watch",
-        "the watch reads a thread with `gh_thread_read` and takes `VETO_WINDOW`, both `forge.triage_reads`'"
-        " through `state/triage.py`; removed by spec 169 slices 17 to 19, the last of which, `state watch`,"
-        " deletes `state/watch.py`",
+        "the names of the triage read's facts and reads that `chains`, `pr_gate` and the old CLI still take from"
+        " here; removed by v2 phase 4.6, with the old tree",
     ),
 )
 """`(module, reason)`: a module outside `forge` and `store` that reads items through the forge with
@@ -288,18 +288,18 @@ def test_each_entry_names_its_reason_and_what_removes_it() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "from shipmill.domain import item_rules\nX = item_rules.classify_open()\n",
-        "from shipmill.domain.item_rules import classify_open as x\nX = x()\n",
-        "from shipmill.domain.item_rules import read_state\n",
-        "import shipmill.domain.item_rules\nX = shipmill.domain.item_rules.held_by({}, None)\n",
-        "import shipmill.domain.item_rules as r\nX = r.held_by\n",
-        "def f():\n    from shipmill.domain.item_rules import held_by as h\n    return h({}, None)\n",
-        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from shipmill.domain import item_rules\n"
+        "from shipmill.domain.items import item_rules\nX = item_rules.classify_open()\n",
+        "from shipmill.domain.items.item_rules import classify_open as x\nX = x()\n",
+        "from shipmill.domain.items.item_rules import read_state\n",
+        "import shipmill.domain.items.item_rules\nX = shipmill.domain.items.item_rules.held_by({}, None)\n",
+        "import shipmill.domain.items.item_rules as r\nX = r.held_by\n",
+        "def f():\n    from shipmill.domain.items.item_rules import held_by as h\n    return h({}, None)\n",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from shipmill.domain.items import item_rules\n"
         "def f() -> None:\n    item_rules.read_state()\n",
-        "from shipmill.state import triage\ndef f():\n    script = triage\n    return script.classify_open()\n",
+        "from shipmill.domain.items import item_rules\ndef f():\n    s = item_rules\n    return s.classify_open()\n",
         "from shipmill.item_rules import held_by as held_by\nX = held_by({}, None)\n",
         "from shipmill import item_rules\nX = item_rules.held_by({}, None)\n",
-        "from ..domain import item_rules\nX = item_rules.classify_open()\n",
+        "from ..domain.items import item_rules\nX = item_rules.classify_open()\n",
     ],
 )
 def test_a_module_deriving_with_an_old_derivation_is_found(tmp_path: Path, text: str) -> None:
@@ -308,8 +308,8 @@ def test_a_module_deriving_with_an_old_derivation_is_found(tmp_path: Path, text:
     root = tree(
         tmp_path,
         {
-            "domain/item_rules.py": "def classify_open(): ...\ndef read_state(): ...\ndef held_by(r, s): ...\n",
-            "item_rules.py": "from shipmill.domain.item_rules import held_by as held_by\n",
+            "domain/items/item_rules.py": "def classify_open(): ...\ndef read_state(): ...\ndef held_by(r, s): ...\n",
+            "item_rules.py": "from shipmill.domain.items.item_rules import held_by as held_by\n",
             "state/triage.py": "",
             "gate/reader.py": text,
         },
@@ -324,10 +324,10 @@ def test_a_module_deriving_with_an_old_derivation_is_found(tmp_path: Path, text:
     "text",
     [
         "from shipmill.item_graph import held_by\nX = held_by([], 1, 'a', 2)\n",
-        "from shipmill.domain import walk\nX = walk.derive()\n",
+        "from shipmill.domain.items import walk\nX = walk.derive()\n",
         "from shipmill.item_rules import held_by as held_by\n",
         "held_by = {}\nX = held_by.get(1)\n",
-        "from shipmill.domain.item_rules import STATES\n",
+        "from shipmill.domain.items.item_rules import STATES\n",
     ],
 )
 def test_derive_another_held_by_and_a_bare_reexport_are_no_derivation(tmp_path: Path, text: str) -> None:
@@ -336,8 +336,8 @@ def test_derive_another_held_by_and_a_bare_reexport_are_no_derivation(tmp_path: 
     root = tree(
         tmp_path,
         {
-            "domain/item_rules.py": "def held_by(r, s): ...\nSTATES = ()\n",
-            "domain/walk.py": "def derive(): ...\n",
+            "domain/items/item_rules.py": "def held_by(r, s): ...\nSTATES = ()\n",
+            "domain/items/walk.py": "def derive(): ...\n",
             "item_graph.py": "def held_by(e, n, c, o): ...\n",
             "gate/reader.py": text,
         },
@@ -350,8 +350,8 @@ def test_domain_itself_derives_from_the_old_rules(tmp_path: Path) -> None:
     root = tree(
         tmp_path,
         {
-            "domain/item_rules.py": "def held_by(r, s): ...\n",
-            "domain/walk.py": "from shipmill.domain.item_rules import held_by\nX = held_by({}, None)\n",
+            "domain/items/item_rules.py": "def held_by(r, s): ...\n",
+            "domain/items/walk.py": "from shipmill.domain.items.item_rules import held_by\nX = held_by({}, None)\n",
         },
     )
     assert violations(root, None, (), ()) == []
@@ -359,17 +359,17 @@ def test_domain_itself_derives_from_the_old_rules(tmp_path: Path) -> None:
 
 def test_a_skill_script_calling_an_old_derivation_is_found(tmp_path: Path) -> None:
     """A skill script is a shim (D-185): it is found only when it uses an old derivation itself"""
-    root = tree(tmp_path, {"domain/item_rules.py": "def held_by(r, s): ...\n"})
+    root = tree(tmp_path, {"domain/items/item_rules.py": "def held_by(r, s): ...\n"})
     skills = tmp_path / "skills"
     (skills / "watch" / "scripts").mkdir(parents=True)
     (skills / "watch" / "scripts" / "shim.py").write_text("from shipmill import cli\n", encoding="utf-8")
     assert violations(root, skills, (), ()) == []
     (skills / "watch" / "scripts" / "held.py").write_text(
-        "from shipmill.domain.item_rules import held_by\n", encoding="utf-8"
+        "from shipmill.domain.items.item_rules import held_by\n", encoding="utf-8"
     )
     assert violations(root, skills, (), ()) == [
         "skills/watch/scripts/held.py:1: skills.watch.scripts.held derives with"
-        " shipmill.domain.item_rules.held_by, not derive, and DERIVES_ALONE doesn't name it"
+        " shipmill.domain.items.item_rules.held_by, not derive, and DERIVES_ALONE doesn't name it"
     ]
 
 
@@ -397,8 +397,8 @@ def test_a_module_reading_the_forge_without_itemsource_is_found(tmp_path: Path, 
     and names no `ItemSource`, is found; once it names one, through `model`'s re-export too, it
     passes"""
     files = {
-        "domain/source.py": "class ItemSource: ...\n",
-        "model.py": "from shipmill.domain.source import ItemSource as ItemSource\n",
+        "domain/items/source.py": "class ItemSource: ...\n",
+        "model.py": "from shipmill.domain.items.source import ItemSource as ItemSource\n",
         "forge/triage_facts.py": "class ReadItems: ...\n",
         "forge/reads.py": "class GitHubReads: ...\n",
         "item_cache.py": "from shipmill.forge.reads import GitHubReads as GitHubReads\n",

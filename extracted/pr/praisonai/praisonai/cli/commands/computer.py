@@ -15,10 +15,21 @@ import time
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional, Sequence
 
-from praisonai.computer.engine.latency import ExecutionMode
-from praisonai.computer.engine.local_profiles import detect_hardware_profile
-
 logger = logging.getLogger(__name__)
+
+
+def __getattr__(name: str) -> Any:
+    """Keep names that used to be imported here available, without loading the engine at start-up."""
+    if name == "ExecutionMode":
+        from praisonai.computer.engine.latency import ExecutionMode
+
+        return ExecutionMode
+    if name == "detect_hardware_profile":
+        from praisonai.computer.engine.local_profiles import detect_hardware_profile
+
+        return detect_hardware_profile
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _ENV_KEY_NAMES: Sequence[str] = (
     "OPENAI_API_KEY",
@@ -63,6 +74,8 @@ def _collect_env_key_presence() -> Dict[str, bool]:
 
 def collect_doctor_report(*, ram_gb: Optional[float] = None) -> Dict[str, Any]:
     """Build a strictly zero-egress diagnostic report for ``computer doctor``."""
+    from praisonai.computer.engine.local_profiles import detect_hardware_profile
+
     profile = detect_hardware_profile(ram_gb=ram_gb, probe_local_engines=False)
     sys_name = platform.system()
     socket_path = os.environ.get("PRAISONAI_COMPUTER_SOCKET", "").strip()
@@ -344,6 +357,8 @@ def run_start_session(
 ) -> Dict[str, Any]:
     """Initialize and smoke-verify a computer-use session, or run a bounded goal loop."""
     from praisonai.computer.drivers import create_driver
+    from praisonai.computer.engine.latency import ExecutionMode
+    from praisonai.computer.engine.local_profiles import detect_hardware_profile
     from praisonai.computer.tools import ComputerTools
 
     exec_mode = ExecutionMode(mode.strip().lower().replace("_", "-"))

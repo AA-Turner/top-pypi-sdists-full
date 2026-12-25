@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from shipmill import doctor, item_cache, item_list, item_marks, model
+from shipmill import doctor, item_cache, item_facts, item_list, item_marks, model
 from shipmill.agent_marker import marked
 from shipmill.errors import ReleaseError
 from shipmill.item_cache import Cache, Mode
@@ -24,6 +24,7 @@ from shipmill.question_family import relay_pair
 
 from . import items, questions, threads, verdicts
 from . import test_s158_triage_facts as nodes
+from .in_process import keep_facts
 
 REPO = "acme/widget"
 OTHER = "acme/lib"
@@ -61,11 +62,12 @@ FINGERPRINT = {
     25: "2610004d9efd63733315d56792c4fb19fd314ae261c45f6382edeb615954c922",  # #3098: a row's login and extraction
     26: "482e401a76bbc058e859f725bb980ccb3a315581807f14d457e73aeff53a2d54",  # #3270: a goal's typed end (M-1)
     27: "2ea2dace228fa0cb1b222f8e29b9a0a4658bf8de37851747946300ba5ae61ce9",  # #3323: accepted_by, blocking
+    28: "31d322a12a95a80d9630e2cf140e93d3a85e9ffc21e34b2f2a87f9c2ad046b1e",  # #3514: a question's asks
 }
 
 
 LINK_COLUMNS = ("src", "dst", "kind", "seq", "dst_ref")
-TEXT_COLUMNS = ("item", "seq", "text", "login", "association", "bot", "at", "edited", "shipmill")
+TEXT_COLUMNS = ("item", "seq", "text", "login", "association", "bot", "at", "edited", "shipmill", "asks")
 MARK_COLUMNS = ("item", "seq", "line", "kind", "keys", "author", "at", "head")
 
 
@@ -287,7 +289,6 @@ def test_s158_4_a_change_to_the_facts_shape_fails_until_the_schema_is_raised() -
 
 
 def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raised() -> None:
-    from shipmill.state import triage
 
     node = {
         "number": 7,
@@ -341,7 +342,7 @@ def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raise
         "subIssues": {"nodes": []},
         "parent": None,
     }
-    facts = triage.issue_facts(node, ("acme", "widget"))
+    facts = item_facts.issue_facts(node, ("acme", "widget"))
     encoded = item_cache.encode(facts, T0)
     row, links = encoded.row, encoded.links
     assert json.loads(str(row["facts"])) == {
@@ -1051,10 +1052,9 @@ class Extracting:
         return self.forge.listing(repo)
 
     def item(self, ref: ItemRef) -> ItemFacts:
-        from shipmill.state import triage
 
         self.forge.item_reads.append(ref)
-        return triage.issue_facts(dict(self.node), ("acme", "widget"), "Triage:", self.login)
+        return item_facts.issue_facts(dict(self.node), ("acme", "widget"), "Triage:", self.login)
 
     def items(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
         """#3095: the batched read, each ref read as item reads it"""
@@ -1084,10 +1084,8 @@ def test_s158_31_an_outsiders_depends_pair_gives_the_app_reader_no_waits_on(
 
 
 def test_s158_31_the_writers_record_the_login_they_extracted_with(tmp_path: Path, forge: Forge, clock: Clock) -> None:
-    """#3098: item_cache.record and the triage read's record_facts write each row with the login
+    """#3098: item_cache.record and the triage read's keep_facts write each row with the login
     they extracted with, so a reader of that login serves it and a reader of none reads it again"""
-    from shipmill.state import triage
-
     clone = tmp_path / "clone"
     subprocess.run(["git", "init", "-q", str(clone)], check=True)
     folder = item_cache.state_folder(clone)
@@ -1095,7 +1093,7 @@ def test_s158_31_the_writers_record_the_login_they_extracted_with(tmp_path: Path
     forge.put(issue(1))
     forge.put(issue(7))
     assert item_cache.record(folder, [issue(1)], T0, login=APP.login) is None
-    triage.record_facts([outsider_node()], ("acme", "widget"), "Triage:", T0, bot_login=APP.login, here=clone)
+    keep_facts([outsider_node()], ("acme", "widget"), T0, clone, APP.login)
     app = with_login(folder, forge, clock, APP.login)
     found = app.read([ref(1), ref(7)], max_age=DAY)[ref(7)]
     assert forge.item_reads == [] and isinstance(found, Known) and found.facts.waits_on == ()
@@ -1110,17 +1108,16 @@ def test_s158_31_a_write_with_no_body_keeps_no_body_another_login_extracted(
     """#3098, 3b: a read that gave no body keeps the stored body's texts and marks rows only when a
     reader of its own login and extraction version wrote them; else the row it records as its own
     login's would hold a body extracted under another, the outsider's markers kept as shipmill's"""
-    from shipmill.state import triage
 
     folder = tmp_path / "shipmill"
     node = outsider_node()
     bare = with_login(folder, forge, clock, None)
-    assert bare.write(triage.issue_facts(dict(node), ("acme", "widget"), "Triage:", None), T0)
+    assert bare.write(item_facts.issue_facts(dict(node), ("acme", "widget"), "Triage:", None), T0)
     stored = bare.known(ref(7))
     assert stored is not None and stored.facts.body is not None and stored.facts.body.own
     app = with_login(folder, forge, clock, APP.login)
     headless = {k: v for k, v in node.items() if k != "createdAt"}  # a read that gave no body facts
-    assert app.write(triage.issue_facts(headless, ("acme", "widget"), "Triage:", APP.login), T0)
+    assert app.write(item_facts.issue_facts(headless, ("acme", "widget"), "Triage:", APP.login), T0)
     found = app.known(ref(7))
     assert found is not None and found.facts.body is None
     bare.close()

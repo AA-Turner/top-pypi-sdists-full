@@ -100,6 +100,9 @@ def put(store, tid: int, kind: str, key: str, body: dict, parent=None, state=Non
                 moved = _update(store, tid, old, state, body); store.cx.commit(); n = old['Id']
             else:
                 n = cur.lastrowid
+                if kind == 'card' and state == 'pending':
+                    from . import gatewayhealth
+                    gatewayhealth.safe(gatewayhealth.card, tid)
                 # ...nor does a note written with nothing at work (src idle): it went on a turn a gone process left
                 # 'starting', and the turn it went on in was the next note's newest turn - a note and a turn more on every read, for good
                 if kind != 'turn' and parent is None and src != 'idle' and not _came_up(store, tid, kind, src): _goes_on(store, tid, n)
@@ -234,6 +237,9 @@ def step(store, tid: int, sid: str, ref: str, step: dict, state=None, turns: boo
     `turns`: the row is the turn's that last updated it (a plan) - updated after his line, it is drawn anew below it, the old one left as it stood."""
     key = f's:{sid}:{ref}'
     step = with_stat(step)
+    if step.get('k') == 'tool' and {state, step.get('status')} & {'completed', 'failed'}:
+        from . import outgoing
+        outgoing.ended(tid, str(step.get('id') or ref), ref.partition('.')[2])
     # ...A CALL TASKUARY ANSWERED ITSELF (gate._no: his press did it, or its own refusal) reads that answer, never its CLI's bare "failed"
     if step.get('k') == 'tool' and step.get('status') == 'failed' and (w := answer_of(step.get('id') or ref) or answer_of(ref.partition('.')[2])):
         from .gate import press_state

@@ -2485,6 +2485,7 @@ class UpdatePlanLicenseRequestTypedDict(TypedDict):
     license_plan_id: str
     version_slug: NotRequired[str]
     included: NotRequired[int]
+    unlimited: NotRequired[bool]
     prepaid_only: NotRequired[bool]
     customize: NotRequired[Nullable[UpdatePlanLicenseCustomizeRequestBodyTypedDict]]
     metadata: NotRequired[Dict[str, Any]]
@@ -2497,6 +2498,8 @@ class UpdatePlanLicenseRequest(BaseModel):
 
     included: Optional[int] = None
 
+    unlimited: Optional[bool] = None
+
     prepaid_only: Optional[bool] = None
 
     customize: OptionalNullable[UpdatePlanLicenseCustomizeRequestBody] = UNSET
@@ -2506,7 +2509,14 @@ class UpdatePlanLicenseRequest(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+            [
+                "version_slug",
+                "included",
+                "unlimited",
+                "prepaid_only",
+                "customize",
+                "metadata",
+            ]
         )
         nullable_fields = set(["customize"])
         serialized = handler(self)

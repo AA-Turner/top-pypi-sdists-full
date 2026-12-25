@@ -4,9 +4,12 @@ counts as settled beside it (`QueueSnapshot`)."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 import os
+import json
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Iterator
+
+from probe.generated.held_outputs import SWEEP_PREFIX
 
 
 class OpHeldHere(Exception):
@@ -258,9 +261,9 @@ class DrainReport:
 #: Where a queued write waits (`outbox/held` moves one beside `ops/`), and where a refused one goes.
 _WAITING_FOLDERS = ("ops", "held", "multipart/ops", "multipart/held")
 _FAILED_FOLDERS = ("failed", "multipart/failed")
-#: A queue file's name (`Journal._op_filename`: ``<seq>-<ns>-<op_id>.json``), anywhere in it: a collision rename in
-#: ``discarded/`` puts ``<queue>-<n>-`` in front (`discards._move_discards`).
-_OP_FILE = re.compile(r"\d{12}-\d{20}-(.+)\.json$")
+#: A queue file's name (`Journal._op_filename`: ``<seq>-<ns>-<op_id>.json``; a large file's has no ``<seq>-``),
+#: anywhere in it: a collision rename in ``discarded/`` puts ``<queue>-<n>-`` in front (`discards._move_discards`).
+_OP_FILE = re.compile(r"(?:\d{12}-)?\d{20}-(.+)\.json$")
 
 
 @dataclass
@@ -275,6 +278,17 @@ class QueueSnapshot:
     #: Of ``queued``, dead letters an automatic retry put back in line (`auto_retries`): refused again, the worker
     #: never counts them as a new loss, so neither does the barrier.
     letters: set = field(default_factory=set)
+    #: Op id -> (its ``run_ref``, its key's fingerprint), each file read once.
+    _facts: dict = field(default_factory=dict)
+    #: Row file -> where its rows not in line yet ended then: an op holding one of them joins ``queued`` once seen.
+    _row_ends: dict = field(default_factory=dict)
+    #: The op each of ``queued`` was split from (`row_ops.get_origin`): a later piece of it is of the snapshot too.
+    _origins: set = field(default_factory=set)
+    #: The rows that say whether a run's outputs are all sent (`SWEEP_PREFIX`): each recovery queues its own, so one that
+    #: is delivered says nothing about the files.
+    sweep_rows: set = field(default_factory=set)
+    #: What was refused before: a refused op id that is not here is a loss since.
+    _refused_before: set = field(default_factory=set)
 
     @classmethod
     def take(cls, journal: Any, run_ref: str | None = None) -> "QueueSnapshot":
@@ -282,16 +296,107 @@ class QueueSnapshot:
         from probe.sdk.delivery.journal.failures.auto_retries import is_auto_retry
 
         snapshot = cls(journal)
+        snapshot._refused_before = set(snapshot._find_refused())
+        queue_rows(journal, lock_timeout=2.0)  # each row in line is an op, counted like any other
         for queue in journal.namespaces():
-            for directory in (queue.ops_dir, queue.dir / "multipart" / "ops"):
-                for path, op in queue._read_dir(directory):
+            # Kept from landing by another process. Before the folders: landed in between, they are ops of those.
+            for one in read_unlanded_rows(queue.dir, run_ref)[0]:
+                snapshot._row_ends[one.path.name] = max(one.end, snapshot._row_ends.get(one.path.name, 0))
+            for folder in _WAITING_FOLDERS:
+                for path, op in queue._read_dir(queue.dir / folder):
+                    op_id = _get_op_id(path.name)
+                    snapshot._note_facts(op_id, op)
                     if run_ref is not None and op.get("run_ref") != run_ref:
                         continue
-                    op_id = _get_op_id(path.name)
                     snapshot.queued.add(op_id)
+                    snapshot._origins.add(get_origin(op))
                     if is_auto_retry(op):
                         snapshot.letters.add(op_id)
+            for op in read_spilled(queue.dir)[0]:  # a pass moves a dead process's into ``ops/``
+                if run_ref is None or op.get("run_ref") == run_ref:
+                    snapshot.queued.add(op.get("op_id"))
+            for _, op_id, ref, *_ in queue._waiting_items():  # uploads not scanned for keys yet: they keep their id
+                if run_ref is None or ref == run_ref:
+                    snapshot.queued.add(op_id)
         return snapshot
+
+    def look(self, run_ref: str | None = None) -> "QueueLook":
+        """What waits in the outbox now; with ``run_ref``, that run's alone."""
+        look = self._look_once(run_ref)
+        return look if look.left else self._look_once(run_ref)  # a write moving between two folders is missed by one
+
+    def _look_once(self, run_ref: str | None) -> "QueueLook":
+        look = QueueLook()
+        for queue in self.journal.namespaces():  # before the ops: rows landing meanwhile are read as those
+            rows, unreadable = read_unlanded_rows(queue.dir, run_ref)
+            look.unreadable += unreadable
+            for one in rows:
+                write = WaitingWrite(*_read_facts(one.op)[:1], queue.dir.name, _read_facts(one.op)[1])
+                is_old = one.start < self._row_ends.get(one.path.name, 0)
+                (look.left if is_old else look.newer)[f"{one.path.name}:{one.start}"] = write
+        for op_id, write in self._find_waiting(look.unreadable):
+            if run_ref is None or write.run_ref == run_ref:
+                (look.left if op_id in self.queued else look.newer)[op_id] = write
+        return look
+
+    def _find_waiting(self, unreadable: list[str]) -> "Iterator[tuple[str, WaitingWrite]]":
+        """Every write waiting in the outbox's queues now, by op id. One whose file cannot be read names no run;
+        ``unreadable`` gets each folder that cannot be listed."""
+        for queue in self.journal.namespaces():
+            name = queue.dir.name
+            for _, op_id, ref, *_ in queue._waiting_items(unreadable=unreadable):
+                yield op_id, WaitingWrite(ref, name)
+            for sub in _WAITING_FOLDERS:
+                found = _Found()
+                names = found.read_names(queue.dir / sub)
+                if found.is_unreadable:
+                    unreadable.append(str(queue.dir / sub))
+                for file in names:
+                    op_id = _get_op_id(file)
+                    if op_id not in self._facts:
+                        try:
+                            op = json.loads((queue.dir / sub / file).read_text())
+                        except FileNotFoundError:
+                            continue  # sent meanwhile
+                        except (OSError, ValueError):
+                            op = None
+                        self._note_facts(op_id, op)
+                        if self._is_of_snapshot(op):
+                            self.queued.add(op_id)
+                            self._origins.add(get_origin(op))
+                    ref, key = self._facts[op_id]
+                    yield op_id, WaitingWrite(ref, name, key, is_large_file=sub.startswith("multipart/"))
+
+    def _note_facts(self, op_id: str, op: Any) -> None:
+        self._facts[op_id] = _read_facts(op)
+        if _is_sweep_row(op):
+            self.sweep_rows.add(op_id)
+
+    def add_refused(self, run_refs: set) -> None:
+        """The writes of ``run_refs`` refused since the start that no look saw waiting: what a killed job's recovery
+        queued and sent by itself. Of the snapshot, so counted once, as any other refused beside this command."""
+        if not run_refs:
+            return
+        for op_id, path in self._find_refused().items():
+            if op_id in self._refused_before or op_id in self.queued:
+                continue
+            if op_id not in self._facts:
+                try:
+                    self._note_facts(op_id, json.loads(path.read_text()))
+                except (OSError, ValueError):
+                    continue  # put back in line, or half written: the next look has it
+            if self._facts[op_id][0] in run_refs:
+                self.queued.add(op_id)
+
+    def _find_refused(self) -> dict[str, Path]:
+        found = _Found()
+        return {_get_op_id(name): queue.dir / sub / name for queue in self.journal.namespaces() for sub in _FAILED_FOLDERS
+                for name in found.read_names(queue.dir / sub)}
+
+    def _is_of_snapshot(self, op: Any) -> bool:
+        """Whether an op made since holds writes of the snapshot: logged rows put in line, or what a refused op of
+        several rows left for later."""
+        return isinstance(op, dict) and (op.get(SPLIT_FROM_KEY) in self._origins or holds_rows_before(op, self._row_ends))
 
     def count_settled_elsewhere(self, report: "DrainReport") -> tuple[int, int]:
         """(delivered, dead-lettered) of the snapshot's writes by a drain other than ``report``'s. A write is
@@ -312,6 +417,10 @@ class QueueSnapshot:
         """Every op id in the outbox's waiting, refused and set-aside folders now, from file names."""
         found = _Found()
         for queue in self.journal.namespaces():
+            spilled, unreadable = read_spilled(queue.dir)
+            found.present |= {op.get("op_id") for op in spilled}
+            found.present |= {op_id for _, op_id, *_ in queue._waiting_items(unreadable=unreadable)}
+            found.is_unreadable |= bool(unreadable)
             for sub in _WAITING_FOLDERS + _FAILED_FOLDERS:
                 ids = found.read(queue.dir / sub)
                 if sub in _FAILED_FOLDERS:
@@ -321,6 +430,29 @@ class QueueSnapshot:
         return found
 
 
+@dataclass(frozen=True)
+class WaitingWrite:
+    """A write waiting in an outbox: its run, the folder name of its queue, and the fingerprint of the key it goes with."""
+
+    run_ref: str | None
+    queue_name: str
+    key: str | None = None
+    is_large_file: bool = False
+
+
+@dataclass
+class QueueLook:
+    """What waits in an outbox at one moment, by op id: ``left`` of the barrier's snapshot, and ``newer``."""
+
+    left: dict[str, WaitingWrite] = field(default_factory=dict)
+    newer: dict[str, WaitingWrite] = field(default_factory=dict)
+    #: Folders that could not be listed: each counts as a write that waits, never as empty.
+    unreadable: list[str] = field(default_factory=list)
+
+    def count(self) -> int:
+        return len(self.left) + len(self.newer) + len(self.unreadable)
+
+
 @dataclass
 class _Found:
     present: set = field(default_factory=set)
@@ -328,16 +460,33 @@ class _Found:
     is_unreadable: bool = False
 
     def read(self, folder: Path) -> set:
-        try:
-            names = os.listdir(folder)
-        except FileNotFoundError:
-            return set()
-        except OSError:
-            self.is_unreadable = True
-            return set()
-        ids = {_get_op_id(name) for name in names if name.endswith(".json")}
+        ids = {_get_op_id(name) for name in self.read_names(folder)}
         self.present |= ids
         return ids
+
+    def read_names(self, folder: Path) -> list[str]:
+        try:
+            return [name for name in os.listdir(folder) if name.endswith(".json")]
+        except FileNotFoundError:
+            return []
+        except OSError:
+            self.is_unreadable = True
+            return []
+
+
+def _read_facts(op: Any) -> tuple[str | None, str | None]:
+    """(``run_ref``, the fingerprint of the key) of a queued op; (None, None) for one that could not be read."""
+    from probe.sdk.delivery.outbox.drain.credentials import op_credential
+
+    if not isinstance(op, dict):
+        return None, None
+    ref = op.get("run_ref")
+    return (ref if isinstance(ref, str) else None), op_credential(op)[0]
+
+
+def _is_sweep_row(op: Any) -> bool:
+    body = op.get("body") if isinstance(op, dict) else None
+    return isinstance(body, dict) and str(body.get("name")).startswith(SWEEP_PREFIX)
 
 
 def _get_op_id(name: str) -> str:
@@ -351,9 +500,10 @@ class CredentialNotHere(OpHeldHere):
     untouched, for a process that does. ``permanent``: none on this machine will match it as things
     stand (#2041 round 4); only those go with `probe outbox discard --held`."""
 
-    def __init__(self, message: str = "", *, permanent: bool = False):
+    def __init__(self, message: str = "", *, permanent: bool = False, is_scope_refused: bool = False):
         super().__init__(message)
         self.permanent = permanent
+        self.is_scope_refused = is_scope_refused
 
 
 class CredentialUnconfirmed(CredentialNotHere):
@@ -364,5 +514,9 @@ class CredentialUnconfirmed(CredentialNotHere):
 class CredentialNotRead(CredentialNotHere):
     """The home did not answer the op's credential lookup (`home_look.HomeNotAnswering`): it waits, as any
     `CredentialNotHere`, and its drainer looks again after a transient stop's backoff instead of leaving."""
+from probe.sdk.delivery.journal.row_log.landing import queue_rows  # noqa: E402 -- as below
+from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows  # noqa: E402 -- as below
+from probe.sdk.delivery.journal.row_log.row_ops import SPLIT_FROM_KEY, get_origin, holds_rows_before  # noqa: E402 -- as below
+from probe.sdk.delivery.journal.spill.spill import read_spilled  # noqa: E402 -- as below
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.held import get_server_key  # noqa: E402 -- pieces need each other; the front door loads this one first

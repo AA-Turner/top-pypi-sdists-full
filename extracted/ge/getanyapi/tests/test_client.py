@@ -27,6 +27,27 @@ def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         AnyAPI()
 
 
+def test_keyless_is_explicit_and_ignores_the_env_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANYAPI_API_KEY", "env-key")
+    seen: list[httpx.Headers] = []
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers)
+        return json_response(200, run_envelope({"ok": True}))
+
+    http = httpx.Client(transport=httpx.MockTransport(respond))
+    AnyAPI(keyless=True, http_client=http).run("x.y", {})
+    AnyAPI(http_client=http).run("x.y", {})
+    assert seen[0]["x-anyapi-keyless"] == "1"
+    assert "authorization" not in seen[0]
+    assert "x-anyapi-keyless" not in seen[1]
+    assert AsyncAnyAPI(keyless=True)._api_key is None
+    with pytest.raises(ValueError, match="not both"):
+        AnyAPI(api_key="k", keyless=True)
+
+
 def test_sync_context_manager() -> None:
     def respond(_req: httpx.Request) -> httpx.Response:
         return json_response(200, run_envelope({"ok": True}))

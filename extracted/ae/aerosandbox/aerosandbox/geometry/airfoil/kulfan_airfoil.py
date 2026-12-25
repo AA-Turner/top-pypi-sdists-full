@@ -1,5 +1,7 @@
+import functools
 import aerosandbox.numpy as np
-from aerosandbox.geometry.airfoil.airfoil import Airfoil
+from aerosandbox.common import _float_results
+from aerosandbox.geometry.airfoil.airfoil import Airfoil, _as_vectors
 from aerosandbox.geometry.airfoil.airfoil_families import get_kulfan_parameters
 from aerosandbox.modeling.splines.hermite import (
     cosine_hermite_patch,
@@ -12,6 +14,132 @@ if TYPE_CHECKING:
     from aerosandbox.geometry import ControlSurface
 
 
+# Up to this Mach number, the transonic model in `KulfanAirfoil.get_aero_from_neuralfoil()` typically changes the
+# coefficients by less than 3e-5, and CM by up to about 1e-3 for airfoils with a very strong suction peak.
+_MAX_MACH_WITHOUT_TRANSONIC_EFFECTS = 0.2
+
+
+def _hinged_camber_weights(surf: "ControlSurface") -> np.ndarray:
+    """
+    Compute the change in Kulfan parameters that bends an airfoil's camber line at a hinge.
+
+    A deflected control surface adds a triangle to the camber line, with its apex at the hinge.
+    This is a least-squares fit of the Kulfan mode shapes to that triangle. As these mode shapes
+    are smooth, the fit rounds off the corner, much as the boundary layer does.
+
+    Parameters
+    ----------
+    surf : ControlSurface
+        The control surface. If its deflection or its hinge point is a vector of length N, then the
+        result is given for each of these.
+
+    Returns
+    -------
+    np.ndarray
+        A 9xN array: 8 weights to add to both the `lower_weights` and the `upper_weights`, and 1 to
+        add to the `leading_edge_weight`.
+    """
+    d = np.reshape(surf.deflection, (1, -1))
+    h = np.reshape(surf.hinge_point, (1, -1))
+    moving_length = 1 - h if surf.trailing_edge else h
+
+    ### Angles of the fixed part and of the moving part of the airfoil to the new chord line
+    dx = 1 - moving_length * (1 - np.cosd(d))
+    dy = moving_length * np.sind(d)
+    fixed_angle = np.arctan2(dy, dx)
+    moving_angle = np.radians(d) - fixed_angle
+    front_angle, rear_angle = (
+        (fixed_angle, moving_angle)
+        if surf.trailing_edge
+        else (-moving_angle, -fixed_angle)
+    )
+    x_apex = h * np.cos(front_angle) / (dx**2 + dy**2) ** 0.5
+
+    ### Sample the triangle. (Matrix products, as CasADi does not broadcast a column with a row.)
+    x, fitting_matrix = _camber_fit()
+    camber = np.where(
+        x @ np.ones((1, np.length(x_apex))) < np.ones_like(x) @ x_apex,
+        x @ np.tan(front_angle),
+        (1 - x) @ np.tan(rear_angle),
+    )
+    return fitting_matrix @ camber
+
+
+def _split_stations(profile) -> list[Vectorizable]:
+    """Split a boundary-layer profile from NeuralFoil into a list with the values at each `nf.bl_x_points`."""
+    if len(profile.shape) == 1:  # A single case
+        return list(profile)
+    return [profile[:, i] for i in range(profile.shape[1])]
+
+
+def _get_Cp_at_crest(
+    side: str,
+    kulfan_parameters: dict[str, Vectorizable],
+    alpha: Vectorizable,
+    Cp: list[Vectorizable],
+) -> Vectorizable:
+    """
+    Compute the pressure coefficient at the crest of one side of an airfoil: its point that is farthest from the chord
+    line, perpendicular to the freestream. (This is an average over the points that are almost as far.)
+
+    Parameters
+    ----------
+    side : str
+        The side of the airfoil, "upper" or "lower".
+    kulfan_parameters : dict[str, Vectorizable]
+        The shape of the airfoil, as in `KulfanAirfoil.kulfan_parameters`. Each weight is a number, or a vector.
+    alpha : Vectorizable
+        Angle of attack [degrees].
+    Cp : list[Vectorizable]
+        The pressure coefficients on this side, at each `nf.bl_x_points`.
+    """
+    import neuralfoil as nf
+
+    sign = 1 if side == "upper" else -1
+    weights = [
+        *(kulfan_parameters[f"{side}_weights"][i] for i in range(8)),
+        kulfan_parameters["leading_edge_weight"],
+    ]
+    n = max(np.length(weight) for weight in weights)
+    ys = _kulfan_mode_shapes(np.array(nf.bl_x_points)) @ np.concatenate(
+        [np.reshape(weight * np.ones(n), (1, n)) for weight in weights]
+    )  # A row for each x, and a column for each airfoil
+
+    sin_alpha, cos_alpha = np.sind(alpha), np.cosd(alpha)
+    heights = []
+    for i, x in enumerate(nf.bl_x_points):
+        y = ys[i, 0] if n == 1 else np.reshape(ys[i, :], -1)
+        y = y + sign * x * kulfan_parameters["TE_thickness"] / 2
+        heights.append(sign * (y * cos_alpha - x * sin_alpha))
+
+    crest_height = np.softmax(*heights, softness=0.0005)
+    return sum(
+        np.exp((height - crest_height) / 0.0005) * Cp_i
+        for height, Cp_i in zip(heights, Cp)
+    )
+
+
+@functools.cache
+def _camber_fit() -> tuple[np.ndarray, np.ndarray]:
+    """
+    Return x/c locations, and the matrix that fits Kulfan parameters to a camber line given there.
+    """
+    x = np.cosspace(0, 1, 201)[1:-1]
+    return np.reshape(x, (-1, 1)), np.linalg.pinv(_kulfan_mode_shapes(x))
+
+
+def _kulfan_mode_shapes(x: np.ndarray) -> np.ndarray:
+    """
+    Return the height at each x/c (rows) due to a unit value of each Kulfan parameter: the 8 weights
+    of a side, and the leading-edge weight (columns).
+    """
+    from scipy.special import comb
+
+    modes = [comb(7, i) * x ** (i + 0.5) * (1 - x) ** (8 - i) for i in range(8)]
+    modes.append(x * (1 - x) ** 8.5)
+    return np.stack(modes, axis=1)
+
+
 class KulfanAirfoil(Airfoil):
     """
     An airfoil defined parametrically, using Kulfan (CST) parameters rather than coordinates.
@@ -19,6 +147,11 @@ class KulfanAirfoil(Airfoil):
     See `aerosandbox.geometry.airfoil.airfoil_families.get_kulfan_coordinates()` for references
     on the Kulfan (CST) parameterization.
     """
+
+    TE_thickness: float = 0.0  # Kulfan parameter; replaces `Airfoil.TE_thickness()`
+
+    # Whether to return only the coefficients of the forces and the confidence, to save time
+    _only_forces: bool = False
 
     def __init__(
         self,
@@ -59,7 +192,6 @@ class KulfanAirfoil(Airfoil):
         if (
             lower_weights is None and upper_weights is None
         ):  # Try to fall back on parameters from the coordinate airfoil, if it's something from the UIUC database
-
             with warnings.catch_warnings():  # Restores the caller's warning filters on exit.
                 warnings.simplefilter("ignore", category=UserWarning)
                 coordinate_airfoil = Airfoil(name)
@@ -269,6 +401,9 @@ class KulfanAirfoil(Airfoil):
                 "rotation_angle": 0,
             }
 
+    def _normalize_to_kulfan_airfoil(self) -> dict:
+        return self.normalize(return_dict=True)
+
     def draw(self, *args, draw_markers=False, **kwargs):
         """
         Draw the airfoil object. See `Airfoil.draw()` for arguments and details.
@@ -283,7 +418,7 @@ class KulfanAirfoil(Airfoil):
         n_crit: Vectorizable = 9.0,
         xtr_upper: Vectorizable = 1.0,
         xtr_lower: Vectorizable = 1.0,
-        model_size: str = "large",
+        model_size: str = "medium",
         control_surfaces: list["ControlSurface"] | None = None,
         include_360_deg_effects: bool = True,
     ) -> dict[str, Vectorizable]:
@@ -297,7 +432,9 @@ class KulfanAirfoil(Airfoil):
         Re : Vectorizable
             Reynolds number [dimensionless].
         mach : Vectorizable
-            Mach number [dimensionless].
+            Mach number [dimensionless]. "CL", "CM" and "Cpmin" follow the Prandtl-Glauert rule, softened
+            towards Mach 1, where the exact rule gives infinite values: at Mach 0.5, they are 1.142 times
+            their values at Mach 0 (exact rule: 1.155).
         n_crit : Vectorizable
             Critical amplification factor for boundary-layer transition (e^N method).
         xtr_upper : Vectorizable
@@ -305,17 +442,28 @@ class KulfanAirfoil(Airfoil):
         xtr_lower : Vectorizable
             Forced transition location on the lower surface, as a fraction of chord (x/c).
         model_size : str
-            The size of the NeuralFoil model to use (e.g., "xxsmall", "small", "large",
-            "xxxlarge").
+            The size of the NeuralFoil model to use: "xsmall", "small", "medium", "large", or
+            "xlarge". Larger models are slower and more accurate: the mean difference in drag from
+            XFoil is 3.9%, 2.3%, 1.6%, 1.1% and 0.9%, at angles of attack from -4 to 12 degrees.
+            If an optimization at Reynolds numbers below about 200,000 takes many steps, or ends in
+            different designs from different initial guesses, solve it with "xsmall" first, and start
+            the larger model from that solution.
         control_surfaces : list["ControlSurface"] | None
-            Control surfaces to apply to the airfoil before analysis.
+            Control surfaces to apply to the airfoil before analysis. They bend the camber line of
+            the airfoil at the hinge, without a gap. All coefficients still refer to the chord
+            length and the quarter-chord point of the undeflected airfoil. Results are good up to
+            about 30 degrees of deflection; beyond, look at "analysis_confidence".
         include_360_deg_effects : bool
             Whether to blend in post-stall (360-degree) aerodynamic effects.
 
         Returns
         -------
         dict[str, Vectorizable]
-            A dictionary of aerodynamic outputs (e.g., "CL", "CD", "CM", "Cpmin", ...).
+            A dictionary of aerodynamic outputs (e.g., "CL", "CD", "CM", "Cpmin", ...): floats if
+            all inputs are scalars, and arrays otherwise. "CD" includes the wave drag, "CD_wave".
+            "mach_crit" is the Mach number where the flow first becomes sonic, and "mach_dd" is the
+            one where drag diverges (dCD/dM = 0.1). At lift coefficients above about 0.5, "mach_dd"
+            can be too high by almost 0.1 (measured on the SC1095 airfoil).
         """
         ### Validate inputs
         if (np.length(self.lower_weights) != 8) or (np.length(self.upper_weights) != 8):
@@ -329,66 +477,109 @@ class KulfanAirfoil(Airfoil):
             )
 
         ### Set up inputs
+        alpha, Re, mach, n_crit, xtr_upper, xtr_lower = _as_vectors(
+            alpha, Re, mach, n_crit, xtr_upper, xtr_lower
+        )
+
         if control_surfaces is None:
             control_surfaces = []
 
-        alpha = np.mod(alpha + 180, 360) - 180  # Enforce periodicity of alpha
+        ##### Deflect the control surfaces, by bending the camber line of the airfoil
+        # The deflected airfoil has a new chord line, from its new leading edge to its new trailing edge. The analysis
+        # is done relative to that, and the results are converted back at the end.
+        geometric_alpha = alpha
 
-        ##### Evaluate the control surfaces of the airfoil
-        effective_d_alpha = 0.0
-        effective_CD_multiplier_from_control_surfaces = 1.0
+        # Vector from the new LE to the new TE (y is downwards-positive):
+        dx_chord, dy_chord = 1.0, 0.0
+        # Vector from the old LE to the new LE (y is upwards-positive):
+        dx_LE, dy_LE = 0.0, 0.0
+        camber_weights = np.zeros((9, 1))
 
         for surf in control_surfaces:
-            effectiveness = (
-                1 - np.maximum(0, surf.hinge_point + 1e-16) ** 2.751428551177291
+            sin_d, cos_d = np.sind(surf.deflection), np.cosd(surf.deflection)
+            moving_length = (
+                1 - surf.hinge_point if surf.trailing_edge else surf.hinge_point
             )
-            # From XFoil-based study at `/AeroSandbox/studies/ControlSurfaceEffectiveness/`
 
-            effective_d_alpha += surf.deflection * effectiveness
+            dx_chord = dx_chord - moving_length * (1 - cos_d)
+            dy_chord = dy_chord + moving_length * sin_d
 
-            effective_CD_multiplier_from_control_surfaces *= (
-                2
-                + (surf.deflection / 11.5) ** 2
-                - (1 + (surf.deflection / 11.5) ** 2) ** 0.5
+            if not surf.trailing_edge:
+                dx_LE = dx_LE + moving_length * (1 - cos_d)
+                dy_LE = dy_LE + moving_length * sin_d
+
+            camber_weights = camber_weights + _hinged_camber_weights(surf)
+
+        chord = (dx_chord**2 + dy_chord**2) ** 0.5
+        alpha = alpha + np.arctan2d(dy_chord, dx_chord)
+        alpha = np.mod(alpha + 180, 360) - 180  # Enforce periodicity of alpha
+        Re = Re * chord
+
+        if len(control_surfaces) == 0:
+            kulfan_parameters = self.kulfan_parameters
+        else:  # Each weight is a scalar here, or a vector if a deflection or hinge point is one
+            camber_weights = [
+                camber_weights[i, 0]
+                if camber_weights.shape[1] == 1
+                else np.reshape(camber_weights[i, :], -1)
+                for i in range(9)
+            ]
+            kulfan_parameters = dict(
+                lower_weights=[
+                    self.lower_weights[i] + camber_weights[i] for i in range(8)
+                ],
+                upper_weights=[
+                    self.upper_weights[i] + camber_weights[i] for i in range(8)
+                ],
+                leading_edge_weight=self.leading_edge_weight + camber_weights[8],
+                TE_thickness=self.TE_thickness,
             )
-            # From fit to wind tunnel data from Hoerner, "Fluid Dynamic Drag", 1965. Page 13-13, Figure 32,
-            # "Variation of section drag coefficient of a horizontal tail surface at constant C_L"
 
         ##### Use NeuralFoil to evaluate the incompressible aerodynamics of the airfoil
         import neuralfoil as nf
 
+        # The transonic model below needs the pressures along the airfoil, but these take NeuralFoil up to as long as all
+        # else. So, leave them out if only the forces are needed, at Mach numbers that are known to be low.
+        include_boundary_layer = (
+            not self._only_forces
+            or np.is_casadi_type(mach)
+            or not np.max(mach) <= _MAX_MACH_WITHOUT_TRANSONIC_EFFECTS  # Also for NaN
+        )
+
         nf_aero = nf.get_aero_from_kulfan_parameters(
-            kulfan_parameters=dict(
-                lower_weights=self.lower_weights,
-                upper_weights=self.upper_weights,
-                leading_edge_weight=self.leading_edge_weight,
-                TE_thickness=self.TE_thickness,
-            ),
-            alpha=alpha + effective_d_alpha,
+            kulfan_parameters=kulfan_parameters,
+            alpha=alpha,
             Re=Re,
             n_crit=n_crit,
             xtr_upper=xtr_upper,
             xtr_lower=xtr_lower,
             model_size=model_size,
+            include_boundary_layer=include_boundary_layer,
         )
 
         CL = nf_aero["CL"]
-        CD = nf_aero["CD"] * effective_CD_multiplier_from_control_surfaces
+        CD = nf_aero["CD"]
         CM = nf_aero["CM"]
-        # Cpmin_0 = nf_aero["Cpmin"]
-        Cpmin_0 = np.softmin(
-            *[
-                1 - nf_aero[f"upper_bl_ue/vinf_{i}"] ** 2
-                for i in range(len(nf.bl_x_points))
-            ],
-            *[
-                1 - nf_aero[f"lower_bl_ue/vinf_{i}"] ** 2
-                for i in range(len(nf.bl_x_points))
-            ],
-            softness=0.01,
-        )
-        Top_Xtr = nf_aero["Top_Xtr"]
-        Bot_Xtr = nf_aero["Bot_Xtr"]
+        Top_Xtr = nf_aero["transition"]["upper"]
+        Bot_Xtr = nf_aero["transition"]["lower"]
+
+        if include_boundary_layer:
+            Cp_0 = {}  # Incompressible pressure coefficients along the airfoil, at `nf.bl_x_points`
+            for side in ("upper", "lower"):
+                Cp = 1 - nf_aero["boundary_layer"][side]["ue_over_vinf"] ** 2
+                Cp_0[side] = _split_stations(Cp)
+
+            Cpmin_0 = np.softmin(*Cp_0["upper"], *Cp_0["lower"], softness=0.01)
+            Cp_crest_0 = np.softmin(
+                *(
+                    _get_Cp_at_crest(side, kulfan_parameters, alpha, Cp_0[side])
+                    for side in ("upper", "lower")
+                ),
+                softness=0.01,
+            )
+        else:  # Below, no suction means no transonic effects
+            Cpmin_0 = 0.0
+            Cp_crest_0 = 0.0
 
         ##### Extend aerodynamic data to 360 degrees (post-stall) using wind tunnel behavior here.
         if include_360_deg_effects:
@@ -433,7 +624,9 @@ class KulfanAirfoil(Airfoil):
             https://www.researchgate.net/publication/342316140_Effects_of_aspect_ratio_and_inclination_angle_on_aerodynamic_loads_of_a_flat_plate
 
             """
-            Cpmin_0 = np.blend(is_separated, -1 - 0.5 * np.sind(alpha) ** 2, Cpmin_0)
+            Cp_if_separated = -1 - 0.5 * np.sind(alpha) ** 2
+            Cpmin_0 = np.blend(is_separated, Cp_if_separated, Cpmin_0)
+            Cp_crest_0 = np.blend(is_separated, Cp_if_separated, Cp_crest_0)
 
             Top_Xtr = np.blend(
                 is_separated, 0.5 - 0.5 * np.tanh(10 * np.sind(alpha)), Top_Xtr
@@ -444,40 +637,81 @@ class KulfanAirfoil(Airfoil):
 
         ###### Add compressibility effects
 
-        ### Step 1: compute mach_crit, the critical Mach number
+        ### Step 1: compute the critical Mach number and the drag-divergence Mach number
         """
-        Below is a function that computes the critical Mach number from the incompressible Cp_min.
+        Below is a function that computes the Mach number at which the flow becomes sonic at a point, from the
+        incompressible Cp there.
 
-        It's based on a Laitone-rule compressibility correction (similar to Prandtl-Glauert or Karman-Tsien, 
-        but higher order), together with the Cp_sonic relation. When the Laitone-rule Cp equals Cp_sonic, we have reached
-        the critical Mach number.
+        It combines a compressibility correction for Cp with the Cp_sonic relation. When the corrected Cp equals 
+        Cp_sonic, we have reached the critical Mach number. The correction was meant to be Laitone's rule, but has
+        1 + beta in place of beta in its denominator. This makes the result agree with the Karman-Tsien rule to within
+        0.002 in Mach number, which is closer to experiments than Laitone's rule.
 
         This approach does not admit explicit solution for the Cp0 -> M_crit relation, so we instead regress a 
         relationship out using symbolic regression. In effect, this is a curve fit to synthetic data.
 
         See fits at: /AeroSandbox/studies/MachFitting/CriticalMach/
         """
+
+        def get_sonic_mach(Cp_0: Vectorizable) -> Vectorizable:
+            return (
+                1.011571026701678
+                - Cp_0
+                + 0.6582431351007195 * (-Cp_0) ** 0.6724789439840343
+            ) ** -0.5504677038358711
+
         Cpmin_0 = np.softmin(Cpmin_0, 0, softness=0.001)
+        Cp_crest_0 = np.softmin(Cp_crest_0, 0, softness=0.001)
 
-        mach_crit = (
-            1.011571026701678
-            - Cpmin_0
-            + 0.6582431351007195 * (-Cpmin_0) ** 0.6724789439840343
-        ) ** -0.5504677038358711
+        mach_crit = get_sonic_mach(Cpmin_0)
 
-        mach_dd = mach_crit + (0.1 / 320) ** (1 / 3)  # drag divergence Mach number
-        # Relation taken from W.H. Mason's Korn Equation
+        """
+        Drag diverges when the flow at the crest becomes sonic, since only then does the supersonic region reach surfaces 
+        that face aft, where its suction is drag. A suction peak ahead of the crest can go supersonic long before that,
+        without much drag. See:
+
+            * Nitzberg & Crandall, "A Study of Flow Changes Associated with Airfoil Section Drag Rise at Supercritical 
+              Speeds", NACA TN 1813, 1949.
+
+        The increment of 0.05 is the mean for the NACA 0012 (Noonan & Bingham, NASA TP-1701, 1980, Figure 11) and the
+        NASA SC(2) supercritical airfoils (Harris, NASA TP-2969, 1990, Figure 29). Here, drag divergence means that 
+        dCD/dM = 0.1.
+        """
+        mach_dd_crest = get_sonic_mach(Cp_crest_0) + 0.05
+
+        """
+        Very strong suction peaks are limited by the vacuum instead: the pressure on an airfoil hardly falls below 
+        Cp * M^2 = -1, or 70% of a vacuum, at which point the flow separates. See:
+
+            * Mayer, "A Limit Pressure Coefficient and an Estimation of Limit Forces on Airfoils at Supersonic Speeds", 
+              NACA RM L8F23, 1948.
+            * Smith, "High-Lift Aerodynamics", Journal of Aircraft, Vol. 12, No. 6, 1975.
+
+        With the Prandtl-Glauert rule for Cp, the Mach number where this happens has the explicit solution here.
+        """
+        mach_vacuum = (2 / (1 + (1 + 4 * Cpmin_0**2) ** 0.5)) ** 0.5
+
+        mach_dd = np.softmin(mach_dd_crest, mach_vacuum, softness=0.02)
+
+        # The Mach number where wave drag begins, such that dCD/dM = 0.1 at `mach_dd` with Lock's fourth-power law. From
+        # W.H. Mason's Korn Equation.
+        mach_drag_rise = mach_dd - (0.1 / 320) ** (1 / 3)
+
+        # The Mach number where the flow separates and lift drops, either due to shocks (buffet), or due to a suction peak
+        # that reaches the vacuum limit (leading-edge stall). The latter matters below a Mach number of about 0.5; in
+        # transonic flow, a strong suction peak does not separate the flow by itself, so the factor raises that limit.
+        # Both are fitted to the lift of the NACA 0012 at Mach 0.35 to 0.8 (Harris, NASA TM-81927, 1981, Figure 6).
+        mach_buffet = np.softmin(
+            mach_dd + 0.10, mach_vacuum * (1 + mach_vacuum**4), softness=0.02
+        )
 
         ### Step 2: adjust CL, CD, CM, Cpmin by compressibility effects
         beta_squared_ideal = 1 - mach**2
+        softness = 0.5  # Empirically tuned to data
         beta = (
-            np.softmax(
-                beta_squared_ideal,
-                -beta_squared_ideal,
-                softness=0.5,  # Empirically tuned to data
-            )
-            ** 0.5
-        )
+            np.softmax(beta_squared_ideal, -beta_squared_ideal, softness=softness)
+            / np.softmax(1, -1, softness=softness)  # Makes beta = 1 at Mach 0
+        ) ** 0.5
 
         CL = CL / beta
         # CD = CD / beta
@@ -501,7 +735,7 @@ class KulfanAirfoil(Airfoil):
         ### Step 3: modify CL based on buffet and supersonic considerations
         # Accounts approximately for the lift drop due to buffet.
         buffet_factor = np.blend(
-            50 * (mach - (mach_dd + 0.04)),  # Tuned to RANS CFD data empirically
+            50 * (mach - mach_buffet),
             np.blend((mach - 1) / 0.1, 1, 0.5),
             1,
         )
@@ -519,11 +753,11 @@ class KulfanAirfoil(Airfoil):
         t_over_c = self.max_thickness()
 
         CD_wave = np.where(
-            mach < mach_crit,
+            mach < mach_drag_rise,
             0,
             np.where(
                 mach < mach_dd,
-                80 * (mach - mach_crit) ** 4,
+                80 * (mach - mach_drag_rise) ** 4,
                 np.where(
                     mach < 1.1,
                     cosine_hermite_patch(
@@ -544,10 +778,21 @@ class KulfanAirfoil(Airfoil):
             ),
         )
 
+        # Add the wave drag due to lift of linearized supersonic flow, CL * alpha = CL^2 / CL_alpha. (Post-stall drag
+        # includes the drag due to lift already.)
+        CL_alpha_supersonic = 4 / beta
+        CD_wave = CD_wave + np.blend(
+            (mach - 1.1) / 0.1,
+            CL**2
+            / CL_alpha_supersonic
+            * (np.blend(is_separated, 0, 1) if include_360_deg_effects else 1),
+            0,
+        )
+
         CD = CD + CD_wave
 
-        # Step 5: If beyond M_crit or if separated, move the airfoil aerodynamic center back to x/c = 0.5 (Mach tuck)
-        has_aerodynamic_center_shift = (mach - (mach_dd + 0.06)) / 0.06
+        # Step 5: If beyond buffet or if separated, move the airfoil aerodynamic center back to x/c = 0.5 (Mach tuck)
+        has_aerodynamic_center_shift = (mach - (mach_buffet + 0.02)) / 0.06
 
         if include_360_deg_effects:
             has_aerodynamic_center_shift = np.softmax(
@@ -560,32 +805,46 @@ class KulfanAirfoil(Airfoil):
             0,
         )
 
-        N = len(nf.bl_x_points)
+        ##### Convert to the chord length and the moment reference point (0.25, 0) of the undeflected airfoil
+        if len(control_surfaces) > 0:
+            x = dx_LE + 0.25 * dx_chord - 0.25
+            y = dy_LE - 0.25 * dy_chord
+            CN = CL * np.cosd(geometric_alpha) + CD * np.sind(geometric_alpha)
+            CA = CD * np.cosd(geometric_alpha) - CL * np.sind(geometric_alpha)
+            CM = CM * chord**2 + (CA * y - CN * x) * chord
+            CL = CL * chord
+            CD = CD * chord
+            CD_wave = CD_wave * chord
 
-        return {
+        aero = {
             "analysis_confidence": nf_aero["analysis_confidence"],
             "CL": CL,
             "CD": CD,
             "CM": CM,
+            "CD_wave": CD_wave,  # Included in "CD"
+        }
+        if self._only_forces:
+            return _float_results(aero)
+
+        aero |= {
             "Cpmin": Cpmin,
             "Top_Xtr": Top_Xtr,
             "Bot_Xtr": Bot_Xtr,
             "mach_crit": mach_crit,
             "mach_dd": mach_dd,
             "Cpmin_0": Cpmin_0,
-            **{f"upper_bl_theta_{i}": nf_aero[f"upper_bl_theta_{i}"] for i in range(N)},
-            **{f"upper_bl_H_{i}": nf_aero[f"upper_bl_H_{i}"] for i in range(N)},
-            **{
-                f"upper_bl_ue/vinf_{i}": nf_aero[f"upper_bl_ue/vinf_{i}"]
-                for i in range(N)
-            },
-            **{f"lower_bl_theta_{i}": nf_aero[f"lower_bl_theta_{i}"] for i in range(N)},
-            **{f"lower_bl_H_{i}": nf_aero[f"lower_bl_H_{i}"] for i in range(N)},
-            **{
-                f"lower_bl_ue/vinf_{i}": nf_aero[f"lower_bl_ue/vinf_{i}"]
-                for i in range(N)
-            },
         }
+        for side in ("upper", "lower"):
+            for name, key in (
+                ("theta", "theta"),
+                ("H", "H"),
+                ("ue/vinf", "ue_over_vinf"),
+            ):
+                profile = _split_stations(nf_aero["boundary_layer"][side][key])
+                aero |= {
+                    f"{side}_bl_{name}_{i}": value for i, value in enumerate(profile)
+                }
+        return _float_results(aero)
 
     def upper_coordinates(
         self,
@@ -776,34 +1035,27 @@ class KulfanAirfoil(Airfoil):
             return upper[:, 1] - lower[:, 1]
 
     def LE_radius(self, relative_softness: float = 0.03):
-        # LE_radius_upper = np.where(
-        #     self.upper_weights[0] > 0,
-        #     self.upper_weights[0] ** 2,
-        #     0
-        # ) / 2
-        # LE_radius_lower = np.where(
-        #     self.lower_weights[0] < 0,
-        #     self.lower_weights[0] ** 2,
-        #     0
-        # ) / 2
+        """
+        Return the leading-edge radius of the airfoil, as a fraction of chord.
 
-        return (
-            np.softmin_scalefree(
-                np.where(self.upper_weights[0] > 0, self.upper_weights[0], 0) ** 2,
-                np.where(self.lower_weights[0] < 0, self.lower_weights[0], 0) ** 2,
-                relative_softness=relative_softness,
-            )
-            / 2
-        )
+        Near the leading edge, a Kulfan (CST) shape is a parabola with a half-thickness of
+        `w * sqrt(x)`, where `w` is the mean of the first upper and lower weights. Its radius of
+        curvature at the tip is `w ** 2 / 2`.
+
+        Parameters
+        ----------
+        relative_softness : float
+            Not used anymore; kept so that existing calls work.
+        """
+        return ((self.upper_weights[0] - self.lower_weights[0]) / 2) ** 2 / 2
 
     def TE_angle(self):
         """
         Return the trailing edge angle of the airfoil, in degrees.
         """
         return np.degrees(
-            np.arctan(self.upper_weights[-1])
-            - np.arctan(self.lower_weights[-1])
-            + np.arctan(self.TE_thickness)
+            np.arctan(self.upper_weights[-1] - self.TE_thickness / 2)
+            - np.arctan(self.lower_weights[-1] + self.TE_thickness / 2)
         )
 
     def area(self):

@@ -348,9 +348,9 @@ class CompanySearchTheirstackInput(TypedDict, total=False):
     industryIdOr: NotRequired[list[int]]
     """Industry codes. You can use any of LinkedIn's Industry Codes V2 or GET /v0/catalog/industries"""
     industryNot: NotRequired[list[str]]
-    """Names of industries, case-insensitive. Results will exclude companies that belong to any of the industries specified in this parameter. Available values: GET /v0/catalog/industries WARNING: Deprecated parameter. Use the industry_id_not field instead."""
+    """Leave out companies in any of these industries, by LinkedIn industry name, such as `Software Development`. Upper and lower case do not matter. To filter by number, use industryIdNot."""
     industryOr: NotRequired[list[str]]
-    """Names of industries, case-insensitive. Results will only include companies that belong to any of the industries specified in this parameter. Available values: GET /v0/catalog/industries WARNING: Deprecated parameter. Use the industry_id_or field instead."""
+    """Only return companies in any of these industries, by LinkedIn industry name, such as `Software Development`. Upper and lower case do not matter. To filter by number, use industryIdOr; if you send both, companies in either list are returned."""
     jobFilters: NotRequired[dict[str, Any]]
     keywordSlugAnd: NotRequired[list[str]]
     """Return results from companies that have mentioned all of these keywords in their jobs. Case sensitive. Pass slugs. Check out all the keywords we track at GET /v0/catalog/keywords"""
@@ -385,7 +385,7 @@ class CompanySearchTheirstackInput(TypedDict, total=False):
     onlyYcCompanies: NotRequired[bool]
     """Only return YC companies"""
     orderBy: NotRequired[list[str]]
-    """List of column objects. You can pass several columns to order by, in order of priority. Only `field` is required, `desc` is True by default"""
+    """Fields to sort by, in order of priority. Each sorts from high to low; add `:asc` for low to high, such as `employee_count:asc`. Fields: `name`, `num_jobs`, `num_jobs_last_30_days`, `num_jobs_found`, `employee_count`, `alexa_ranking`, `founded_year`, `annual_revenue_usd`, `total_funding_usd`, `last_funding_round_date`, `confidence`, `jobs`, `first_date_found`."""
     page: NotRequired[int]
     """Page number. Required when using page-based pagination."""
     preferLatencyUnderMs: NotRequired[int]

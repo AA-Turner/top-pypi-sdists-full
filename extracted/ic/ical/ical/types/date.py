@@ -6,7 +6,7 @@ import datetime
 import logging
 import re
 from typing import Any
-from ical.compat.date_compat import is_allow_invalid_dates_enabled
+from ical.parse_context import get_parse_context
 
 from ical.parsing.property import ParsedProperty, ParsedPropertyParameter
 
@@ -26,13 +26,16 @@ class DateEncoder:
         return datetime.date
 
     @classmethod
-    def __parse_property_value__(cls, prop: ParsedProperty) -> datetime.date | None:
+    def __parse_property_value__(cls, prop: ParsedProperty) -> datetime.date:
         """Parse a rfc5545 into a datetime.date."""
         val = prop.value
-        if len(val) > 8 and "T" in val:
-            if is_allow_invalid_dates_enabled():
-                _LOGGER.debug("Stripping time suffix from DATE value: %s", prop.value)
-                val = val.split("T")[0]
+        if (
+            len(val) > 8
+            and "T" in val
+            and get_parse_context().compat.allow_invalid_dates
+        ):
+            _LOGGER.debug("Stripping time suffix from DATE value: %s", prop.value)
+            val = val.split("T")[0]
 
         if not (match := DATE_REGEX.fullmatch(val)):
             raise ValueError(f"Expected value to match DATE pattern: '{prop.value}'")
@@ -51,12 +54,14 @@ class DateEncoder:
         return value.strftime("%Y%m%d")
 
     @classmethod
-    def __encode_property__(cls, value: str | dict[str, Any]) -> ParsedProperty | None:
-        """Encode the ParsedProperty."""
-        if isinstance(value, str) and "T" not in value:
+    def __encode_property__(cls, value: Any) -> ParsedProperty | None:
+        """Encode a datetime.date (excluding datetime subclasses) into a ParsedProperty."""
+        if isinstance(value, datetime.date) and not isinstance(
+            value, datetime.datetime
+        ):
             return ParsedProperty(
                 name="",
-                value=value,
+                value=cls.__encode_property_json__(value),
                 params=[ParsedPropertyParameter(name="VALUE", values=["DATE"])],
             )
         return None

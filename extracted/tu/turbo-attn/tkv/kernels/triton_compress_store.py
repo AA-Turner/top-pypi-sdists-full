@@ -19,6 +19,7 @@ import triton
 import triton.language as tl
 
 from tkv.core import build_rotation_matrix, generate_wht_signs, lane_dim, packed_dim, padded_dim
+from tkv.kernels.persistent_pool import persistent_pool
 
 # Cached normalized Sylvester Hadamard rotation matrices per (d_store, device).
 _ROT_CACHE: dict[tuple[int, str], torch.Tensor] = {}
@@ -30,7 +31,8 @@ def _get_rot_matrix(head_dim: int, device: torch.device) -> torch.Tensor:
     mat = _ROT_CACHE.get(key)
     if mat is None:
         s1, s2 = generate_wht_signs(head_dim)
-        mat = build_rotation_matrix(s1.to(device), s2.to(device)).to(torch.float32).contiguous()
+        with persistent_pool():
+            mat = build_rotation_matrix(s1.to(device), s2.to(device)).to(torch.float32).contiguous()
         _ROT_CACHE[key] = mat
     return mat
 

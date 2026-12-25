@@ -1,8 +1,6 @@
 """Spec 126: doctor lists the open issues labelled text-wait in an OK row (S-126-15), and warns
 on each open item labelled blocked, the deprecated reading (S-126-16)"""
 
-import importlib.util
-import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -14,8 +12,9 @@ from shipmill.doctor import Check, doctor, label_wait_checks
 from shipmill.errors import ReleaseError
 from shipmill.label_waits import QUERY, LabelWaits, TextWait, parse
 from shipmill.model import ItemRef
+from shipmill.state import triage as triage_state
 
-from . import items
+from . import items, triage_rules
 from .conftest import FakeGitHub, Repo
 
 AGENTS = '\n[agents]\nprompt = "/t"\n'
@@ -104,15 +103,10 @@ def test_s126_16_silent_when_no_item_is_labelled_blocked(repo: Repo) -> None:
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("triage_state", TRIAGE_STATE)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return triage_state
 
 
-def test_s126_16_triage_state_still_reads_the_blocked_label_as_blocked(ts: ModuleType) -> None:
+def test_s126_16_triage_state_still_reads_the_blocked_label_as_blocked() -> None:
     member = {"author": {"__typename": "User", "login": "ana"}, "authorAssociation": "MEMBER"}
     verdict = {"createdAt": "2026-12-01T10:00:00Z", "body": "Triage: **implement**.", **member}
     item = {
@@ -122,7 +116,10 @@ def test_s126_16_triage_state_still_reads_the_blocked_label_as_blocked(ts: Modul
         "comments": {"nodes": [verdict]},
         "timelineItems": {"nodes": []},
     }
-    assert ts.classify_open(item, "Triage:", "postponed", {}, None, ("o", "r"))[:2] == ("BLOCKED", "labelled blocked")
+    assert triage_rules.classify_open(item, "Triage:", "postponed", {}, None, ("o", "r"))[:2] == (
+        "BLOCKED",
+        "labelled blocked",
+    )
 
 
 def answer(waits: list[object], issues: list[object], pulls: list[object], total: int | None = None) -> object:

@@ -289,20 +289,21 @@ def shared_signin(url) -> bool:
     "Is `url` on a sign-in site a read card shares with other services (its `via`), with no address of its own to say which it signs in to?"
     from . import connectorcatalog as cat
     return '?' not in str(url or '') and any(_on(url, (c.get('reads') or {}).get('via') or ()) for c in cat.cards())
-def connected_tools(store, tid, url) -> str:
+def connected_tools(store, tid, url, *, backend_only=False) -> str:
     """Suggest tools in this task's profile. A name match never grants access or selects a credential."""
-    from . import connectorcatalog as cat, docsync, signin
+    from . import connectorcatalog as cat, docsync, connectorops, signin
     value = str(url or '').strip().lower()
     if not value: return ''
     host = _site(value if '://' in value else 'https://' + value)
     domain = signin.registrable(host).split('.')[0] if host and '.' in host else ''
-    matches = []
+    matches, backend = [], []
     for c, tools in docsync.tool_cards(store, tid):
         if cat.signed_out(c): continue
         spec = cat.by_type(c['Type']) or {}
+        if backend_only and not spec.get('api_only'): continue
         # A custom instance can have a domain unrelated to the product name.
         place = docsync.place(c['Type'], docsync._cfg(c))
-        hosts = set(spec.get('hosts') or ())
+        hosts = connectorops.hosts(c['Type'])
         for key in ('host', 'server', 'url', 'base_url', 'instance_url', 'domain'):
             if address := place.get(key):
                 if h := _site(address if '://' in address else 'https://' + address): hosts.add(h)
@@ -310,11 +311,40 @@ def connected_tools(store, tid, url) -> str:
         if not (value in names or _on(value, hosts) or
                 (len(domain) >= 3 and any(domain == re.sub('[^a-z0-9]', '', n) for n in names))):
             continue
-        matches.append(f"{spec.get('title') or c['Type']} (connector_id {c['ConnectorId']}): {', '.join(tools)}")
+        group = backend if spec.get('api_only') else matches
+        group.append(f"{spec.get('title') or c['Type']} (connector_id {c['ConnectorId']}): {', '.join(tools)}")
+    if backend:
+        return ('; '.join(backend) + '. Use find_tools and the backend API. Do not request a browser login or search mail for codes. '
+                'Search by operation and report any API limitation directly.')
     if not matches: return ''
     return ('Use the available connection first: ' + '; '.join(matches) +
-            '. Check find_tools and use the saved connection for supported steps. Only if the browser is required, '
+            '. Search find_tools by operation before using the browser or looking for email codes. Only if the browser is required, '
             'call hand_over with browser_reason (--browser-reason on the CLI) explaining which step the connection cannot perform.')
+
+def _login_path(url):
+    from urllib.parse import unquote
+    path = unquote(urlsplit(url).path).lower()
+    return any(part.replace('_', '').replace('-', '') in ('login', 'signin') for part in path.split('/'))
+
+
+def backend_login(store, tid, url):
+    """Keep public documentation accessible while routing connected app logins to the API."""
+    if not url or not _site(url): return ''
+    if _site(url).startswith('app.') or _login_path(url):
+        return connected_tools(store, tid, url, backend_only=True)
+    return ''
+
+
+def login_route(store, tid, url, reason=''):
+    """A documented UI-only exception permits a web login, except on API-only connectors."""
+    if not url or not _site(url): return ''
+    if fact := backend_login(store, tid, url): return fact
+    if reason.strip(): return ''
+    if _login_path(url):
+        if fact := connected_tools(store, tid, url):
+            return fact + ' For a UI-only step open the URL with the browser tool and supply browser_reason.'
+    return ''
+
 
 def read_card(store, tid, url) -> str:
     """'' unless `url` is a site of a service whose card Taskuary reads itself, connected for task `tid` - then that fact, its read tool named.
@@ -538,6 +568,7 @@ LATE = 'the browser did not answer in time'
 # ...AN ACT ANSWERED LATE DOES NO MORE (webtools.browse): its thread runs on, and each driver call it would still make is refused - never a
 # command of the act before slipped in among the agent's next ones
 import contextvars as _cv
+UI_EXCEPTION = _cv.ContextVar('browser_ui_exception', default=None)
 GONE = _cv.ContextVar('browser_act_gone', default=None)
 def abandoned(ev, go):
     "go(), its driver calls refused once `ev` is set."
@@ -774,18 +805,23 @@ def found(act: dict, verb: str = '') -> str:
     return f'{v} "{val}"'
 
 
-def asked(store, tid) -> str:
-    """What the owner himself said to this task's agent - his own typed lines, newest last - for the verdict to read as his go-ahead. ...AND
-    A LINE STILL WAITING FOR THE AGENT'S NEXT STEP IS SAID ALL THE SAME (the vendor walk, 2026-11-18): "go ahead and submit them all yourself",
-    typed while the turn ran, was not yet his words to the judge, and every Create account was held - 0 of 13."""
-    if not store or not str(tid or '').isdigit(): return ''
+def his_lines(store, tid) -> list:
+    "Every line the owner himself wrote on this task: his ask, his typed lines, and one still waiting for its agent - newest last."
     from .general import USER_TYPE, waiting_lines
     from .ownwork import CHANNEL
     # ...AND HIS ASK ITSELF, the task's own row (ownwork.CHANNEL): typed in New it is filed as the task's message and its agent's first prompt
     # is Taskuary's brief - his go-ahead to sign up was never his words to the judge (the Codex walk, 2026-11-22)
     lines = [str(m.get('BodyText') or m.get('Subject') or '') for m in store.list_messages(int(tid)) if (m.get('Channel') or '') == CHANNEL]
     lines += [str(c.get('Body') or '') for c in store.list_comments(int(tid)) if c.get('ActorType') == USER_TYPE and c.get('Actor') == 'owner']
-    lines += [str(w.get('text') or '') for w in waiting_lines(store, int(tid))]
+    return lines + [str(w.get('text') or '') for w in waiting_lines(store, int(tid))]
+
+
+def asked(store, tid) -> str:
+    """What the owner himself said to this task's agent - his own typed lines, newest last - for the verdict to read as his go-ahead. ...AND
+    A LINE STILL WAITING FOR THE AGENT'S NEXT STEP IS SAID ALL THE SAME (the vendor walk, 2026-11-18): "go ahead and submit them all yourself",
+    typed while the turn ran, was not yet his words to the judge, and every Create account was held - 0 of 13."""
+    if not store or not str(tid or '').isdigit(): return ''
+    lines = his_lines(store, tid)
     # ...AND THE PRESS THAT HANDED THE ACT TO ITS AGENT IS HIS GO-AHEAD FOR THAT ACT (his live app, 2026-11-23: Post via the browser on the X post
     # card, and the agent's final Post on X was held for a second press - then set aside by his next line, and the post never went): what he
     # approved on the card, the act in flight (cardqueue.in_flight), is said with his words, and the judge reads it as his go-ahead
@@ -1181,6 +1217,15 @@ def _check(store, tid: int, sid: str, cmd: str, brain=None, cwd: str = '') -> di
     """The answer for one browser command, asked where it runs (gate): {} lets it run; a refusal holds it and puts the act on the task."""
     from . import browserview, signin
     if tid and store and browserview.disabled(store.get_task(tid)): return _deny(browserview.OFF_MESSAGE)
+    if tid and store and names(cmd):
+        for argv in commands(cmd) or []:
+            head = _head(argv)
+            args = _own_args(head) if head is not None else []
+            if len(args) > 1 and args[0].lower() in NAVS: url = args[1]
+            elif len(args) > 2 and args[:2] == ['tab', 'new']: url = args[2]
+            else: continue
+            reason = 'UI-only step' if UI_EXCEPTION.get() == (tid, sid, url) else ''
+            if fact := login_route(store, tid, url, reason): return _deny(fact)
     # ...A TAB HOLDING A STEP IS THAT STEP'S (walk 8, 2026-11-20: the agent opened each next vendor in the tab its held sign-up stood on, and
     # three cards went off the chat): its next site opens in a new tab - the one road for every held step, a click's and a sign-up's
     # ...AND A TAB HANDED TO HIM IS HIS (owner_tabs): never moved, reloaded or closed under him - nor the browser it is in
@@ -1800,7 +1845,7 @@ def _no(store, tid: int, text: str) -> None:
 # received the payment request" - a mail that went is sent, not read, and nobody had answered
 
 
-def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, news: bool = False) -> None:
+def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, news: bool = False) -> bool | None:
     """Words to the agent working the task, by THE ONE ROAD every input to an agent takes (general.to_agent): a live chat hears them as its
     next turn at once, a coding session or an agent asking by the waiting room. A task with none running gets the comment only - unless the
     words are a yes that RAN (`wake`): an agent that answered and rests is started on them, as any approval starts it. It was left asleep,
@@ -1808,7 +1853,8 @@ def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, ne
     A live full-tools session on a task a stranger now writes on is told nothing (terminal.stranger_now says why). `wait`: tests.
     `news`: what its own work on the page brought about (a human check handed to him, a hand-over its own move closed) - nothing new from
     anyone, so it goes INTO the turn at work (steer) or nowhere: walk 7, 2026-11-23, an agent at rest was woken up to four times after a turn
-    with no new input, each wake one more paragraph. Its next turn's facts carry what still waits on him, and the chat says what closed."""
+    with no new input, each wake one more paragraph. Its next turn's facts carry what still waits on him, and the chat says what closed. -> False
+    where no turn took it."""
     from . import cardqueue, events, general, presswait, terminal as term, workerstate as ws
     # ...A CALL HELD AT ITS CARD HEARS IT AS ITS ANSWER (agenttools.held): said, never a wake into a session busy inside that call
     if presswait.holding(at=(store, tid)): events.note(store, tid, text); return None
@@ -1818,10 +1864,10 @@ def _tell(store, tid: int, text: str, wait: bool = False, wake: bool = False, ne
     sess = ws._live(tid)
     if sess is not None and term.stranger_now(store, tid, sess): return None
     if news:
-        try:
-            if sess is not None and callable(getattr(sess, 'steer', None)): sess.steer(text)
+        # ...a coding session's turn takes it as a prompt of Taskuary's (acpcoding.prompt), where its adapter steers
+        try: return bool(sess.steer(text) if callable(getattr(sess, 'steer', None)) else getattr(sess, 'steerable', lambda: False)() and sess.prompt(text, brief=True))
         except Exception as e: logger.debug(f'browsergate: task {tid} - the turn at work did not take the news - {e}')
-        return None
+        return False
     try: how = general.to_agent(store, tid, text, pressed=wake, **({'wait': True} if wait else {})) if sess is not None or wake else ''
     except Exception as e: how = logger.warning(f'browsergate: task {tid} - its agent was not told - {e}')
     if not how: store.add_comment(tid, 'taskuary', 'agent', f'{text} (No agent is running on this task to tell.)')

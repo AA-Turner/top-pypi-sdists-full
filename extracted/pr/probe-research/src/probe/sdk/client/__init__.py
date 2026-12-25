@@ -243,6 +243,10 @@ _HOMES = {
     # outbox T9.8: a run opened while Probe is down (`delivery/offline/deferred.py`), its ranks and its rename
     "resolve_run_home": "probe.sdk.client.resources.runs.home",
     "RunHome": "probe.sdk.client.resources.runs.home",
+    # the project a launcher passes to its job (`sdk/run/job_env`)
+    "ID_PREFIX": "probe.sdk.client.resources.runs.home",
+    "explain_missing_home": "probe.sdk.client.resources.runs.home",
+    "find_missing_home": "probe.sdk.client.resources.runs.home",
     "print_notice": "probe.sdk.client.resources.runs.home",
     "LOCAL_RUN_PREFIX": "probe.sdk.client.resources.runs.attach",
     "make_script_name_patch": "probe.sdk.client.resources.runs.reads",

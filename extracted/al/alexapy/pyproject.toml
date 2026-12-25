@@ -1,57 +1,67 @@
-#  SPDX-License-Identifier: Apache-2.0
-[tool.poetry]
+# SPDX-License-Identifier: Apache-2.0
+[project]
 name = "AlexaPy"
-version = "1.40.2"
+version = "1.40.3"
 description = "Python API to control Amazon Echo Devices Programmatically."
 authors = [
-  "Keaton Taylor <keatonstaylor@gmail.com>",
-  "Alan Tse <alandtse@gmail.com",
+    { name = "Keaton Taylor", email = "keatonstaylor@gmail.com" },
+    { name = "Alan Tse", email = "alandtse@gmail.com" },
 ]
 license = "Apache-2.0"
-readme = 'README.md'
-repository = "https://gitlab.com/keatontaylor/alexapy"
-keywords = ['amazon', 'alexa', 'homeassistant']
-include = ["LICENSE"]
+license-files = ["LICENSE"]
+readme = "README.md"
+keywords = ["amazon", "alexa", "homeassistant"]
+requires-python = ">=3.11,<4"
+dependencies = [
+    "aiofiles>=24.1.0,<26.0.0",
+    "aiohttp>=3.8.4,<4.0.0",
+    "authcaptureproxy>=1.3.7,<2.0.0",
+    "backoff>=1.10",
+    "beautifulsoup4",
+    "certifi>=2026.10.19",
+    "cryptography>=35.0",
+    "httpx[http2]>=0.24.0",
+    "pyotp>=2.4",
+    "requests",
+    "simplejson",
+    "yarl",
+]
 
+[project.urls]
+Repository = "https://gitlab.com/keatontaylor/alexapy"
 
-[tool.poetry.dependencies]
-python = ">=3.11, <4"
-beautifulsoup4 = "*"
-aiofiles = ">=24.1.0,<26.0.0"
-simplejson = "*"
-yarl = "*"
-requests = "*"
-certifi = ">=2026.10.19"
-backoff = ">=1.10"
-pyotp = ">=2.4"
-authcaptureproxy = "^1.3.7"
-cryptography = ">=35.0"
-aiohttp = "^3.8.4"
-httpx = { extras = ["http2"], version = ">=0.24.0" }
-
+[tool.poetry.requires-plugins]
+poetry-plugin-export = ">=1.8,<2"
 
 [tool.poetry.group.dev.dependencies]
 aresponses = "*"
-detox = "*"
 mypy = "*"
 pydocstyle = "*"
 pytest-aiohttp = "*"
 pytest-cov = "*"
-pytest-asyncio = "^0.23"
-python-semantic-release = "7.28.1"
-tox = "*"
-safety = ">=1.8.7"
-authlib = ">=1.9.10,<2.0.0"
-Sphinx = ">=3.5.0,<7.0.0"
-autoapi = ">=2.0.1"
-sphinx-rtd-theme = "^0.5.1"
-m2r2 = ">=0.2.7"
-tomlkit = ">=0.7.0"
-sphinx-autoapi = ">=1.7.0"
-sphinx-copybutton = ">=0.3.1"
-pipdeptree = "^2.2.1"
+pytest-asyncio = "^1.0"
+python-semantic-release = "10.7.0"
+pip-audit = "^2.9"
 commitizen = "^4.8.3"
 ruff = "^0.14.4"
+
+[tool.semantic_release]
+version_toml = ["pyproject.toml:project.version"]
+commit_message = "[skip ci] {version}"
+commit_author = "semantic-release (via GitLabCI) <semantic-release@GitLabCI>"
+
+[tool.semantic_release.branches.master]
+match = "^master$"
+
+[tool.semantic_release.remote]
+type = "gitlab"
+token = { env = "GL_TOKEN" }
+
+[tool.semantic_release.changelog]
+insertion_flag = "<!--next-version-placeholder-->"
+
+[tool.semantic_release.publish]
+upload_to_vcs_release = false
 
 [tool.codespell]
 skip = '*.csv,*.json,^docs,.*\.lock'
@@ -91,5 +101,5 @@ max-args = 10
 asyncio_mode = "auto"
 
 [build-system]
-requires = ["poetry-core>=1.0.0"]
+requires = ["poetry-core>=2.2.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"

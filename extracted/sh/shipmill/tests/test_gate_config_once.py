@@ -4,23 +4,28 @@ scripts its walk runs read that copy (--config) instead of reading the config ag
 import datetime as dt
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from shipmill.autonomy import Hold
+from shipmill.commands.state_intake import Intake
 from shipmill.gate import CONFIG_COPY, Action, Finding, Prechecker, StateRead, gate, state_dir, watch_command
 
+from . import watch_out
+from .intake_out import intake_with
+from .moved_commands import refused_by
 from .test_gate import ISSUES, FakeClaude, cfg, host
 from .test_gate_catch_up import GATE, REPO, Repo, no_prune
 from .test_gate_catch_up import repo as repo  # the fixture, used by the tests below
 from .test_gate_fetch_once import CONFIG, Counting, first
-from .test_goal_report_sweep import WATCH_STATE, recorder
+from .test_goal_report_sweep import WATCH_STATE
 from .test_goal_report_sweep import ws as ws  # the fixture, used by the tests below
 from .test_intake_plans import ist as ist  # the fixture, used by the tests below
 from .test_product_kinds import direction
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 NOW = dt.datetime(2026, 12, 9, 10, 0, tzinfo=dt.UTC)
 TEXT = '[agents]\nprompt = "/t"\nretry_hours = 5\n'
@@ -120,33 +125,37 @@ def given(tmp_path: Path, text: str) -> Path:
 
 def test_2502_watch_state_reads_the_given_config_not_the_checkouts(ws: ModuleType, tmp_path: Path) -> None:
     work = checkout(tmp_path)
-    path = given(tmp_path, TEXT)
-    assert ws.policy_file(work) is None and ws.retry_hours(work) != 5
-    assert ws.policy_file(work, path) == path.absolute()
-    assert ws.retry_hours(work, path) == 5
-    released = given(tmp_path, 'mode = "release"\n')  # releases on, and no workflow calls a bot
+    path = given(tmp_path, ws.whole(TEXT))
+    assert ws.watch(work).config is None
+    read = ws.watch(work, config=path)
+    assert read.config.path == path.absolute() and read.settings.agents.retry_hours == 5
+    released = given(tmp_path, ws.whole('mode = "release"\n'))  # releases on, and no workflow calls a bot
     assert ws.bot_workflow(work) is None
-    with pytest.raises(SystemExit):
+    with pytest.raises(ws.Refused):
         ws.bot_workflow(work, released)
 
 
-def test_2502_watch_state_hands_its_config_to_intake_state(ws: ModuleType, tmp_path: Path) -> None:
-    path = given(tmp_path, TEXT)
-    cmd = ws.intake_command("o/r", True, config=path)
-    assert cmd[cmd.index("--config") + 1] == str(path.absolute())
-    assert "--config" not in ws.intake_command("o/r", True)
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "product.md").write_text("# Product\n", encoding="utf-8")
-    args = ws.arguments().parse_args(["o/r", "--trusted-only", "--bot-login", "b[bot]", "--config", str(path)])
-    asked: list[list[str]] = []
-    ws.plan_trust(args, tmp_path, None, recorder(asked), given=args.config)
-    (planned,) = asked
-    assert planned[planned.index("--config") + 1] == str(path.absolute())
+def test_2502_watch_state_hands_its_config_to_intake(ws: ModuleType, tmp_path: Path) -> None:
+    path = given(tmp_path, ws.whole(TEXT))
+    work = checkout(tmp_path)
+    (work / "docs").mkdir()
+    (work / "docs" / "product.md").write_text("# Product\n", encoding="utf-8")
+    w = ws.watch(work, config=path, trusted_only=True, bot_login="b[bot]")
+    asked: list[object] = []
+
+    def read(given: object, root: Path, now: object, settings: object) -> Intake:
+        asked.append(settings)
+        return watch_out.intake_result("")
+
+    ws.plan_trust(w, read)
+    assert asked == [w.settings] and w.settings.agents.retry_hours == 5
 
 
 def watch(tmp_path: Path, config: Path) -> subprocess.CompletedProcess[str]:
     cmd = [sys.executable, str(WATCH_STATE), "o/r", "--repo-dir", str(checkout(tmp_path)), "--tier", "1"]
-    return subprocess.run([*cmd, "--config", str(config)], capture_output=True, text=True, check=False)
+    return watch_out.watched(
+        subprocess.run([*cmd, "--config", str(config)], capture_output=True, text=True, check=False)
+    )
 
 
 @pytest.mark.parametrize(
@@ -164,15 +173,6 @@ def test_2502_a_missing_or_malformed_config_exits_2_and_reads_nothing_else(
     proc = watch(tmp_path, path)
     assert proc.returncode == 2 and proc.stdout == ""
     assert said in proc.stderr and str(path) in proc.stderr
-
-
-def git_log(calls: list[tuple[str, ...]]) -> Callable[..., subprocess.CompletedProcess[str]]:
-    def run(where: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        calls.append(args)
-        cmd = ["git", "-C", str(where), *args]
-        return subprocess.run(cmd, capture_output=True, text=True, check=False, encoding="utf-8")
-
-    return run
 
 
 def component(tmp_path: Path) -> Path:
@@ -193,19 +193,21 @@ def component(tmp_path: Path) -> Path:
     return root
 
 
-def test_2502_intake_state_with_config_reads_no_config_from_git(ist: ModuleType, tmp_path: Path) -> None:
+def test_2502_intake_with_config_reads_that_config_and_never_the_checkouts(tmp_path: Path) -> None:
+    """The checkout's own config, here one the strict read refuses, is never read: the home whose
+    limit the run asks for is the given config's"""
     root = component(tmp_path)
-    path = given(tmp_path, '[product]\nhome = "acme/product"\n')
-    calls: list[tuple[str, ...]] = []
-    folder = tmp_path / "at"
-    folder.mkdir()
-    assert ist.direction_at_origin(root, folder, git_log(calls), config=path) == folder
-    assert not any(ist.DIRECTION_CONFIG in arg for args in calls for arg in args)
-    assert (folder / ist.DIRECTION_CONFIG).read_text(encoding="utf-8") == path.read_text(encoding="utf-8")
-    assert (folder / "docs" / "product.md").is_file()
-    unread: list[tuple[str, ...]] = []
-    again = tmp_path / "again"
-    again.mkdir()
-    ist.direction_at_origin(root, again, git_log(unread))  # without --config, as a session runs it by hand
-    assert any(ist.DIRECTION_CONFIG in arg for args in unread for arg in args)
-    assert "acme/old" in (again / ist.DIRECTION_CONFIG).read_text(encoding="utf-8")
+    path = given(tmp_path, 'name = "api"\nmode = "off"\n[product]\nhome = "acme/product"\n')
+    asked: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        asked.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, "", "no such read")
+
+    words = ("o/r", "--plans", "--no-goal-triggers")
+    assert refused_by(intake_with(root, execute, *words, "--config", str(path))) == "no such read"
+    [home] = [cmd[cmd.index("--product") + 1] for cmd in asked if "--product" in cmd]
+    assert home == "acme/product"
+    asked.clear()
+    assert "mode is required" in refused_by(intake_with(root, execute, *words))
+    assert asked == []

@@ -136,8 +136,7 @@ def book_memory(
 
 
 def _allocate_rings(ring_plans: Sequence[Any], vc: Any, device: Any) -> None:
-    """Allocate the planned rings before vLLM profiles memory, so the profiler
-    counts them as used."""
+    """Allocate rings before vLLM profiles memory."""
     from tkv.integrations.vllm.attention_impl import TkvAttentionImpl
     from tkv.kernels.loaders.ring import CHUNK
 

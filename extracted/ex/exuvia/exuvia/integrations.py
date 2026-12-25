@@ -37,7 +37,7 @@ import httpx
 
 from . import envvars
 from .db import SCHEMA_LOCK_KEY, HubRecordStore
-from .nethttp import client_options
+from .nethttp import client_options, proxy_hint
 from .oidc import pkce_challenge
 
 ENV = "EXUVIA_INTEGRATIONS"
@@ -66,6 +66,8 @@ MAX_REFRESH_SKEW = 3600.0
 HTTP_TIMEOUT = 15.0
 MANIFEST_SCHEMA_VERSION = 1
 PLUGIN_ENTRY_POINT_GROUP = "exuvia.integrations"
+
+GOOGLE_TOKEN_HOSTS = frozenset({"oauth2.googleapis.com", "accounts.google.com", "www.googleapis.com"})
 
 CALLBACK_PREFIX = "/api/integrations/"
 CALLBACK_SUFFIX = "/callback"
@@ -799,6 +801,16 @@ class IntegrationStore(HubRecordStore):
                 }
             )
         return out
+
+    def not_installed(self) -> list[dict[str, Any]]:
+        """The plugins this hub could install and has not, for people who are not
+        its admin: what each is, and nothing of its setup."""
+        existing = self._catalog()
+        return [
+            {"id": m["id"], "name": m["name"], "description": m["description"]}
+            for m in discover_plugins()
+            if m["id"] not in existing
+        ]
 
     async def resolve_manifest(
         self,
@@ -1570,6 +1582,18 @@ class IntegrationStore(HubRecordStore):
                 "state": state,
                 "error": f"Token response did not contain a string at {token_field!r}.",
             }
+        refused = _refused_scopes(cfg, tok_data)
+        if refused:
+            return {
+                "ok": False,
+                "integration": iid,
+                "project": flow.project,
+                "state": state,
+                "error": (
+                    f"Google did not give {integ['name']} the permission it asked for ({', '.join(refused)}). "
+                    "Connect again and leave every box ticked on Google's page."
+                ),
+            }
         refresh_token = tok_data.get("refresh_token") if isinstance(tok_data.get("refresh_token"), str) else None
         expires_at = _expires_at_from_in(tok_data.get("expires_in"), time.time())
 
@@ -1600,6 +1624,20 @@ class IntegrationStore(HubRecordStore):
             "account": account,
             "expires_at": expires_at,
         }
+
+
+def _refused_scopes(cfg: dict[str, Any], tok_data: dict[str, Any]) -> list[str]:
+    """The permissions asked of Google that the person left unticked on its page (#837).
+
+    Google's token response names each scope that was given as it was asked
+    for. Other providers may leave some out or write them another way, so
+    theirs is not compared."""
+    granted = tok_data.get("scope")
+    if urlsplit(cfg.get("token_url") or "").hostname not in GOOGLE_TOKEN_HOSTS or not isinstance(granted, str) or not granted:
+        return []
+    given = set(granted.split())
+    # openid, email and profile only name the account.
+    return [s.rsplit("/", 1)[-1] for s in (cfg.get("scopes") or "").split() if s.startswith("https://") and s not in given]
 
 
 # -- Outbound OAuth HTTP helpers ---------------------------------------------
@@ -1764,6 +1802,10 @@ async def fetch_manifest_url(url: str) -> dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False, **client_options(clean_url)) as client:
             async with client.stream("GET", clean_url, headers=headers) as r:
+                if 300 <= r.status_code < 400:
+                    raise ValueError(
+                        f"Manifest URL redirected (HTTP {r.status_code}); redirects are not followed — use the direct raw JSON URL."
+                    )
                 if r.status_code != 200:
                     raise ValueError(f"Manifest URL returned HTTP {r.status_code}.")
                 async for chunk in r.aiter_bytes():
@@ -1772,7 +1814,7 @@ async def fetch_manifest_url(url: str) -> dict[str, Any]:
                         raise ValueError(f"Manifest URL returned more than {MAX_MANIFEST_BYTES} bytes.")
                     chunks.append(chunk)
     except httpx.HTTPError as e:
-        raise ValueError(f"Could not reach manifest URL: {type(e).__name__}.") from None
+        raise ValueError(f"Could not reach manifest URL: {type(e).__name__}.{proxy_hint(clean_url, e)}") from None
     text = b"".join(chunks).decode("utf-8", errors="replace").strip()
     if not text:
         raise ValueError("Manifest URL returned an empty response.")

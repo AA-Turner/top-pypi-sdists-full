@@ -31,7 +31,7 @@ _URL_PROXY_RULE = UrlRule(
 
 def _proxy_url_value(*, proxy: UrlProxy, value: str) -> str:
     sep = "&" if "?" in proxy.url else "?"
-    param = quote(unicode_scalar_text(proxy.param), safe="")
+    param = quote(proxy.param, safe="")
     target = quote(unicode_scalar_text(value), safe="")
     return f"{proxy.url}{sep}{param}={target}"
 
@@ -72,17 +72,6 @@ def _prepare_standalone_url_value_for_checking(value: str) -> str:
     return _strip_invisible_unicode(value)
 
 
-def _is_valid_scheme(scheme: str) -> bool:
-    first = scheme[0]
-    if not ("a" <= first <= "z" or "A" <= first <= "Z"):
-        return False
-    for ch in scheme[1:]:
-        if "a" <= ch <= "z" or "A" <= ch <= "Z" or "0" <= ch <= "9" or ch in "+-.":
-            continue
-        return False
-    return True
-
-
 def _scheme_like_prefix(value: str) -> str | None:
     idx = value.find(":")
     if idx <= 0:
@@ -101,14 +90,14 @@ def _get_scheme(value: str) -> str | None:
     scheme = _scheme_like_prefix(value)
     if scheme is None:
         return None
-    if not _is_valid_scheme(scheme):
+    if not _url_policy._is_valid_scheme(scheme):
         return None
     return scheme.lower()
 
 
 def _has_invalid_scheme_like_prefix(value: str) -> bool:
     scheme = _scheme_like_prefix(value)
-    return scheme is not None and not _is_valid_scheme(scheme)
+    return scheme is not None and not _url_policy._is_valid_scheme(scheme)
 
 
 def _url_host_matches_allowed_hosts(value: str, allowed_hosts: Collection[str]) -> bool:
@@ -147,12 +136,17 @@ def _uses_canonical_ascii_url_host(host: str) -> bool:
 
 
 def _is_noncanonical_numeric_ipv4_host(host: str) -> bool:
-    labels = host.split(".")
+    # The browser removes one trailing dot before parsing an IPv4 address.
+    labels = host.removesuffix(".").split(".", 4)
     if not 1 <= len(labels) <= 4:
         return False
     if not all(_is_legacy_ipv4_number(label) for label in labels):
         return False
-    return not (len(labels) == 4 and all(_is_canonical_ipv4_decimal_label(label) for label in labels))
+    return not (
+        len(labels) == 4
+        and not host.endswith(".")
+        and all(_is_canonical_ipv4_decimal_label(label) for label in labels)
+    )
 
 
 def _is_canonical_ipv4_decimal_label(value: str) -> bool:
@@ -170,7 +164,8 @@ def _is_legacy_ipv4_number(value: str) -> bool:
     if not value:
         return False
     if value.lower().startswith("0x"):
-        return len(value) > 2 and all(ch in "0123456789abcdefABCDEF" for ch in value[2:])
+        # An empty hexadecimal digit sequence represents zero in the URL parser.
+        return all(ch in "0123456789abcdefABCDEF" for ch in value[2:])
     return value.isdecimal()
 
 
@@ -194,7 +189,7 @@ def _validate_proxy_url(proxy_url: str, proxy_param: str) -> None:
     if scheme in {"http", "https"} and not normalized_proxy_url.startswith(f"{scheme}://"):
         raise ValueError("UrlProxy.url must be relative or use the http/https scheme")
     parsed_proxy_url = urlsplit(proxy_url)
-    if parsed_proxy_url.fragment:
+    if "#" in proxy_url:
         raise ValueError("UrlProxy.url must not contain a fragment")
     if any(name == proxy_param for name, _value in parse_qsl(parsed_proxy_url.query, keep_blank_values=True)):
         raise ValueError("UrlProxy.url must not already contain UrlProxy.param")

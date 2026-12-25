@@ -7,6 +7,7 @@ import os
 import sys
 
 from tkv.engine import prepare_calibration
+from tkv.errors import TkvUnsupportedError
 from tkv.integrations.calibration_bootstrap import (
     maybe_bootstrap_calibration,
     served_model_from_argv,
@@ -185,7 +186,7 @@ def _preflight_validate() -> None:
                 f"  got --attention-backend={backend}\n"
                 "\n"
                 "The backend is auto-derived from --kv-cache-dtype tkv — do NOT pass\n"
-                "--attention-backend, or set it to turbo-attn. A different backend cannot\n"
+                "--attention-backend, or set it to TURBO_ATTN. A different backend cannot\n"
                 "serve the tkv dtype and would fail late with an opaque error.\n"
                 "\n"
                 "See docker/GOTCHAS.md for details.\n"
@@ -214,6 +215,10 @@ def _preflight_validate() -> None:
         ) from e
 
 
+class StaleVllmForkError(TkvUnsupportedError):
+    """The installed vLLM lacks a fork hook this integration needs."""
+
+
 def _patch_backend_resolution() -> None:
     "Resolve lifecycle hooks to TURBO_ATTN when the TKV dtype selects it."
     from vllm.v1.attention.backend import AttentionBackend
@@ -224,9 +229,11 @@ def _patch_backend_resolution() -> None:
     if wrap_backend_resolver(AttentionBackend, AttentionBackendEnum.TURBO_ATTN.get_class):
         logger.info("TKV: lifecycle hooks resolve TURBO_ATTN from --kv-cache-dtype tkv")
     else:
-        logger.warning(
-            "TKV: this engine has no AttentionBackend.resolve_user_selected_backend; "
-            "a boot whose load-time hooks skip TURBO_ATTN is refused at KV init"
+        raise StaleVllmForkError(
+            "The installed vLLM has no AttentionBackend.resolve_user_selected_backend hook "
+            "(stock upstream vLLM cannot host --kv-cache-dtype tkv). "
+            "Install the arbicity/vllm-turbo fork (https://github.com/arbicity/vllm-turbo) "
+            "or use the docker/compose.vllm.yaml image."
         )
 
 
@@ -259,13 +266,30 @@ def register_tkv() -> None:
         register_backend,
     )
 
-    # Register against the dedicated TURBO_ATTN backend slot. The slot
-    # reserves ``--attention-backend turbo-attn`` for this backend,
-    # leaving CUSTOM as the generic third-party plugin slot.
-    register_backend(
-        AttentionBackendEnum.TURBO_ATTN,
-        "tkv.integrations.vllm.backend_class.TkvAttentionBackend",
-    )
+    # Dynamically register the TURBO_ATTN backend enum member (upstream
+    # vLLM >= v0.35.0 creates AttentionBackendEnum.TURBO_ATTN via string
+    # registration), or override it if already present on the enum. This
+    # reserves ``--attention-backend TURBO_ATTN`` for TKV while leaving
+    # CUSTOM as the generic third-party plugin slot.
+    backend_path = "tkv.integrations.vllm.backend_class.TkvAttentionBackend"
+    existing = getattr(AttentionBackendEnum, "TURBO_ATTN", None)
+    if existing is not None:
+        register_backend(existing, backend_path)
+    else:
+        try:
+            register_backend("TURBO_ATTN", backend_path)
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
+            raise StaleVllmForkError(
+                f"The installed vLLM rejected dynamic TURBO_ATTN backend registration ({e}). "
+                "Stock upstream vLLM is not supported for --kv-cache-dtype tkv; "
+                "install the arbicity/vllm-turbo fork (https://github.com/arbicity/vllm-turbo)."
+            ) from e
+        if getattr(AttentionBackendEnum, "TURBO_ATTN", None) is None:
+            raise StaleVllmForkError(
+                "The installed vLLM did not expose AttentionBackendEnum.TURBO_ATTN after "
+                "register_backend(). Install the arbicity/vllm-turbo fork "
+                "(https://github.com/arbicity/vllm-turbo)."
+            )
 
     _patch_backend_resolution()
     _register_cache_dtype()

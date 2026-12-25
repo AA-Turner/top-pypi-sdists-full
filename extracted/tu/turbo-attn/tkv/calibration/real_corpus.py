@@ -20,10 +20,20 @@ DEFAULT_REAL_COUNTS: dict[str, int] = {d: 1 for d in DOMAIN_ORDER}
 #: The corpus version this runtime reads; also the directory name under every root.
 CORPUS_VERSION = "real-corpus-v2"
 
-#: The shared, read-only copy prepared once for every host that mounts the
-#: cluster share (``/mnt/k8scache``). Read only when it exists; never written
-#: by a serving process, and nothing is ever downloaded at serve time.
-SHARED_CORPUS_ROOT = Path("/mnt/k8scache/calibration-corpus")
+#: Optional shared, read-only corpus root configured via
+#: ``TKV_SHARED_CORPUS_ROOT``. ``None`` unless configured; read only when it
+#: exists, never written by a serving process, and nothing is ever downloaded
+#: at serve time.
+SHARED_CORPUS_ROOT: Path | None = None
+
+
+def _shared_corpus_root() -> Path | None:
+    if SHARED_CORPUS_ROOT is not None:
+        return SHARED_CORPUS_ROOT
+    from tkv.config import tkv_flags
+
+    configured = tkv_flags().calibration_shared_corpus_root
+    return Path(configured).expanduser() if configured else None
 
 
 def local_corpus_dir() -> Path:
@@ -46,21 +56,28 @@ def corpus_dir() -> Path:
         return local
     if (local / "manifest.json").is_file():
         return local
-    shared = SHARED_CORPUS_ROOT / CORPUS_VERSION
-    try:
-        if (shared / "manifest.json").is_file():
-            return shared
-    except OSError:
-        pass
+    shared_root = _shared_corpus_root()
+    if shared_root is not None:
+        shared = shared_root / CORPUS_VERSION
+        try:
+            if (shared / "manifest.json").is_file():
+                return shared
+        except OSError:
+            pass
     return local
 
 
 def _load_manifest() -> dict:
     path = corpus_dir() / "manifest.json"
     if not path.is_file():
+        shared_root = _shared_corpus_root()
+        shared_hint = (
+            f" (nor at the shared {shared_root / CORPUS_VERSION})"
+            if shared_root is not None
+            else ""
+        )
         raise FileNotFoundError(
-            f"real calibration corpus is not prepared at {corpus_dir()} (nor at the "
-            f"shared {SHARED_CORPUS_ROOT / CORPUS_VERSION}). "
+            f"real calibration corpus is not prepared at {corpus_dir()}{shared_hint}. "
             "Install the optional data dependencies and run "
             "`python -m tkv.calibration.fetch_real_corpus` before calibration. "
             "The fetch is an explicit setup step; serving does not download data."

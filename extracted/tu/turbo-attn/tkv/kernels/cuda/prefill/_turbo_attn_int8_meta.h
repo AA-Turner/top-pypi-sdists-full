@@ -15,7 +15,7 @@
 #include <cstdint>
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning.
-#define NI8_META_ABI 9
+#define NI8_META_ABI 10
 #define NI8_META_END 0x5e17
 
 #define NI8_META_FIELDS(X)                                                        \
@@ -25,7 +25,7 @@
     X(need_qscratch) X(need_vmax)                                                 \
     X(ring) X(ring_idx) X(vmax_ring_idx) X(ring_map) X(predec)                    \
     X(softcap) X(alibi) X(relbias) X(persist) X(sched) X(pair) X(seqgrid) X(fresh)        \
-    X(rq_k) X(rq_v) X(sparse)
+    X(rq_k) X(rq_v) X(sparse) X(codec_only)
 
 struct Ni8Meta {
 #define NI8_META_DECLARE(name) int name;
@@ -154,6 +154,7 @@ struct Ni8HostParams {  // Ni8Params
     int sp_cap;
     int sp_bs;
     int sp_mw;
+    int sp_direct;
     const int* sp_cidx;
     const int* sp_upage;
     const int* sp_ucnt;

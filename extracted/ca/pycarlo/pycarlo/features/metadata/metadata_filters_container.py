@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Optional
 
@@ -318,6 +319,24 @@ class MetadataFiltersContainer(DataClassJsonMixin):
             return None
 
     @staticmethod
+    def _lowercase_regexp(regexp: str) -> str:
+        r"""
+        Lowercases a regexp except for the character after each backslash, as that would change its
+        meaning: \D (not a digit) would become \d (a digit). An escaped backslash is consumed as a
+        pair, so the D in \\D is a regular letter and is lowercased.
+
+        Known limitation: named groups ((?P<name>...)) become invalid, and hex codes for uppercase
+        letters (\x4A) can't match a lowercased column. Both work in the in-memory match, which
+        uses the original pattern.
+        """
+        return re.sub(
+            r"\\.|[^\\]+",
+            lambda m: m.group() if m.group().startswith("\\") else m.group().lower(),
+            regexp,
+            flags=re.DOTALL,
+        )
+
+    @staticmethod
     def _get_sql_field_condition(
         mf: MetadataFilter,
         column_mapping: Dict,
@@ -329,17 +348,23 @@ class MetadataFiltersContainer(DataClassJsonMixin):
         # here is a way to make sure that all comparisons are case-insensitive in the SQL sentences
         # for all engines. Added option to not always LOWER since customers do have lower/upper case
         # databases logged in MC
-        conditions = " AND ".join(
-            [
-                encoder(
-                    f"LOWER({column})" if force_lowercase else column,
-                    getattr(mf, field).lower() if force_lowercase else getattr(mf, field),
-                    mf.type if field == mf.filter_type_target_field() else FilterType.EXACT_MATCH,
+        encoded_conditions = []
+        for field_name, column in column_mapping.items():
+            value = getattr(mf, field_name)
+            if value is None:
+                continue
+            filter_type = (
+                mf.type if field_name == mf.filter_type_target_field() else FilterType.EXACT_MATCH
+            )
+            if force_lowercase:
+                column = f"LOWER({column})"
+                value = (
+                    MetadataFiltersContainer._lowercase_regexp(value)
+                    if filter_type == FilterType.REGEXP
+                    else value.lower()
                 )
-                for (field, column) in column_mapping.items()
-                if getattr(mf, field) is not None
-            ]
-        )
+            encoded_conditions.append(encoder(column, value, filter_type))
+        conditions = " AND ".join(encoded_conditions)
         if not conditions:
             return ""
         return f"NOT({conditions})" if mf.effect == FilterEffectType.BLOCK else f"({conditions})"

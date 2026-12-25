@@ -9,6 +9,7 @@
                 (`ready`), forwards its signals (`signals.SignalForwarder`), and waits
     exit        with the command's status: re-raising the signal that ended it, so a shell
                 loop stops on Ctrl-C; or `ShimExit` (69 no service, 70 service lost, 75 updating);
+                `probe exec` outlives a lost service (`_wait_without_service`);
                 `probe exec`'s 69/70 before its program started say "Your job never started"
 
 A command the service never started (it stopped, or restarts after a `probe service stop`) is
@@ -75,6 +76,8 @@ HALFWAY_UNINSTALL = ("an uninstall of Probe stopped halfway; run `probe repair` 
 #: The end a command that never started carries: asked of the next service once.
 NOT_STARTED = "not_started"
 NO_HOST = "no_host"
+#: The end of a command whose host was lost: the command itself may live on (`CommandEndReason`'s twin).
+SERVICE_LOST = "service_lost"
 #: Commands whose work is this computer's Probe: its install, login and service, its agents' sessions and hooks, its
 #: daemon (`ask`) and its status. A private service inside a sandbox could not do it (it changes nothing outside the
 #: sandbox, and holds none of that state), so a fenced one keeps its refusal or the machine service's answer: run it
@@ -93,6 +96,13 @@ PRELAUNCH_EXITS = (ShimExit.UNAVAILABLE, ShimExit.SERVICE_LOST)
 NO_ANSWER = "Probe's local service did not answer"
 #: Said after a cause that names no fix of its own.
 RELAUNCH_ADVICE = "launch it again, and if this repeats, run `probe repair`"
+#: Said when `probe exec` loses its service or its command: what still runs, and what still records it.
+SERVICE_RESTARTED = "Probe's local service stopped or restarted (an update does this)."
+STILL_RECORDING = (f"{SERVICE_RESTARTED} Your program keeps running and this command still records its run;"
+                   " this waits for it.")
+STILL_LAUNCHING = f"{SERVICE_RESTARTED} This command carries on and starts your program."
+RECORDER_GONE = ("the Probe command recording this run ended early. Your program keeps running, and this waits"
+                 " for it; probe run get <run> shows what was recorded.")
 
 
 #: A sandbox that may not write the drop folder: what fixes it, never a reinstall link. Every command keeps it (not a
@@ -220,7 +230,7 @@ def _run_handed_over_twice(argv: list[str], version: str, connect=None) -> int:
             if exc.cause is None and not isinstance(exc, SandboxedError):
                 exc.cause = str(exc)
             raise
-        end, status, has_launched = _run_handed_over(door, connection, command_id)
+        end, status, has_launched = _run_handed_over(door, connection, command_id, argv)
         if status is not None:
             return status
         if (end or {}).get("reason") == NOT_STARTED and attempt == 0:
@@ -577,13 +587,12 @@ def _call_pipelined(connection: Connection, version: str, parameters: dict) -> t
     return answers[1], answers[2]
 
 
-def _run_handed_over(door: socket.socket, connection: Connection,
-                     command_id: str) -> tuple[dict | None, int | None, bool]:
+def _run_handed_over(door: socket.socket, connection: Connection, command_id: str,
+                     argv: list[str] | None = None) -> tuple[dict | None, int | None, bool]:
     """Wait for the command's turn, pass the fds, wait for its end. `(end, None, has_launched)`, or
-    `(None, status, True)` when a program it started outlived its command or the service (H5): the
-    service stopped (an update's restart, an uninstall) and the person's program never with it
-    (vespper U-D1), so it is waited for here and its status is this shim's. `has_launched`: the
-    command's program started. A failure once it did is a ShimError with no `cause`."""
+    `(None, status, True)` when a program of it outlived its command or the service (H5): its status
+    is this shim's (`_wait_without_service`). `has_launched`: the command's program started. A
+    failure once it did is a ShimError with no `cause`."""
     from probe.foundation.cli_shim.launches import ProgramLauncher
     from probe.foundation.cli_shim.signals import SignalForwarder
 
@@ -595,12 +604,8 @@ def _run_handed_over(door: socket.socket, connection: Connection,
                 return first, None, False
             launcher = ProgramLauncher(*_send_fds(door))
             end = _wait_for_end(door, launcher, forwarder)
-            if launcher.program is not None and launcher.program.poll() is None:
-                forwarder.restore()
-                print("probe: the Probe service stopped or restarted while this ran; "
-                      "your program keeps running, and this waits for it", file=sys.stderr)
-                return None, launcher.wait_alone(), True
-            return end, None, launcher.has_launched
+            status = _wait_without_service(end, launcher, forwarder, argv)
+            return (end, None, launcher.has_launched) if status is None else (None, status, True)
     except OSError as exc:
         if launcher is None or not launcher.has_launched:
             raise
@@ -614,6 +619,27 @@ def _run_handed_over(door: socket.socket, connection: Connection,
         if launcher is not None:
             launcher.close()
         connection.close()
+
+
+def _wait_without_service(end: dict | None, launcher, forwarder, argv: list[str] | None) -> int | None:
+    """The command's program, waited for past the service or the command (vespper U-D1): its exit
+    status, or None when there is none to wait for and `end` stands. A person's run (LAUNCH_COMMANDS)
+    outlives the service (U-D6): one lost before its program started still starts it, and one lost
+    after it ended still has its status."""
+    launcher.report_exit()  # it may have ended since the loop last looked
+    if launcher.program is not None:
+        forwarder.restore()
+        print(f"probe: {STILL_RECORDING if launcher.is_command_alive() else RECORDER_GONE}", file=sys.stderr)
+        return launcher.wait_alone()
+    # Not a hung host's before a program started: it holds our channel unread, so its command would look alive.
+    is_lost = end is None or (end.get("exit") is None and (
+        launcher.has_launched or end.get("reason") == SERVICE_LOST))
+    if not is_lost or not _is_launch(argv):
+        return None
+    forwarder.restore()
+    if not launcher.has_launched and launcher.is_command_alive():
+        print(f"probe: {STILL_LAUNCHING}", file=sys.stderr)
+    return launcher.wait_alone() if launcher.wait_for_program() else None
 
 
 def _wait_for_turn(door: socket.socket, forwarder) -> dict | None:

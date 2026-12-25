@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from muxtower.attachments.store import AttachmentStore, as_pasted
-from muxtower.errors import NOT_SEEN, AgentEnded, BoxInShell, BoxNotKnown, BoxTaken, InputDisabled, NotFound
+from muxtower.errors import NOT_SEEN, AgentEnded, BoxInShell, BoxNotKnown, BoxTaken, Conflict, InputDisabled, NotFound
 from muxtower.runtimes.box import BoxState
 from muxtower.runtimes.spec import Runtime
 from muxtower.sessions.monitor import Monitor
@@ -28,6 +28,7 @@ UNSEEN_SECONDS = 1.0  # how long it is looked for before a send is refused
 STARTING_SECONDS = 5.0  # the same, for a session started in the last `STARTED_SECONDS`: its agent may still draw
 STARTED_SECONDS = 60.0
 
+SIGN_IN_ONLY = "this is a sign-in, no agent: only the owner types there"
 BOX_TAKEN = "the agent's input box already holds text: send or clear it there first"
 SHELL_MODE = "the agent's input box is in shell mode, where a message would run as a command: leave that there first"
 logger = logging.getLogger("muxtower.terminal")
@@ -44,6 +45,7 @@ class TerminalService:
         self.submits = SubmitChecks(sessions, monitor)  # whether what was typed was sent (`submit.py`)
         self.sleep: Callable[[float], None] = time.sleep
         self._unseen: set[str] = set()  # sessions whose input box was not seen, as logged: until it is again
+        self._no_cursor: set[str] = set()  # those whose cursor tmux did not say, as logged
 
     def screen(self, session_id: str, history: int) -> Screen:
         record = self.sessions.record(session_id)
@@ -61,6 +63,8 @@ class TerminalService:
         answer the dialog it shows, where no input box is."""
         record = self.sessions.record(session_id)
         self.sessions.require_pane(record)
+        if record.login_terminal and sender not in (Sender.OWNER, Sender.HELD):
+            raise Conflict(SIGN_IN_ONLY)  # whatever it is, a command or a key too: no agent there would take it
         checked = pasted = False
         text = ""
         files = self.attachments.paths(session_id, body.attachments)  # each one there, before anything is typed
@@ -136,11 +140,11 @@ class TerminalService:
         return (runtime.config.image_only_text if runtime else None) or text
 
     def box_state(self, session_id: str, *, wait: bool = True) -> BoxState:
-        """Blocking. What its agent's input box holds now; EMPTY for a runtime that says nothing of it (no
-        `[submit]`). `wait`: one not seen is looked for a moment longer."""
+        """Blocking. What its agent's input box holds now; EMPTY for a runtime that says nothing of it
+        (`Runtime.reads_box`). `wait`: one not seen is looked for a moment longer."""
         record = self.sessions.record(session_id)
         runtime = self.sessions.runtime_of(record)
-        if runtime is None or runtime.config.submit is None:
+        if runtime is None or not runtime.reads_box:
             return BoxState.EMPTY
         state = self._look_at_box(record, runtime, message=False, wait=wait)
         self._note_box(session_id, state)
@@ -156,16 +160,18 @@ class TerminalService:
         - it takes no messages (`SubmitConfig.disabled`): a teammate's would be lost. Not a command, which such a box
           can still take, nor the owner's own words: the agent answers those itself, before their eyes.
         - it is not seen (`BoxState.NOT_KNOWN`): whose words they are decides. The owner's go all the same once they say
-          so (`SendInput.box_unseen_ok`); anyone else's wait. Not asked of a slash command, of words put there without
-          an Enter, or of an answer to a dialog."""
+          so (`SendInput.box_unseen_ok`); anyone else's wait, a slash command too: its Enter could answer a dialog that
+          no rule knows. Not asked of a slash command the owner sends now, of words put there without an Enter, or of an
+          answer to a dialog (which nobody else's slash command is)."""
         runtime = self.sessions.runtime_of(record)
-        if runtime is None or runtime.config.submit is None:
+        if runtime is None or not runtime.reads_box:
             return
         if record.login_terminal and sender is Sender.OWNER:
             return  # no agent runs there, only its CLI's sign-in, waiting for the owner's code: it has no input box
         command = command_word(body.text or "", compat=False) is not None
-        allowed = sender is Sender.OWNER and body.box_unseen_ok is True
-        unseen_ok = command or into_dialog or not body.enter or allowed
+        owners = sender is Sender.OWNER
+        allowed = owners and body.box_unseen_ok is True
+        unseen_ok = allowed or not body.enter or (owners if command else into_dialog)
         message = sender is Sender.TEAM and not command
         # One already said not to be seen is not waited for again at each round of what is held for it.
         wait = sender is Sender.OWNER or (sender is Sender.TEAM and record.id not in self._unseen)
@@ -190,11 +196,23 @@ class TerminalService:
         seconds = STARTING_SECONDS if started < STARTED_SECONDS else UNSEEN_SECONDS
         looks = round(seconds / LOOK_SECONDS) if wait else 0
         while True:
-            state = runtime.box_state(self.sessions.tmux.capture_box(record.pane), message=message)
+            captured = self.sessions.tmux.capture_box(record.pane)
+            self.note_cursor(record.id, runtime, captured)
+            state = runtime.box_state(captured, message=message)
             if state is not BoxState.NOT_KNOWN or looks <= 0:
                 return state
             looks -= 1
             self.sleep(LOOK_SECONDS)
+
+    def note_cursor(
+        self, session_id: str, runtime: Runtime, captured: tuple[str, tuple[int, int] | None] | None
+    ) -> None:
+        """Said once in the log when tmux gives no cursor for a box that is told by it: an empty one is then taken for
+        one that has the keys, a menu over it or not."""
+        if captured is None or captured[1] is not None or not runtime.asks_cursor or session_id in self._no_cursor:
+            return
+        self._no_cursor.add(session_id)
+        logger.warning("session %s: tmux gave no cursor: a menu over its empty input box would not be seen", session_id)
 
     def _note_box(self, session_id: str, state: BoxState) -> None:
         """Said once in the log while it is not seen, without a word of its screen."""

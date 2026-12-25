@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.email_marketing_cold_warmup_paused_code import EmailMarketingColdWarmupPausedCode
 from ..models.email_marketing_cold_warmup_state import EmailMarketingColdWarmupState
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.email_marketing_cold_warmup_series_item import EmailMarketingColdWarmupSeriesItem
@@ -41,6 +42,10 @@ class EmailMarketingColdWarmup:
             receiving provider (gmail, microsoft, other IMAP): seen = mail the partner read back, rescued = the part it
             moved out of spam. spam_pct is null when nothing was read back (never a blind 0%). Only providers with sends
             appear.
+        network (bool | Unset): The mailbox is opted in to the shared warm-up network (PATCH network).
+        network_qualified (bool | Unset): Opted in AND qualified right now (verified, unpaused, in good standing, three
+            days into its warm-up, clean spam record). False while it waits or after any stop.
+        network_partners (int | Unset): How many other customers' mailboxes it warms up with (a count, never addresses).
     """
 
     mailbox_id: UUID
@@ -55,6 +60,9 @@ class EmailMarketingColdWarmup:
     window: EmailMarketingColdWarmupWindow
     series: list[EmailMarketingColdWarmupSeriesItem]
     spam_by_provider: list[EmailMarketingColdWarmupSpamByProviderItem]
+    network: bool | Unset = UNSET
+    network_qualified: bool | Unset = UNSET
+    network_partners: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -93,6 +101,12 @@ class EmailMarketingColdWarmup:
             spam_by_provider_item = spam_by_provider_item_data.to_dict()
             spam_by_provider.append(spam_by_provider_item)
 
+        network = self.network
+
+        network_qualified = self.network_qualified
+
+        network_partners = self.network_partners
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -111,6 +125,12 @@ class EmailMarketingColdWarmup:
                 "spam_by_provider": spam_by_provider,
             }
         )
+        if network is not UNSET:
+            field_dict["network"] = network
+        if network_qualified is not UNSET:
+            field_dict["network_qualified"] = network_qualified
+        if network_partners is not UNSET:
+            field_dict["network_partners"] = network_partners
 
         return field_dict
 
@@ -175,6 +195,12 @@ class EmailMarketingColdWarmup:
 
             spam_by_provider.append(spam_by_provider_item)
 
+        network = d.pop("network", UNSET)
+
+        network_qualified = d.pop("network_qualified", UNSET)
+
+        network_partners = d.pop("network_partners", UNSET)
+
         email_marketing_cold_warmup = cls(
             mailbox_id=mailbox_id,
             state=state,
@@ -188,6 +214,9 @@ class EmailMarketingColdWarmup:
             window=window,
             series=series,
             spam_by_provider=spam_by_provider,
+            network=network,
+            network_qualified=network_qualified,
+            network_partners=network_partners,
         )
 
         email_marketing_cold_warmup.additional_properties = d

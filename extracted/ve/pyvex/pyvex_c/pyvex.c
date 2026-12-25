@@ -412,14 +412,13 @@ VEXLiftResult *vex_lift(
 			// Call it before we get exit statements and such.
 			mips32_post_processor_fix_unconditional_exit(_lift_r.irsb);
 		}
-		get_exits_and_inst_addrs(_lift_r.irsb, &_lift_r);
-		get_default_exit_target(_lift_r.irsb, &_lift_r);
-		if (guest == VexArchARM && _lift_r.insts > 0) {
-			arm_post_processor_determine_calls(_lift_r.inst_addrs[0], _lift_r.size, _lift_r.insts, _lift_r.irsb);
+		if (guest == VexArchARM) {
+			arm_post_processor_determine_calls(_lift_r.irsb);
 		}
 		zero_division_side_exits(_lift_r.irsb);
-		get_is_noop_block(_lift_r.irsb, &_lift_r);
-		get_uses_x87_stack(_lift_r.irsb, &_lift_r, guest);
+		// The post processors above insert and remove statements, so we analyze the statements after them.
+		analyze_statements(_lift_r.irsb, &_lift_r, guest);
+		get_default_exit_target(_lift_r.irsb, &_lift_r);
 		if (collect_data_refs || const_prop) {
 			execute_irsb(_lift_r.irsb, &_lift_r, guest, (Bool)load_from_ro_regions, (Bool)collect_data_refs, (Bool)const_prop);
 		}

@@ -103,6 +103,7 @@ _DECIMAL_RE = re.compile(r"(DECIMAL|NUMERIC) ?\( ?([0-9]{1,2}) ?(?:, ?([0-9]{1,2
 
 MAX_NAME = 80
 MAX_DESCRIPTION = 400
+MAX_TOPIC = 40
 MAX_SETUP_NOTES = 2000
 MAX_TABLES = 200
 MAX_TEMPLATES = 50
@@ -322,6 +323,16 @@ def _check_secrets(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _check_topic(item: dict[str, Any], where: str) -> str:
+    """What a dataset is about ("Climate"): the data sources page filters by it."""
+    raw = item.get("topic")
+    if raw is None:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > MAX_TOPIC or not raw.isprintable():
+        raise ValueError(f"{where}: topic must be a word or two, at most {MAX_TOPIC} characters on one line.")
+    return raw.strip()
+
+
 def _check_tables(raw: Any) -> list[dict[str, Any]]:
     if raw is None:
         return []
@@ -351,6 +362,8 @@ def _check_tables(raw: Any) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {"schema": schema, "name": name, "uri": uri, "format": fmt}
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Table {schema}.{name}"):
+            entry["topic"] = topic
         if opts:
             entry["options"] = opts
         out.append(entry)
@@ -406,6 +419,8 @@ def _check_templates(raw: Any) -> list[dict[str, Any]]:
         }
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Template {schema}.{name}"):
+            entry["topic"] = topic
         if opts:
             entry["options"] = opts
         out.append(entry)
@@ -457,6 +472,14 @@ def _check_sample_tables(raw: Any) -> list[dict[str, str]]:
         entry = {"name": name}
         if desc:
             entry["description"] = desc
+        if topic := _check_topic(item, f"Example table {name}"):
+            entry["topic"] = topic
+        # Where browsing finds it, when its name does not say (`parquet('org/repo', 'file.parquet')`).
+        at = [str(item.get(k) or "").strip() for k in ("schema", "table")]
+        if any(at):
+            if not all(at) or any(len(v) > 200 for v in at):
+                raise ValueError(f"Example table {name}: give both schema and table, each at most 200 characters, or neither.")
+            entry["schema"], entry["table"] = at
         out.append(entry)
     return out
 
@@ -1459,12 +1482,25 @@ def browse_catalog(
             "materialized_sql": _make_node_sql(alias, clean, q, view=False),
         }
 
-    # 3. BigQuery / Iceberg REST / other connector catalogs
+    # 3. BigQuery / Iceberg REST / ClickHouse / other connector catalogs
     env = _workspace_env_values(ws)
     status = catalog_status(manifest, env)
+    if status["ready"]:
+        # A connector whose source is not a database that lists its tables browses it itself.
+        browse = getattr(_load_python_connector(manifest["connector"]), "browse", None)
+        if callable(browse):
+            try:
+                return browse(manifest, schema=schema_clean, table=table_clean, limit=bounded, env=env)
+            except attach.AttachError as e:
+                raise ValueError(str(e)) from e
     if not status["ready"]:
         # Still let users browse curated sample tables cleanly even before setting env vars!
         samples = list(manifest.get("sample_tables") or ())
+        missing = ", ".join(status["missing_env"])
+        to_set = f"Set {missing} in Settings → Environment"
+        if manifest.get("integration_id") and all(v["secret"] for v in status["env_status"] if v["name"] in status["missing_env"]):
+            # What is missing is the token that connecting an account sets.
+            to_set = f"Connect an account in Data → Connections & OAuth, or set {missing} in Settings → Environment,"
         if not schema_clean:
             grouped: dict[str, int] = {}
             for st in samples:
@@ -1477,7 +1513,8 @@ def browse_catalog(
                 "schemas": [{"name": ds, "table_count": c} for ds, c in sorted(grouped.items())],
                 "needs_config": True,
                 "missing_env": status["missing_env"],
-                "note": f"Showing example datasets. Set {', '.join(status['missing_env'])} in Settings → Environment to browse and preview live.",
+                "note": ("Showing example datasets. " if samples else "")
+                + f"{to_set} to browse and preview live.",
             }
         if not table_clean:
             ds_tables = []
@@ -1505,13 +1542,13 @@ def browse_catalog(
                 "tables": ds_tables,
                 "needs_config": True,
                 "missing_env": status["missing_env"],
-                "note": f"Set {', '.join(status['missing_env'])} in Settings → Environment to preview live rows.",
+                "note": f"{to_set} to preview live rows.",
             }
         raise ValueError(
-            f"Catalog {manifest['name']} needs {', '.join(status['missing_env'])} in Settings → Environment to preview live."
+            f"Catalog {manifest['name']} is not set up. {to_set} to preview live."
         )
 
-    # Live connector browse (BigQuery or Iceberg REST)
+    # Live connector browse (BigQuery, Iceberg REST or ClickHouse)
     conn_name = manifest.get("connector", "")
     opts = dict(manifest.get("connector_options") or {})
     if schema_clean:
@@ -1532,6 +1569,10 @@ def browse_catalog(
             from .connectors import iceberg_rest as ic_conn
 
             ic_conn._attach(con, alias, env=env)
+        elif conn_name == "clickhouse":
+            from .connectors import clickhouse as ch_conn
+
+            ch_conn._attach(con, alias, env=env)
         else:
             load_connector(clean, ws.project.root).attach(con, alias)  # type: ignore[union-attr]
 

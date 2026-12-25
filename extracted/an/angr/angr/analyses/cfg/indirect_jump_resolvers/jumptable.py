@@ -7,7 +7,6 @@ import logging
 import re
 import struct
 from collections import OrderedDict, defaultdict
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, cast
 
 import pyvex
@@ -347,8 +346,9 @@ class JumpTableProcessor(
             return False
         if len(self.block.instruction_addrs) == 1:
             return ins_addr == self.block.instruction_addrs[0]
-        if self.arch.branch_delay_slot and len(self.block.instruction_addrs) >= 3:
-            return ins_addr in self.block.instruction_addrs[-3:]
+        if self.arch.branch_delay_slot:
+            # The branch and its delay slot are the last two instructions
+            return ins_addr in self.block.instruction_addrs[-4:]
         return ins_addr in self.block.instruction_addrs[-2:]
 
     @staticmethod
@@ -800,6 +800,122 @@ class ShrBoundsConstraintHook:
         return claripy.ULE(value_expr, bound) if is_le else claripy.UGT(value_expr, bound)
 
 
+class BitCountHook:
+    """
+    Hook for tmp writes of trailing-zero counts and leading-zero counts.
+
+    angr lowers CtzNat and ClzNat to a chain of conditions over every bit of the operand, so the VSA result of `bsf`
+    on a nonzero 16-bit mask is [0, 64]. This hook only counts the bits below the maximum value of the operand, so
+    that the count of a nonzero 16-bit mask is at most 15.
+
+    `bsf r, r` and `bsr r, r` are lifted to `ITE(x != 0, count(x), x)`, and VSA joins both arms. This hook uses 0 as
+    the result of a zero operand, so that the result is not the range of the operand.
+    """
+
+    CTZ = frozenset({"Iop_CtzNat32", "Iop_CtzNat64"})
+    CLZ = frozenset({"Iop_ClzNat32", "Iop_ClzNat64"})
+    CMP_NE = frozenset(
+        {"Iop_CmpNE32", "Iop_CmpNE64", "Iop_ExpCmpNE32", "Iop_ExpCmpNE64", "Iop_CasCmpNE32", "Iop_CasCmpNE64"}
+    )
+    # The key in `state.globals` for the width of a bit count whose operand is not bounded in the slice
+    UNBOUNDED_COUNT_WIDTH = "jumptable_unbounded_count_width"
+
+    def __init__(self, b: Blade):
+        # A dict of (block address, tmp) -> (is ctz, operand tmp) for the bit counts in the slice
+        self.counts: dict[tuple[int, int], tuple[bool, int]] = {}
+        # A dict of (block address, tmp) -> (operand tmp, count tmp) for each `ITE(x != 0, count(x), x)` in the slice
+        self.zero_arms: dict[tuple[int, int], tuple[int, int]] = {}
+        for block_addr, stmt_idx in b.slice.nodes():
+            if stmt_idx == DEFAULT_STATEMENT:
+                continue
+            stmts = b.get_block(block_addr).vex.statements
+            stmt = stmts[stmt_idx]
+            if not isinstance(stmt, pyvex.IRStmt.WrTmp):
+                continue
+            if (
+                isinstance(stmt.data, pyvex.IRExpr.Unop)
+                and stmt.data.op in self.CTZ | self.CLZ
+                and isinstance(stmt.data.args[0], pyvex.IRExpr.RdTmp)
+            ):
+                self.counts[(block_addr, stmt.tmp)] = (stmt.data.op in self.CTZ, stmt.data.args[0].tmp)
+            elif (
+                isinstance(stmt.data, pyvex.IRExpr.ITE)
+                and isinstance(stmt.data.cond, pyvex.IRExpr.RdTmp)
+                and isinstance(stmt.data.iftrue, pyvex.IRExpr.RdTmp)
+                and isinstance(stmt.data.iffalse, pyvex.IRExpr.RdTmp)
+                and self._is_count_of(stmts[:stmt_idx], stmt.data.iftrue.tmp, stmt.data.iffalse.tmp)
+                and self._is_nonzero_test_of(stmts[:stmt_idx], stmt.data.cond.tmp, stmt.data.iffalse.tmp)
+            ):
+                self.zero_arms[(block_addr, stmt.tmp)] = (stmt.data.iffalse.tmp, stmt.data.iftrue.tmp)
+
+    @staticmethod
+    def _definition(stmts, tmp: int):
+        """
+        Find the expression that a tmp is set to in `stmts`, following copies of tmps.
+        """
+        for stmt in reversed(stmts):
+            if isinstance(stmt, pyvex.IRStmt.WrTmp) and stmt.tmp == tmp:
+                if not isinstance(stmt.data, pyvex.IRExpr.RdTmp):
+                    return stmt.data
+                tmp = stmt.data.tmp
+        return None
+
+    def _is_count_of(self, stmts, tmp: int, operand: int) -> bool:
+        data = self._definition(stmts, tmp)
+        return (
+            isinstance(data, pyvex.IRExpr.Unop)
+            and data.op in self.CTZ | self.CLZ
+            and isinstance(data.args[0], pyvex.IRExpr.RdTmp)
+            and data.args[0].tmp == operand
+        )
+
+    def _is_nonzero_test_of(self, stmts, tmp: int, operand: int) -> bool:
+        data = self._definition(stmts, tmp)
+        return (
+            isinstance(data, pyvex.IRExpr.Binop)
+            and data.op in self.CMP_NE
+            and isinstance(data.args[0], pyvex.IRExpr.RdTmp)
+            and data.args[0].tmp == operand
+            and isinstance(data.args[1], pyvex.IRExpr.Const)
+            and data.args[1].con.value == 0
+        )
+
+    def hook(self, state):
+        key = (state.scratch.bbl_addr, state.inspect.attrs.tmp_write_num)
+        zero_arm = self.zero_arms.get(key)
+        if zero_arm is not None:
+            x = state.scratch.tmp_expr(zero_arm[0])
+            y = state.scratch.tmp_expr(zero_arm[1])
+            if y.op == "If" and y.args[0].op == "__eq__" and y.args[0].args[0].hash() == x.hash():
+                # This hook wrote the count as `If(x == 0, width, count)`, and we take the arm of a nonzero operand
+                y = y.args[2]
+            state.inspect.attrs.tmp_write_expr = claripy.If(x == 0, claripy.BVV(0, x.size()), y)
+            return
+        count = self.counts.get(key)
+        if count is None:
+            return
+        is_ctz, operand = count
+        x = state.scratch.tmp_expr(operand)
+        width = x.size()
+        k = state.solver.max(x).bit_length()
+        if k >= width:
+            # The count is in [0, width], which only reflects the size of the register, so we record the width
+            state.globals[self.UNBOUNDED_COUNT_WIDTH] = max(width, state.globals.get(self.UNBOUNDED_COUNT_WIDTH, 0))
+            return
+        if k == 0:
+            return
+        # A nonzero operand below 2**k has a set bit below bit k
+        if is_ctz:
+            r = claripy.BVV(k - 1, width)
+            for bit in reversed(range(k - 1)):
+                r = claripy.If(x[bit] == 1, claripy.BVV(bit, width), r)
+        else:
+            r = claripy.BVV(width - 1, width)
+            for bit in range(1, k):
+                r = claripy.If(x[bit] == 1, claripy.BVV(width - bit - 1, width), r)
+        state.inspect.attrs.tmp_write_expr = claripy.If(x == 0, claripy.BVV(width, width), r)
+
+
 class RegisterInitializerHook:
     """
     Hook for register init.
@@ -926,10 +1042,30 @@ class JumpTableResolver(IndirectJumpResolver):
     table cannot be determined, a *guess* will be made based on how many entries in the table *appear* valid.
     """
 
-    def __init__(self, project, resolve_calls: bool = True):
+    def __init__(
+        self,
+        project,
+        resolve_calls: bool = True,
+        check_tables: bool | None = None,
+    ):
+        """
+        :param resolve_calls:       Resolve indirect calls through call tables too.
+        :param check_tables:        Check tables as the Rust resolver does: a table that runs past the next referenced
+                                    data with a target that does not decode is cut at that data when every entry
+                                    before it decodes and the bound is at most twice the kept entries, and rejected
+                                    otherwise. Vtables are exempt. None: on in a CFGFast run where the Rust
+                                    JumpTableResolver answers first, off otherwise.
+        """
         super().__init__(project, timeless=False)
 
         self.resolve_calls = resolve_calls
+        self.check_tables = check_tables
+        # what a check_tables of None means in the current CFGFast run
+        self.check_tables_in_run = False
+        # (jump, table, entries, entry size, reason) of every table check_tables rejected
+        self.rejected_tables: list[tuple[int, int, int, int, str]] = []
+        # (jump, table, entries, entries kept, entry size) of every table check_tables truncated
+        self.truncated_tables: list[tuple[int, int, int, int, int]] = []
 
         self._writable_regions: list[tuple[int, int, bool]] = []
         # the maximum number of resolved targets. Will be initialized from CFG.
@@ -989,10 +1125,25 @@ class JumpTableResolver(IndirectJumpResolver):
         potential_call_table = jumpkind == "Ijk_Call" or self._sp_moved_up(block) or len(func.block_addrs_set) <= 5
         # we only perform full-function propagation for jump tables or call tables in really small functions
         if not potential_call_table or len(func.block_addrs_set) <= 5:
-            cv_manager = ConstantValueManager(self.project, cfg.kb, func, addr)
+            cv_manager = ConstantValueManager(self.project, cfg.kb, func, addr, fcp=cfg._ijr_fcp, cfg=cfg)
         else:
             cv_manager = None
 
+        try:
+            return self._resolve_with_slices(cfg, addr, func, cv_manager, potential_call_table, func_graph_complete)
+        finally:
+            if cv_manager is not None:
+                cv_manager.release()
+
+    def _resolve_with_slices(
+        self,
+        cfg,
+        addr: int,
+        func: Function,
+        cv_manager: ConstantValueManager | None,
+        potential_call_table: bool,
+        func_graph_complete: bool,
+    ):
         # blocks lifted for one slice are reused by the deeper slices and by the precheck
         block_cache: dict[int, Block] = {}
 
@@ -1061,7 +1212,7 @@ class JumpTableResolver(IndirectJumpResolver):
         cv_manager: ConstantValueManager | None,
         potential_call_table: bool = False,
         func_graph_complete: bool = True,
-    ) -> tuple[bool, Sequence[int] | None]:
+    ):
         """
         Internal method for resolving jump tables.
 
@@ -1106,7 +1257,8 @@ class JumpTableResolver(IndirectJumpResolver):
         # more sanity checks
 
         # for a typical jump table, the current block has only one predecessor, and the predecessor to the current
-        # block has two successors
+        # block has two successors. the predecessor can also be a loop that jumps to itself and to the current block,
+        # like `sub rdx, 0x80; jae loop`
         # for a typical vtable call (or jump if at the end of a function), the block as two predecessors that form a
         # diamond shape
         curr_node = func.get_node(addr)
@@ -1143,8 +1295,9 @@ class JumpTableResolver(IndirectJumpResolver):
         if func_graph_complete and not is_arm and not potential_call_table and pred_endaddrs and not niche_index:
             # on ARM you can do a single-block jump table...
             if len(pred_endaddrs) == 1:
-                pred_succs = [succ for succ in preds[0].successors() if succ.addr != preds[0].addr]
-                if len(pred_succs) != 2:
+                all_pred_succs = preds[0].successors()
+                pred_succs = [succ for succ in all_pred_succs if succ.addr != preds[0].addr]
+                if len(pred_succs) != 2 and not (len(pred_succs) == 1 and len(all_pred_succs) == 2):
                     l.debug("Expect two successors to the single predecessor, found %d.", len(pred_succs))
                     needs_block_local_bound = True
             elif len(pred_endaddrs) == 2 and len(preds) == 2 and all(p in func.graph for p in preds):
@@ -1231,6 +1384,7 @@ class JumpTableResolver(IndirectJumpResolver):
 
         # Get all sources
         sources = [n_ for n_ in b.slice.nodes() if b.slice.in_degree(n_) == 0]
+        bit_counts = BitCountHook(b)
 
         # pylint: disable=too-many-nested-blocks
         for block_addr, _ in sources:
@@ -1248,6 +1402,10 @@ class JumpTableResolver(IndirectJumpResolver):
             # rewrite folded bound-check constraints (Shr(x, k) == 0) into forms that VSA can narrow x with
             shr_bounds_bp = BP(when=BP_BEFORE, enabled=True, action=ShrBoundsConstraintHook.hook)
             start_state.inspect.add_breakpoint("constraints", shr_bounds_bp)
+            if bit_counts.counts:
+                # We only count the bits that the operands of Ctz and Clz can set
+                bit_count_bp = BP(when=BP_BEFORE, enabled=True, action=bit_counts.hook)
+                start_state.inspect.add_breakpoint("tmp_write", bit_count_bp)
 
             # constant value manager
             if cv_manager is not None:
@@ -1316,6 +1474,17 @@ class JumpTableResolver(IndirectJumpResolver):
                         jt2_size,
                         entries_guessed,
                     ) = ret
+                    count_width = r.globals.get(BitCountHook.UNBOUNDED_COUNT_WIDTH, None)
+                    if count_width is not None and len(all_targets) > count_width:
+                        # Only the size of the register bounds this table, so we do not accept the table
+                        l.debug(
+                            "Jump table at %#x has %d targets and is only bounded by a bit count of a %d-bit "
+                            "operand. Try the next state.",
+                            addr,
+                            len(all_targets),
+                            count_width,
+                        )
+                        continue
                     if sort == "jumptable":
                         ij_type = IndirectJumpType.Jumptable_AddressLoadedFromMemory
                     elif sort == "vtable":
@@ -1328,6 +1497,7 @@ class JumpTableResolver(IndirectJumpResolver):
                         # Try the next state
                         continue
                     jumptable_addr = None
+                    sort = None
                     jump_table, jumptable_size, entry_size = ret
                     all_targets = jump_table
                     ij_type = IndirectJumpType.Jumptable_AddressComputed
@@ -1342,6 +1512,22 @@ class JumpTableResolver(IndirectJumpResolver):
                 if needs_two_targets and len(set(all_targets)) != 2:
                     l.debug("Jump table at %#x does not select between two targets in its own block. Skip.", addr)
                     continue
+                check_tables = self.check_tables_in_run if self.check_tables is None else self.check_tables
+                if check_tables and load_stmt is not None and sort != "vtable" and jumptable_addr is not None:
+                    checked = self._check_table(
+                        cfg, jumptable_addr, entry_size, jump_table, all_targets if jt2 is None else None
+                    )
+                    if isinstance(checked, str):
+                        l.debug(
+                            "Jump table at %#x for %#x rejected: %s. Try the next state.", jumptable_addr, addr, checked
+                        )
+                        self.rejected_tables.append((addr, jumptable_addr, len(jump_table), entry_size, checked))
+                        continue
+                    if checked is not None:
+                        self.truncated_tables.append((addr, jumptable_addr, len(jump_table), checked, entry_size))
+                        jump_table = jump_table[:checked]
+                        all_targets = all_targets[:checked]
+                        jumptable_size = checked * entry_size
 
                 # finally, we filter jump targets according to the alignment of the architecture
                 if is_arm_arch(self.project.arch):
@@ -2130,6 +2316,10 @@ class JumpTableResolver(IndirectJumpResolver):
 
         state = all_states[0]  # Just take the first state
         self._cached_memread_addrs.clear()  # clear the cache to save some memory (and avoid confusion when debugging)
+        count_width = state.globals.get(BitCountHook.UNBOUNDED_COUNT_WIDTH, None)
+        if count_width is not None:
+            # A bit count in the block of the jump is executed on this state, so we copy the width to `r` for the caller
+            r.globals[BitCountHook.UNBOUNDED_COUNT_WIDTH] = count_width
 
         # Parse the memory load statement and get the memory address of where the jump table is stored
         jumptable_addr = self._parse_load_statement(load_stmt, state)
@@ -2870,6 +3060,32 @@ class JumpTableResolver(IndirectJumpResolver):
         )
         offset_after = spt.offset_after(block.addr, self.project.arch.sp_offset)
         return offset_after is not None and offset_after > 0
+
+    def _check_table(
+        self, cfg, table_addr: int, entry_size: int, entries: list[int], targets: list[int] | None
+    ) -> str | int | None:
+        """
+        The Rust resolver's acceptance checks on a resolved table: the reason it fails them, the number of entries to
+        keep when it runs past the next referenced data with every entry before that decoding, or None.
+
+        :param targets: The table's targets when they are its entries one to one (truncation is possible), else None.
+        """
+        next_ref = cfg.kb.xrefs.get_next_xref_addr_by_dst(table_addr + 1)
+        if next_ref is None or table_addr + len(entries) * entry_size <= next_ref:
+            return None
+        if all(self._is_jumptarget_legal(t) for t in sorted(set(entries))):
+            return None
+        # over-read into the next data: keep the prefix when it decodes and the bound is not far past it
+        keep = (next_ref - table_addr) // entry_size
+        if (
+            targets is not None
+            and targets == entries
+            and keep > 0
+            and len(entries) <= 2 * keep
+            and all(self._is_jumptarget_legal(t) for t in sorted(set(entries[:keep])))
+        ):
+            return keep
+        return "illegal_past_next_ref"
 
     def _is_jumptarget_legal(self, target):
         try:

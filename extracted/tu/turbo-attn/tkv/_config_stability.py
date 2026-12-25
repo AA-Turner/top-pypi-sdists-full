@@ -10,9 +10,6 @@ STABILITY: dict[str, str] = {
     "TKV_DECODE_HPW": "removal-pending",
     "TKV_DECODE_HEADPACK": "removal-pending",
     "TKV_VERIFY_MMA": "removal-pending",
-    # '0' runs a call the tensor-core body refuses on the SIMT body instead.
-    "TKV_MMA_LAYOUT_STRICT": "deprecated",
-    "TKV_VERIFY_TILE_STRICT": "deprecated",
     # Ablation seams, A/B arms and rollback valves.
     "TKV_DISABLE_PRESCALE": "experimental",
     "TKV_DISABLE_HYBRID_REVIEW": "experimental",

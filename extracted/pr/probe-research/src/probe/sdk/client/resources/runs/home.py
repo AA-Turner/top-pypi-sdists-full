@@ -87,6 +87,8 @@ class MissingHome(StrEnum):
     """Why nothing will name a run's home (`get_missing_home_case`); each has its own fix."""
 
     HAND_RUN = "hand_run"  # no coding agent in the environment: a person ran it
+    JOB = "job"  # nor one here, on a machine a scheduler started (`ephemeral.MACHINE_MARKERS`): a launcher's job, or
+    #              a person or an agent's tmux on a rented pod, which looks the same from here
     NOT_DAEMON = "not_daemon"  # an agent session the Probe daemon does not record
     DAEMON_DOWN = "daemon_down"  # the `daemon` state, but its worker is not running
     DAEMON_SLOW = "daemon_slow"  # the daemon did not pick one within HOME_WAIT_S
@@ -97,15 +99,21 @@ class MissingHome(StrEnum):
 #: Every way to name a project, for the agent cases.
 _NAME_ONE = ("Set PROBE_PROJECT=<slug>, or pass project= (CLI: --project), or run `probe project use <slug>`; "
              "if none fits, `probe project create <slug> --kind <kind> --name \"...\"`.")
+#: For a run started on this machine: by a person, or by an agent whose session its tmux lost.
+_HAND_RUN_FIX = (
+    "Set PROBE_PROJECT=<slug>, or pass project= "
+    '(probe.init(project="<slug or id>"); CLI: --project), or set one for this computer: '
+    "probe project use <slug>. Your projects: probe project list. "
+    "None fits: probe project create <slug> --kind <kind> --name \"...\". "
+    "Started by a coding agent outside `probe exec` (tmux, nohup, a remote controller)? Run "
+    "`eval \"$(probe session env)\"` in the agent's shell first (tmux: start its own server, "
+    "`tmux -L <new name> new-session ...`; one already up keeps the chat it was started from).")
 MISSING_HOME_FIXES = {
-    MissingHome.HAND_RUN: (
-        "probe: this run needs a project. Set PROBE_PROJECT=<slug>, or pass project= "
-        '(probe.init(project="<slug or id>"); CLI: --project), or set one for this computer: '
-        "probe project use <slug>. Your projects: probe project list. "
-        "None fits: probe project create <slug> --kind <kind> --name \"...\". "
-        "Started by a coding agent outside `probe exec` (tmux, nohup, a remote controller)? Run "
-        "`eval \"$(probe session env)\"` in the agent's shell first (tmux: start its own server, "
-        "`tmux -L <new name> new-session ...`; one already up keeps the chat it was started from)."),
+    MissingHome.HAND_RUN: "probe: this run needs a project. " + _HAND_RUN_FIX,
+    MissingHome.JOB: (
+        "probe: this run needs a project. If a launcher submitted this job, it passed none on: in the launcher, add "
+        "probe.job_env() to the job's environment before submitting (it stops there when no project is set), or set "
+        "PROBE_PROJECT=<slug> in the job. If you started it on this machine: " + _HAND_RUN_FIX),
     MissingHome.NOT_DAEMON: (
         "probe: this run needs a project. The Probe daemon does not record this session, so nothing "
         "will set this session's project (`probe session home show`). Type `/probe on` for the Probe daemon to "
@@ -256,7 +264,11 @@ def get_missing_home_case(env: Mapping[str, str] | None = None) -> MissingHome |
     session_id = get_session_id(env)
     if not session_id:
         # A coding agent with no session id (an older one) is still no person at a prompt.
-        return MissingHome.NOT_DAEMON if agent_session.detect_agent(env) else MissingHome.HAND_RUN
+        if agent_session.detect_agent(env):
+            return MissingHome.NOT_DAEMON
+        from ....run.launch import ephemeral
+
+        return MissingHome.JOB if ephemeral.has_machine_marker(env) else MissingHome.HAND_RUN
     if (env if env is not None else os.environ).get(agent_session.DAEMON_SESSION_ENV):
         return MissingHome.DAEMON_ITSELF  # the daemon's own command: it would wait for itself
     state = session_marker.session_state(session_id)
@@ -360,7 +372,7 @@ def ask_filer_for_home(session_id: str) -> None:
 
 #: A hand-off launch (`probe exec` handing its job to a scheduler) can't wait in the outbox: its job joins with a
 #: token only Probe mints (D21). Refused before it launches, so nothing is lost.
-HAND_OFF_NOT_LAUNCHED = "Nothing was launched: a hand-off's job needs its run created on Probe first."
+HAND_OFF_NOT_LAUNCHED = "Nothing was launched: a job that runs elsewhere needs its project first."
 HAND_OFF_DAEMON_DOWN = (
     "probe: this run needs a project, and the Probe daemon is {reason}, so it can't set this chat's project. "
     + HAND_OFF_NOT_LAUNCHED + " Fix: {fix}. Or type `/probe inline` and set the chat's project "
@@ -405,7 +417,7 @@ def find_missing_home(
         raise HomeWaitsForFiler(session_id, MISSING_HOME_FIXES[MissingHome.DAEMON_DOWN] if down else HOME_NOT_SET_YET)
     if _is_home_elsewhere(client.settings, env):
         raise errors.ProjectRequired(MISSING_HOME_FIXES[MissingHome.ELSEWHERE])
-    if case is MissingHome.HAND_RUN:
+    if case in (MissingHome.HAND_RUN, MissingHome.JOB):  # a person can sit at a terminal inside a pod
         from ..projects.picker import ProjectPicker
 
         picker = ProjectPicker(client, env=env)
@@ -415,6 +427,8 @@ def find_missing_home(
             if picked is not None:
                 return RunHome(ID_PREFIX + picked["id"], home.experiment, HomeSource.PICKED,
                                picked.get("slug"), is_from_env=home.is_from_env)
+        if is_hand_off:  # this process IS the launcher, a CI job's too: never told to fix "the launcher"
+            raise errors.ProjectRequired(MISSING_HOME_FIXES[MissingHome.HAND_RUN])
     raise build_missing_home_error(env)
 
 

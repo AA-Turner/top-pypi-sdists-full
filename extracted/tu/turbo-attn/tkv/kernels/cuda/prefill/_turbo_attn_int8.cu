@@ -78,8 +78,9 @@
 //                 tile_n 32; carries hard static_asserts to that shape).
 //   NI8_PERSIST - persistent-CTA grid over longest-first work items.
 //   NI8_SCHED   - the persistent grid's work-item scheduler (needs PERSIST).
-// NI8_CODEC_ONLY and the NI8_PAIR_* sub-arms are likewise bench-only, and
-// NI8_JBOUND 0 is the ablation baseline. NI8_VREF (the verify tile) and
+// The NI8_PAIR_* sub-arms are likewise bench-only, and NI8_JBOUND 0 is the
+// ablation baseline. NI8_VREF (the verify tile), NI8_CODEC_ONLY (default-on
+// for predec / verify builds where the mainloop runs with has_fresh=0) and
 // NI8_SEQGRID (picked per launch by the host) are served axes, not bench-only.
 //
 // Compile-time shape (all via -D from the launcher): NI8_HEAD_DIM,
@@ -141,8 +142,10 @@ __device__ __forceinline__ void tkv_pdl_launch_dependents() {
 #ifndef NI8_ABLATE
 #define NI8_ABLATE 0
 #endif
-// Bench-only: compile the fresh (bf16) path out and size the ring for codec
-// tiles alone, so wider TILE_N fits the smem budget for rate experiments.
+// Compile the fresh (bf16) phase out of the mainloop and size the ring for
+// codec tiles alone. Default-on for PREDEC_TILE (where hybrid chunks are
+// pre-quantized to s8 via pd_fresh=1 so the mainloop runs with has_fresh=0)
+// and VERIFY_TILE, cutting D=256 register spills by ~90%.
 #ifndef NI8_CODEC_ONLY
 #define NI8_CODEC_ONLY 0
 #endif
@@ -790,6 +793,9 @@ struct Ni8Params {
   int sp_cap;
   int sp_bs;
   int sp_mw;
+  // 1: sp_idx entries hold pre-resolved (page << ps_shift) | slot_offset
+  // instead of logical block ids, eliminating the inner-loop block_table chase.
+  int sp_direct;
   // NI8_SPARSE && NI8_PREDEC: the call's selected blocks per sequence, ascending (sp_upage,
   // (B, sp_ucap); sp_ucnt of them), decoded to scratch row (b, i * sp_bs + key); sp_cidx is
   // each list entry's i.
@@ -1775,7 +1781,8 @@ __global__ void __launch_bounds__(256) ni8_sparse_tiles_kernel(
     const int* __restrict__ cu_k, int num_seqs, int gqa, int bs, int cap, int mw,
     int* __restrict__ cnt, int* __restrict__ idx, uint32_t* __restrict__ mask,
     const uint32_t* __restrict__ ubits, const int* __restrict__ uoff, int nbw, int* __restrict__ cidx,
-    int causal, uint32_t* __restrict__ kmask, uint32_t* __restrict__ tfull, int tfw) {
+    int causal, uint32_t* __restrict__ kmask, uint32_t* __restrict__ tfull, int tfw,
+    const int* __restrict__ bt, int bt_row_stride, int page_size, int sp_direct) {
   extern __shared__ uint32_t sp_sm[];
   const int slot = blockIdx.x;
   int lo = 0, hi = num_seqs;  // invariant: slot base(lo) <= slot < base(hi)
@@ -1855,6 +1862,19 @@ __global__ void __launch_bounds__(256) ni8_sparse_tiles_kernel(
   const int walked = total * bs;
   for (int w = threadIdx.x; w < tfw; w += blockDim.x) out_t[w] = 0u;
   __syncthreads();
+  if (sp_direct) {
+    // Pre-resolve each selected logical block to its physical (page, slot_offset)
+    // once here so ni8_prefill_kernel skips the dependent block_table chase on
+    // every key and KV head.
+    const int ps_shift = __ffs(page_size) - 1;
+    const int ps_mask = page_size - 1;
+    const int* const btb = bt + (long long)b * bt_row_stride;
+    for (int e = threadIdx.x; e < total; e += blockDim.x) {
+      const int raw = out_idx[e] * bs;
+      const int page = __ldg(btb + (raw >> ps_shift));
+      out_idx[e] = (page << ps_shift) | (raw & ps_mask);
+    }
+  }
   if (mw == 1) {
     // One warp per walk tile: the tile is whole when all its keys' words are every token's.
     const uint32_t all = n_tok >= 32 ? 0xffffffffu : (1u << n_tok) - 1u;
@@ -2416,6 +2436,121 @@ __device__ __forceinline__ bool ni8_m_block_coord(const Ni8Params& p, int fm, in
   return j < nmb;
 }
 
+// Shared codec Q.K^T tile body for both NI8_PREDEC and in-loop decode paths.
+// Each K fragment feeds every m-tile of the warp.
+template <bool VT, int MT_>
+__device__ __forceinline__ void ni8_qk_codec_tile(
+    uint32_t k_sm_u32, int stage, int lane, uint32_t q_sm_u32,
+    const uint32_t (&qa_m)[Q_SMEM ? 1 : MT_][KSTEPS_S8][4],
+    int32_t (&s_acc)[MT_][NT_S][4]) {
+  (void)VT;
+  const int lm = lane >> 3;
+  const int lr = lane & 7;
+  const int k_row_lane = (lm >> 1) * 8 + lr;
+  const int k_xor = (lm & 1) ^ lr;
+  const uint32_t kbase = k_sm_u32 + stage * K_STAGE;
+#pragma unroll
+  for (int mt = 0; mt < MT_; ++mt)
+#pragma unroll
+    for (int i = 0; i < NT_S; ++i) s_acc[mt][i][0] = s_acc[mt][i][1] = s_acc[mt][i][2] = s_acc[mt][i][3] = I2F_BIAS;
+#pragma unroll
+  for (int ks = 0; ks < KSTEPS_S8; ++ks) {
+    // Q_SMEM: matrices {rows 0-7, 8-15} x {bytes 0-15, 16-31} of the k32
+    // step are exactly the A fragment's registers 0..3.
+    uint32_t qf[Q_SMEM ? MT_ : 1][4];
+    if constexpr (Q_SMEM) {
+#pragma unroll
+      for (int mt = 0; mt < MT_; ++mt) {
+        const int qr = mt * 16 + (lm & 1) * 8 + lr;
+        ldsm_x4(qf[mt], q_sm_u32 + qr * D + (((2 * ks + (lm >> 1)) ^ lr) << 4));
+      }
+    }
+#pragma unroll
+    for (int np = 0; np < NT_S / 2; ++np) {
+      uint32_t bfrag[4];
+      const int row = np * 16 + k_row_lane;
+      if constexpr ((NI8_ABLATE & 1024) != 0) { bfrag[0] = qa_m[0][ks][0] ^ np; bfrag[1] = qa_m[0][ks][1]; bfrag[2] = qa_m[0][ks][2]; bfrag[3] = qa_m[0][ks][3] ^ row; }
+      else ldsm_x4(bfrag, kbase + row * K8_ROW + (((2 * ks) ^ k_xor) << 4));
+#pragma unroll
+      for (int mt = 0; mt < MT_; ++mt) {
+        const uint32_t (&qam)[4] =
+            Q_SMEM ? static_cast<const uint32_t (&)[4]>(qf[Q_SMEM ? mt : 0]) : qa_m[Q_SMEM ? 0 : mt][ks];
+        if constexpr ((NI8_ABLATE & 4) == 0) {
+          mma_s8(s_acc[mt][2 * np], qam, bfrag[0], bfrag[1]);
+          mma_s8(s_acc[mt][2 * np + 1], qam, bfrag[2], bfrag[3]);
+        } else {
+          s_acc[mt][2 * np][0] += (int)bfrag[0]; s_acc[mt][2 * np + 1][0] += (int)bfrag[2];
+        }
+      }
+    }
+  }
+}
+
+// Shared codec P.V tile body (O_i32 += P_u8 V_s8) for both NI8_PREDEC and
+// in-loop decode paths. Each V fragment feeds every m-tile of the warp.
+// VT=true reads the pre-transposed V slab (NI8_VT) with plain ldmatrix.x4;
+// VT=false reads row-major V via ldmatrix.x4.trans over b16 dim pairs + prmt
+// (chunk ch's even dims -> O n-tile 2*lc, odd dims -> 2*lc+1; o_to_natural()
+// undoes that once).
+template <bool VT, int MT_>
+__device__ __forceinline__ void ni8_pv_codec_tile(
+    uint32_t v_sm_u32, int stage, int lane,
+    const uint32_t (&pa_m)[MT_][KSTEPS_PV8][4],
+    int32_t (&o_acc)[MT_][NT_O][4]) {
+  const uint32_t v8base = v_sm_u32 + stage * V_STAGE;
+  if constexpr (VT) {
+#pragma unroll
+    for (int ks8 = 0; ks8 < KSTEPS_PV8; ++ks8) {
+      const uint32_t slab = v8base + ks8 * 32 * D + lane * 16;
+#pragma unroll
+      for (int lc = 0; lc < NT_O / 2; ++lc) {
+        uint32_t r[4];
+        if constexpr ((NI8_ABLATE & 1024) != 0) { r[0] = pa_m[0][ks8][0] ^ lc; r[1] = pa_m[0][ks8][1]; r[2] = pa_m[0][ks8][2]; r[3] = pa_m[0][ks8][3]; }
+        else ldsm_x4(r, slab + lc * 512);
+        if constexpr ((NI8_ABLATE & 8) == 0) {
+#pragma unroll
+          for (int mt = 0; mt < MT_; ++mt) {
+            mma_u8s8(o_acc[mt][2 * lc], pa_m[mt][ks8], r[0], r[1]);
+            mma_u8s8(o_acc[mt][2 * lc + 1], pa_m[mt][ks8], r[2], r[3]);
+          }
+        } else {
+          o_acc[0][2 * lc][0] += (int)(r[0] ^ pa_m[0][ks8][0]);
+          o_acc[0][2 * lc + 1][0] += (int)(r[3] ^ pa_m[0][ks8][1]);
+        }
+      }
+    }
+  } else {
+#pragma unroll
+    for (int ks8 = 0; ks8 < KSTEPS_PV8; ++ks8) {
+      const int key = ks8 * 32 + lane;
+      const uint32_t rowaddr = v8base + key * K8_ROW;
+      const int kx = key & 7;
+#pragma unroll
+      for (int ch = 0; ch < NT_O / 2; ++ch) {
+        uint32_t r[4];
+        if constexpr ((NI8_ABLATE & 1024) != 0) { r[0] = pa_m[0][ks8][0] ^ ch; r[1] = pa_m[0][ks8][1]; r[2] = pa_m[0][ks8][2]; r[3] = pa_m[0][ks8][3] ^ kx; }
+        else ldsm_x4_trans(r, rowaddr + ((ch ^ kx) << 4));
+        const uint32_t bE0 = __byte_perm(r[0], r[1], 0x6420);
+        const uint32_t bO0 = __byte_perm(r[0], r[1], 0x7531);
+        const uint32_t bE1 = __byte_perm(r[2], r[3], 0x6420);
+        const uint32_t bO1 = __byte_perm(r[2], r[3], 0x7531);
+        // The address above is logical chunk s8_chunk(ch) (ch unrolled).
+        const int lc = s8_chunk(ch);
+        if constexpr ((NI8_ABLATE & 8) == 0) {
+#pragma unroll
+          for (int mt = 0; mt < MT_; ++mt) {
+            mma_u8s8(o_acc[mt][2 * lc], pa_m[mt][ks8], bE0, bE1);
+            mma_u8s8(o_acc[mt][2 * lc + 1], pa_m[mt][ks8], bO0, bO1);
+          }
+        } else {
+          o_acc[0][2 * ch][0] += (int)(bE0 ^ pa_m[0][ks8][0]);
+          o_acc[0][2 * ch + 1][0] += (int)(bO1 ^ pa_m[0][ks8][1]);
+        }
+      }
+    }
+  }
+}
+
 __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const Ni8Params p) {
   extern __shared__ __align__(128) uint8_t smem[];
   uint8_t* const k_sm = smem;
@@ -2568,7 +2703,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // Hybrid seam: [0, codec_end) from the paged codec cache, [codec_end,
   // seq_len) from the fresh bf16 chunk. Without a fresh chunk the codec
   // cache holds every key.
-  const bool has_fresh = !NI8_CODEC_ONLY && p.has_fresh != 0;
+  const bool has_fresh = !NI8_CODEC_ONLY && !SPARSE && p.has_fresh != 0;
   const int codec_end = has_fresh ? min(p.cached_len[b], seq_len) : seq_len;
   const int fresh_off = has_fresh ? p.fresh_off[b] : 0;
   // Query token t of this sequence sits at KV position (seq_len - s_q) + t.
@@ -2972,25 +3107,51 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // chain never sits inside one tile's time.
   const uint8_t* pg_k[PASSES];
   int pg_n[PASSES];  // norm offset from the code row (page-tail slots)
+  const bool ps_pow2 = (p.page_size & (p.page_size - 1)) == 0;
+  const int ps_shift = __ffs(p.page_size) - 1;
+  const int ps_mask = p.page_size - 1;
+  const bool sp_pow2 = SPARSE && (p.sp_bs & (p.sp_bs - 1)) == 0;
+  const int sp_shift = SPARSE ? (__ffs(p.sp_bs) - 1) : 0;
+  const int sp_mask = SPARSE ? (p.sp_bs - 1) : 0;
   auto slot_base = [&](int kg, int& nrel) {
     nrel = 0;
     if (NI8_ABLATE & 256) return kv + (long long)kg * p.total_bytes;
     // A listed block may run past the sequence's last key; those keys are masked.
-    if (SPARSE && !(NI8_ABLATE & 16384)) kg = min(__ldg(p.sp_idx + sp_e0 + kg / p.sp_bs) * p.sp_bs + kg % p.sp_bs, seq_len - 1);
-    const int page = __ldg(bt + kg / p.page_size);
-    const int e = kg % p.page_size;
+    int page, e;
+    if (SPARSE && !(NI8_ABLATE & 16384)) {
+      const int sb = sp_pow2 ? (kg >> sp_shift) : (kg / p.sp_bs);
+      const int so = sp_pow2 ? (kg & sp_mask) : (kg % p.sp_bs);
+      const int blk = __ldg(p.sp_idx + sp_e0 + sb);
+      if (p.sp_direct) {
+        page = blk >> ps_shift;
+        e = (blk & ps_mask) + so;
+      } else {
+        kg = min(sp_pow2 ? ((blk << sp_shift) + so) : (blk * p.sp_bs + so), seq_len - 1);
+        page = __ldg(bt + (ps_pow2 ? (kg >> ps_shift) : (kg / p.page_size)));
+        e = ps_pow2 ? (kg & ps_mask) : (kg % p.page_size);
+      }
+    } else {
+      page = __ldg(bt + (ps_pow2 ? (kg >> ps_shift) : (kg / p.page_size)));
+      e = ps_pow2 ? (kg & ps_mask) : (kg % p.page_size);
+    }
     nrel = -e * p.norm_pull;
     return kv + (long long)page * p.page_stride + e * p.code_stride;
   };
   auto prefetch_pages = [&](int j) {
     if (SMEM_SPK && p.sp_mw == 1) {
       // Tile j's visibility words and whole-tile word into slot j % 4 (landed by the barrier
-      // that opens tile j - 2; keys past the walk read a valid word, masked by key_end).
+      // that opens tile j - 2; keys past the walk are zero-padded so the consumer mask skips
+      // per-key bounds checks).
       uint32_t* const slot = spk_sm + (j & 3) * SPK_WORDS;
-      if (threadIdx.x < TN)
-        cp_async_4(smem_u32(slot + threadIdx.x), p.sp_kmask + sp_e0 * p.sp_bs + min(j * TN + (int)threadIdx.x, n_codec_keys - 1));
-      else if (threadIdx.x == TN)
+      if (threadIdx.x < TN) {
+        const int kk = j * TN + (int)threadIdx.x;
+        if (kk < n_codec_keys)
+          cp_async_4(smem_u32(slot + threadIdx.x), p.sp_kmask + sp_e0 * p.sp_bs + kk);
+        else
+          slot[threadIdx.x] = 0u;
+      } else if (threadIdx.x == TN) {
         cp_async_4(smem_u32(slot + TN), p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5));
+      }
     }
     if (NI8_ABLATE & 16) return;
 #pragma unroll
@@ -3489,51 +3650,13 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   }
 
 #if NI8_PREDEC
-  // ---- the codec tile's pieces (Q.K^T, scores, mask + row max, softmax, P.V) ----
-  // The pre-decoded build's mainloop calls these; the in-loop build keeps the
-  // same arithmetic written inline. They are one computation in two spellings
+  // ---- the codec tile's pieces (scores, mask + row max, softmax) ----
+  // Q.K^T and P.V share ni8_qk_codec_tile / ni8_pv_codec_tile across both
+  // builds. The pre-decoded build's mainloop calls these lambdas for the
+  // softmax chain; the in-loop build keeps the same softmax arithmetic inline
   // because ptxas schedules them differently and each build is faster in its
   // own (docs/records/predec-transposed-v.md); both are torch.equal to the
   // other's output.
-  // -- S = Q K^T on the s8 atom (tile in `stage`) --
-  // Each K fragment feeds every m-tile of the warp.
-  auto qk_codec = [&](int stage, int32_t (&s_acc)[MT][NT_S][4]) {
-    const uint32_t kbase = k_sm_u32 + stage * K_STAGE;
-#pragma unroll
-    for (int mt = 0; mt < MT; ++mt)
-#pragma unroll
-      for (int i = 0; i < NT_S; ++i) s_acc[mt][i][0] = s_acc[mt][i][1] = s_acc[mt][i][2] = s_acc[mt][i][3] = I2F_BIAS;
-#pragma unroll
-    for (int ks = 0; ks < KSTEPS_S8; ++ks) {
-      // Q_SMEM: matrices {rows 0-7, 8-15} x {bytes 0-15, 16-31} of the k32
-      // step are exactly the A fragment's registers 0..3.
-      uint32_t qf[Q_SMEM ? MT : 1][4];
-      if (Q_SMEM) {
-#pragma unroll
-        for (int mt = 0; mt < MT; ++mt) {
-          const int qr = mt * 16 + (lm & 1) * 8 + lr;
-          ldsm_x4(qf[mt], q_sm_u32 + qr * D + (((2 * ks + (lm >> 1)) ^ lr) << 4));
-        }
-      }
-#pragma unroll
-      for (int np = 0; np < NT_S / 2; ++np) {
-        uint32_t bfrag[4];
-        const int row = np * 16 + k_row_lane;
-        if (NI8_ABLATE & 1024) { bfrag[0] = qa[ks][0] ^ np; bfrag[1] = qa[ks][1]; bfrag[2] = qa[ks][2]; bfrag[3] = qa[ks][3] ^ row; }
-        else ldsm_x4(bfrag, kbase + row * K8_ROW + (((2 * ks) ^ k_xor) << 4));
-#pragma unroll
-        for (int mt = 0; mt < MT; ++mt) {
-          const uint32_t (&qam)[4] = Q_SMEM ? qf[Q_SMEM ? mt : 0] : qa_m[Q_SMEM ? 0 : mt][ks];
-          if (!(NI8_ABLATE & 4)) {
-            mma_s8(s_acc[mt][2 * np], qam, bfrag[0], bfrag[1]);
-            mma_s8(s_acc[mt][2 * np + 1], qam, bfrag[2], bfrag[3]);
-          } else {
-            s_acc[mt][2 * np][0] += (int)bfrag[0]; s_acc[mt][2 * np + 1][0] += (int)bfrag[2];
-          }
-        }
-      }
-    }
-  };
   // -- int32 scores -> fp32 log2-domain scores (+ score modifiers) --
   auto score_codec = [&](int j, int stage, const int32_t (&s_acc_m)[MT][NT_S][4], float (&sc_m)[MT][NT_S][4]) {
     const float* kss = ks_sm + stage * TN;
@@ -3894,69 +4017,6 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       }  // m-tiles
     }
   };
-  // -- O_i32 += P_u8 V_s8 --
-  // Each V fragment feeds every m-tile of the warp.
-  auto pv_codec = [&](int stage, const uint32_t (&pa_m)[MT][KSTEPS_PV8][4]) {
-    const uint32_t (&pa)[KSTEPS_PV8][4] = pa_m[0];
-    // -- O_i32 += P_u8 V_s8 -----------------------------------------------------
-    // ldmatrix.trans over the [key][dim] s8 rows viewed as b16 dim PAIRS
-    // hands lane (g, c) keys {2c, 2c+1} x dims {2g, 2g+1} per key octet; two
-    // octets + one byte permute give the k32 B fragment for dim 2g (keys
-    // 2c, 2c+1, 8+2c, 9+2c = k-slots 4c..4c+3, the order pa[] was packed
-    // in) and another for dim 2g+1. So chunk ch's even dims form O n-tile
-    // 2ch and its odd dims n-tile 2ch+1; o_to_natural() undoes that once.
-    const uint32_t v8base = v_sm_u32 + stage * V_STAGE;
-#if NI8_VT
-#pragma unroll
-    for (int ks8 = 0; ks8 < KSTEPS_PV8; ++ks8) {
-      const uint32_t slab = v8base + ks8 * 32 * D + lane * 16;
-#pragma unroll
-      for (int lc = 0; lc < NT_O / 2; ++lc) {
-        uint32_t r[4];
-        if (NI8_ABLATE & 1024) { r[0] = pa[ks8][0] ^ lc; r[1] = pa[ks8][1]; r[2] = pa[ks8][2]; r[3] = pa[ks8][3]; }
-        else ldsm_x4(r, slab + lc * 512);
-        if (!(NI8_ABLATE & 8)) {
-#pragma unroll
-          for (int mt = 0; mt < MT; ++mt) {
-            mma_u8s8(o_acc[mt][2 * lc], pa_m[mt][ks8], r[0], r[1]);
-            mma_u8s8(o_acc[mt][2 * lc + 1], pa_m[mt][ks8], r[2], r[3]);
-          }
-        } else {
-          o_i[2 * lc][0] += (int)(r[0] ^ pa[ks8][0]); o_i[2 * lc + 1][0] += (int)(r[3] ^ pa[ks8][1]);
-        }
-      }
-    }
-#else
-#pragma unroll
-    for (int ks8 = 0; ks8 < KSTEPS_PV8; ++ks8) {
-      const int key = ks8 * 32 + v8_key_lane;
-      const uint32_t rowaddr = v8base + key * K8_ROW;
-      const int kx = key & 7;
-#pragma unroll
-      for (int ch = 0; ch < NT_O / 2; ++ch) {
-        uint32_t r[4];
-        if (NI8_ABLATE & 1024) { r[0] = pa[ks8][0] ^ ch; r[1] = pa[ks8][1]; r[2] = pa[ks8][2]; r[3] = pa[ks8][3] ^ kx; }
-        else ldsm_x4_trans(r, rowaddr + ((ch ^ kx) << 4));
-        const uint32_t bE0 = __byte_perm(r[0], r[1], 0x6420);
-        const uint32_t bO0 = __byte_perm(r[0], r[1], 0x7531);
-        const uint32_t bE1 = __byte_perm(r[2], r[3], 0x6420);
-        const uint32_t bO1 = __byte_perm(r[2], r[3], 0x7531);
-        // The address above is logical chunk s8_chunk(ch) (ch unrolled).
-        const int lc = s8_chunk(ch);
-        if (!(NI8_ABLATE & 8)) {
-#pragma unroll
-          for (int mt = 0; mt < MT; ++mt) {
-            mma_u8s8(o_acc[mt][2 * lc], pa_m[mt][ks8], bE0, bE1);
-            mma_u8s8(o_acc[mt][2 * lc + 1], pa_m[mt][ks8], bO0, bO1);
-          }
-        } else {
-          o_i[2 * ch][0] += (int)(bE0 ^ pa[ks8][0]); o_i[2 * ch + 1][0] += (int)(bO1 ^ pa[ks8][1]);
-        }
-      }
-    }
-#endif
-  };
-
 #endif
 #if NI8_RING
   // The producer's ring rewrite lives in a second copy of the mainloop, run
@@ -4018,7 +4078,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         }
       }
     };
-    const bool produce_first = !RINGN && (NI8_PHASE ? ((warp >> 2) & 1) != 0 : (warp & 1) != 0);
+    const bool produce_first = !RINGN && (NI8_PHASE ? ((warp >> (NWARPS >= 8 ? 2 : 1)) & 1) != 0 : (warp & 1) != 0);
     if (produce_first) { produce_next(); prof_mark(1); }
     // -- S = Q K^T ------------------------------------------------------------
     float sc_m[MT][NT_S][4];
@@ -4027,29 +4087,13 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
 #if NI8_PREDEC
     if (!fresh) {
       int32_t s_acc[MT][NT_S][4];
-      qk_codec(stage, s_acc);
+      ni8_qk_codec_tile<NI8_VT, MT>(k_sm_u32, stage, lane, q_sm_u32, qa_m, s_acc);
       score_codec(j, stage, s_acc, sc_m);
 #else
     if (!fresh) {
-      int32_t s_acc[NT_S][4];
-#pragma unroll
-      for (int i = 0; i < NT_S; ++i) s_acc[i][0] = s_acc[i][1] = s_acc[i][2] = s_acc[i][3] = I2F_BIAS;
-#pragma unroll
-      for (int ks = 0; ks < KSTEPS_S8; ++ks) {
-#pragma unroll
-        for (int np = 0; np < NT_S / 2; ++np) {
-          uint32_t bfrag[4];
-          const int row = np * 16 + k_row_lane;
-          if (NI8_ABLATE & 1024) { bfrag[0] = qa[ks][0] ^ np; bfrag[1] = qa[ks][1]; bfrag[2] = qa[ks][2]; bfrag[3] = qa[ks][3] ^ row; }
-          else ldsm_x4(bfrag, kbase + row * K8_ROW + (((2 * ks) ^ k_xor) << 4));
-          if (!(NI8_ABLATE & 4)) {
-            mma_s8(s_acc[2 * np], qa[ks], bfrag[0], bfrag[1]);
-            mma_s8(s_acc[2 * np + 1], qa[ks], bfrag[2], bfrag[3]);
-          } else {
-            s_acc[2 * np][0] += (int)bfrag[0]; s_acc[2 * np + 1][0] += (int)bfrag[2];
-          }
-        }
-      }
+      int32_t s_acc_m[MT][NT_S][4];
+      int32_t (&s_acc)[NT_S][4] = s_acc_m[0];
+      ni8_qk_codec_tile<false, MT>(k_sm_u32, stage, lane, q_sm_u32, qa_m, s_acc_m);
       const float* kss = ks_sm + stage * TN;
       // int32 -> fp32: the accumulators are already biased (I2F_BIAS).
 #pragma unroll
@@ -4125,56 +4169,63 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     mask_max(j, fresh, sc_m, mx_r);
 
 #else
-    // -- mask: only tiles that touch the diagonal or the codec/fresh seam ---
     const int key0 = tile_key0(j);
     const int key_end = fresh ? n_keys : n_codec_keys;  // exclusive, keys past it are masked
-    const int tn_cur = fresh ? TNF : TN;
-    const bool anc_tile = has_anc && (key0 + tn_cur) > block_lo;
-    const uint32_t* const spk = spk_sm + (j & 3) * SPK_WORDS;  // SMEM_SPK: this tile's staged words
-    const bool spk_on = SMEM_SPK && p.sp_mw == 1;
-    const bool need_mask = SPARSE ? !(NI8_ABLATE & 8192) && !(((spk_on ? spk[TN] : __ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (key0 / TN >> 5))) >> ((key0 / TN) & 31)) & 1u)
-                                  : ((key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile);
-    if (SPARSE && need_mask && p.sp_mw == 1) {
-      // One visibility word per key, shared by every row this thread holds.
-      const int bg = node_g - sp_tok0, bg8 = node_g8 - sp_tok0;
-#pragma unroll
-      for (int nt = 0; nt < NT_S; ++nt) {
-        const int key = key0 + nt * 8 + 2 * c;
-        uint2 w;
+    if constexpr (SPARSE) {
+      const uint32_t* const spk = spk_sm + (j & 3) * SPK_WORDS;
+      const bool spk_on = SMEM_SPK && p.sp_mw == 1;
+      const bool need_mask = !(NI8_ABLATE & 8192)
+          && !(((spk_on ? spk[TN] : __ldg(p.sp_tfull + (sp_e0 / p.sp_cap) * p.sp_tfw + (j >> 5))) >> (j & 31)) & 1u);
+      if (need_mask) {
         if (spk_on) {
-          w = *reinterpret_cast<const uint2*>(spk + nt * 8 + 2 * c);
-          if (key + 1 >= key_end) w = make_uint2(key < key_end ? w.x : 0u, 0u);
-        } else {
-          const uint32_t* wk = p.sp_kmask + sp_e0 * p.sp_bs + key;
-          w = key + 1 < key_end ? __ldg(reinterpret_cast<const uint2*>(wk))
-                                : make_uint2(key < key_end ? __ldg(wk) : 0u, 0u);
-        }
-        if (!((w.x >> bg) & 1u)) sc[nt][0] = -1e30f;
-        if (!((w.y >> bg) & 1u)) sc[nt][1] = -1e30f;
-        if (!((w.x >> bg8) & 1u)) sc[nt][2] = -1e30f;
-        if (!((w.y >> bg8) & 1u)) sc[nt][3] = -1e30f;
-      }
-    } else if (need_mask) {
-      auto hidden = [&](int key, int lim, int lo, int node) {
-        if (SPARSE) {  // the key's visibility word (ni8_sparse_tiles_kernel)
-          if (key >= key_end) return true;
-          const int bit = node - sp_tok0;
-          return ((__ldg(p.sp_kmask + (sp_e0 * p.sp_bs + key) * p.sp_mw + (bit >> 5)) >> (bit & 31)) & 1u) == 0u;
-        }
-        if (key > lim || key < lo || key >= key_end) return true;
-        if (anc_tile && key >= block_lo) {
-          const int kidx = key - block_lo;
-          return kidx >= p.ancestor_m || p.ancestor[(size_t)b * p.ancestor_seq_stride + node * p.ancestor_m + kidx] == 0;
-        }
-        return false;
-      };
+          // One visibility word per key in smem (zero-padded past key_end by prefetch_pages).
+          const uint32_t bit_g = 1u << (node_g - sp_tok0), bit_g8 = 1u << (node_g8 - sp_tok0);
 #pragma unroll
-      for (int nt = 0; nt < NT_S; ++nt) {
-        const int key = key0 + nt * 8 + 2 * c;
-        if (hidden(key, lim_g, lo_g, node_g)) sc[nt][0] = -1e30f;
-        if (hidden(key + 1, lim_g, lo_g, node_g)) sc[nt][1] = -1e30f;
-        if (hidden(key, lim_g8, lo_g8, node_g8)) sc[nt][2] = -1e30f;
-        if (hidden(key + 1, lim_g8, lo_g8, node_g8)) sc[nt][3] = -1e30f;
+          for (int nt = 0; nt < NT_S; ++nt) {
+            const uint2 w = *reinterpret_cast<const uint2*>(spk + nt * 8 + 2 * c);
+            if ((w.x & bit_g) == 0u) sc[nt][0] = -1e30f;
+            if ((w.y & bit_g) == 0u) sc[nt][1] = -1e30f;
+            if ((w.x & bit_g8) == 0u) sc[nt][2] = -1e30f;
+            if ((w.y & bit_g8) == 0u) sc[nt][3] = -1e30f;
+          }
+        } else {
+          auto sp_hidden = [&](int key, int node) {
+            if (key >= key_end) return true;
+            const int bit = node - sp_tok0;
+            return ((__ldg(p.sp_kmask + (sp_e0 * p.sp_bs + key) * p.sp_mw + (bit >> 5)) >> (bit & 31)) & 1u) == 0u;
+          };
+#pragma unroll
+          for (int nt = 0; nt < NT_S; ++nt) {
+            const int key = key0 + nt * 8 + 2 * c;
+            if (sp_hidden(key, node_g)) sc[nt][0] = -1e30f;
+            if (sp_hidden(key + 1, node_g)) sc[nt][1] = -1e30f;
+            if (sp_hidden(key, node_g8)) sc[nt][2] = -1e30f;
+            if (sp_hidden(key + 1, node_g8)) sc[nt][3] = -1e30f;
+          }
+        }
+      }
+    } else {
+      // -- mask: only tiles that touch the diagonal or the codec/fresh seam ---
+      const int tn_cur = fresh ? TNF : TN;
+      const bool anc_tile = has_anc && (key0 + tn_cur) > block_lo;
+      const bool need_mask = ((key0 + tn_cur - 1) > lim_warp_min || key0 < lo_warp_max || (key0 + tn_cur) > key_end || anc_tile);
+      if (need_mask) {
+        auto hidden = [&](int key, int lim, int lo, int node) {
+          if (key > lim || key < lo || key >= key_end) return true;
+          if (anc_tile && key >= block_lo) {
+            const int kidx = key - block_lo;
+            return kidx >= p.ancestor_m || p.ancestor[(size_t)b * p.ancestor_seq_stride + node * p.ancestor_m + kidx] == 0;
+          }
+          return false;
+        };
+#pragma unroll
+        for (int nt = 0; nt < NT_S; ++nt) {
+          const int key = key0 + nt * 8 + 2 * c;
+          if (hidden(key, lim_g, lo_g, node_g)) sc[nt][0] = -1e30f;
+          if (hidden(key + 1, lim_g, lo_g, node_g)) sc[nt][1] = -1e30f;
+          if (hidden(key, lim_g8, lo_g8, node_g8)) sc[nt][2] = -1e30f;
+          if (hidden(key + 1, lim_g8, lo_g8, node_g8)) sc[nt][3] = -1e30f;
+        }
       }
     }
     float mx_g = sc[0][0], mx_g8 = sc[0][2];
@@ -4195,7 +4246,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       uint32_t pa[MT][KSTEPS_PV8][4];
       softmax_codec(stage, tile_key0(j), sc_m, mx_r, pa);
       prof_mark(3);  // softmax
-      pv_codec(stage, pa);
+      ni8_pv_codec_tile<NI8_VT, MT>(v_sm_u32, stage, lane, pa, o_acc);
 #else
     if (!fresh) {
       // -- codec phase: exact-max or integer-grid lift, exact rescale (lever 9 + 11) --
@@ -4361,7 +4412,8 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
           inv_vref = 255.f / vref;
         }
       }
-      uint32_t pa[KSTEPS_PV8][4];
+      uint32_t pa_m[MT][KSTEPS_PV8][4];
+      uint32_t (&pa)[KSTEPS_PV8][4] = pa_m[0];
 #pragma unroll
       for (int nt = 0; nt < NT_S; ++nt) {
 #if NI8_FRESH
@@ -4415,38 +4467,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         }
       }
       prof_mark(3);  // softmax
-      // -- O_i32 += P_u8 V_s8 -----------------------------------------------------
-      // ldmatrix.trans over the [key][dim] s8 rows viewed as b16 dim PAIRS
-      // hands lane (g, c) keys {2c, 2c+1} x dims {2g, 2g+1} per key octet; two
-      // octets + one byte permute give the k32 B fragment for dim 2g (keys
-      // 2c, 2c+1, 8+2c, 9+2c = k-slots 4c..4c+3, the order pa[] was packed
-      // in) and another for dim 2g+1. So chunk ch's even dims form O n-tile
-      // 2ch and its odd dims n-tile 2ch+1; o_to_natural() undoes that once.
-      const uint32_t v8base = v_sm_u32 + stage * V_STAGE;
-#pragma unroll
-      for (int ks8 = 0; ks8 < KSTEPS_PV8; ++ks8) {
-        const int key = ks8 * 32 + v8_key_lane;
-        const uint32_t rowaddr = v8base + key * K8_ROW;
-        const int kx = key & 7;
-#pragma unroll
-        for (int ch = 0; ch < NT_O / 2; ++ch) {
-          uint32_t r[4];
-          if (NI8_ABLATE & 1024) { r[0] = pa[ks8][0] ^ ch; r[1] = pa[ks8][1]; r[2] = pa[ks8][2]; r[3] = pa[ks8][3] ^ kx; }
-          else ldsm_x4_trans(r, rowaddr + ((ch ^ kx) << 4));
-          const uint32_t bE0 = __byte_perm(r[0], r[1], 0x6420);
-          const uint32_t bO0 = __byte_perm(r[0], r[1], 0x7531);
-          const uint32_t bE1 = __byte_perm(r[2], r[3], 0x6420);
-          const uint32_t bO1 = __byte_perm(r[2], r[3], 0x7531);
-          // The address above is logical chunk s8_chunk(ch) (ch unrolled).
-          const int lc = s8_chunk(ch);
-          if (!(NI8_ABLATE & 8)) {
-            mma_u8s8(o_i[2 * lc], pa[ks8], bE0, bE1);
-            mma_u8s8(o_i[2 * lc + 1], pa[ks8], bO0, bO1);
-          } else {
-            o_i[2 * ch][0] += (int)(bE0 ^ pa[ks8][0]); o_i[2 * ch + 1][0] += (int)(bO1 ^ pa[ks8][1]);
-          }
-        }
-      }
+      ni8_pv_codec_tile<false, MT>(v_sm_u32, stage, lane, pa_m, o_acc);
       }  // softmax-chain ablation
 #endif
     } else if (!NI8_CODEC_ONLY) {

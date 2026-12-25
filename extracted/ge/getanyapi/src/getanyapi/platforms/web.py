@@ -287,7 +287,7 @@ class WebScrapeData(BaseModel):
     description: str = Field(description="The page meta description.")
     html: str | None = Field(
         default=None,
-        description="The page HTML exactly as the browser received it, head and script tags included. Present when 'html' is among the requested formats (the default).",
+        description="The page HTML exactly as the browser received it, head and script tags included; with `blockAds` true, without its ads. Present when 'html' is among the requested formats (the default).",
     )
     language: str | None = Field(
         default=None,

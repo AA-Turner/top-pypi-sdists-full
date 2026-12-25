@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: getanyapi
-Version: 0.279.0
+Version: 0.284.0
 Summary: Official typed Python SDK for AnyAPI: any API, one wallet, USD, no subscriptions.
 Project-URL: Homepage, https://getanyapi.com
 Project-URL: Documentation, https://getanyapi.com/docs
@@ -58,6 +58,9 @@ from getanyapi import AsyncAnyAPI
 async with AsyncAnyAPI() as client:
     res = await client.google.search(query="best coffee maker")
 ```
+
+To try an API before you have a key, use `AnyAPI(keyless=True)`: runs are free, from a small daily
+allowance per network. A run beyond it raises with a sign-up link. Do not ship code on it.
 
 ## Inputs vs outputs (naming asymmetry)
 

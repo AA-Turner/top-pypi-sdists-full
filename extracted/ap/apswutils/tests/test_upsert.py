@@ -1,5 +1,6 @@
 from apswutils.db import NotFoundError, PrimaryKeyRequired
 import pytest
+import apsw
 
 
 def test_upsert(fresh_db):
@@ -67,10 +68,17 @@ def test_upsert_all_not_null(fresh_db):
     with pytest.raises(NotFoundError): table.upsert({"id": 3, "age": 5}, pk="id")
 
     tasks = fresh_db["tasks"].insert(dict(id=1, owner="Alice", title="Plan", done=0), pk="id", not_null=["title"])
-    def finish(owner): tasks.insert_all([dict(id=1, owner=owner, done=1)], pk="id", upsert=True, upsert_scope=["owner"])
+    def finish(owner): tasks.insert_all([dict(id=1, owner=owner, done=1)], pk="id", upsert=True, upsert_scope=iter(["owner"]))
     with pytest.raises(NotFoundError): finish("Bob")
     finish("Alice")
     assert tasks.result == [dict(id=1, owner="Alice", title="Plan", done=1)]
+
+    fresh_db.conn.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER, 3)
+    rows = [dict(id=i, owner="Bob", title="Edit") for i in (1, 2)]
+    with pytest.raises(NotFoundError):
+        tasks.insert_chunk(alter=False, extracts={}, chunk=rows, all_columns=list(rows[0]), hash_id=None, hash_id_columns=None,
+                           upsert=True, pk="id", conversions={}, replace=False, ignore=False, upsert_scope=iter(["owner"]))
+    assert tasks.get(1)["owner"] == "Alice"
 
 
 def test_upsert_error_if_no_pk(fresh_db):
@@ -98,45 +106,21 @@ def test_upsert_with_hash_id(fresh_db):
 @pytest.mark.parametrize("hash_id", (None, "custom_id"))
 def test_upsert_with_hash_id_columns(fresh_db, hash_id):
     table = fresh_db["table"]
-    table.upsert({"a": 1, "b": 2, "c": 3}, hash_id=hash_id, hash_id_columns=("a", "b"))
-    # Check the returned value
-    assert table.result == [
-        {
-            hash_id or "id": "4acc71e0547112eb432f0a36fb1924c4a738cb49",
-            "a": 1,
-            "b": 2,
-            "c": 3,
-        }
-    ]    
-    # Check the database itself  
-    assert list(table.rows) == [
-        {
-            hash_id or "id": "4acc71e0547112eb432f0a36fb1924c4a738cb49",
-            "a": 1,
-            "b": 2,
-            "c": 3,
-        }
-    ]
+    key = hash_id or "id"
+    row = dict(a=1, b=2, c=3)
+    table.upsert(row, hash_id=hash_id, hash_id_columns=("a", "b"))
     assert table.last_pk == "4acc71e0547112eb432f0a36fb1924c4a738cb49"
-    table.upsert({"a": 1, "b": 2, "c": 4}, hash_id=hash_id, hash_id_columns=("a", "b"))
-    # Check the returned value
-    assert table.result == [
-        {
-            hash_id or "id": "4acc71e0547112eb432f0a36fb1924c4a738cb49",
-            "a": 1,
-            "b": 2,
-            "c": 4,
-        }
-    ]
-    # Check the database itself
-    assert list(table.rows) == [
-        {
-            hash_id or "id": "4acc71e0547112eb432f0a36fb1924c4a738cb49",
-            "a": 1,
-            "b": 2,
-            "c": 4,
-        }
-    ]
+    expected = {key: table.last_pk, **row}
+    assert table.result == list(table.rows) == [expected]
+
+    table.upsert_all([row, dict(row, c=4)], hash_id=hash_id, hash_id_columns=iter(("a", "b")), batch_size=1)
+    assert table.result == list(table.rows) == [dict(expected, c=4)]
+    batch = dict(extracts={}, chunk=[row, dict(row, c=5)], all_columns=[key, *row], hash_id=key,
+                 upsert=True, pk=key, conversions={}, replace=False, ignore=False)
+    [query] = table.build_insert_queries_and_params(hash_id_columns=iter(("a", "b")), **batch)
+    assert fresh_db.execute_returning_dicts(*query) == [expected, dict(expected, c=5)]
+    fresh_db.conn.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER, 4)
+    assert table.insert_chunk(alter=False, hash_id_columns=iter(("a", "b")), **batch) == [expected, dict(expected, c=5)]
 
 
 def test_upsert_compound_primary_key(fresh_db):

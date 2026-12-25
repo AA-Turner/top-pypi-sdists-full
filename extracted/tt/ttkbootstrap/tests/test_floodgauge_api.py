@@ -193,3 +193,55 @@ def test_legacy_bare_option_attrs_are_deprecated_not_removed(root):
     cats = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert len(cats) >= 2                         # one for the read, one for the write
     assert fg.cget("maximum") == 50              # the write actually took effect
+
+
+@pytest.mark.parametrize("mode", ["determinate", "indeterminate"])
+def test_start_twice_keeps_one_animation_loop(root, mode):
+    def pending():
+        return set(root.tk.splitlist(root.tk.call("after", "info")))
+
+    fg = Floodgauge(root, mode=mode)
+    before = pending()
+    fg.start()
+    fg.start()
+    assert len(pending() - before) == 1
+    fg.stop()
+    assert not pending() - before
+
+
+def test_restart_keeps_the_pulse_direction(root, monkeypatch):
+    fg = Floodgauge(root, mode="indeterminate")
+    monkeypatch.setattr(fg, "winfo_width", lambda: 300)
+    fg.start()
+    fg._pulse_pos, fg._pulse_direction = 100, -1
+    fg.start()
+    assert fg._pulse_pos < 100  # still moving back
+    fg.stop()
+    fg._pulse_pos = 100
+    fg.start()
+    assert fg._pulse_pos > 100  # a fresh start moves forward
+    fg.stop()
+
+
+@pytest.mark.parametrize("action, expected", [("start", 1), ("stop", 0), ("destroy", 0)])
+def test_control_from_a_variable_trace(root, action, expected):
+    """A trace can restart, stop or destroy the gauge without a stray loop."""
+    def pending():
+        return set(root.tk.splitlist(root.tk.call("after", "info")))
+
+    fg = Floodgauge(root)
+    calls = []
+
+    def on_write(*_):
+        if not calls:
+            calls.append(action)
+            getattr(fg, action)()
+
+    before = pending()
+    fg.variable.trace_add("write", on_write)
+    fg.start()
+    assert calls == [action]
+    assert len(pending() - before) == expected
+    if action != "destroy":
+        fg.stop()
+    assert not pending() - before

@@ -25,7 +25,7 @@ name: URL Authority Gate
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   merge_group:
 
@@ -38,6 +38,7 @@ permissions:
 
 jobs:
   url-authority-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: URL Authority Gate
     runs-on: ubuntu-latest
     steps:
@@ -54,7 +55,7 @@ jobs:
 
       - name: Run url-authority gate (full-repo, against frozen baseline)
         run: |
-          uv run python -m omnibase_core.validation.validator_url_authority \
+          uv run python -m omnibase_core.nodes.node_url_authority_check_compute.runtime_url_authority_check \
             --all --repo omnimemory --repo-root .
 
       - name: Assert baseline did not grow (anti-gaming)

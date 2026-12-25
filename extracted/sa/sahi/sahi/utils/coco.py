@@ -12,10 +12,10 @@ from threading import Lock, Thread
 from typing import Any, Literal, TypeVar, cast
 
 import shapely
-from tqdm import tqdm
 
 from sahi.logger import logger
-from sahi.utils.file import is_colab, load_json, save_json
+from sahi.utils.file import is_colab, load_json, load_yaml, save_json, save_yaml
+from sahi.utils.progress import progress
 from sahi.utils.shapely import ShapelyAnnotation, box, get_shapely_multipolygon
 
 _TCocoCategory = TypeVar("_TCocoCategory", bound="CocoCategory")
@@ -959,6 +959,13 @@ class Coco:
                     coco_annotation.category_id = desired_category_id
                     # append updated annotation to target coco dict
                     updated_coco_image.add_annotation(coco_annotation)
+            # update predictions the same way
+            for coco_prediction in coco_image.predictions:
+                # a model can predict a category that is not in the dataset, drop those
+                desired_category_id = currentid2desiredid_mapping.get(coco_prediction.category_id)
+                if desired_category_id is not None:
+                    coco_prediction.category_id = desired_category_id
+                    updated_coco_image.add_prediction(coco_prediction)
             updated_coco.add_image(updated_coco_image)
 
         # overwrite instance
@@ -1084,7 +1091,7 @@ class Coco:
             _coco: Coco,
             lock: Lock,
         ) -> None:
-            for coco_image_dict in tqdm(
+            for coco_image_dict in progress(
                 image_list[start:finish], f"Loading coco annotations between {start} and {finish}"
             ):
                 coco_image = CocoImage.from_coco_image_dict(coco_image_dict)
@@ -1133,7 +1140,7 @@ class Coco:
                 t.join()
 
         else:
-            for coco_image_dict in tqdm(coco_dict["images"], "Loading coco annotations"):
+            for coco_image_dict in progress(coco_dict["images"], "Loading coco annotations"):
                 coco_image = CocoImage.from_coco_image_dict(coco_image_dict)
                 image_id = coco_image_dict["id"]
                 # https://github.com/obss/sahi/issues/98
@@ -1342,11 +1349,6 @@ class Coco:
             mp: If True, multiprocess mode is on (should be in 'if __name__ == "__main__":' block).
             disable_symlink: If True, images will be copied instead of creating symlinks.
         """
-        try:
-            import yaml
-        except ImportError:
-            raise ImportError('Please run "pip install -U pyyaml" to install yaml first for yolo formatted exporting.')
-
         # set split_mode
         if 0 < train_split_rate and train_split_rate < 1:
             split_mode = "TRAINVAL"
@@ -1403,9 +1405,7 @@ class Coco:
             "nc": len(self.category_mapping),
             "names": list(self.category_mapping.values()),
         }
-        yaml_path = str(Path(output_dir) / "data.yml")
-        with open(yaml_path, "w") as outfile:
-            yaml.dump(data, outfile, default_flow_style=None)
+        save_yaml(data, Path(output_dir) / "data.yml")
 
     def _copy_without_images(self) -> "Coco":
         """Return a new Coco with the same settings and categories but no images."""
@@ -1595,10 +1595,10 @@ def export_yolo_images_and_txts_from_coco_object(
             ]
             pool.starmap(
                 export_single_yolo_image_and_corresponding_txt,
-                tqdm(args, total=len(args)),
+                progress(args, "Exporting yolo files"),
             )
     else:
-        for coco_image in tqdm(coco.images):
+        for coco_image in progress(coco.images, "Exporting yolo files"):
             export_single_yolo_image_and_corresponding_txt(
                 coco_image, image_dir, output_dir, ignore_negative_samples, disable_symlink, category_id_to_yolo_id
             )
@@ -2014,7 +2014,7 @@ def create_coco_prediction_array(
 
     Args:
         images: List of CocoImage containing a list of CocoAnnotation.
-        ignore_negative_samples: If True, images without predictions are ignored.
+        ignore_negative_samples: If True, images without annotations are ignored, as in create_coco_dict.
         image_id_setting: How to assign image ids while exporting can be
             auto --> will assign id from scratch (<CocoImage>.id will be ignored)
             manual --> you will need to provide image ids in <CocoImage> instances (<CocoImage>.id can not be None)
@@ -2032,10 +2032,8 @@ def create_coco_prediction_array(
     for coco_image in images:
         # get coco predictions
         coco_predictions = coco_image.predictions
-        # get num predictions
-        num_predictions = len(coco_predictions)
-        # if ignore_negative_samples is True and no annotations, skip image
-        if ignore_negative_samples and num_predictions == 0:
+        # skip the images that create_coco_dict skips, otherwise the image ids of the two exports don't match
+        if ignore_negative_samples and len(coco_image.annotations) == 0:
             continue
         else:
             # get image_id
@@ -2383,11 +2381,6 @@ def export_coco_as_yolo(
         yaml_path: str
             Path for the exported YOLO data.yml
     """
-    try:
-        import yaml
-    except ImportError:
-        raise ImportError('Please run "pip install -U pyyaml" to install yaml first for YOLO formatted exporting.')
-
     # set split_mode
     if train_coco and not val_coco:
         split_mode = True
@@ -2449,9 +2442,7 @@ def export_coco_as_yolo(
         "names": names,
     }
     yaml_path = str(Path(output_dir) / "data.yml")
-    with open(yaml_path, "w") as outfile:
-        yaml.dump(data, outfile, default_flow_style=False)
-
+    save_yaml(data, yaml_path)
     return yaml_path
 
 
@@ -2482,13 +2473,7 @@ def export_coco_as_yolo_via_yml(
         yaml_path: str
             Path for the exported YOLO data.yml
     """
-    try:
-        import yaml
-    except ImportError:
-        raise ImportError('Please run "pip install -U pyyaml" to install yaml first for YOLO formatted exporting.')
-
-    with open(yml_path) as stream:
-        config_dict = yaml.safe_load(stream)
+    config_dict = load_yaml(yml_path)
 
     if config_dict["train_json_path"]:
         if not config_dict["train_image_dir"]:

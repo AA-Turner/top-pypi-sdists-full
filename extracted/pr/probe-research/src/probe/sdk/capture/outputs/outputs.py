@@ -290,6 +290,7 @@ class OutputCapture(
         self._released: tuple | None = None
         self._log_path: str | None = None
         self._helper_pid: int | None = None
+        self._helper_lock: str | None = None
         #: The live stream of the log (plan item (h)): asked for, and running.
         self._live = False
         self._streamer: _logstream.LogStreamer | None = None
@@ -453,7 +454,7 @@ class OutputCapture(
             tee = _early.start_for_run(self._log_path, recovery_entry=str(self._entry), should_watch_parent=should_watch)
             tee.take(self, recovery_entry=str(self._entry), should_watch_parent=should_watch, is_live=self._live)
             self._tee = tee
-            self._helper_pid = tee.helper_pid
+            self._helper_pid, self._helper_lock = tee.helper_pid, tee.helper_lock
         except Exception as exc:  # noqa: BLE001
             self._tee = None
             self._drop_live()
@@ -473,7 +474,7 @@ class OutputCapture(
         self._live = _logstream.prepare(self.client, self._log_path)
         if running.take(self, recovery_entry=str(self._entry), should_watch_parent=should_watch, is_live=self._live):
             self._tee = running
-            self._helper_pid = running.helper_pid
+            self._helper_pid, self._helper_lock = running.helper_pid, running.helper_lock
             return True
         self._drop_live()
         self._log_path = None

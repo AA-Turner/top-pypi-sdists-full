@@ -15,13 +15,19 @@ from typing import Any
 import pytest
 
 from shipmill import item_rules
-from shipmill.state import triage
+from shipmill.commands import state_triage
+from shipmill.domain.items import triage_rows
+from shipmill.state import triage as triage_state
 from shipmill.triage_states import issue_bucket
 
-from . import items, verdicts
-from .in_process import script_run
+from . import items, verdicts, watch_out
+from .conftest import at_origin_head
+from .moved_commands import help_of
+from .moved_commands import refusal as refused
 from .test_spec_unsplit import native, origin
-from .test_triage_state import SCRIPT, comment, first_page, open_issue, read_rows, run_script
+from .test_triage_state import comment, first_page, open_issue, read_rows, run_script
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 WATCH = Path(__file__).resolve().parents[1] / "skills" / "github-ship-watch" / "scripts" / "watch_state.py"
 NOW = dt.datetime(2026, 11, 20, 12, 0, tzinfo=dt.UTC)
@@ -41,12 +47,12 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    return load("triage_state_parked", SCRIPT)
+    return triage_state
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_parked", WATCH)
+    return watch_out
 
 
 def triaged(updated: str, labels: tuple[str, ...] = (), number: int = 7) -> dict[str, Any]:
@@ -60,20 +66,20 @@ def ago(days: float) -> str:
     return (NOW - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def read(ts: ModuleType, item: dict[str, Any], days: int) -> tuple[str, str]:
+def read(item: dict[str, Any], days: int) -> tuple[str, str]:
     found: tuple[str, str] = item_rules.parked_due(item, ("TRIAGED", ""), "Triage:", days, NOW)
     return found
 
 
-def test_s092_11_triaged_7_days_ago_or_more_reads_parked_due_and_6_days_triaged(ts: ModuleType) -> None:
-    assert read(ts, triaged(ago(7)), 7) == ("PARKED_DUE", NOTE.format(n=7))
-    assert read(ts, triaged(ago(18.5)), 7) == ("PARKED_DUE", NOTE.format(n=18))
-    assert read(ts, triaged(ago(6)), 7) == ("TRIAGED", "")
-    assert read(ts, triaged(ago(7 - 1 / 86400)), 7) == ("TRIAGED", "")  # a second short
-    assert read(ts, triaged(ago(400)), 0) == ("TRIAGED", "")  # 0: never
+def test_s092_11_triaged_7_days_ago_or_more_reads_parked_due_and_6_days_triaged() -> None:
+    assert read(triaged(ago(7)), 7) == ("PARKED_DUE", NOTE.format(n=7))
+    assert read(triaged(ago(18.5)), 7) == ("PARKED_DUE", NOTE.format(n=18))
+    assert read(triaged(ago(6)), 7) == ("TRIAGED", "")
+    assert read(triaged(ago(7 - 1 / 86400)), 7) == ("TRIAGED", "")  # a second short
+    assert read(triaged(ago(400)), 0) == ("TRIAGED", "")  # 0: never
 
 
-def test_s092_11_only_a_triaged_reading_turns_parked_due(ts: ModuleType) -> None:
+def test_s092_11_only_a_triaged_reading_turns_parked_due() -> None:
     item = triaged(ago(30))
     for other in (("NEEDS_PR", ""), ("BLOCKED", "o/r#3:open"), ("POSTPONED", ""), ("NEW", "")):
         assert item_rules.parked_due(item, other, "Triage:", 7, NOW) == other
@@ -81,9 +87,9 @@ def test_s092_11_only_a_triaged_reading_turns_parked_due(ts: ModuleType) -> None
 
 
 @pytest.mark.parametrize("label", ["goal-plan", "opportunity"])
-def test_s092_12_a_goal_plan_or_an_opportunity_keeps_reading_triaged(ts: ModuleType, label: str) -> None:
+def test_s092_12_a_goal_plan_or_an_opportunity_keeps_reading_triaged(label: str) -> None:
     for days in (6, 7, 30, 400):
-        assert read(ts, triaged(ago(days), (label, "bug")), 7) == ("TRIAGED", "")
+        assert read(triaged(ago(days), (label, "bug")), 7) == ("TRIAGED", "")
 
 
 def test_s092_11_the_script_reads_parked_due_and_exits_1_with_the_flag(tmp_path: Path) -> None:
@@ -123,12 +129,12 @@ def handed(updated: str, by: str = "OWNER") -> dict[str, Any]:
     return item
 
 
-def test_s092_12_a_request_handed_to_intake_keeps_reading_triaged(ts: ModuleType) -> None:
+def test_s092_12_a_request_handed_to_intake_keeps_reading_triaged() -> None:
     for days in (7, 8, 30, 400):
-        assert read(ts, handed(ago(days)), 7) == ("TRIAGED", "")
+        assert read(handed(ago(days)), 7) == ("TRIAGED", "")
     # an outsider's verdict (D-16) neither spares a request nor makes one
-    note = "triaged 2026-11-03, nothing since (8 d): plan, postpone, or close"
-    assert read(ts, handed(ago(8), by="NONE"), 7) == ("PARKED_DUE", note)
+    note = "triaged 2026-11-02, nothing since (8 d): plan, postpone, or close"
+    assert read(handed(ago(8), by="NONE"), 7) == ("PARKED_DUE", note)
 
 
 def test_s092_12_the_script_keeps_a_grouped_request_triaged(tmp_path: Path) -> None:
@@ -144,39 +150,40 @@ def test_s092_12_the_script_keeps_a_grouped_request_triaged(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("value", ["-1", "x", "7.5", "91", "", " 7"])
 def test_s092_11_a_bad_parked_days_exits_2_with_argparses_error(value: str) -> None:
-    proc = script_run(SCRIPT.name, triage.main, "o/r", "--parked-days", value)  # in process (#3141)
-    assert proc.returncode == 2
-    assert "argument --parked-days: must be a whole number of days from 0 to 90" in proc.stderr
+    said = refused("state", "triage", "o/r", "--parked-days", value)
+    assert "argument --parked-days: must be a whole number of days from 0 to 90" in said
 
 
-def test_s092_11_the_help_and_docstring_name_the_state(ts: ModuleType) -> None:
-    assert "PARKED_DUE" in str(ts.__doc__)
-    proc = script_run(SCRIPT.name, triage.main, "--help")  # in process (#3141)
-    assert proc.returncode == 0, proc.stderr
-    assert "PARKED_DUE" in proc.stdout and "--parked-days" in proc.stdout
+def test_s092_11_the_help_and_docstring_name_the_state() -> None:
+    assert "PARKED_DUE" in str(state_triage.__doc__)
+    shown = help_of("state", "triage")
+    assert "PARKED_DUE" in shown and "--parked-days" in shown
 
 
-def test_s092_13_parked_due_is_an_action_of_triage_the_watch_and_the_status_picture(
-    ts: ModuleType, ws: ModuleType
-) -> None:
-    assert "PARKED_DUE" in ts.ACTION and "PARKED_DUE" in ws.TRIAGE_ACTION
+def test_s092_13_parked_due_is_an_action_of_triage_the_watch_and_the_status_picture(ws: ModuleType) -> None:
+    assert "PARKED_DUE" in triage_rows.ACTION and "PARKED_DUE" in ws.TRIAGE_ACTION
     assert issue_bucket("PARKED_DUE") == "to triage"
 
 
 @pytest.mark.parametrize(
-    ("table", "days"),
-    [(None, 0), ({}, 7), ({"parked_days": "0"}, 0), ({"parked_days": "12"}, 12), ({"parked_days": "90"}, 90)],
+    ("config", "days"),
+    [
+        ("", 0),  # no [agents]: no gate, nothing parked is due
+        ("[agents]\n", 7),
+        ("[agents]\nparked_days = 0\n", 0),
+        ("[agents]\nparked_days = 12\n", 12),
+        ("[agents]\nparked_days = 90\n", 90),
+    ],
 )
-def test_s092_13_the_watch_reads_agents_parked_days(ws: ModuleType, table: dict[str, str] | None, days: int) -> None:
-    assert ws.parked_days(table) == days
-    command = ws.triage_command("o/r", parked=days)
-    assert command[4:] == ["--no-cache"] + (["--parked-days", str(days)] if days else [])  # 0 passes no flag, as before
+def test_s092_13_the_watch_reads_agents_parked_days(ws: ModuleType, tmp_path: Path, config: str, days: int) -> None:
+    w = ws.configured(ws.whole(config), tmp_path)
+    assert ws.triage_asked(w).setup.parked_days == days
 
 
 @pytest.mark.parametrize("value", ["-1", "91", "7.5", "true", '"7"'])
-def test_s092_13_the_watch_refuses_a_bad_parked_days_naming_the_key(ws: ModuleType, value: str) -> None:
-    with pytest.raises(ws.Refused, match=r"\[agents\] parked_days must be an integer from 0 to 90"):
-        ws.parked_days({"parked_days": value})
+def test_s092_13_the_watch_refuses_a_bad_parked_days_naming_the_key(ws: ModuleType, tmp_path: Path, value: str) -> None:
+    with pytest.raises(ws.Refused, match=r"\[agents\]:? parked_days must be"):
+        ws.configured(ws.whole(f"[agents]\nparked_days = {value}\n"), tmp_path)
 
 
 # The stand-in gh for a configured --tier 6 run: GraphQL answers triage_state.py's first page
@@ -199,7 +206,10 @@ def tier_6(tmp_path: Path, agents: str, nodes: list[dict[str, Any]]) -> tuple[in
     table is ``agents`` and whose origin/main holds no spec: its exit code and rows"""
     work, _ = origin(tmp_path, {"docs/specs/README.md": "status: approved\n"})
     (work / ".github").mkdir()
-    (work / ".github" / "shipmill.toml").write_text(f"[agents]\n{agents}", encoding="utf-8")
+    (work / ".github" / "shipmill.toml").write_text(
+        f'name = "demo"\nmode = "off"\n[agents]\nprompt = "/t"\n{agents}', encoding="utf-8"
+    )
+    at_origin_head(work)
     fakes = tmp_path / "fakes"
     fakes.mkdir()
     (fakes / "gh").write_text(FAKE_GH.format(python=sys.executable), encoding="utf-8")
@@ -219,7 +229,7 @@ def tier_6(tmp_path: Path, agents: str, nodes: list[dict[str, Any]]) -> tuple[in
     }
     cmd = [sys.executable, str(WATCH), "o/r", "--repo-dir", str(work), "--json", "--tier", "6", "--known", str(known)]
     # a current directory without docs/product.md: triage_state.py's spec 111 reads stay off
-    done = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False, cwd=tmp_path)
+    done = watch_out.watched(subprocess.run(cmd, capture_output=True, text=True, env=env, check=False, cwd=tmp_path))
     assert done.returncode in (0, 1), done.stderr
     # the ISSUES rows: spec 086's chain walk, which the stand-in doesn't answer, adds its CHAIN_UNREADABLE
     rows = [json.loads(r) for r in done.stdout.splitlines()]

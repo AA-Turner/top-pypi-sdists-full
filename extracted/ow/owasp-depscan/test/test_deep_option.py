@@ -7,6 +7,8 @@ of lifecycle analysis used to hand cdxgen a spurious ``--deep``. Every
 generator must normalize the value instead.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from depscan.lib import bom as bom_mod
@@ -73,16 +75,12 @@ def test_cli_generator_passes_deep_for_true_string(monkeypatch, tmp_path):
 
 def test_cli_generator_passes_deep_for_boolean_true(monkeypatch, tmp_path):
     """The depscan server and the blint fallback set deep to a real boolean."""
-    args = _capture_cdxgen_args(
-        monkeypatch, tmp_path, {"project_type": ["dotnet"], "deep": True}
-    )
+    args = _capture_cdxgen_args(monkeypatch, tmp_path, {"project_type": ["dotnet"], "deep": True})
     assert "--deep" in args
 
 
 def test_cli_generator_omits_deep_for_boolean_false(monkeypatch, tmp_path):
-    args = _capture_cdxgen_args(
-        monkeypatch, tmp_path, {"project_type": ["dotnet"], "deep": False}
-    )
+    args = _capture_cdxgen_args(monkeypatch, tmp_path, {"project_type": ["dotnet"], "deep": False})
     assert "--deep" not in args
 
 
@@ -159,3 +157,78 @@ def test_lifecycle_prebuild_omits_deep_build_keeps_it(tmp_path, monkeypatch):
     assert prebuild_invocations, "expected a pre-build lifecycle invocation"
     assert all("--deep" in a for a in build_invocations)
     assert all("--deep" not in a for a in prebuild_invocations)
+
+
+def test_lifecycle_container_stage_is_neither_deep_nor_sliced(tmp_path, monkeypatch):
+    """The container stage lists the image's packages without the deep pass
+    and without atom slices: a deep oci run parses every installed package's
+    source and timed out with no container BOM on dep-scan's own image."""
+    invocations = []
+
+    def fake_exec_tool(args, *a, **k):
+        invocations.append(list(args))
+        return cdxgen_mod.BOMResult(success=True)
+
+    monkeypatch.setattr(cdxgen_mod, "find_cdxgen_cmd", lambda *a, **k: "cdxgen")
+    monkeypatch.setattr(cdxgen_mod, "exec_tool", fake_exec_tool)
+    monkeypatch.setattr(bom_mod, "create_blint_bom", lambda *a, **k: False)
+    monkeypatch.setenv("DEPSCAN_SOURCE_IMAGE", "example/image:tag")
+    options = {
+        "prebuild_bom_file": str(tmp_path / "sbom-prebuild.cdx.json"),
+        "build_bom_file": str(tmp_path / "sbom-build.cdx.json"),
+        "postbuild_bom_file": str(tmp_path / "sbom-postbuild.cdx.json"),
+        "container_bom_file": str(tmp_path / "sbom-container.cdx.json"),
+        "project_type": ["python"],
+        "reachability_analyzer": "SemanticReachability",
+        "profile": "research",
+    }
+    bom_mod.create_lifecycle_boms(cdxgen_mod.CdxgenGenerator, str(tmp_path), options)
+    container = [a for a in invocations if "example/image:tag" in a]
+    build = [a for a in invocations if "build" in a]
+    assert len(container) == 1
+    assert "--deep" not in container[0]
+    assert not any(arg.endswith("-slices-file") for arg in container[0])
+    # The source stages keep their slices.
+    assert any("--reachables-slices-file" in a for a in build)
+
+
+# ---------------------------------------------------------------------------
+# golem and rusi fallbacks
+# ---------------------------------------------------------------------------
+
+
+def _skipped_run(captured):
+    def fake_run(src_dir, report_path, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(skipped=True, success=False, command_output="")
+
+    return fake_run
+
+
+@pytest.mark.parametrize("value, expected", [("false", False), ("true", True), (True, True)])
+def test_golem_fallback_reads_deep_through_deep_enabled(monkeypatch, tmp_path, value, expected):
+    """The string "false" the lifecycle stages pass is not a deep run."""
+    import xbom_lib.golem as golem_mod
+
+    captured = {}
+    monkeypatch.setattr(golem_mod, "run_golem", _skipped_run(captured))
+    options = {"deep": value}
+    assert bom_mod._run_golem_fallback(str(tmp_path), str(tmp_path), options, None, None) is None
+    assert captured["deep"] is expected
+
+
+@pytest.mark.parametrize("deep", [True, "true"])
+def test_rusi_fallback_keeps_the_stable_backend_on_a_deep_run(monkeypatch, tmp_path, deep):
+    """Only ``--backend compiler`` in the [tools.rusi] arguments selects the
+    backend that builds the target; the internal deep option does not."""
+    import xbom_lib.rusi as rusi_mod
+
+    captured = {}
+    monkeypatch.setattr(rusi_mod, "run_rusi", _skipped_run(captured))
+    options = {"deep": deep}
+    assert bom_mod._run_rusi_fallback(str(tmp_path), str(tmp_path), options, None, None) is None
+    assert captured["backend"] == "stable"
+    captured.clear()
+    options = {"deep": deep, "tools": {"rusi": {"args": ["--backend", "compiler"]}}}
+    assert bom_mod._run_rusi_fallback(str(tmp_path), str(tmp_path), options, None, None) is None
+    assert captured["extra_args"] == ["--backend", "compiler"]

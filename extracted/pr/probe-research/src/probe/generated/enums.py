@@ -394,6 +394,8 @@ class BundleInclude(StrEnum):
     """
 
     metrics = 'metrics'
+    page = 'page'
+    opening = 'opening'
 
 
 class BundleKind(StrEnum):
@@ -2249,6 +2251,16 @@ class NoteKind(StrEnum):
     sub_note = 'sub_note'
 
 
+class NoteOrder(StrEnum):
+    """
+    How `GET /v1/notes` runs. `recent`: newest `updated_at` first, one page. `title`: one folder's rows, folders first,
+    then by name, a page at a time.
+    """
+
+    recent = 'recent'
+    title = 'title'
+
+
 class NoteSource(StrEnum):
     hint = 'hint'
     daemon = 'daemon'
@@ -2346,6 +2358,38 @@ class Source1(StrEnum):
     lane = 'lane'
     agent = 'agent'
     human = 'human'
+
+
+class PageSection(StrEnum):
+    """
+    A part of a page that is read again as one. A section says too much rather than too little: a page re-reads it
+    when anything it draws there may have changed.
+    """
+
+    details = 'details'
+    contents = 'contents'
+    metrics = 'metrics'
+    samples = 'samples'
+    files = 'files'
+    lineage = 'lineage'
+    notes = 'notes'
+    summary = 'summary'
+    pins = 'pins'
+    panes = 'panes'
+    charts = 'charts'
+    sessions = 'sessions'
+    plans = 'plans'
+    decisions = 'decisions'
+    access = 'access'
+    sources = 'sources'
+    edits = 'edits'
+    logs = 'logs'
+    compute = 'compute'
+    commands = 'commands'
+    papers = 'papers'
+    members = 'members'
+    workspaces = 'workspaces'
+    account = 'account'
 
 
 class PaneAnchorKind(StrEnum):
@@ -3893,6 +3937,15 @@ class UninstallStatus(StrEnum):
     confirmed = 'confirmed'
     confirmed_with_errors = 'confirmed_with_errors'
     retired_at_once = 'retired_at_once'
+
+
+class UnnamedRunMoment(StrEnum):
+    """
+    Why a run is listed now: it is running, or it ended. The daemon asks for a name once per moment.
+    """
+
+    start = 'start'
+    end = 'end'
 
 
 class UpdateLevel(StrEnum):

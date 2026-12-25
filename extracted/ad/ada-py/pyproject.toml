@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ada-py"
-version = "0.216.1"
+version = "0.216.3"
 license = "GPL-3.0-or-later"
 authors = [
     { name = "Kristoffer H. Andersen", email = "kristoffer_andersen@outlook.com" },
@@ -190,5 +190,8 @@ pythonpath = ["src"]
 # This is meant to stop and catch any unintended hangs
 timeout = 600
 timeout_method = "thread"
+# The stacks of a test that hangs, on the real stderr before the limit above ends the process
+# (pytest-timeout's own dump is lost with an xdist worker's stdout). It dumps only, fails nothing.
+faulthandler_timeout = 540
 addopts = "--basetemp=temp"
 asyncio_mode = "auto"

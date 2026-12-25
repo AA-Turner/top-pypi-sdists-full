@@ -18,21 +18,11 @@ from shipmill import gh_call
 from shipmill.agent_marker import BODY_LIMIT as AGENT_BODY_LIMIT
 from shipmill.agent_marker import ROOM as MARKER_ROOM
 from shipmill.agent_marker import marked
-from shipmill.credit import (
-    CLOSES_QUERY,
-    ISSUE_QUERY,
-    Account,
-    Comment,
-    Commit,
-    Filed,
-    Messages,
-    Person,
-    Pull,
-    Review,
-    closes_of,
-    issue_of,
-)
+from shipmill.domain.gate.pull_change import FileChange, IssueParent, PullChange, RunAttempt, RunJob, SpecIssue
+from shipmill.domain.items.credit import Actor
 from shipmill.errors import ReleaseError
+from shipmill.forge import plan_reads
+from shipmill.forge.credit_reads import actor_of
 from shipmill.label_registry import (
     EXPEDITE,
     FIXED_DATE,
@@ -168,89 +158,12 @@ class Missing(ReleaseError):
     """GitHub has no such record, or no longer has it (HTTP 404 or 410)"""
 
 
-@dataclass(frozen=True, slots=True)
-class FileChange:
-    """A file a pull request changes, as GitHub's pull request files list it: its unified diff
-    hunks in patch, None when GitHub gives none (a binary file, a diff too large), and its
-    added plus deleted lines, None when GitHub's entry gives no count (spec 083)"""
-
-    path: str
-    status: str  # added, removed, modified, renamed, copied, changed
-    patch: str | None = None
-    previous: str | None = None  # a renamed file's old path
-    lines: int | None = None
-
-    @property
-    def paths(self) -> tuple[str, ...]:
-        """The paths the change touches: a rename touches its old path too"""
-        return (self.path,) if self.previous is None else (self.path, self.previous)
-
-
 def _count(*parts: object) -> int | None:
     """The sum of counts GitHub gives, None when one isn't a count from 0, so a change whose
     size can't be read never passes for a small one (spec 083)"""
     if not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in parts):
         return None
     return sum(p for p in parts if isinstance(p, int))
-
-
-@dataclass(frozen=True, slots=True)
-class PullChange:
-    """A pull request's change: the commit it branched from on its base (the merge base, the
-    side its diff is against), its head commit, its files, its labels' names as GitHub
-    spells them (S-030-23), its body, its base repo's owner/name (spec 063), and the number of
-    files GitHub says it changes, None when its answer gives none (spec 083: the files list
-    stops at 3000, so fewer listed than changed is a change that can't be measured)"""
-
-    number: int
-    base: str
-    head: str
-    files: tuple[FileChange, ...]
-    labels: tuple[str, ...] = ()
-    body: str = ""
-    repo: str | None = None
-    changed: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class RunAttempt:
-    """A workflow run as of one attempt: the workflow file it ran (its `path`) and the commit it
-    ran at (spec 063)"""
-
-    run: int
-    attempt: int
-    path: str
-    head_sha: str
-
-
-@dataclass(frozen=True, slots=True)
-class RunJob:
-    """A job of a run's attempt, by the name GitHub shows, with its status and conclusion"""
-
-    name: str
-    status: str
-    conclusion: str | None
-
-    @property
-    def succeeded(self) -> bool:
-        return self.status == "completed" and self.conclusion == "success"
-
-
-@dataclass(frozen=True, slots=True)
-class SpecIssue:
-    """An issue a spec pull request's `Spec for #N` line names, as classify reads it (spec 067).
-    A field GitHub gave no readable value for is None, and counts as not accepted: an issue with
-    no labels read is no accepted opportunity, one with no author or body read no maintainer's
-    (D-62). A GitHub body of null is an empty body, which reads"""
-
-    number: int
-    state: str | None  # open or closed, as GitHub's REST API spells it
-    labels: Labels | None
-    login: str | None  # the author's; None for a deleted account
-    bot: bool | None  # whether the author is a Bot account, such as an App
-    association: str | None  # the author's: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
-    body: str | None
-    kind: Kind = Kind.ISSUE  # S-153-2: pull when the number is a pull request's, not an issue's
 
 
 def spec_issue_of(found: Any, number: int) -> SpecIssue:
@@ -280,18 +193,6 @@ def spec_issue_of(found: Any, number: int) -> SpecIssue:
         body if isinstance(body, str) else None,
         Kind.PULL if "pull_request" in found else Kind.ISSUE,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class IssueParent:
-    """An issue's parent, as GitHub's sub-issues read it (spec 122): its number, its repository
-    as owner/name, its state (open or closed) and labels. A field GitHub gave no readable value
-    for is None, and counts as not accepted"""
-
-    number: int
-    repo: str | None
-    state: str | None
-    labels: Labels | None
 
 
 # The issue's parent through GraphQL's sub-issues field (as intake_state.py's existing_parents reads it)
@@ -341,52 +242,15 @@ GH_PLACEHOLDERS = ("{owner}", "{repo}")  # gh api fills these in from the checko
 GraphqlRunner = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
-def plan_query(comments: str) -> str:
-    """One plan issue with the fields intake_state.py's PLAN_ISSUES reads of each, comments its COMMENTS"""
-    return (
-        "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
-        "issue(number: $number) { number title url state stateReason closedAt createdAt lastEditedAt body "
-        "author { __typename login } authorAssociation labels(first: 100) { pageInfo { hasNextPage } nodes { name } } "
-        f"{comments} }} }} }}"
-    )
-
-
 def read_plan_state(
     run: GraphqlRunner, repo: str, number: int, maintainers: frozenset[str] = frozenset()
 ) -> str | None:
-    """The state product-intake's intake_state.py reads goal-plan issue repo#number in (spec 122):
-    its plan_state rule, the plan's filing read by its gh_filing; None for an issue that is no
-    plan, or a plan closed that reads no row. Read alone, not beside the repo's other plans: the
-    plan's own opener, when a Bot, is the login whose revisions and filed items count (no
-    --bot-login is known here), a relay counts when it names one of maintainers (the base's
-    [agents.roles] maintainer, as the gate passes --role), the plan pair's goal isn't checked
-    against the direction, a hold reads held, and an older plan a newer one of its goal replaces
-    reads as itself. A read intake_state.py stops on stops it"""
-    from shipmill.answer import MARKER, _intake  # answer's imports reach back to this module
-
-    intake = _intake()
-    owner, _, name = repo.partition("/")
+    """The state goal-plan issue repo#number reads (spec 122), None for no plan (`forge.plan_reads`);
+    Missing for an issue the repo doesn't have"""
     try:
-        data = intake.repository(run, plan_query(intake.COMMENTS), {"owner": owner, "name": name, "number": number})
-        issue = data.get("issue")
-        if issue is None:
-            raise Missing(f"no issue {repo}#{number}, which an issue names as its parent")
-        author = issue.get("author") or {}
-        bot = intake.PLANS.login(author) if author.get("__typename") == "Bot" else None
-        if not intake.is_plan(issue, bot):
-            return None
-        intake.complete_plan_comments(run, owner, name, issue)
-        row = intake.plan_state(
-            issue,
-            marker=MARKER,
-            bot_login=bot,
-            filing=intake.gh_filing(repo, bot, run),
-            maintainers=maintainers,
-            holds=intake.unmet,
-        )
-    except SystemExit as exc:  # intake_state.py's fail(), its message already on stderr
-        raise ReleaseError(f"intake_state.py couldn't read plan {repo}#{number}'s state") from exc
-    return None if row is None else str(row.state)
+        return plan_reads.read_plan_state(run, repo, number, maintainers)
+    except plan_reads.NoPlanIssue as exc:
+        raise Missing(str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -1018,25 +882,6 @@ def parse_open_pulls(text: str) -> list[PullRequest]:
     return sorted(pulls, key=lambda p: p.number)
 
 
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's empty tree, the same in every repository
-MESSAGES_PER_QUERY = 100  # commits whose messages one GraphQL query reads (spec 102)
-ZERO_OID = "0" * 40  # updateRefs' afterOid that deletes a ref (S-102-18)
-_SHA = re.compile(r"^[0-9a-f]{40}$")
-_REPOSITORY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name)"  # its fields follow
-
-
-class RefNotMoved(ReleaseError):
-    """GraphQL's updateRefs failed: refused because the tip moved, or failed for another reason"""
-
-
-@dataclass(frozen=True)
-class RefTip:
-    """A ref by its full name and the sha it points to"""
-
-    ref: str
-    sha: str
-
-
 _INSTALL_GH = "install GitHub's CLI, https://cli.github.com"
 GH_MISSING = f"gh not found on PATH; {_INSTALL_GH}"
 
@@ -1200,7 +1045,6 @@ class GhCli:
         self.pause = pause
         self.ledger = ledger
         self._url: str | None = None
-        self._repository_id: str | None = None
 
     def _run(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         # gh reads and writes UTF-8, whatever the locale says; a transient read run once more (#2117)
@@ -1446,6 +1290,10 @@ class GhCli:
         issues = [Issue(int(i["number"]), i["title"], i["body"]) for i in found]
         return sorted(issues, key=lambda i: i.number, reverse=True)
 
+    def text(self, *args: str) -> str:
+        """What gh printed, for a reader of `forge` that takes the gh to run"""
+        return self._gh(*args)
+
     def _api(self, *args: str) -> Any:
         return json.loads(self._gh("api", *args))
 
@@ -1569,49 +1417,6 @@ class GhCli:
         listed = self._gh("api", "--paginate", path, "--jq", ".[]")
         return [json.loads(line) for line in listed.splitlines() if line.strip()]
 
-    def credit_pull(self, number: int) -> Pull:
-        """The pull request's author, title, and body (spec 049)"""
-        return Pull.parse(self._api(f"repos/{{owner}}/{{repo}}/pulls/{number}"))
-
-    def credit_reviews(self, number: int) -> list[Review]:
-        found = self._pages(f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page=100")
-        return [Review.parse(r) for r in found if r["state"] != "PENDING"]  # a draft review isn't one yet
-
-    def credit_commits(self, number: int) -> list[Commit]:
-        return [Commit.parse(c) for c in self._pages(f"repos/{{owner}}/{{repo}}/pulls/{number}/commits?per_page=100")]
-
-    def credit_account(self, login: str) -> Account:
-        return Account.parse(self._api(f"users/{quote(login)}"))
-
-    def credit_messages(self) -> Messages:
-        return Messages.parse(self._api("repos/{owner}/{repo}"))
-
-    def credit_closes(self, number: int) -> list[Filed]:
-        found = self._gh(
-            "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={number}",
-            "-f", f"query={CLOSES_QUERY}",
-        )  # fmt: skip
-        return closes_of(json.loads(found), number)
-
-    def credit_issue(self, number: int) -> Filed | None:
-        found = self._gh(
-            "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={number}",
-            "-f", f"query={ISSUE_QUERY}",
-        )  # fmt: skip
-        return issue_of(json.loads(found), number)
-
-    def credit_comments(self, number: int) -> list[Comment]:
-        found = self._pages(f"repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100")
-        return [Comment.parse(c) for c in found]
-
-    def credit_labelers(self, number: int, label: str) -> list[Person | None]:
-        found = self._pages(f"repos/{{owner}}/{{repo}}/issues/{number}/events?per_page=100")
-        return [
-            None if e["actor"] is None else Person.parse(e["actor"])
-            for e in found
-            if e["event"] == "labeled" and LabelName(str(e["label"]["name"])) == LabelName(label)
-        ]
-
     def item_labels(self, number: int) -> tuple[str, ...]:
         """The names of the labels issue or pull request number carries now (spec 087, Per item)"""
         labels = self._api(f"repos/{{owner}}/{{repo}}/issues/{number}").get("labels")
@@ -1620,7 +1425,7 @@ class GhCli:
             raise ReleaseError(f"gh api of #{number} gave no list of named labels: {labels!r}")
         return tuple(str(x["name"]) for x in labels)
 
-    def label_events(self, number: int) -> tuple[tuple[str, Person | None, bool], ...]:
+    def label_events(self, number: int) -> tuple[tuple[str, Actor | None, bool], ...]:
         """Every `labeled` and `unlabeled` event of issue or pull request number, oldest first as
         GitHub lists them: the label's name, its actor (None when GitHub names none), and whether
         it added the label (spec 087, Per item)"""
@@ -1633,7 +1438,7 @@ class GhCli:
                 raise ReleaseError(f"a {e['event']} event of #{number} names no label: {label!r}")
             if actor is not None and not (isinstance(actor, dict) and isinstance(actor.get("login"), str)):
                 raise ReleaseError(f"a {e['event']} event of #{number} names no actor's login: {actor!r}")
-            person = None if actor is None else Person.parse(actor)
+            person = None if actor is None else actor_of(actor)
             found.append((str(label["name"]), person, e["event"] == "labeled"))
         return tuple(found)
 
@@ -1778,26 +1583,6 @@ class GhCli:
         )  # fmt: skip
         return parse_expedite_outcomes(found)
 
-    def create_commit(self, message: str, parents: Sequence[str]) -> str:
-        """A commit on the empty tree with the message and parents, by `POST git/commits`
-        (spec 102: `POST git/trees` refuses an empty tree, so it is named directly); its sha"""
-        body = json.dumps({"message": message, "tree": EMPTY_TREE, "parents": list(parents)})
-        found = json.loads(
-            self._gh("api", "-X", "POST", "repos/{owner}/{repo}/git/commits", "--input", "-", stdin=body)
-        )
-        return _sha_of(found.get("sha") if isinstance(found, dict) else None, "gh api git/commits")
-
-    def create_ref(self, ref: str, sha: str) -> bool:
-        """Create the ref at the commit by `POST git/refs`; False when GitHub refuses it with
-        422, a ref that exists (spec 102), and any other failure raises naming the ref"""
-        args = ("api", "-X", "POST", "repos/{owner}/{repo}/git/refs", "--input", "-")
-        proc = self._run(*args, stdin=json.dumps({"ref": ref, "sha": sha}))
-        if proc.returncode == 0:
-            return True
-        if re.search(r"\bHTTP 422\b", proc.stderr):
-            return False
-        raise _failure(args, proc.stderr)
-
     def move_branch(self, branch: str, sha: str) -> None:
         # PATCH moves a branch that exists, by force; GitHub answers 422 "Reference does not
         # exist" for one that doesn't yet, which POST then creates
@@ -1809,116 +1594,6 @@ class GhCli:
             raise _failure(patch, proc.stderr)
         post = ("api", "-X", "POST", "repos/{owner}/{repo}/git/refs", "--input", "-")
         self._gh(*post, stdin=json.dumps({"ref": f"refs/heads/{branch}", "sha": sha}))
-
-    def update_ref(self, ref: str, before: str, after: str) -> None:
-        """Move the ref from before to after with GraphQL's `updateRefs`, which refuses a move
-        whose before isn't the tip; RefNotMoved on any failure, since GitHub's refusal is an
-        untyped error (spec 102) the caller reads the ref back to tell apart"""
-        self._update_refs(
-            [{"name": ref, "beforeOid": before, "afterOid": after}], f"moving {ref} from {before} to {after}"
-        )
-
-    def delete_refs(self, tips: Sequence[RefTip]) -> None:
-        """Delete each ref at its tip with one GraphQL `updateRefs`, afterOid all zeros and
-        beforeOid the tip (S-102-18): GitHub applies the batch atomically and refuses it whole
-        when any ref's tip isn't its beforeOid, so a ref moved since its read is never deleted;
-        RefNotMoved on any failure"""
-        if not tips:
-            raise ReleaseError("delete_refs needs at least one ref")
-        updates = [{"name": t.ref, "beforeOid": _sha_of(t.sha, f"{t.ref}'s tip"), "afterOid": ZERO_OID} for t in tips]
-        self._update_refs(updates, f"deleting {', '.join(t.ref for t in tips)}")
-
-    def _update_refs(self, updates: list[dict[str, str]], what: str) -> None:
-        """One GraphQL `updateRefs` of the updates; RefNotMoved naming what on any failure"""
-        mutation = "mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }"
-        variables = {"input": {"repositoryId": self.repository_id(), "refUpdates": updates}}
-        body = json.dumps({"query": mutation, "variables": variables})
-        proc = self._run("api", "graphql", "--input", "-", stdin=body)
-        answer = _json_or_none(proc.stdout)
-        if proc.returncode != 0 or not isinstance(answer, dict) or answer.get("errors"):
-            told = proc.stderr.strip() or proc.stdout.strip()
-            raise RefNotMoved(f"updateRefs {what} failed: {told[:300]}")
-
-    def ref_tip(self, ref: str) -> str:
-        """The sha the ref points to, by REST `GET git/ref/...`; Missing when there is no such ref"""
-        if not ref.startswith("refs/"):
-            raise ReleaseError(f"a ref is read by its full name, refs/...; got {ref!r}")
-        found = self._api("-X", "GET", f"repos/{{owner}}/{{repo}}/git/ref/{ref.removeprefix('refs/')}")
-        target = found.get("object") if isinstance(found, dict) else None
-        return _sha_of(target.get("sha") if isinstance(target, dict) else None, f"gh api git/ref for {ref}")
-
-    def repository_id(self) -> str:
-        """The repository's GraphQL node id, asked of GitHub once"""
-        if self._repository_id is None:
-            found = self.graphql(f"{_REPOSITORY} {{ id }} }}")
-            node = _repository(found)
-            if node is None or not isinstance(node.get("id"), str) or not node["id"]:
-                raise ReleaseError(f"gh api graphql printed no repository id: {str(found)[:300]}")
-            self._repository_id = str(node["id"])
-        return self._repository_id
-
-    def matching_refs(self, prefix: str) -> list[RefTip]:
-        """Every ref under the prefix with its tip, by REST `git/matching-refs`, across its
-        pages (spec 102: GraphQL's `refs(refPrefix:)` lists nothing outside heads and tags)"""
-        if not prefix.startswith("refs/") or not prefix.endswith("/"):
-            raise ReleaseError(f"a ref prefix is refs/.../; got {prefix!r}")
-        where = f"repos/{{owner}}/{{repo}}/git/matching-refs/{prefix.removeprefix('refs/')}?per_page=100"
-        return [_ref_tip(entry, prefix) for entry in self._pages(where)]
-
-    def commit_messages(self, shas: Sequence[str]) -> dict[str, str]:
-        """Each commit's message by its sha, one GraphQL query of aliased `object(oid:)` per
-        MESSAGES_PER_QUERY; an object that isn't a commit has none and is left out, and one
-        GitHub doesn't have is refused"""
-        wanted = list(dict.fromkeys(shas))
-        messages: dict[str, str] = {}
-        for start in range(0, len(wanted), MESSAGES_PER_QUERY):
-            chunk = wanted[start : start + MESSAGES_PER_QUERY]
-            aliases = " ".join(
-                f"c{i}: object(oid: {json.dumps(_sha_of(sha, 'a commit asked'))}) {{ ... on Commit {{ message }} }}"
-                for i, sha in enumerate(chunk)
-            )
-            messages.update(parse_commit_messages(self.graphql(f"{_REPOSITORY} {{ {aliases} }} }}"), chunk))
-        return messages
-
-
-def _repository(found: Any) -> dict[str, Any] | None:
-    """A GraphQL answer's data.repository, None when it has none"""
-    data = found.get("data") if isinstance(found, dict) else None
-    repository = data.get("repository") if isinstance(data, dict) else None
-    return repository if isinstance(repository, dict) else None
-
-
-def _sha_of(value: object, where: str) -> str:
-    if not isinstance(value, str) or not _SHA.match(value):
-        raise ReleaseError(f"{where} gave {value!r}, not a commit sha")
-    return value
-
-
-def _ref_tip(entry: Any, prefix: str) -> RefTip:
-    target = entry.get("object") if isinstance(entry, dict) else None
-    ref = entry.get("ref") if isinstance(entry, dict) else None
-    if not isinstance(ref, str) or not ref.startswith(prefix) or not isinstance(target, dict):
-        raise ReleaseError(f"gh api git/matching-refs printed {str(entry)[:300]}, not a ref under {prefix}")
-    return RefTip(ref, _sha_of(target.get("sha"), f"gh api git/matching-refs for {ref}"))
-
-
-def parse_commit_messages(found: Any, shas: Sequence[str]) -> dict[str, str]:
-    """commit_messages' GraphQL answer for the shas, aliased `c<i>` in order"""
-    repository = _repository(found)
-    if repository is None or found.get("errors"):
-        raise ReleaseError(f"gh api graphql printed no commits: {str(found)[:300]}")
-    messages: dict[str, str] = {}
-    for i, sha in enumerate(shas):
-        node = repository.get(f"c{i}")
-        if not isinstance(node, dict):
-            raise ReleaseError(f"GitHub has no object {sha}")
-        message = node.get("message")
-        if message is None:
-            continue  # not a commit: no message
-        if not isinstance(message, str):
-            raise ReleaseError(f"gh api graphql printed {str(node)[:300]} for {sha}, not a commit's message")
-        messages[sha] = message
-    return messages
 
 
 def parse_expedite_outcomes(found: Any) -> list[Outcome]:

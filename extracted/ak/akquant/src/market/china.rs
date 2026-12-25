@@ -102,7 +102,7 @@ impl MarketModel for ChinaMarket {
     ) -> Option<(Decimal, Decimal)> {
         let ov = self.config.fee_overrides.get(instrument.symbol());
         let multiplier = instrument.multiplier();
-        match instrument.asset_type {
+        match instrument.asset_type() {
             AssetType::Stock => {
                 let config = self.config.stock.as_ref()?;
                 let cfg: Cow<'_, stock::StockConfig> = match ov {
@@ -150,7 +150,7 @@ impl MarketModel for ChinaMarket {
         trade_date: Option<chrono::NaiveDate>,
     ) -> Decimal {
         let ov = self.config.fee_overrides.get(instrument.symbol());
-        match instrument.asset_type {
+        match instrument.asset_type() {
             AssetType::Stock => {
                 if let Some(config) = &self.config.stock {
                     let cfg: Cow<'_, stock::StockConfig> = match ov {
@@ -230,21 +230,11 @@ impl MarketModel for ChinaMarket {
         side: OrderSide,
     ) {
         let symbol = &instrument.symbol();
-        match instrument.asset_type {
-            AssetType::Stock => {
-                stock::update_available_position(
-                    instrument.sellable_after_days(),
+        match instrument.asset_type() {
+            AssetType::Stock | AssetType::Fund => {
+                super::core::update_available_position_by_rule(
                     available_positions,
-                    symbol,
-                    quantity,
-                    side,
-                );
-            }
-            AssetType::Fund => {
-                fund::update_available_position(
-                    instrument.sellable_after_days(),
-                    available_positions,
-                    symbol,
+                    instrument,
                     quantity,
                     side,
                 );
@@ -287,17 +277,10 @@ impl MarketModel for ChinaMarket {
         available_positions: &mut HashMap<String, Decimal>,
         instruments: &HashMap<String, Instrument>,
     ) {
-        for (symbol, quantity) in positions {
-            // sellable_after_days>=1 的标的:持有进入新交易日后全量可卖(T+1)。
-            // T+0(==0)标的的可卖量由 update_available_position 在成交时即时维护,
-            // 此处不覆盖。
-            let releases = instruments
-                .get(symbol)
-                .map(|instr| instr.sellable_after_days() >= 1)
-                .unwrap_or(false);
-            if releases {
-                available_positions.insert(symbol.clone(), *quantity);
-            }
-        }
+        super::core::release_locked_positions_on_day_close(
+            positions,
+            available_positions,
+            instruments,
+        );
     }
 }

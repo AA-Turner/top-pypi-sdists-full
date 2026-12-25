@@ -111,4 +111,85 @@ def _reference(
     return out
 
 
-__all__ = ["sparse_topk_ids"]
+# Default query tokens per tile for block-sparse prefill (e.g. int8 prefill at GQA 8 -> 128 rows).
+DEFAULT_TILE_TOKENS = 16
+# Tile union ratio above which per-row split-K beats block-sparse prefill.
+DEFAULT_UNION_LIMIT = 5.0
+# Prefill calls per layer between union-ratio measurements.
+DEFAULT_SAMPLE_EVERY = 8
+
+
+def tile_union_ratio(ids: torch.Tensor, tile_tokens: int = DEFAULT_TILE_TOKENS) -> torch.Tensor:
+    """Pages a tile's tokens select together over the pages one token selects, as a 0-d float32.
+
+    ``ids`` has shape ``(tokens, k)`` with negative entries denoting padding.
+    """
+    if ids.ndim != 2:
+        raise ValueError(f"ids must be rank 2, got shape {tuple(ids.shape)}")
+    if tile_tokens <= 0:
+        raise ValueError(f"tile_tokens must be positive, got {tile_tokens}")
+    tokens, k = ids.shape
+    if tokens == 0 or k == 0:
+        return torch.zeros((), dtype=torch.float32, device=ids.device)
+    pad = -tokens % tile_tokens
+    if pad:
+        ids = torch.cat([ids, ids.new_full((pad, k), -1)])
+    flat = ids.view(-1, tile_tokens * k).sort(dim=1).values
+    fresh = flat[:, 1:] != flat[:, :-1]
+    union = ((flat[:, 1:] >= 0) & fresh).sum() + (flat[:, 0] >= 0).sum()
+    own = (ids >= 0).sum().clamp(min=1)
+    return (union.float() * tile_tokens / own.float()).reshape(())
+
+
+class UnionValve:
+    """Per-layer gate: whether block-sparse prefill may take a call, from its last tile union.
+
+    Measures the layer's own selection on device every ``every`` calls, copies the scalar ratio to
+    a pinned host buffer without synchronizing, and reads it on subsequent calls.
+    """
+
+    def __init__(
+        self,
+        limit: float = DEFAULT_UNION_LIMIT,
+        every: int = DEFAULT_SAMPLE_EVERY,
+        *,
+        tile_tokens: int = DEFAULT_TILE_TOKENS,
+    ) -> None:
+        if every <= 0:
+            raise ValueError(f"every must be positive, got {every}")
+        if tile_tokens <= 0:
+            raise ValueError(f"tile_tokens must be positive, got {tile_tokens}")
+        self.limit = float(limit)
+        self.every = int(every)
+        self.tile_tokens = int(tile_tokens)
+        self._calls: dict[int, int] = {}
+        self._last: dict[int, torch.Tensor] = {}
+
+    def due(self, layer: int) -> bool:
+        """Whether this call measures its union (and advances the layer's call count)."""
+        n = self._calls.get(layer, 0)
+        self._calls[layer] = n + 1
+        return n % self.every == 0
+
+    def open(self, layer: int) -> bool:
+        """Whether the block-sparse route is open for ``layer``."""
+        last = self._last.get(layer)
+        return last is None or float(last) <= self.limit
+
+    def record(self, layer: int, ids: torch.Tensor) -> None:
+        """Record the tile-union ratio for ``layer`` via an async device-to-host scalar copy."""
+        host = self._last.get(layer)
+        if host is None:
+            host = torch.zeros((), dtype=torch.float32, pin_memory=ids.is_cuda)
+            self._last[layer] = host
+        host.copy_(tile_union_ratio(ids, tile_tokens=self.tile_tokens), non_blocking=True)
+
+
+__all__ = [
+    "DEFAULT_SAMPLE_EVERY",
+    "DEFAULT_TILE_TOKENS",
+    "DEFAULT_UNION_LIMIT",
+    "UnionValve",
+    "sparse_topk_ids",
+    "tile_union_ratio",
+]

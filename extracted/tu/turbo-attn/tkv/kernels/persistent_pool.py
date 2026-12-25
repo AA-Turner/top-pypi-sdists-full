@@ -67,13 +67,10 @@ def persistent_cast(
     device: Any = None,
     fill: Callable[[Any], None] | None = None,
 ) -> Any:
-    """``cache[key] = ...``: built in the persistent pool, or, inside :func:`cast_slab`,
-    planned without allocating and filled straight into a single slab when the block exits.
+    """Cache a persistent cast. Inside ``cast_slab``, defer filling the output until the block exits.
 
-    Pass ``shape``, ``dtype``, ``device``, and ``fill(out)`` for the two-pass form (no
-    default-pool transient inside :func:`cast_slab`, and allocated directly in the persistent
-    pool outside one). The legacy ``build`` form is retained for callers that cannot fill
-    into a pre-allocated view.
+    Supply ``shape``, ``dtype``, ``device`` and ``fill(out)`` to write directly into the slab.
+    Use ``build`` for casts that cannot fill a preallocated view.
     """
     import torch
 
@@ -113,14 +110,7 @@ def persistent_cast(
 
 @contextmanager
 def cast_slab() -> Iterator[None]:
-    """Carve every :func:`persistent_cast` planned inside into ONE persistent allocation per device.
-
-    A per-layer cast of a few MiB allocated on its own takes a 20 MiB segment of the engine's
-    pool, and the last one of a run stays part-empty for the process. Two-pass casts
-    (``fill=``) allocate nothing inside the block and fill straight into their slab views on
-    exit, so no default-pool transient is ever created. Re-entrant: an inner block joins the
-    outer one.
-    """
+    """Group casts into one allocation per device on exit. Nested blocks share the outer slab."""
     global _COLLECT
     if _COLLECT is not None:
         yield

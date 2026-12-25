@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aa-structures
-Version: 4.2.0
+Version: 4.2.1
 Summary: Monitor your EVE Online corporation structures and get alerts on Discord. Built for Alliance Auth.
 Author-email: Erik Kalkoken <erik.kalkoken@gmail.com>
 Requires-Python: >=3.10
@@ -34,7 +34,7 @@ Requires-Dist: redis-simple-mq>=2.1
 Requires-Dist: typing_extensions>=4.4
 Requires-Dist: aa-structuretimers>=3 ; extra == "test"
 Requires-Dist: coverage ; extra == "test"
-Requires-Dist: factory_boy ; extra == "test"
+Requires-Dist: factory_boy>=3.3,<4 ; extra == "test"
 Requires-Dist: markdown ; extra == "test"
 Requires-Dist: pook>=2.2 ; extra == "test"
 Project-URL: Documentation, https://aa-structures.readthedocs.io

@@ -7,10 +7,11 @@ An agent starting a session (MCP `start_session`) may ask for a mode only up to 
 (or the agent's usual one), and never a dangerous one (no asking, or no sandbox) unless the owner allowed
 it (`launch.agents_may_escalate`): otherwise an agent kept to asking could start one that is not."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from muxtower.errors import Forbidden, Invalid
+from muxtower.errors import Conflict, Forbidden, Invalid
 from muxtower.runtimes.spec import PermissionMode, RuntimeConfig
+from muxtower.runtimes.version import at_least
 
 AGENTS_OWN = "agent"  # no flag: the agent's own settings decide
 _CONFIG_FLAGS = ("-c", "--config")
@@ -26,12 +27,18 @@ def find(config: RuntimeConfig, mode: str | None) -> PermissionMode | None:
     return found
 
 
+def trimmed(value: str) -> str:
+    """A model or an effort as given, trimmed; "" where it asks for the agent's own default."""
+    cleaned = value.strip()
+    return "" if cleaned == AGENTS_OWN else cleaned
+
+
 def normalize_model(config: RuntimeConfig, model: str | None, *, headless: bool = False) -> str | None:
     """Validates and normalizes `model`. Returns None when omitted, '' for agent default, or the trimmed id."""
     if model is None:
         return None
-    cleaned = model.strip()
-    if not cleaned or cleaned == AGENTS_OWN:
+    cleaned = trimmed(model)
+    if not cleaned:
         return ""
     if cleaned.startswith("-") or not cleaned.isprintable() or any(ch.isspace() for ch in cleaned):
         raise Invalid(f"invalid model {model!r}")
@@ -44,8 +51,8 @@ def normalize_effort(config: RuntimeConfig, effort: str | None, *, headless: boo
     """Validates and normalizes `effort`. Returns None when omitted, '' for agent default, or a known level id."""
     if effort is None:
         return None
-    cleaned = effort.strip()
-    if not cleaned or cleaned == AGENTS_OWN:
+    cleaned = trimmed(effort)
+    if not cleaned:
         return ""
     if not config.effort_levels or (not headless and not config.effort_args):
         raise Invalid(f"{config.name} does not accept an effort level")
@@ -123,12 +130,40 @@ def launch_args(
 
 
 def mode_of(args: list[str] | None, config: RuntimeConfig) -> str | None:
-    """The permission mode a session was started in, read back from its arguments."""
-    for mode in config.permission_modes:
+    """The permission mode a session was started in, read back from its arguments (longest match first so a
+    multi-flag mode wins over any shorter mode whose flags are a subset, even if an overlay reorders them)."""
+    tokens = args or []
+    for mode in sorted(config.permission_modes, key=lambda m: len(m.args), reverse=True):
         n = len(mode.args)
-        if any((args or [])[i : i + n] == mode.args for i in range(len(args or []) - n + 1)):
+        if n and any(tokens[i : i + n] == mode.args for i in range(len(tokens) - n + 1)):
             return mode.id
     return None
+
+
+def check_mode(
+    config: RuntimeConfig, args: Sequence[str], version: Callable[[], str | None], again: bool = False
+) -> None:
+    """Conflict when `args` start it in a mode that its CLI installed here no longer has (`PermissionMode.gone_in`): it
+    would exit on them, and no other mode is the owner's pick. `version` is asked only for such a mode; not known,
+    its CLI decides. `again`: a session started again keeps the mode it was started in, so there is none to pick."""
+    mode = find(config, mode_of(list(args), config))
+    if (
+        mode is None
+        or mode.gone_in is None
+        or (installed := version()) is None
+        or not at_least(installed, mode.gone_in)
+    ):
+        return
+    others = ", ".join(m.label for m in config.permission_modes if m.gone_in is None and not m.dangerous)
+    then = (
+        f"This session keeps the mode it was started in, so it cannot be started again on this {config.display_label}"
+        if again
+        else f"Pick another mode ({others}), for this session or as the default in Settings › New sessions"
+    )
+    raise Conflict(
+        f"{config.display_label} {installed} removed the permission mode {mode.id!r} ({mode.label}); it is gone since "
+        f"{mode.gone_in}. {then}"
+    )
 
 
 def _rank(config: RuntimeConfig, mode: str | None) -> int:

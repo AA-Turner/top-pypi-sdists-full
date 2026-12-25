@@ -6,6 +6,8 @@ import typing
 import warnings
 
 import QuantConnect
+import QuantConnect.Algorithm
+import QuantConnect.Algorithm.Framework.Selection
 import QuantConnect.Data
 import QuantConnect.Data.Fundamental
 import QuantConnect.Data.Market
@@ -701,6 +703,61 @@ class CryptoCoarseFundamentalUniverse(QuantConnect.Data.UniverseSelection.Crypto
 
     @overload
     def __init__(self, market: str, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings, selector: typing.Callable[[typing.List[QuantConnect.DataSource.CryptoUniverse]], typing.List[QuantConnect.Symbol]]) -> None:
+        ...
+
+
+class CryptoUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.UniverseSelectionModel):
+    """Defines a universe selection model that reads crypto universe data."""
+
+    @overload
+    def __init__(self, market: str, selector: typing.Any, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
+        """
+        Initializes a new instance of the CryptoUniverseSelectionModel class
+        
+        :param market: The target crypto market
+        :param selector: Selects symbols from the provided crypto universe data
+        :param universe_settings: The settings used when adding symbols to the algorithm, specify null to use algorithm.UniverseSettings
+        """
+        ...
+
+    @overload
+    def __init__(self, market: str, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
+        """
+        Initializes a new instance of the CryptoUniverseSelectionModel class
+        
+        :param market: The target crypto market
+        :param universe_settings: The settings used when adding symbols to the algorithm, specify null to use algorithm.UniverseSettings
+        """
+        ...
+
+    @overload
+    def __init__(self, market: str, selector: typing.Callable[[typing.List[QuantConnect.DataSource.CryptoUniverse]], typing.List[QuantConnect.Symbol]], universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
+        """
+        Initializes a new instance of the CryptoUniverseSelectionModel class
+        
+        :param market: The target crypto market
+        :param selector: Selects symbols from the provided crypto universe data
+        :param universe_settings: The settings used when adding symbols to the algorithm, specify null to use algorithm.UniverseSettings
+        """
+        ...
+
+    def create_universes(self, algorithm: QuantConnect.Algorithm.QCAlgorithm) -> typing.Sequence[QuantConnect.Data.UniverseSelection.Universe]:
+        """
+        Creates a new crypto universe using this class's selection function
+        
+        :param algorithm: The algorithm instance to create universes for
+        :returns: The universe defined by this model.
+        """
+        ...
+
+    def select(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, data: typing.List[QuantConnect.DataSource.CryptoUniverse]) -> typing.Sequence[QuantConnect.Symbol]:
+        """
+        Defines the crypto universe selection function
+        
+        :param algorithm: The algorithm instance
+        :param data: The crypto universe data used to perform filtering
+        :returns: An enumerable of symbols passing the filter.
+        """
         ...
 
 

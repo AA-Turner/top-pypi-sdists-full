@@ -792,15 +792,26 @@ class EpisodicManager:
         query: Optional[str] = None,
         keywords: Optional[List[str]] = None,
         suggested_archetype: Optional[str] = None,
-        limit: int = 10
+        limit: int = 10,
+        tenant_id: Optional[str] = None,
+        template_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Retrieve ACE Lessons (Beliefs) filtered by Keywords and Archetype."""
+        """Retrieve ACE Lessons (Beliefs) filtered by Keywords and Archetype.
+
+        All tenants' lessons are in one graph and a lesson does not carry its tenant, its blueprint does:
+        with `tenant_id` only lessons of that tenant's blueprints, with `template_id` only that mission's.
+        """
         cypher_query = """
         MATCH (b:ContextBullet)
         WHERE (
             any(kw IN $keywords WHERE toLower(b.content) CONTAINS toLower(kw))
             OR b.domain = $archetype
         )
+        AND ($tenant_id IS NULL AND $template_id IS NULL OR EXISTS {
+            MATCH (own:MissionBlueprint)-[:EVOLVED_STRATEGY]->(b)
+            WHERE ($tenant_id IS NULL OR own.tenant_id = $tenant_id)
+              AND ($template_id IS NULL OR own.template_id = $template_id)
+        })
         OPTIONAL MATCH (m:MissionBlueprint)-[r:EVOLVED_STRATEGY]->(b)
         WITH b, count(r) AS proven_count, [kw IN $keywords | toLower(kw)] AS lower_kws
         WITH b, proven_count,
@@ -818,7 +829,8 @@ class EpisodicManager:
         try:
             results = await self.graph_client._execute_read_query(
                 cypher_query,
-                {"keywords": keywords or [], "archetype": suggested_archetype, "limit": limit}
+                {"keywords": keywords or [], "archetype": suggested_archetype, "limit": limit,
+                 "tenant_id": tenant_id, "template_id": template_id}
             )
             return [record["lesson"] for record in results if "lesson" in record]
         except Exception as e:

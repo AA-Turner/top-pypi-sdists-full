@@ -71,7 +71,10 @@ size_t dp__mpsk_receiver_steps_at (dp_mpsk_receiver_state_t *state,
  *
  * DTTL decides each rail by its sign: the nearest decision for BPSK and
  * QPSK, so @p m = 2 and @p m = 4 are built with it, and not for 8PSK, so
- * DTTL at @p m = 8 is refused (returns NULL). The detector is packed in the
+ * DTTL at @p m = 8 is refused (returns NULL). At @p m = 2 the DTTL built is
+ * the in-phase one (RATESYNC_TED_DTTL_INPHASE): the carrier loop puts BPSK
+ * on the real rail, and the other rail's noise would only be added. The
+ * detector is packed in the
  * timing loop's state blob as a reject key: a blob from a receiver on the
  * other detector is refused by set_state().
  *
@@ -100,6 +103,28 @@ dp_mpsk_receiver_state_t *dp__mpsk_receiver_create_ted (
     int rrc_span, double bn_carrier, double zeta, double bn_timing,
     double lock_thresh, double init_norm_freq, int differential,
     size_t num_phases, int agc, double bn_agc_ratio, int ted);
+
+/**
+ * @brief Decide the carrier lock on blocks of symbols, for a composer that
+ *        sizes it.
+ *
+ * dp_mpsk_receiver_get_lock() is then the last block's ratio of sums of
+ * `I^2 - Q^2` over `I^2 + Q^2` (carrier_nda_block_step()), and the lock
+ * detector takes one look a block, against the exact threshold at @p pfa
+ * both ways. The default is the EMA of the per-symbol statistic. The length
+ * is a reject key in the state blob. Its one caller is AsyncDsssReceiver
+ * (doppler#4040), so there is no public knob.
+ *
+ * @param state   Must be non-NULL; BPSK only.
+ * @param len     Symbols a block, 2 to CARRIER_NDA_BLOCK_MAX_LEN.
+ * @param pfa     A block's false-alarm rate on noise, in (0, 0.5).
+ * @param n_up    Blocks in a row over it to declare, >= 1.
+ * @param n_down  Blocks in a row under it to drop, >= 1.
+ * @return DP_OK, or DP_ERR_INVALID with nothing changed.
+ */
+int dp__mpsk_receiver_set_block_lock (dp_mpsk_receiver_state_t *state,
+                                      uint32_t len, double pfa, uint32_t n_up,
+                                      uint32_t n_down);
 
 #ifdef __cplusplus
 }

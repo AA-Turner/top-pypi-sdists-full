@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -71,6 +72,15 @@ class InboxClientProtocol(Protocol):
 
     async def list_emails(self, address: str, limit: int = 10) -> list[dict[str, Any]]:
         """The address's newest emails, newest first."""
+        ...
+
+
+class InboxLookupClientProtocol(Protocol):
+    """A client that can look an inbox up (the service client). Optional: without it a fixed
+    inbox is usable only once a step typed it."""
+
+    async def get_inbox(self, name: str) -> dict[str, Any]:
+        """The inbox: its ``type`` is ``fixed`` or ``unique``."""
         ...
 
 
@@ -191,6 +201,15 @@ class InboxSession:
         self._kept: dict[str, dict[str, Email]] = {}  # address → id → email
         self._full: dict[str, bool] = {}
         self._claimed: set[str] = set()
+        # Classic Kane's email step (email_step.py): emails count from when the address was made
+        # (an owned address's createdAt on the service's clock), or for a fixed inbox from this
+        # run's start; each read claims at the service under its own claimedBy; a step that could
+        # not save values reads that email again.
+        self.started_at = format_time(datetime.now(UTC))
+        self._since: dict[str, str] = {}
+        self._run_tag = uuid.uuid4().hex[:6]
+        self._reads = 0
+        self.unfinished: dict[str, dict[str, Any]] = {}  # step id → the email it read
 
     def _accept(self, name: str, answer: dict[str, Any]) -> str:
         if answer.get("ownerId") != self.owner_id and not self.allow_fixed:
@@ -199,6 +218,7 @@ class InboxSession:
         address = answer.get("address") or ""
         if not address:
             raise InboxError(502, f"the inbox service gave no address for inbox {name}")
+        self._since.setdefault(name, (answer.get("ownerId") and answer.get("createdAt")) or self.started_at)
         return address
 
     async def address(self, name: str) -> str:
@@ -237,6 +257,28 @@ class InboxSession:
         """The inboxes this session has an address in, in first-use order."""
         return list(self._addresses)
 
+    async def open_fixed(self, name: str) -> str | None:
+        """The address of inbox ``name`` when it is a fixed inbox this run may use, so a step can
+        read it without typing it first (its one address is the same in every test). None for a
+        unique inbox, one that does not exist, a run that refuses fixed inboxes, or a client that
+        cannot look inboxes up: those are read only after a step typed the address."""
+        known = self.address_of(name)
+        if known is not None:
+            return known
+        get_inbox = getattr(self.client, "get_inbox", None)
+        if not self.allow_fixed or get_inbox is None:
+            return None
+        check_inbox_name(name)
+        try:
+            inbox = await get_inbox(name)
+        except InboxError as err:
+            if err.status == 404:
+                return None
+            raise
+        if inbox.get("type") != "fixed":
+            return None
+        return await self.address(name)
+
     async def unclaimed(self, name: str) -> tuple[list[Email], bool]:
         """The inbox's unclaimed emails, newest first, and whether a list hit the service's cap
         (older emails may then be out of view).
@@ -264,6 +306,15 @@ class InboxSession:
                 return kept[email_id]
         return None
 
+    def since(self, name: str) -> str:
+        """When emails to inbox ``name`` count from (its address must be made)."""
+        return self._since.get(name) or self.started_at
+
+    def claimed_by(self, step_id: str) -> str:
+        """A new claimedBy for one email read of ``step_id``: retries of that read reuse it."""
+        self._reads += 1
+        return f"{step_id}#{self._run_tag}-{self._reads}"
+
     def claim(self, email_id: str) -> None:
         self._claimed.add(email_id)
 
@@ -273,6 +324,12 @@ class InboxSession:
 
     def is_claimed(self, email_id: str) -> bool:
         return email_id in self._claimed
+
+    def claimed_count(self, name: str) -> int:
+        """How many emails listed in inbox ``name`` this run already claimed (earlier reads)."""
+        address = self.address_of(name)
+        kept = self._kept.get(address, {}) if address is not None else {}
+        return sum(1 for email_id in kept if email_id in self._claimed)
 
     async def end(self) -> None:
         """End this run's owner at the service: every address under it, with its emails.

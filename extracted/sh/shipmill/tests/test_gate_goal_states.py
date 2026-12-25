@@ -7,11 +7,12 @@ from types import ModuleType
 import pytest
 
 from shipmill.gate import Action, decide, parse_findings
+from shipmill.state import intake as intake_module
 
+from . import watch_out
 from .test_gate import DAY, NOW, OBSERVE
-from .test_status_plan_waits import BOT, INTAKE_STATE, load
+from .test_status_plan_waits import BOT
 from .test_watch_goal_states import spec106_lines
-from .test_watch_plans import WATCH_STATE
 
 ACTIONS = (
     "GOAL_OVERDUE",
@@ -26,16 +27,16 @@ ACTIONS = (
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load(WATCH_STATE, "watch_state_gate_goal_states")
+    return watch_out
 
 
 @pytest.fixture(scope="module")
 def ist() -> ModuleType:
-    return load(INTAKE_STATE, "intake_state_gate_goal_states")
+    return intake_module
 
 
-def test_s106_26_the_gate_starts_a_session_for_each_spec_106_action(ws: ModuleType, ist: ModuleType) -> None:
-    (row,) = ws.plans_rows(spec106_lines(ist), "o/r", BOT).rows
+def test_s106_26_the_gate_starts_a_session_for_each_spec_106_action(ws: ModuleType) -> None:
+    (row,) = ws.plans_rows(spec106_lines(), "o/r", BOT).rows
     assert {part.split(" ")[0] for part in row.detail.split("; ")} == set(ACTIONS)
     assert set(ACTIONS) <= set(ws.PLANS_ACTION)
     # each action alone makes a PLANS row the gate launches on, whatever the land level (spec 046)

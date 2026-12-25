@@ -476,7 +476,7 @@ class AmazonBestsellersItem(BaseModel):
     reviews_count: int | None = Field(
         default=None,
         alias="reviewsCount",
-        description="Number of customer reviews; 0 when none.",
+        description="Number of customer ratings Amazon shows beside the stars. Left out when the serving source could not read it, as on books and Kindle lists.",
     )
     title: str = Field(
         description="Product title. Populated whenever the provider has data for the entity."

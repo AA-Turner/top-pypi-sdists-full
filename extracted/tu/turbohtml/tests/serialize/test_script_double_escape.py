@@ -227,11 +227,11 @@ def test_script_data_after_a_markup_child_is_read_with_it(
         pytest.param(Element("script", children=[Text("<!--<script>"), Element("i")]), id="markup"),
     ],
 )
-def test_script_nested_in_a_raw_text_element_adds_no_end_tag(nested: Element, write: Callable[[Node], str]) -> None:
+def test_script_nested_in_a_raw_text_element_stays_one_script(nested: Element, write: Callable[[Node], str]) -> None:
     outer: Final[Element] = Element("script", children=[Element("b", children=[nested]), Text("x<img src=x>")])
-    output: Final[str] = write(outer)
-    assert "</script></script>" not in output
-    assert parse(output).select("img") == []
+    reparsed: Final[Document] = parse(write(outer))
+    assert len(reparsed.select("script")) == 1
+    assert reparsed.select("img") == []
 
 
 @pytest.mark.parametrize(
@@ -239,17 +239,18 @@ def test_script_nested_in_a_raw_text_element_adds_no_end_tag(nested: Element, wr
     [
         pytest.param(
             Element("script", children=[Text("<!--<script>")]),
-            "<html><head></head><body><plaintext>a<script><!--<script>",
+            "<html><head></head><body><plaintext>a</plaintext><script><!--<script></script></script></body></html>",
             id="text",
         ),
         pytest.param(
             Element("script", children=[Text("<!--<script>"), Element("i")]),
-            "<html><head></head><body><plaintext>a<script><!--<script><i>",
+            "<html><head></head><body><plaintext>a</plaintext><script><!--<script><i></i>"
+            "</script></script></body></html>",
             id="markup",
         ),
     ],
 )
-def test_script_after_a_parsed_plaintext_gets_no_end_tag(script: Element, expected: str) -> None:
+def test_script_after_a_parsed_plaintext_gets_end_tags(script: Element, expected: str) -> None:
     doc: Final[Document] = parse("<plaintext>a", source_locations=True)
     body: Final[Element | None] = doc.select_one("body")
     assert body is not None

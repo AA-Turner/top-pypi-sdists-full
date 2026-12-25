@@ -7,6 +7,8 @@ needs, and gets the artifact back. Point a control plane at it with
 
 Env:
     EXUVIA_EXECUTOR_TOKEN  required bearer token (strongly recommended off-box)
+    EXUVIA_EXECUTOR_POOL   the isolated worker pool this is in (isolation.py), if
+                           any: it takes only that pool's runs, and needs a token
     EXUVIA_EXECUTOR_DIR    scratch dir for bundles/runs (default: system temp)
     EXUVIA_MAX_PARALLEL    concurrent node runs (default 4)
     EXUVIA_CHUNK_TTL_DAYS  days a cached input chunk is kept unused (default 7)
@@ -38,8 +40,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from . import __version__, envvars
 from .envvars import EnvError
-from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
+from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
+from .source_files import STORED_NAME
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
@@ -59,6 +62,9 @@ def _timeout(value: Any) -> float | None:
 
 def create_executor_app() -> FastAPI:
     token = os.environ.get("EXUVIA_EXECUTOR_TOKEN")
+    pool = os.environ.get("EXUVIA_EXECUTOR_POOL", "").strip() or None
+    if pool and not token:
+        raise SystemExit("EXUVIA_EXECUTOR_POOL needs EXUVIA_EXECUTOR_TOKEN: only the hub may use an isolated pool")
     workers = int(os.environ.get("EXUVIA_MAX_PARALLEL", "4"))
     base = Path(os.environ.get("EXUVIA_EXECUTOR_DIR") or Path(tempfile.gettempdir()) / "exuvia-executor")
     bundles, runs, chunks = base / "bundles", base / "runs", base / "chunks"
@@ -79,11 +85,12 @@ def create_executor_app() -> FastAPI:
     app = FastAPI(title="exuvia executor", lifespan=lifespan)
 
     def auth(request: Request) -> None:
-        if not token:
-            return
-        got = request.headers.get("authorization", "")
-        if not hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
-            raise HTTPException(401, "bad or missing bearer token")
+        if token:
+            got = request.headers.get("authorization", "")
+            if not hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
+                raise HTTPException(401, "bad or missing bearer token")
+        if request.headers.get(POOL_HEADER) != pool:
+            raise HTTPException(409, f"this executor is in {f'the pool {pool}' if pool else 'no pool'}: not for this run")
 
     runs_base = runs.resolve()
     chunks_base = chunks.resolve()
@@ -128,7 +135,7 @@ def create_executor_app() -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
-        return {"ok": True, "version": __version__, "workers": workers, "auth": bool(token), "chunks": True}
+        return {"ok": True, "version": __version__, "workers": workers, "auth": bool(token), "chunks": True, "pool": pool}
 
     @app.post("/v1/chunks/missing", dependencies=[Depends(auth)])
     async def missing_chunks(request: Request) -> dict[str, Any]:
@@ -337,7 +344,7 @@ def create_executor_app() -> FastAPI:
         async def work() -> None:
             async with slots:
                 res = await asyncio.to_thread(execute)
-            results[run_id] = {"path": res.artifact_path}
+            results[run_id] = {"path": res.artifact_path, "out": req.out_dir, "files": res.source_files or []}
             out = {k: v for k, v in res.__dict__.items() if k != "artifact_path"}
             await queue.put(json.dumps({"type": "result", "result": out}) + "\n")
             await queue.put(None)
@@ -372,6 +379,18 @@ def create_executor_app() -> FastAPI:
                 media_type="application/octet-stream",
                 headers={"X-Exuvia-Format": "manifest-bundle"},
             )
+        return FileResponse(path, media_type="application/octet-stream")
+
+    @app.get("/v1/runs/{run_id}/files/{name}", dependencies=[Depends(auth)])
+    def attached(run_id: str, name: str) -> FileResponse:
+        """A file the node attached (exuvia.attach_file), by its ``local_name``."""
+        run_dir(run_id)
+        ran = results.get(run_id) or {"files": []}
+        names = [sf.get("local_name") for sf in ran["files"] if isinstance(sf, dict)]
+        kept = next((n for n in names if n == name and STORED_NAME.fullmatch(n)), None)
+        path = ran["out"] / "files" / kept if kept else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no such file for this run")
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])

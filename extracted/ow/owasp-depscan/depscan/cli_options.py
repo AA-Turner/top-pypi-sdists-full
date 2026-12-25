@@ -1,4 +1,3 @@
-import argparse
 import os
 
 from analysis_lib.config import SUPPORTED_BOM_PROFILES
@@ -6,30 +5,10 @@ from analysis_lib.config import SUPPORTED_BOM_PROFILES
 from depscan import get_version
 from depscan.lib import tomlparse
 
-# CycloneDX spec versions depscan can request from cdxgen. Mirrors cdxgen's
-# --spec-version choices. Defaults to 1.6 because Dependency-Track and several
-# other consumers do not yet support 1.7.
-SUPPORTED_SPEC_VERSIONS = ("1.4", "1.5", "1.6", "1.7", "2.0")
-DEFAULT_SPEC_VERSION = "1.6"
-
-
-def validate_spec_version(value):
-    """Validate/normalize a CycloneDX spec version like cdxgen does.
-
-    Accepts numeric or string forms (e.g. ``1.6``, ``"1.6"``, ``2``) and
-    returns the canonical ``major.minor`` string. Raises
-    ``argparse.ArgumentTypeError`` for anything outside the supported set.
-    """
-    try:
-        canonical = f"{float(str(value).strip()):.1f}"
-    except (TypeError, ValueError):
-        canonical = None
-    if canonical not in SUPPORTED_SPEC_VERSIONS:
-        raise argparse.ArgumentTypeError(
-            f"Invalid CycloneDX spec version '{value}'. "
-            f"Supported versions: {', '.join(SUPPORTED_SPEC_VERSIONS)}."
-        )
-    return canonical
+# The CycloneDX version dep-scan writes: the VDR and the VEX documents are
+# 1.7, and nothing downgrades them. A consumer that needs an older version
+# converts with cdx-convert.
+DEFAULT_SPEC_VERSION = "1.7"
 
 
 def build_parser():
@@ -85,6 +64,7 @@ def build_parser():
     parser.add_argument(
         "--lifecycle",
         choices=("pre-build", "build", "post-build"),
+        action=tomlparse.ListOption,
         nargs="+",
         type=str,
         dest="lifecycles",
@@ -101,6 +81,7 @@ def build_parser():
             "instrumentation",
             "filename",
         ),
+        action=tomlparse.ListOption,
         nargs="+",
         type=str,
         dest="techniques",
@@ -143,43 +124,50 @@ def build_parser():
         help="Reachability analyzer to use. Default FrameworkReachability.",
     )
     parser.add_argument(
-        "--rust-analyzer-backend",
-        choices=("stable", "compiler"),
-        default=os.getenv("DEPSCAN_RUSI_BACKEND", "stable"),
-        dest="rust_analyzer_backend",
-        help="rusi (Rust Source Inspector) backend for Rust reachability. "
-        "``stable`` (default) is syn-based parsing with no cargo/rustc build "
-        "and is safe on untrusted repos. ``compiler`` embeds nightly rustc "
-        "and builds the target for higher fidelity -- only use on trusted "
-        "input (see rusi THREAT_MODEL). Implied by --deep for Rust projects. "
-        "Set DEPSCAN_RUSI_BINARY to point at a non-PATH rusi binary.",
+        "--export-evidence-jsonl",
+        action="store_true",
+        default=False,
+        dest="export_evidence_jsonl",
+        help="Also write the evidence records as evidence.jsonl (an export "
+        "format; the scan reads and writes the SQLite store evidence.db). "
+        "The same export is available after the scan with "
+        "`depscan store export`.",
     )
     parser.add_argument(
-        "--go-analyzer-network",
-        choices=("auto", "offline"),
-        default=os.getenv("DEPSCAN_GO_ANALYZER_NETWORK", "auto"),
-        dest="go_analyzer_network",
-        help="Network mode for golem (Go Source Inspector) reachability. "
-        "``auto`` (default) allows golem's package loader to download missing "
-        "modules per the user's Go env (GOFLAGS=-mod=readonly is still set to "
-        "prevent go.mod rewrites). ``offline`` sets GOPROXY=off to forbid all "
-        "downloads -- requires a warm module cache (GOMODCACHE). "
-        "Set DEPSCAN_GOLEM_BINARY to point at a non-PATH golem binary.",
+        "--exploitability-rules",
+        default=None,
+        dest="exploitability_rules",
+        help="Path to a replacement exploitability rule table (YAML), validated "
+        "against the depscan-exploitability-rules schema before the scan "
+        "starts; an invalid file is a usage error. Default: the bundled "
+        "table, analysis_lib/data/exploitability_rules.yaml.",
     )
     parser.add_argument(
-        "--dotnet-analyzer-mode",
-        choices=("source", "assembly", "auto"),
-        default=os.getenv("DEPSCAN_DOTNET_ANALYZER_MODE", "auto"),
-        dest="dotnet_analyzer_mode",
-        help="dosai (Dotnet Source and Assembly Inspector) analysis mode for "
-        ".NET reachability. ``auto`` (default) inspects source when a source "
-        "tree is present and falls back to assembly inspection for bin/.nupkg-"
-        "only inputs. ``source`` forces Roslyn-based C#/VB/F#/R source "
-        "inspection; ``assembly`` forces Reflection-based .dll/.exe inspection. "
-        "Pattern packs default to ``all``. dosai requires a .NET runtime (or a "
-        "self-contained ``-full`` binary). Set DOSAI_CMD to point at a non-PATH "
-        "dosai binary. dep-scan does NOT run ``dotnet restore``; a restored tree "
-        "yields the best versioned NuGet purls.",
+        "--focus-rules",
+        default=None,
+        dest="focus_rules",
+        help="Path to a replacement focus rule table (YAML), validated "
+        "against the depscan-focus-rules schema before the scan starts; "
+        "an invalid file is a usage error. Default: the bundled table, "
+        "analysis_lib/data/focus_rules.yaml.",
+    )
+    parser.add_argument(
+        "--focus-limit",
+        type=int,
+        default=None,
+        dest="focus_limit",
+        help="Maximum number of findings in the focus set (5 to 12; default "
+        "10 or the limit set by the focus rule table).",
+    )
+    parser.add_argument(
+        "--level",
+        type=int,
+        choices=(0, 1, 2, 3),
+        default=1,
+        dest="report_level",
+        help="Console report detail level: 0 verdict only, 1 adds the focus set, "
+        "remedy clusters and coverage panel (default), 2 restores the full "
+        "per-category tables, 3 adds evidence ids and focus rule rows.",
     )
     parser.add_argument(
         "--no-suggest",
@@ -193,7 +181,66 @@ def build_parser():
         action="store_true",
         default=os.getenv("ENABLE_OSS_RISK", "") in ("true", "1"),
         dest="risk_audit",
-        help="Perform package risk audit (slow operation). Supported for npm, pypi, and cargo.",
+        help="Run the supply-chain audit through cdx-audit (the supply-chain check sets this).",
+    )
+    parser.add_argument(
+        "--memory-safety-deps",
+        action="store_true",
+        default=False,
+        dest="memory_safety_deps",
+        help="With the memory-safety check, also run atom memory-safety on the "
+        "installed dependency directories that carry C or C++ sources, one budget "
+        "per package. Nothing is installed to get here: the packages come from "
+        "cdxgen's occurrence evidence, and a tree without installs reports its "
+        "native dependencies as not assessed.",
+    )
+    parser.add_argument(
+        "--memory-safety-min-confidence",
+        default="medium",
+        choices=("high", "medium", "low"),
+        dest="memory_safety_min_confidence",
+        help="Drop memory-safety findings below this confidence (default: medium).",
+    )
+    parser.add_argument(
+        "--memory-external-paths",
+        dest="memory_external_paths",
+        help="Regular expression of vendored input paths atom marks as external "
+        "beside the directories the BOM already names (passed to atom as "
+        "--external-paths).",
+    )
+    parser.add_argument(
+        "--memory-api-config",
+        dest="memory_api_config",
+        help="Path to a memory-apis.json declaring in-house allocation and copy "
+        "wrappers (passed to atom as --memory-api-config; its digest is recorded "
+        "in the manifest).",
+    )
+    parser.add_argument(
+        "--memory-api-profiles",
+        default="auto",
+        dest="memory_api_profiles",
+        help="Which declared memory-API library profiles the memory-safety overlay "
+        "applies: auto selects per translation unit, none turns profiles off, or a "
+        "comma list forces exactly those (default: auto).",
+    )
+    parser.add_argument(
+        "--c-build-contexts",
+        default="first",
+        choices=("first", "all"),
+        dest="c_build_contexts",
+        help="With a compilation database that compiles one file more than once, "
+        "analyse the first entry's build context (first, the default) or every "
+        "distinct one (all, at a multiplied cost).",
+    )
+    parser.add_argument(
+        "--memory-safety-configure",
+        action="store_true",
+        default=os.getenv("DEPSCAN_MEMORY_SAFETY_CONFIGURE", "") in ("true", "1"),
+        dest="memory_safety_configure",
+        help="Allow running CMake to export a compilation database when the project "
+        "carries none. Off by default: the default scan never runs a configure step "
+        "in the scanned project. Accepted from the command line and "
+        "DEPSCAN_MEMORY_SAFETY_CONFIGURE only, never from a depscan.toml.",
     )
     parser.add_argument(
         "--fail-on-error",
@@ -206,37 +253,88 @@ def build_parser():
         "reports, empty slices, and empty package lists.",
     )
     parser.add_argument(
+        "--install-deps",
+        action="store_true",
+        default=False,
+        dest="install_deps",
+        help="Let cdxgen run the package managers and build tools that install "
+        "dependencies. Off by default, so a scan leaves the tree it reads unchanged.",
+    )
+    parser.add_argument(
+        "--include-fixtures",
+        action="store_true",
+        default=False,
+        dest="include_fixtures",
+        help="Scan the fixture projects (test, tests, __tests__, fixtures, testdata, "
+        "*-repotest and pytest test paths) instead of only listing them.",
+    )
+    parser.add_argument(
         "--cdxgen-args",
         default=os.getenv("CDXGEN_ARGS"),
         dest="cdxgen_args",
         help="Additional arguments to pass to cdxgen",
     )
     parser.add_argument(
-        "--spec-version",
-        type=validate_spec_version,
-        default=validate_spec_version(os.getenv("CDX_SPEC_VERSION", DEFAULT_SPEC_VERSION)),
-        dest="spec_version",
-        help="CycloneDX specification version to request from cdxgen. "
-        f"Choices: {', '.join(SUPPORTED_SPEC_VERSIONS)}. Defaults to "
-        f"{DEFAULT_SPEC_VERSION} (1.7 is not yet supported by Dependency-Track "
-        "and some other consumers).",
-    )
-    parser.add_argument(
         "--private-ns",
         dest="private_ns",
         default=os.getenv("PKG_PRIVATE_NAMESPACE"),
-        help="Private namespace to use while performing oss risk audit. "
-        "Private packages should not be available in public registries "
-        "by default. Comma separated values accepted.",
+        help="Deprecated: use --internal-package-prefix. Private package namespaces or "
+        "name prefixes, comma separated, treated as internal names. They are sent to "
+        "public registries only with --probe-public-registries-for-internal.",
+    )
+    parser.add_argument(
+        "--probe-public-registries-for-internal",
+        action="store_true",
+        default=False,
+        dest="probe_public_registries_for_internal",
+        help="Ask registry.npmjs.org, pypi.org and crates.io whether they hold the names "
+        "given with --private-ns or as internal patterns, and report the ones they do "
+        "(dependency confusion). Those names leave your network. Needs the supply-chain "
+        "check.",
+    )
+    parser.add_argument(
+        "--internal-package-prefix",
+        action=tomlparse.RepeatableOption,
+        default=None,
+        dest="internal_package_prefix",
+        metavar="PATTERN",
+        help="Package names that are internal, such as @acme/, pkg:maven/com.acme or acme-*. "
+        "Repeat the option or separate patterns with commas. These add to "
+        "CDXGEN_INTERNAL_PACKAGE_PREFIX and to depscan.toml.",
+    )
+    parser.add_argument(
+        "--internal-package-prefix-file",
+        action=tomlparse.RepeatableOption,
+        default=None,
+        dest="internal_package_prefix_file",
+        metavar="FILE",
+        help="File with one internal package pattern per line. Repeat the option for "
+        "several files. These add to CDXGEN_INTERNAL_PACKAGE_PREFIX_FILE and to "
+        "depscan.toml.",
     )
     parser.add_argument(
         "-t",
         "--type",
+        action=tomlparse.ListOption,
         nargs="+",
         type=str,
         dest="project_type",
         default=os.getenv("DEPSCAN_PROJECT_TYPE", "universal").split(","),
-        help="Override project types if auto-detection is incorrect. Multiple values supported.",
+        help="Override project types if auto-detection is incorrect. Multiple values "
+        "supported, and repeating the option adds to them.",
+    )
+    parser.add_argument(
+        "--exclude-types",
+        action=tomlparse.ListOption,
+        nargs="+",
+        type=str,
+        dest="exclude_types",
+        default=[],
+        help="Project types dropped from the detected list before any stage "
+        "runs, so no inventory or scan runs for them (an excluded os or "
+        "docker type stops the OS and container scans), and passed to cdxgen "
+        "as repeated --exclude-type arguments so the BOM contents are "
+        "filtered the same way.",
     )
     bom_group = parser.add_mutually_exclusive_group(required=False)
     bom_group.add_argument(
@@ -270,14 +368,6 @@ def build_parser():
         default="rendered.report",
         dest="report_name",
         help="Filename of the custom report written to the --reports-dir",
-    )
-    parser.add_argument(
-        "--deep",
-        action="store_true",
-        default=False,
-        dest="deep_scan",
-        help="Perform deep scan by passing this --deep argument to cdxgen. "
-        "Useful while scanning docker images and OS packages.",
     )
     parser.add_argument(
         "--fuzzy-search",
@@ -320,51 +410,78 @@ def build_parser():
     )
     vdb_group = parser.add_argument_group(
         "vulnerability database selection",
-        "Select which published vdb image the scan downloads. These can also be "
-        'persisted in the depscan config file (e.g. vdb_scope = "app"). An '
+        "Select which published vdb database the scan downloads. These can also be "
+        'persisted in the depscan config file (e.g. vdb_flavor = "app-only"). An '
         "explicit VDB_DATABASE_URL env pin always wins. The dedicated "
-        "`depscan-vdb` command shares the same options for pre-fetching.",
+        "`depscan vdb download` command shares the same options for pre-fetching.",
+    )
+    vdb_group.add_argument(
+        "--vdb-flavor",
+        choices=(
+            "full",
+            "full-extended",
+            "full-2y",
+            "full-2y-extended",
+            "full-10y",
+            "full-10y-extended",
+            "app-only",
+            "app-extended",
+            "app-2y",
+            "app-2y-extended",
+            "app-10y",
+            "app-10y-extended",
+        ),
+        default=None,
+        dest="vdb_flavor",
+        help="Which published database flavor to use: 'full' (app+OS, NVD "
+        "2020+) or 'app-only' (application ecosystems, NVD 2020+), each with "
+        "a '-2y' (NVD 2024+, smaller) and '-10y' (NVD 2016+) variant, and "
+        "an '-extended' form of all three that adds the metadata tables for "
+        "severity, text, alias, reference, symbol and date search "
+        "(full-extended, app-extended, full-2y-extended, ...). Default: full.",
     )
     vdb_group.add_argument(
         "--vdb-scope",
         choices=("app", "app+os"),
         default=None,
         dest="vdb_scope",
-        help="Database scope. 'app' carries only application vulnerabilities; "
-        "'app+os' adds OS distro data. Default: app+os.",
+        help="Deprecated alias for --vdb-flavor: 'app' maps to app-only and "
+        "'app+os' to full, or to their 2y, 10y or -extended flavor with the "
+        "other deprecated options. Default: app+os.",
     )
     vdb_group.add_argument(
         "--vdb-time",
         choices=("2y", "default", "10y"),
         default=None,
         dest="vdb_time",
-        help="Time window. '2y' covers 2024+, 'default' covers 2020+, '10y' "
-        "covers 2016+. Default: default.",
+        help="Deprecated alias for --vdb-flavor: '2y' selects the two-year "
+        "and '10y' the 10-year flavor of the chosen scope. Default: default.",
     )
     vdb_group.add_argument(
         "--vdb-extended",
         action="store_true",
         default=None,
         dest="vdb_extended",
-        help="Download the extended variant with metadata tables populated "
-        "(needed for severity, text, alias, reference, symbol, and date search). "
-        "Auto-selected when --severity is set.",
+        help="Deprecated alias selecting the -extended (metadata) flavor of "
+        "the chosen scope and window, needed for severity, text, alias, reference, "
+        "symbol, and date search. Auto-selected when --severity is set.",
     )
     vdb_group.add_argument(
         "--vdb-compression",
         choices=("xz", "zst"),
         default=None,
         dest="vdb_compression",
-        help="Compression format. 'xz' (tar.xz) is smaller; 'zst' (zstd) is "
-        "faster to decompress. Default: xz.",
+        help="Compression format. 'xz' (tar.xz) always works; 'zst' (zstd) is "
+        "faster to decompress but needs a zstd decompressor. Default: xz.",
     )
     vdb_group.add_argument(
         "--vdb-distro",
         choices=("alpine", "debian", "redhat", "alma", "rocky", "ubuntu"),
         default=None,
         dest="vdb_distro",
-        help="Use a distro-only database. Mutually exclusive with the scope, "
-        "time, and extended options.",
+        help="Rejected: vdb 7 publishes no per-distro complete database. Pass "
+        "--vdb-flavor full and scan the distro packages, or fetch type shards "
+        "with `depscan vdb download`.",
     )
     vdb_group.add_argument(
         "--vdb-image",
@@ -372,6 +489,17 @@ def build_parser():
         dest="vdb_image",
         help="Override the vdb image URL verbatim (bypasses the resolver). "
         "Equivalent to setting VDB_DATABASE_URL.",
+    )
+    vdb_group.add_argument(
+        "--vdb-offline",
+        action="store_true",
+        default=False,
+        dest="vdb_offline",
+        help="Use the local vulnerability database as it is: the freshness "
+        "check, the download and the image marker are all skipped, and shard "
+        "mode (VDB_USE_SHARDS) is ignored so the local complete database is "
+        "read as it is. A missing or empty database still stops the scan with "
+        "an error instead of answering with zero findings.",
     )
     parser.add_argument(
         "--no-universal",
@@ -410,6 +538,7 @@ def build_parser():
     )
     parser.add_argument(
         "--server-allowed-hosts",
+        action=tomlparse.ListOption,
         nargs="*",
         help="List of allowed hostnames or IPs that can access the server (e.g., 'localhost 192.168.1.10'). If unspecified, no host allowlist is enforced.",
         default=None,
@@ -417,6 +546,7 @@ def build_parser():
 
     parser.add_argument(
         "--server-allowed-paths",
+        action=tomlparse.ListOption,
         nargs="*",
         help="List of allowed filesystem paths that can be scanned by the server. Restricts `path` parameter in /scan requests.",
         default=None,
@@ -476,4 +606,7 @@ def build_parser():
         action="version",
         version="%(prog)s " + get_version(),
     )
+    # The [tools.<name>] and [crypto] tables of depscan.toml have no command
+    # line form; tomlparse fills these in from the config file.
+    parser.set_defaults(tools=None, crypto=None)
     return parser

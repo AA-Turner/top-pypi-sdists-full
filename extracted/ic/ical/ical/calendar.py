@@ -3,48 +3,46 @@
 from __future__ import annotations
 
 import datetime
-import itertools
 import logging
-from typing import Optional, Any
-import zoneinfo
+from typing import Any, Self
 
-from pydantic import Field, field_serializer, model_validator
+from pydantic import (
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
-from ical.types.data_types import serialize_field
-
-from .component import ComponentModel
+from .component import ComponentModel, validate_component_list
 from .event import Event
+from .exceptions import CalendarParseError
 from .freebusy import FreeBusy
 from .journal import Journal
-from .types.date_time import TZID, DATETIME_REGEX
-from .types import ExtraProperty, Uri, Image
-from .parsing.property import ParsedProperty, ParsedPropertyParameter
+from .parse_context import get_parse_context, with_timezones
+from .types import ExtraComponent, ExtraProperty, Uri, Image
+from .parsing.property import ParsedProperty
 from .timeline import Timeline, calendar_timeline
-from .timezone import Timezone, TimezoneModel, IcsTimezoneInfo
+from .timezone import Timezone, TimezoneModel, build_tzinfos
 from .todo import Todo
 from .util import local_timezone, prodid_factory
+from .recurrence import normalize_recurrence_ids
 from .tzif import timezoneinfo
-from .compat import timezone_compat
 
 
 _LOGGER = logging.getLogger(__name__)
 
 _VERSION = "2.0"
 
-# Components that may contain TZID objects
-_TZID_COMPONENTS = ["vevent", "vtodo", "vjournal", "vfreebusy"]
-
-# Properties that may hold DATE-TIME values subject to X-WR-TIMEZONE promotion
-_DATETIME_PROPERTIES = {
-    "dtstart",
-    "dtend",
-    "due",
-    "exdate",
-    "rdate",
-    "recurrence-id",
-}
-
 __all__ = ["Calendar"]
+
+_COMPONENT_FIELD_MODELS: dict[str, tuple[type[ComponentModel], str]] = {
+    "events": (Event, "VEVENT"),
+    "todos": (Todo, "VTODO"),
+    "journal": (Journal, "VJOURNAL"),
+    "freebusy": (FreeBusy, "VFREEBUSY"),
+}
+_COMPONENT_KEYS = ("vtimezone", "vevent", "vtodo", "vjournal", "vfreebusy")
 
 
 class Calendar(ComponentModel):
@@ -64,11 +62,11 @@ class Calendar(ComponentModel):
             print(event.summary)
     """
 
-    calscale: Optional[str] = None
-    method: Optional[str] = None
+    calscale: str | None = None
+    method: str | None = None
     prodid: str = Field(default_factory=lambda: prodid_factory())
     version: str = Field(default_factory=lambda: _VERSION)
-    x_wr_timezone: Optional[str] = Field(alias="x-wr-timezone", default=None)
+    x_wr_timezone: str | None = Field(alias="x-wr-timezone", default=None)
     """Specifies the default timezone for the calendar."""
 
     # RFC 7986 Section 4 calendar properties
@@ -78,29 +76,27 @@ class Calendar(ComponentModel):
     description: list[str] = Field(default_factory=list)
     """Specifies the description of the calendar. Can be specified multiple times in different languages."""
 
-    uid: Optional[str] = None
+    uid: str | None = None
     """A globally unique identifier for the calendar component."""
 
-    last_modified: Optional[datetime.datetime] = Field(
-        alias="last-modified", default=None
-    )
+    last_modified: datetime.datetime | None = Field(alias="last-modified", default=None)
     """Specifies the date and time that the calendar metadata was last updated."""
 
-    url: Optional[Uri] = None
+    url: Uri | None = None
     """Specifies a URL where the calendar can be retrieved or viewed."""
 
     categories: list[str] = Field(default_factory=list)
     """Specifies category keywords/labels associated with the calendar."""
 
-    refresh_interval: Optional[datetime.timedelta] = Field(
+    refresh_interval: datetime.timedelta | None = Field(
         alias="refresh-interval", default=None
     )
     """Specifies a suggested minimum time interval for a client to wait before pulling updates from the calendar source (e.g. PT1H)."""
 
-    source: Optional[Uri] = None
+    source: Uri | None = None
     """Specifies a URL pointing to the original source of the calendar, used for automatically pulling updates."""
 
-    color: Optional[str] = None
+    color: str | None = None
     """Specifies a default color to be associated with the calendar and all of its components.
 
     The value MUST be a case-insensitive color name defined in CSS3-Color (e.g., "blue" or "turquoise")
@@ -129,8 +125,10 @@ class Calendar(ComponentModel):
     timezones: list[Timezone] = Field(alias="vtimezone", default_factory=list)
     """Timezones associated with this calendar."""
 
-    # Unknown or unsupported properties
+    # Unknown or unsupported properties and sub-components
     extras: list[ExtraProperty] = Field(default_factory=list)
+    extra_components: list[ExtraComponent] = Field(default_factory=list)
+    """Unrecognized sub-components preserved verbatim for inspection and round-tripping."""
 
     @property
     def timeline(self) -> Timeline:
@@ -139,6 +137,10 @@ class Calendar(ComponentModel):
         All day events are returned as if the attendee is viewing from the
         local system timezone. Use :meth:`timeline_tz` to specify a different
         timezone.
+
+        Each access builds a new timeline from the calendar's events. Reuse the
+        returned timeline when running multiple queries against an unchanged
+        calendar.
         """
         return self.timeline_tz()
 
@@ -148,133 +150,145 @@ class Calendar(ComponentModel):
         All events are returned as if the attendee is viewing from the
         specified timezone. For example, this affects the order that All Day
         events are returned.
+
+        Each call builds a new timeline from the calendar's events. Reuse the
+        returned timeline when running multiple queries against an unchanged
+        calendar.
         """
         return calendar_timeline(self.events, tzinfo=tzinfo or local_timezone())
 
-    @model_validator(mode="before")
+    @field_validator("events", "todos", "journal", "freebusy", mode="before")
     @classmethod
-    def _propagate_timezones(cls, values: dict[str, Any]) -> dict[str, Any]:
-        """Propagate timezone information down to date-time objects.
+    def _isolate_child_components(cls, value: Any, info: ValidationInfo) -> Any:
+        """Validate child components individually when partial parsing is enabled."""
+        if (
+            not get_parse_context().skip_invalid_components
+            or not isinstance(value, list)
+            or not value
+            or not isinstance(value[0], dict)
+            or info.field_name is None
+        ):
+            return value
+        model_cls, component_type = _COMPONENT_FIELD_MODELS[info.field_name]
+        return validate_component_list(model_cls, value, component_type)
 
-        This results in parsing the timezones twice: Once here, then once again
-        in the calendar itself. This does imply that if a vtimezone object is
-        changed live, the DATE-TIME objects are not updated.
+    @model_validator(mode="after")
+    def _normalize_recurrence_ids(self) -> Calendar:
+        """Repair Exchange exception identifiers only in compatibility mode."""
+        if get_parse_context().compat.exchange_midnight_recurrence_id:
+            normalize_recurrence_ids(self.events)
+        return self
 
-        We first update the timezone objects using another pydantic model just
-        for parsing and propagating here (TimezoneModel). We then walk through
-        all DATE-TIME objects referenced by components and lookup any TZID
-        property parameters, converting them to a datetime.tzinfo object. The
-        DATE-TIME parser will use this instead of the TZID string. We prefer
-        to use any python timezones when present.
+    @model_validator(mode="wrap")
+    @classmethod
+    def _propagate_timezones(
+        cls, values: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        """Resolve VTIMEZONE and X-WR-TIMEZONE once and expose them via ParseContext.
+
+        Parses VTIMEZONE components once into Timezone objects so Pydantic does
+        not re-parse them, then wraps child component validation in
+        with_timezones so date-time decoders resolve TZID parameters without
+        mutating the parsed property tree.
         """
         if not isinstance(values, dict):
-            return values
-        # Run when initially parsing a VTIMEZONE or when X-WR-TIMEZONE is present
-        if "vtimezone" not in values and "x-wr-timezone" not in values:
-            return values
-
-        # First parse the timezones out of the calendar, ignoring everything else
-        timezone_model = TimezoneModel.model_validate(values)
-        native_tzids = timezoneinfo.native_timezones()
-        system_tzids = timezoneinfo.available_timezones()
-        tzinfos: dict[str, datetime.tzinfo] = {}
-        for timezone in timezone_model.timezones:
-            if timezone.tz_id in native_tzids:
-                continue
-            if timezone.tz_id in system_tzids:
-                try:
-                    tzinfos[timezone.tz_id] = timezoneinfo.read_tzinfo(
-                        timezone.tz_id, resolved_key_as_name=False
+            return handler(values)
+        skip_invalid = get_parse_context().skip_invalid_components
+        if skip_invalid:
+            for key in _COMPONENT_KEYS:
+                raw_val = values.get(key)
+                if isinstance(raw_val, list) and any(
+                    isinstance(item, ParsedProperty) for item in raw_val
+                ):
+                    raise CalendarParseError(
+                        f"The calendar is not valid: {key.upper()} must be a component block"
                     )
-                except timezoneinfo.TimezoneInfoError:
-                    tzinfos[timezone.tz_id] = IcsTimezoneInfo.from_timezone(timezone)
-            else:
-                tzinfos[timezone.tz_id] = IcsTimezoneInfo.from_timezone(timezone)
+        # Only run when raw parsed VTIMEZONE dicts or X-WR-TIMEZONE properties are present.
+        # (Pydantic invokes the wrap validator again inside ComponentModel.__init__, where
+        # these have already been converted to Timezone / str.)
+        vtimezone_val = values.get("vtimezone")
+        has_raw_vtimezone = isinstance(vtimezone_val, list) and any(
+            isinstance(tz, dict) for tz in vtimezone_val
+        )
+        x_wr_timezone = cls._extract_x_wr_timezone(values)
+        if not has_raw_vtimezone and x_wr_timezone is None:
+            return handler(values)
 
-        # Resolve X-WR-TIMEZONE if present
-        default_tzinfo = cls._resolve_x_wr_timezone(values, tzinfos, timezone_model)
+        # Parse VTIMEZONE components once before validating child components
+        if skip_invalid and has_raw_vtimezone:
+            raw_timezones = validate_component_list(
+                Timezone, vtimezone_val, "VTIMEZONE"
+            )
+        else:
+            raw_timezones = list(TimezoneModel.model_validate(values).timezones)
+
+        tzinfos, default_tzinfo, timezones = cls._resolve_calendar_timezones(
+            values, raw_timezones
+        )
+
+        updated_values = dict(values)
+        if timezones or (skip_invalid and has_raw_vtimezone):
+            updated_values["vtimezone"] = timezones
+        if x_wr_timezone is not None:
+            updated_values["x-wr-timezone"] = x_wr_timezone
 
         if not tzinfos and default_tzinfo is None:
-            return values
-
-        # Replace any TZID objects with a reference to tzinfo from this calendar. The
-        # DATE-TIME parser will use that if present.
-        _LOGGER.debug("Replacing timezone (num %d) references in events", len(tzinfos))
-        components = itertools.chain.from_iterable(
-            [values.get(component, []) for component in _TZID_COMPONENTS]
-        )
-        for event in components:
-            if not isinstance(event, dict):
-                continue
-            for field_values in event.values():
-                if not isinstance(field_values, list):
-                    continue
-                for value in field_values:
-                    if not isinstance(value, ParsedProperty):
-                        continue
-
-                    if tzid_param := value.get_parameter(TZID):
-                        if (
-                            tzid_param.values
-                            and isinstance(tzid_param.values[0], str)
-                            and (tzinfo := tzinfos.get(tzid_param.values[0]))
-                        ):
-                            tzid_param.values = [tzinfo]
-
-                    elif (
-                        default_tzinfo
-                        and value.name in _DATETIME_PROPERTIES
-                        and (first_val := value.value.split(",", 1)[0].split("/", 1)[0])
-                        and DATETIME_REGEX.match(first_val)
-                        and not first_val.endswith("Z")
-                    ):
-                        if not value.params:
-                            value.params = []
-                        value.params.append(
-                            ParsedPropertyParameter(name=TZID, values=[default_tzinfo])
-                        )
-        return values
+            result = handler(updated_values)
+        else:
+            _LOGGER.debug(
+                "Validating calendar with %d VTIMEZONE tzinfos in ParseContext",
+                len(tzinfos),
+            )
+            with with_timezones(tzinfos=tzinfos, default_tzinfo=default_tzinfo):
+                result = handler(updated_values)
+        if x_wr_timezone is not None and get_parse_context().retain_raw_properties:
+            # _propagate_timezones replaces x-wr-timezone with a plain str before
+            # ComponentModel's wrap validator runs, so record its raw property here.
+            result._record_raw_property("x-wr-timezone", values["x-wr-timezone"])
+        return result
 
     @classmethod
-    def _resolve_x_wr_timezone(
+    def _extract_x_wr_timezone(cls, values: dict[str, Any]) -> str | None:
+        """Return the X-WR-TIMEZONE string when exactly one raw ParsedProperty exists."""
+        x_wr_props = values.get("x-wr-timezone")
+        if (
+            isinstance(x_wr_props, list)
+            and len(x_wr_props) == 1
+            and isinstance(x_wr_props[0], ParsedProperty)
+        ):
+            return x_wr_props[0].value
+        return None
+
+    @classmethod
+    def _resolve_calendar_timezones(
         cls,
         values: dict[str, Any],
-        tzinfos: dict[str, datetime.tzinfo],
-        timezone_model: TimezoneModel,
-    ) -> datetime.tzinfo | None:
-        """Resolve the default timezone from X-WR-TIMEZONE if present."""
-        x_wr_timezone_props = values.get("x-wr-timezone")
-        if not x_wr_timezone_props or not isinstance(x_wr_timezone_props, list):
-            return None
+        timezones: list[Timezone],
+    ) -> tuple[dict[str, datetime.tzinfo], datetime.tzinfo | None, list[Timezone]]:
+        """Build tzinfo lookups and resolve X-WR-TIMEZONE without mutating inputs."""
+        tzinfos = build_tzinfos(timezones)
+        updated_timezones = list(timezones)
+        x_wr_timezone = cls._extract_x_wr_timezone(values)
+        if x_wr_timezone is None:
+            return tzinfos, None, updated_timezones
 
-        prop = x_wr_timezone_props[0]
-        if not isinstance(prop, ParsedProperty):
-            return None
-
-        x_wr_timezone = prop.value
-        default_tzinfo: datetime.tzinfo | None = None
-
-        # Check if defined in the calendar's vtimezone
         if x_wr_timezone in tzinfos:
-            default_tzinfo = tzinfos[x_wr_timezone]
+            default_tzinfo: datetime.tzinfo | None = tzinfos[x_wr_timezone]
         else:
             default_tzinfo = timezoneinfo.resolve_tzinfo(
-                x_wr_timezone, allow_invalid=True
+                x_wr_timezone,
+                allow_invalid=True,
+                extended=bool(get_parse_context().compat.extended_timezones),
             )
 
-        # Fallback/Warning if not resolvable
         if not default_tzinfo:
             _LOGGER.warning("Could not resolve X-WR-TIMEZONE: %s", x_wr_timezone)
-            return None
+            return tzinfos, None, updated_timezones
 
-        # Auto-inject the corresponding VTIMEZONE component if not already present
-        has_vtimezone = any(t.tz_id == x_wr_timezone for t in timezone_model.timezones)
+        has_vtimezone = any(t.tz_id == x_wr_timezone for t in updated_timezones)
         if not has_vtimezone:
             try:
-                new_vtimezone = Timezone.from_tzif(x_wr_timezone)
-                if "vtimezone" not in values:
-                    values["vtimezone"] = []
-                values["vtimezone"].append(new_vtimezone)
+                updated_timezones.append(Timezone.from_tzif(x_wr_timezone))
                 tzinfos[x_wr_timezone] = default_tzinfo
             except (timezoneinfo.TimezoneInfoError, ValueError) as err:
                 _LOGGER.warning(
@@ -283,6 +297,4 @@ class Calendar(ComponentModel):
                     err,
                 )
 
-        return default_tzinfo
-
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]
+        return tzinfos, default_tzinfo, updated_timezones

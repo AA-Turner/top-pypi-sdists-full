@@ -108,7 +108,8 @@ _chip_dist (double a, double b, double l)
 /* create's domain: 1 to ASYNC_DSSS_POOL_MAX_RECEIVERS receivers, threads
    >= 0, and whatever a receiver refuses. Each receiver's engine runs on
    one thread. Sabotage: drop the receiver-count check -> 0 builds a pool
-   of nothing; drop set_threads(1) -> the engine reads the core count. */
+   of nothing; drop set_threads(1) -> each asks for a receiver's own default
+   (#4037), up to four, red where there are two CPUs or more. */
 static int
 _test_create_domain (void)
 {
@@ -136,7 +137,12 @@ _test_create_domain (void)
       false, 0.0, 0.0, 0, true);
   DP_REQUIRE (p != NULL && p->rx[0]->acq->search->window_bins > 1);
   for (size_t i = 0; i < p->n_receivers; i++)
-    DP_CHECK (dp_async_dsss_receiver_get_threads (p->rx[i]) == 1);
+    {
+      DP_CHECK (dp_async_dsss_receiver_get_threads (p->rx[i]) == 1);
+      DP_CHECK (p->rx[i]->acq->search->threads_req == 1);
+    }
+  DP_CHECK_MSG (p->search->acq->search->threads_req == 0,
+                "the pool's 0 is every core, not a receiver's default");
   /* The search runs on the pool's own thread count, capped at one worker a
      tile (#2773, async-dsss-receiver.md §5): two asked for runs on two
      (asked explicitly, so this holds on a one-core box), one on one, and
@@ -1190,8 +1196,8 @@ _test_lost_is_released (void)
   return 0;
 }
 
-/* A search false alarm 1.5 chips from a holder is released by its loss
-   release, by design (#3401). The search's noise crosses its gate at its
+/* A search false alarm 1.5 chips from a holder is declined by its own
+   refine (#3401, doppler#3791). The search's noise crosses its gate at its
    own Pfa (1e-3 a dwell), and a crossing can land anywhere, 1.5 chips from
    a holder included. Two receivers on one emitter's stream (Gold-1023 at
    the design point, 0 Hz, 50 dB-Hz): receiver 0 seeded on the emitter's
@@ -1199,16 +1205,14 @@ _test_lost_is_released (void)
    sat. Then, at every control step:
    - the pool's key (dp_correlator_same_code_phase()) does not count the
      seed as the emitter's holder: the duplicate pass never resets it;
-   - the seed never gets code lock: a chip's correlation is zero past one
-     chip, so its code loop has nothing to pull it in with;
-   - its loss release frees it: released_lost counts one, and it is idle
-     the step it is released, while receiver 0 still holds the emitter
-     with code lock.
+   - its refine declines it: a chip's correlation is zero past one chip, so
+     neither estimator has a signal. One refused hit, no release, and it is
+     idle that step. Receiver 0 goes on to hold the emitter with code lock.
    Sabotage: widen DP_CORRELATOR_SAME_PHASE_CHIPS to 1.5 -> the key counts
-   the seed as a second holder, the duplicate pass resets it, and the loss
-   release never fires. */
+   the seed as a second holder, the duplicate pass resets it before the
+   refine decides, red on both counts. */
 static int
-_test_false_alarm_seed_is_released_lost (void)
+_test_false_alarm_seed_is_declined (void)
 {
   uint8_t code[1023];
   dp_dsss_gold_1023 (code);
@@ -1226,31 +1230,83 @@ _test_false_alarm_seed_is_released_lost (void)
   DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[0], 0.0, 0.0, 50.0) == DP_OK);
   DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[1], seed_phase, 0.0, 50.0)
               == DP_OK);
-  int    seed_locked = 0, released = 0, idle_at_release = 0;
-  int    holder_kept = 0;
-  size_t pos         = 0;
-  for (; pos < n && !released; pos += POOL_GROUP)
+  int    declined = 0, idle_then = 0;
+  size_t pos = 0;
+  for (; pos < n && !declined; pos += POOL_GROUP)
     {
       (void)dp_async_dsss_pool_push (
           p, x + pos, n - pos < POOL_GROUP ? n - pos : POOL_GROUP);
       const async_dsss_receiver_status_t s1 = dp_async_dsss_pool_status (p, 1);
-      seed_locked |= s1.code_locked;
-      released = p->released_lost > 0;
-      if (released)
-        {
-          const async_dsss_receiver_status_t s0
-              = dp_async_dsss_pool_status (p, 0);
-          idle_at_release = s1.state == ASYNC_DSSS_RX_IDLE;
-          holder_kept = s0.state == ASYNC_DSSS_RX_TRACKING && s0.code_locked;
-        }
+      declined                              = s1.refused_hits > 0;
+      idle_then = declined && s1.state == ASYNC_DSSS_RX_IDLE;
     }
+  /* The holder was still refining beside it: the rest of the stream is the
+     time it has to lock. */
+  for (; pos < n; pos += POOL_GROUP)
+    (void)dp_async_dsss_pool_push (
+        p, x + pos, n - pos < POOL_GROUP ? n - pos : POOL_GROUP);
+  const async_dsss_receiver_status_t s0 = dp_async_dsss_pool_status (p, 0);
+  const int holder_kept = s0.state == ASYNC_DSSS_RX_TRACKING && s0.code_locked;
   DP_CHECK_MSG (p->released_duplicate == 0,
                 "the duplicate pass never counts the seed as the holder");
-  DP_CHECK_MSG (!seed_locked, "the seed never gets code lock");
-  DP_CHECK_MSG (released, "the seed's loss release frees it");
-  DP_CHECK (p->released_lost == 1);
-  DP_CHECK_MSG (idle_at_release, "the released seed is idle");
+  DP_CHECK_MSG (declined, "the refine declines the seed");
+  DP_CHECK (p->released_lost == 0);
+  DP_CHECK_MSG (idle_then, "the declined seed is idle");
   DP_CHECK_MSG (holder_kept, "the holder keeps the emitter with code lock");
+  dp_async_dsss_pool_destroy (p);
+  free (x);
+  free (data);
+  return 0;
+}
+
+/* A declined seed frees its receiver by itself, and is not handed straight
+   back (doppler#3791). Two receivers with the release rule OFF, so nothing
+   else could free one; receiver 0 is seeded falsely on noise, then an
+   emitter comes on the air.
+   - The refine declines the seed inside the noise: receiver 0 is idle, one
+     refused hit counted, no release counted, and the control step of the
+     same group gives it nothing back (the search excluded its phase through
+     that group).
+   - The pool then finds the emitter, once: one holder, with code lock.
+   Sabotage: the bare seed handed over, as it was -> receiver 0 tracks noise,
+   red at the first check. */
+static int
+_test_declined_seed_is_idle_again (void)
+{
+  uint8_t code[1023];
+  dp_dsss_gold_1023 (code);
+  const size_t    pre = 300 * POOL_GROUP;
+  float _Complex *x;
+  size_t          n;
+  double         *data;
+  dp_dsss_capture (code, 1023, POOL_SPC, POOL_FS, POOL_FS / POOL_RS, 0.0, 50.0,
+                   600, pre, 21, &x, &n, &data);
+  dp_async_dsss_pool_state_t *p = _pool (code, 2, 0.0, 1);
+  DP_REQUIRE (p != NULL && p->rx[0]->fine_on);
+  DP_REQUIRE (dp_async_dsss_receiver_seed (p->rx[0], 512.0, 0.0, 50.0)
+              == DP_OK);
+  size_t pos = 0;
+  for (; pos < pre
+         && dp_async_dsss_pool_status (p, 0).state == ASYNC_DSSS_RX_REFINING;
+       pos += POOL_GROUP)
+    (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+  DP_REQUIRE_MSG (pos < pre, "the refine decided on noise alone");
+  const async_dsss_receiver_status_t s0 = dp_async_dsss_pool_status (p, 0);
+  DP_CHECK_MSG (s0.state == ASYNC_DSSS_RX_IDLE, "the declined seed is idle");
+  DP_CHECK (s0.refused_hits == 1);
+  DP_CHECK (p->released_lost == 0 && p->released_duplicate == 0
+            && p->released_ghost == 0);
+  for (; pos + POOL_GROUP <= n; pos += POOL_GROUP)
+    (void)dp_async_dsss_pool_push (p, x + pos, POOL_GROUP);
+  size_t holders = 0, locked = 0;
+  for (size_t i = 0; i < 2; i++)
+    {
+      const async_dsss_receiver_status_t st = dp_async_dsss_pool_status (p, i);
+      holders += st.state == ASYNC_DSSS_RX_TRACKING;
+      locked += st.state == ASYNC_DSSS_RX_TRACKING && st.code_locked;
+    }
+  DP_CHECK_MSG (holders == 1 && locked == 1,
+                "the emitter that came later is found and held, once");
   dp_async_dsss_pool_destroy (p);
   free (x);
   free (data);
@@ -1868,7 +1924,7 @@ _test_reset_and_restore_edges (void)
     DP_CHECK_MSG (z.state == ASYNC_DSSS_POOL_NO_RECEIVER && z.doppler_hz == 0.0
                       && z.chip_phase == 0.0 && z.code_rate == 0.0
                       && z.cn0_dbhz_est == 0.0 && z.code_locked == 0
-                      && z.locked == 0 && z.lock_metric == 0.0
+                      && z.symbol_locked == 0 && z.lock_metric == 0.0
                       && z.lock_threshold == 0.0 && z.car_last_error == 0.0
                       && z.mpsk_last_error == 0.0 && z.state_samples == 0
                       && z.both_down_samples == 0 && z.refused_hits == 0
@@ -2133,7 +2189,10 @@ _ghost_pool (const uint8_t *code)
    sidelobe G415_SIDE chips away, `k` lattice steps off A's carrier, with
    the C/N0 the search would report for that peak (A's times the sidelobe's
    level): the seed the search makes when noise lifts a sidelobe past its
-   gate. Pushed until receiver 1 is released or `tmax_s` after the seed. */
+   gate. Pushed until receiver 1 is released or `tmax_s` after the seed.
+   With `gone_s` above 0 a ghost still held then sees A leave: A's signal
+   stops, the noise goes on, and the scene is pushed until the loss release
+   has freed both receivers or `gone_s` has passed. */
 #define G415_PUSH 4096u
 #define G415_FC DP_CCSDS_415_FC_HI
 typedef struct
@@ -2141,7 +2200,10 @@ typedef struct
   dp_async_dsss_pool_state_t *p;
   double                      df_end;  /* receiver 1's carrier minus 0's */
   int                         tracked; /* receiver 1 reached tracking     */
-  long n, code_up, sym_up, both_down;  /* its tracking steps and flags   */
+  long n, code_up, sym_up, both_down;  /* its tracking steps and flags,
+                                          while A is on the air           */
+  int    held;    /* it tracked to tmax_s, and no rule released anything  */
+  double freed_s; /* from A's end to both receivers freed; NAN: never    */
 } _g415_t;
 
 /* The sidelobe the ghost scenes seed on: 167 chips from the code's peak,
@@ -2171,7 +2233,7 @@ _g415_pool (const uint8_t *code, double lost_s, bool refine)
 static int
 _g415_scene_seeded (const uint8_t *code, uint32_t seed, double cn0, int k,
                     double lost_s, double tmax_s, bool refine, double ghost_db,
-                    _g415_t *out)
+                    double gone_s, _g415_t *out)
 {
   const double f0 = 700.0;
   const long   r  = _autocorr (code, G415_SIDE);
@@ -2183,8 +2245,10 @@ _g415_scene_seeded (const uint8_t *code, uint32_t seed, double cn0, int k,
   /* A on the air at the 415.1 point (dp_air_test.h): the shipped synth,
      the front end's fixed-ratio converter, a Doppler channel 700 Hz off,
      and the shipped noise at A's own C/N0. */
-  dp_air_emitter_t e
-      = dp_s415_emitter (code, G415_FC, f0, 0.0, cn0, 0.0, 100u + seed);
+  /* on the edge: fixed scenes of the ghost rule. The rule over drawn starts
+     is validate_async_dsss_pool_ghosts's. */
+  dp_air_emitter_t e = dp_s415_emitter (code, G415_FC, f0, 0.0, cn0,
+                                        DP_S415_START_ON_EDGE, 100u + seed);
   /* Each push completes the pool's current group (group minus its carry),
      so the controller runs at the end of every push and a release is seen
      before any later period records into the rings: hist_clear is the only
@@ -2197,9 +2261,11 @@ _g415_scene_seeded (const uint8_t *code, uint32_t seed, double cn0, int k,
       && dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, cn0, 7919u + seed, push));
   const double lattice = p->lattice_hz;
   size_t       pos     = 0;
-  double       t_seed  = -1.0;
-  out->tracked         = 0;
-  out->df_end          = NAN;
+  double       t_seed = -1.0, t_gone = -1.0;
+  out->tracked = 0;
+  out->held    = 0;
+  out->freed_s = NAN;
+  out->df_end  = NAN;
   out->n = out->code_up = out->sym_up = out->both_down = 0;
   for (;;)
     {
@@ -2227,17 +2293,31 @@ _g415_scene_seeded (const uint8_t *code, uint32_t seed, double cn0, int k,
           DP_REQUIRE_MSG (t < 3.0, "receiver 0 tracks A with code lock");
           continue;
         }
+      if (t_gone >= 0.0)
+        {
+          if (p->released_lost == 2)
+            out->freed_s = t - t_gone;
+          if (p->released_lost == 2 || t - t_gone > gone_s)
+            break;
+          continue;
+        }
       if (s1.state == ASYNC_DSSS_RX_TRACKING)
         {
           out->tracked = 1;
           out->df_end  = s1.doppler_hz - s0.doppler_hz;
           out->n++;
           out->code_up += s1.code_locked != 0;
-          out->sym_up += s1.locked != 0;
-          out->both_down += !s1.code_locked && !s1.locked;
+          out->sym_up += s1.symbol_locked != 0;
+          out->both_down += !s1.code_locked && !s1.symbol_locked;
         }
-      if (s1.state == ASYNC_DSSS_RX_IDLE || t - t_seed > tmax_s)
+      if (s1.state != ASYNC_DSSS_RX_IDLE && t - t_seed <= tmax_s)
+        continue;
+      out->held = s1.state == ASYNC_DSSS_RX_TRACKING && p->released_lost == 0
+                  && p->released_ghost == 0 && p->released_duplicate == 0;
+      if (!out->held || gone_s <= 0.0)
         break;
+      air.amp[0] = 0.0f; /* A leaves; the noise goes on */
+      t_gone     = t;
     }
   free (ns);
   dp_air_free (&air);
@@ -2250,7 +2330,7 @@ _g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
              double lost_s, double tmax_s, bool refine, _g415_t *out)
 {
   return _g415_scene_seeded (code, seed, cn0, k, lost_s, tmax_s, refine, NAN,
-                             out);
+                             0.0, out);
 }
 
 /* The ghost rule's parent is the STRONGER holder by seed C/N0 (#3267, P14):
@@ -2275,15 +2355,14 @@ _g415_scene (const uint8_t *code, uint32_t seed, double cn0, int k,
    Sabotage: drop the controller's strength comparison -> the ghost is
    released anyway. */
 
-/* GHOST_SEEDS, the walk length of both ghost pins, derived. Their
-   premises' rates per seed are printed by `test_async_dsss_pool_core
-   --seeds 1 40` (the census below): over seeds 1-40 the ghost-over-A
-   premise holds on 31 under gcc Release and 31 under clang Debug, and the
-   loss release frees the shipped pool's ghost on 29 and 29. The lower,
-   29 of 40, has a 95% Wilson lower bound of 0.572, and a walk of 11
-   misses at that rate with probability 0.428^11 = 8.9e-5, under 1e-4 a
-   run. */
-#define GHOST_SEEDS 11
+/* GHOST_SEEDS, this walk's length, derived. The premise's rate per seed is
+   printed by `test_async_dsss_pool_core --seeds 1 100` (the census below):
+   it holds on 77 of seeds 1-100 under gcc Release on x86-64. Before the
+   receiver's settling count (doppler#4055) it held on 27 of 40 there, on 27
+   under clang Debug and on 26 under gcc Release on aarch64. The lowest, 26
+   of 40, has a 95% Wilson lower bound of 0.495, and a walk of 16 misses at
+   that rate with probability 0.505^16 = 1.8e-5, under 1e-4 a run. */
+#define GHOST_SEEDS 16
 #define GHOST_STR_(x) #x
 #define GHOST_STR(x) GHOST_STR_ (x)
 
@@ -2331,7 +2410,8 @@ static dp_async_dsss_pool_state_t *
 _ghost_over_a_scene (const uint8_t *code, uint32_t seed)
 {
   _g415_t z = { 0 };
-  if (_g415_scene_seeded (code, seed, 60.0, 2, 0.0, 4.0, false, 10.0, &z) != 0
+  if (_g415_scene_seeded (code, seed, 60.0, 2, 0.0, 4.0, false, 10.0, 0.0, &z)
+          != 0
       || !z.tracked)
     {
       if (z.p)
@@ -2380,10 +2460,9 @@ _test_ghost_parent_is_the_stronger (void)
    co-located true emitter looks the same to it (§8, doppler#2551). With A
    at 55 dB-Hz it holds neither flag and the loss release frees it
    (lost_confirm_s 0.5 s). The 60 dB-Hz k = 0 case under the shipped
-   refine is _test_shipped_pool_frees_a_dropped_ghost: the fine hand-over
-   carries the k = 2 seed to A's carrier, where the loss release frees a
-   ghost that drops both flags; one that keeps a flag up is held, a rate
-   over the validator (doppler#3263).
+   refine is _test_shipped_pool_holds_a_ghost_while_its_emitter_stays: the
+   fine hand-over carries the k = 2 seed to A's carrier, where the ghost
+   keeps a flag up and is held until A leaves (doppler#3263).
    Sabotage: drop the ghost pass -> the k = 2 ghost holds to the end; let
    the carrier test take k = 0 -> the 55 dB-Hz one leaves as a ghost; drop the
    pool's reset of a lost receiver -> the 55 dB-Hz one is never freed. The
@@ -2410,9 +2489,9 @@ _test_ghost_is_released (void)
   }
   /* The refine is OFF here, and only that keeps the seed on its lattice
      image: the shipped pool refines, and its fine hand-over takes this
-     seed to A's own carrier (_test_shipped_pool_frees_a_dropped_ghost,
-     doppler#3263). This is the ghost rule's pin, not the shipped
-     configuration. */
+     seed to A's own carrier (doppler#3263,
+     _test_shipped_pool_holds_a_ghost_while_its_emitter_stays). This is the
+     ghost rule's pin, not the shipped configuration. */
   _g415_t z;
   DP_REQUIRE (_g415_scene (code, 2, 60.0, 2, 0.0, 4.0, false, &z) == 0);
   dp_async_dsss_pool_state_t *p = z.p;
@@ -2588,8 +2667,9 @@ _test_ghost_needs_both_tests (void)
    -> PSD -> AccTrace. A version-2 trace held the mean, which version 3
    reads as a sum. The pool restores whole or nothing, so the refusal
    leaves it exactly as advanced, though its own fields and receiver 0's
-   children decode first. One trace in each of the three receivers and in
-   the search-only one (the refine's estimator), so four hits. */
+   children decode first. At M = 4, where the refine's estimator is
+   CarrierAcquisition: one trace in each of the three receivers and in the
+   search-only one, so four hits. */
 static int
 _test_nested_trace_version_refused (void)
 {
@@ -2597,7 +2677,10 @@ _test_nested_trace_version_refused (void)
   dp_dsss_gold_1023 (code);
   size_t                      n;
   float _Complex             *x = _two_emitters (code, &n);
-  dp_async_dsss_pool_state_t *p = _pool (code, 3, 0.0, 1);
+  dp_async_dsss_pool_state_t *p = dp_async_dsss_pool_create (
+      code, 1023, 3, POOL_CR, POOL_RS, POOL_CR * (double)POOL_SPC, 4, 47.0,
+      1e-3, 0.9, 500.0, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000, 0.0, 0.0,
+      false, 0.0, 0.0, 1, true);
   DP_REQUIRE (p != NULL && x != NULL);
   (void)dp_async_dsss_pool_push (p, x, 4096);
   DP_STATE_NESTED_VERSION_TEST (
@@ -2640,82 +2723,83 @@ _test_refine_passes_through (void)
 }
 
 /* The k = 2 scene under the shipped pool: the release rules as shipped
-   (lost_confirm_s at objects/async_dsss_pool.toml's default, 2.0 s; the
-   duplicate and ghost rules always on), run to the lock allocation
-   (DP_CCSDS_415_LOCK_S) at 2.8 GHz. The fine hand-over takes the seed two
-   lattice steps off A to A's own carrier, where the ghost rule leaves it
-   (a k = 0 ghost and a co-located true emitter look the same to it, §8,
-   doppler#2551). What frees it then is the loss release: the ghost, on a
-   -24 dB sidelobe of a 60 dB-Hz A, frees when both its flags stay down for
-   lost_confirm_s. Whether a draw's ghost drops both flags long enough is a
-   rate, not a property of the scene (the census and the walk's length
-   are GHOST_SEEDS's), and seed 2, the draw this test once pinned, is
-   held under Windows clang. So the test walks seeds from 1. On EVERY
-   seed it visits, the fine hand-over takes the seed to A's own carrier
-   and neither the ghost nor the duplicate rule releases it. It stops at
-   the first seed the loss release frees, which must come within
-   GHOST_SEEDS.
-   Sabotage: lost_confirm_s past the allocation -> no seed is freed, red.
+   (lost_confirm_s at the pool's default, 2.0 s; the duplicate and ghost
+   rules always on), run to the lock allocation (DP_CCSDS_415_LOCK_S) at 2.8
+   GHz. The fine hand-over takes the seed two lattice steps off A to A's own
+   carrier, where the ghost rule leaves it (a k = 0 ghost and a co-located
+   true emitter look the same to it, §8, doppler#2551).
 
-   Not asserted: that a ghost which keeps a flag up is HELD. That is the
-   declared near-far limit, and it is a rate, not a draw: the record's
-   FORCED arm on this same scene holds 5 of 20 at k = 2, 2.8 GHz
-   (docs/design/async-dsss-receiver-measurements/final-9ce208250/
-   ghosts_forced.csv, seeds 3, 9, 10, 12 and 13). Which draws are held
-   moves with the tree and with the build: seed 12 is held under gcc and
-   clang Release and freed under ASan and the coverage build, and seed 5,
-   held in run-cen-0373a01d5, is freed on this tree. A single-seed pin
-   cannot hold across CI's builds, so the held case is a count over the
-   validator, which is doppler#3263's, and the freed case is the walk. The
-   ghost rule's own pin, on a pool whose seed stays at k = 2, is
-   _test_ghost_is_released. */
+   There it is HELD while A is on the air. The loss release frees a receiver
+   only when its code and symbol flags are both down for lost_confirm_s
+   without a break, and on this ghost, a -24 dB sidelobe of a 60 dB-Hz A,
+   one of them is always up again sooner. It looks like a weak emitter to
+   every flag but the code lock, and a weak emitter keeps its receiver.
+   Telling the two apart is doppler#3263's.
+
+   And it is held no longer than A is: when A leaves, both flags fall on
+   both receivers and the loss release frees them.
+
+   The two numbers. The census (`--seeds 1 100`, gcc Release on x86-64)
+   holds the ghost on 100 of 100 seeds, so at most 3.7% are not held (95%
+   Wilson), and which would be is a property of the build. So the test walks
+   to the first held seed, and GHOST_HELD_SEEDS of them in a row miss with
+   probability 0.037^3 = 5e-5. On those 100 both receivers were free 2.03 to
+   2.06 s after A's end; GHOST_GONE_S allows lost_confirm_s twice, so one
+   flag up on noise, which starts it over, does not fail the test.
+
+   Sabotages: do not restart the release's clock when a flag comes up -> no
+   seed is held, red; lost_confirm_s 0 (never) -> held, and nothing is freed
+   after A's end, red. */
+#define GHOST_LOST_S 2.0
+#define GHOST_GONE_S (2.0 * GHOST_LOST_S)
+#define GHOST_HELD_SEEDS 3
 /* One seed of the shipped-pool k = 2 scene, run to the lock allocation,
-   its outcome printed: where the fine hand-over left the seed, its
-   tracking steps by flag (the loss release needs both flags down for
-   lost_confirm_s) and what released it. */
+   and on past A's end, its outcome printed: where the fine hand-over left
+   the seed, its tracking steps by flag, whether it was held, and how long
+   after A's end both receivers were free. */
 static dp_async_dsss_pool_state_t *
 _shipped_ghost_scene (const uint8_t *code, uint32_t seed, _g415_t *z)
 {
-  if (_g415_scene (code, seed, 60.0, 2, 2.0, DP_CCSDS_415_LOCK_S, true, z)
+  if (_g415_scene_seeded (code, seed, 60.0, 2, GHOST_LOST_S,
+                          DP_CCSDS_415_LOCK_S, true, NAN, GHOST_GONE_S, z)
       != 0)
     return NULL;
   dp_async_dsss_pool_state_t *p = z->p;
   printf ("shipped pool, k = 2, seed %u, %.0f s: carrier %.1f Hz off A's, "
           "%ld tracking steps (%ld code up, %ld symbol up, %ld both down), "
-          "released ghost %llu duplicate %llu lost %llu\n",
+          "released ghost %llu duplicate %llu lost %llu; %s, both freed "
+          "%.3f s after A's end\n",
           seed, DP_CCSDS_415_LOCK_S, z->df_end, z->n, z->code_up, z->sym_up,
           z->both_down, (unsigned long long)p->released_ghost,
           (unsigned long long)p->released_duplicate,
-          (unsigned long long)p->released_lost);
+          (unsigned long long)p->released_lost, z->held ? "held" : "not held",
+          z->freed_s);
   return p;
 }
 
 static int
-_test_shipped_pool_frees_a_dropped_ghost (void)
+_test_shipped_pool_holds_a_ghost_while_its_emitter_stays (void)
 {
   uint8_t code[1023];
   dp_dsss_gold_1023 (code);
-  for (uint32_t seed = 1; seed <= (uint32_t)GHOST_SEEDS; seed++)
+  int held = 0;
+  for (uint32_t seed = 1; seed <= (uint32_t)GHOST_HELD_SEEDS && !held; seed++)
     {
       _g415_t                     z;
       dp_async_dsss_pool_state_t *p = _shipped_ghost_scene (code, seed, &z);
       DP_REQUIRE (p);
       DP_REQUIRE_MSG (z.tracked, "the seed reached tracking");
-      DP_REQUIRE (dp_async_dsss_pool_status (p, 0).state
-                  == ASYNC_DSSS_RX_TRACKING);
       DP_CHECK_MSG (fabs (z.df_end) < 0.5 * p->lattice_hz,
                     "the fine hand-over took the seed to A's own carrier");
       DP_CHECK_MSG (p->released_ghost == 0 && p->released_duplicate == 0,
                     "nothing but the loss release releases a k = 0 ghost");
-      const int freed = p->released_lost == 1;
+      held = z.held;
+      if (held)
+        DP_CHECK_MSG (z.freed_s >= GHOST_LOST_S, /* NAN: never */
+                      "A's end frees A's receiver and its ghost");
       dp_async_dsss_pool_destroy (p);
-      if (freed)
-        return 0;
     }
-  DP_REQUIRE_MSG (
-      0, "the premise was never met: on no seed of 1.." GHOST_STR (
-             GHOST_SEEDS) " did the loss release free the ghost (each "
-                          "seed's both-down count is printed above)");
+  DP_CHECK_MSG (held, "the ghost is held while A is on the air");
   return 0;
 }
 
@@ -2727,7 +2811,7 @@ _ghost_census (uint32_t a, uint32_t b)
 {
   uint8_t code[1023];
   dp_dsss_gold_1023 (code);
-  unsigned over = 0, freed = 0, n = 0;
+  unsigned over = 0, held = 0, freed = 0, n = 0;
   for (uint32_t seed = a; seed <= b; seed++, n++)
     {
       dp_async_dsss_pool_state_t *p = _ghost_over_a_scene (code, seed);
@@ -2740,14 +2824,15 @@ _ghost_census (uint32_t a, uint32_t b)
       p = _shipped_ghost_scene (code, seed, &z);
       if (p)
         {
-          freed += p->released_lost == 1 && p->released_ghost == 0
-                   && p->released_duplicate == 0;
+          held += (unsigned)z.held;
+          freed += !isnan (z.freed_s);
           dp_async_dsss_pool_destroy (p);
         }
     }
   printf ("census, seeds %u..%u: ghost over A recognized on %u of %u; "
-          "shipped pool's ghost freed by the loss release on %u of %u\n",
-          a, b, over, n, freed, n);
+          "shipped pool's ghost held on %u of %u, and freed after A's end "
+          "on %u of those\n",
+          a, b, over, n, held, n, freed);
   return 0;
 }
 
@@ -2763,22 +2848,24 @@ _test_the_ccsds415_pool_is_the_point (void)
   uint8_t code[DP_CCSDS_415_SF];
   dp_dsss_gold_1023 (code);
   static const double fcs[] = { DP_CCSDS_415_FC_LO, DP_CCSDS_415_FC_HI };
-  for (size_t f = 0; f < 2; f++)
-    for (int refine = 0; refine < 2; refine++)
-      {
-        dp_ccsds_415_rx_t a;
-        DP_REQUIRE (
-            dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fcs[f], 0.4, refine, NULL)
-            == 0);
-        dp_s415_table_is_expected (&a, fcs[f], 0.4, refine);
-        dp_async_dsss_pool_state_t *p = dp_async_dsss_pool_create_ccsds415 (
-            code, DP_CCSDS_415_SF, 2, fcs[f], 0.4, 1, refine, NULL);
-        DP_REQUIRE (p);
-        for (size_t i = 0; i < p->n_receivers; i++)
-          dp_s415_rx_is_the_table (p->rx[i], &a);
-        dp_s415_rx_is_the_table (p->search, &a);
-        dp_async_dsss_pool_destroy (p);
-      }
+  for (size_t k = 0; k < 12; k++)
+    {
+      const size_t      f      = k % 2;
+      const bool        refine = k / 2 % 2;
+      const double      fs     = 1e6 * (double)(10 + k / 4); /* 10, 11, 12 */
+      dp_ccsds_415_rx_t a;
+      DP_REQUIRE (
+          dp_ccsds_415_rx (&a, DP_CCSDS_415_SF, fcs[f], 0.4, refine, fs, NULL)
+          == 0);
+      dp_s415_table_is_expected (&a, fcs[f], 0.4, refine, fs);
+      dp_async_dsss_pool_state_t *p = dp_async_dsss_pool_create_ccsds415 (
+          code, DP_CCSDS_415_SF, 2, fcs[f], 0.4, 1, refine, fs, NULL);
+      DP_REQUIRE (p);
+      for (size_t i = 0; i < p->n_receivers; i++)
+        dp_s415_rx_is_the_table (p->rx[i], &a);
+      dp_s415_rx_is_the_table (p->search, &a);
+      dp_async_dsss_pool_destroy (p);
+    }
   return 0;
 }
 
@@ -2800,23 +2887,31 @@ _test_the_ccsds415_pool_refuses_with_its_cause (void)
     size_t      code_len, n_rx;
     double      fc, lost;
     int         threads;
+    double      fs;
     const char *phrase;
   } rows[] = {
-    { 1022, 2, DP_CCSDS_415_FC_LO, 0.4, 1, "1,023 chips" },
-    { DP_CCSDS_415_SF, 2, 2.0e9, 0.4, 1, "below DP_CCSDS_415_RX_FC_MIN" },
-    { DP_CCSDS_415_SF, 2, 8.0e9, 0.4, 1, "above DP_CCSDS_415_RX_FC_MAX" },
-    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, -1.0, 1, "lost_confirm_s" },
-    { DP_CCSDS_415_SF, 0, DP_CCSDS_415_FC_LO, 0.4, 1, "n_receivers" },
+    { 1022, 2, DP_CCSDS_415_FC_LO, 0.4, 1, 11e6, "1,023 chips" },
+    { DP_CCSDS_415_SF, 2, 2.0e9, 0.4, 1, 11e6,
+      "below DP_CCSDS_415_RX_FC_MIN" },
+    { DP_CCSDS_415_SF, 2, 8.0e9, 0.4, 1, 11e6,
+      "above DP_CCSDS_415_RX_FC_MAX" },
+    { DP_CCSDS_415_SF, 2, 7.0e9, 0.4, 1, 10e6,
+      "above DP_CCSDS_415_RX_FC_MAX" },
+    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, 0.4, 1, 0.0,
+      "sample_rate must be" },
+    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, -1.0, 1, 11e6,
+      "lost_confirm_s" },
+    { DP_CCSDS_415_SF, 0, DP_CCSDS_415_FC_LO, 0.4, 1, 11e6, "n_receivers" },
     { DP_CCSDS_415_SF, ASYNC_DSSS_POOL_MAX_RECEIVERS + 1, DP_CCSDS_415_FC_LO,
-      0.4, 1, "n_receivers" },
-    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, 0.4, -1, "threads" },
+      0.4, 1, 11e6, "n_receivers" },
+    { DP_CCSDS_415_SF, 2, DP_CCSDS_415_FC_LO, 0.4, -1, 11e6, "threads" },
   };
   for (size_t k = 0; k < sizeof rows / sizeof rows[0]; k++)
     {
       const char                 *why = NULL;
       dp_async_dsss_pool_state_t *p   = dp_async_dsss_pool_create_ccsds415 (
           code, rows[k].code_len, rows[k].n_rx, rows[k].fc, rows[k].lost,
-          rows[k].threads, true, &why);
+          rows[k].threads, true, rows[k].fs, &why);
       if (p || !why || !strstr (why, rows[k].phrase))
         DP_TEST_ERR ("row %zu: %s\n", k, why ? why : "(why unset)");
       DP_CHECK_MSG (p == NULL, "the pool view refuses");
@@ -2825,7 +2920,7 @@ _test_the_ccsds415_pool_refuses_with_its_cause (void)
       dp_async_dsss_pool_destroy (p);
       DP_CHECK (dp_async_dsss_pool_create_ccsds415 (
                     code, rows[k].code_len, rows[k].n_rx, rows[k].fc,
-                    rows[k].lost, rows[k].threads, true, NULL)
+                    rows[k].lost, rows[k].threads, true, rows[k].fs, NULL)
                 == NULL);
     }
   return 0;
@@ -3008,7 +3103,7 @@ main (int argc, char **argv)
   DP_CHECK (_test_ghost_test_edges () == 0);
   DP_CHECK (_test_ghost_is_released () == 0);
   DP_CHECK (_test_ghost_parent_is_the_stronger () == 0);
-  DP_CHECK (_test_shipped_pool_frees_a_dropped_ghost () == 0);
+  DP_CHECK (_test_shipped_pool_holds_a_ghost_while_its_emitter_stays () == 0);
   DP_CHECK (_test_ghost_needs_both_tests () == 0);
   DP_CHECK (_test_search_runs_once () == 0);
   DP_CHECK (_test_idle_pool_searches_once () == 0);
@@ -3019,7 +3114,8 @@ main (int argc, char **argv)
   DP_CHECK (_test_reset_clears_the_carry () == 0);
   DP_CHECK (_test_telemetry_one_producer () == 0);
   DP_CHECK (_test_lost_is_released () == 0);
-  DP_CHECK (_test_false_alarm_seed_is_released_lost () == 0);
+  DP_CHECK (_test_false_alarm_seed_is_declined () == 0);
+  DP_CHECK (_test_declined_seed_is_idle_again () == 0);
   DP_CHECK (_test_release_latency () == 0);
   DP_CHECK (_test_search_restarts_and_names_survive () == 0);
   DP_CHECK (_test_reacquire_releases_itself () == 0);

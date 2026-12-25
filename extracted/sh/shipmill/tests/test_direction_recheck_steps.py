@@ -15,9 +15,12 @@ import pytest
 from shipmill import question_family
 from shipmill import walk as gate_walk
 from shipmill.agent_marker import marked
+from shipmill.domain.items import intake_rows
 from shipmill.findings import Finding
 from shipmill.gate import parse_findings
+from shipmill.state import intake as intake_module
 
+from . import intake_out, watch_out
 from .test_intake_direction_recheck import GONE, REASON, declined, recheck, serving
 from .test_intake_state import issue, said
 
@@ -47,12 +50,12 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_direction_recheck_steps", WATCH)
+    return watch_out
 
 
 @pytest.fixture(scope="module")
 def ist() -> ModuleType:
-    return load("intake_state_direction_recheck_steps", INTAKE)
+    return intake_module
 
 
 def flat(path: Path) -> str:
@@ -62,14 +65,14 @@ def flat(path: Path) -> str:
 # -- S-111-12: intake's GOAL_GONE and DECLINE_RECHECK are tier 7's -------------------------
 
 
-def intake_rows(ist: ModuleType, author: str = BOT, association: str = "NONE") -> str:
+def intake_text(author: str = BOT, association: str = "NONE") -> str:
     """intake_state.py --plans --json's lines for a GOAL_GONE and a DECLINE_RECHECK
     opportunity, after the autonomy line, each as the script itself prints it"""
     rows = [
-        ist.Item(
+        intake_rows.Item(
             10, "opportunity", "SECRET", 0, state="GOAL_GONE", note=GONE[1], author=author, association=association
         ),
-        ist.Item(
+        intake_rows.Item(
             12,
             "opportunity",
             "SECRET",
@@ -80,23 +83,23 @@ def intake_rows(ist: ModuleType, author: str = BOT, association: str = "NONE") -
             association=association,
         ),
     ]
-    first = json.dumps(ist.first_line("propose", None, None))
-    return "\n".join([first, *(json.dumps(ist.json_row(r)) for r in rows)]) + "\n"
+    first = json.dumps(intake_out.lines(intake_out.answer())[0])
+    return "\n".join([first, *(json.dumps(intake_rows.json_row(r)) for r in rows)]) + "\n"
 
 
-def test_s111_12_intakes_rows_are_actions_of_the_plans_row(ws: ModuleType, ist: ModuleType) -> None:
+def test_s111_12_intakes_rows_are_actions_of_the_plans_row(ws: ModuleType) -> None:
     assert {"GOAL_GONE", "DECLINE_RECHECK"} <= set(ws.OPPORTUNITY_ACTION) <= set(ws.PLANS_ACTION)
-    (row,) = ws.plans_rows(intake_rows(ist), REPO, BOT, trusted_only=True).rows
+    (row,) = ws.plans_rows(intake_text(), REPO, BOT, trusted_only=True).rows
     assert (row.state, row.detail) == ("PLANS", "GOAL_GONE #10; DECLINE_RECHECK #12")
     assert row.action and row.json()["agent"] is True
     assert "SECRET" not in row.detail and "no longer lists" not in row.detail  # numbers only (D-16)
     # neither is a feedback row: the PLANS row alone hands them
-    assert ws.feedback_rows(intake_rows(ist), REPO, NOW, BOT).rows == []
+    assert ws.feedback_rows(intake_text(), REPO, NOW, BOT).rows == []
 
 
-def test_s111_12_the_gate_hands_them_in_tier_7(ws: ModuleType, ist: ModuleType) -> None:
+def test_s111_12_the_gate_hands_them_in_tier_7(ws: ModuleType) -> None:
     assert "PLANS" in ws.TIERS[7] and ws.TIERS[7] == gate_walk.TIERS[7] and "PLANS" in gate_walk.SWEPT
-    printed = "\n".join(json.dumps(r.json(), sort_keys=True) for r in ws.plans_rows(intake_rows(ist), REPO, BOT).rows)
+    printed = "\n".join(json.dumps(r.json(), sort_keys=True) for r in ws.plans_rows(intake_text(), REPO, BOT).rows)
     (plans,) = parse_findings(printed)
     assert plans.kind == "PLANS" and gate_walk.tier_of(plans) == 7
     swept = gate_walk.Swept(NOW, (plans,), None)
@@ -104,8 +107,8 @@ def test_s111_12_the_gate_hands_them_in_tier_7(ws: ModuleType, ist: ModuleType) 
     assert (found.item, found.tier) == (plans, 7)
 
 
-def test_s111_12_an_outsiders_opportunity_starts_no_session(ws: ModuleType, ist: ModuleType) -> None:
-    headless = ws.plans_rows(intake_rows(ist, "drive-by"), REPO, BOT, trusted_only=True)
+def test_s111_12_an_outsiders_opportunity_starts_no_session(ws: ModuleType) -> None:
+    headless = ws.plans_rows(intake_text("drive-by"), REPO, BOT, trusted_only=True)
     assert headless.rows == [] and headless.untrusted == {10, 12}  # D-16
 
 
@@ -208,7 +211,7 @@ def test_s111_14_each_question_has_its_shape_and_marker_line(index: int, ident: 
         assert "Only you reopen it: shipmill never does (D-10)." in lines[-1]
 
 
-def test_s111_14_the_posted_question_settles_goal_gone_and_decline_recheck(ist: ModuleType) -> None:
+def test_s111_14_the_posted_question_settles_goal_gone_and_decline_recheck() -> None:
     goal, non_goal = questions(OPPORTUNITY)
     posted = [filled(goal, "G-9"), filled(non_goal, "N-4")]
     assert question_family.recheck(marked(posted[0])) == "G-9"
@@ -218,8 +221,8 @@ def test_s111_14_the_posted_question_settles_goal_gone_and_decline_recheck(ist: 
 
     accepted = serving(11, "Serves: G-9.", 1, by_app(posted[0]), labels=("planned",))
     decline = declined(12, 2, REASON, by_app(posted[1]))
-    found = recheck(ist, [issue(2)], [accepted, decline])
+    found = recheck([issue(2)], [accepted, decline])
     assert found == {11: ("ACCEPTED", "asked about G-9"), 12: ("DECLINED", REASON)}
     # the answer taken up: `Serves:` rewritten to a listed goal reads ACCEPTED, no GOAL_GONE again
     rewritten = serving(11, "Serves: G-1.", 1, labels=("planned",))
-    assert recheck(ist, [issue(1)], [rewritten])[11][0] == "ACCEPTED"
+    assert recheck([issue(1)], [rewritten])[11][0] == "ACCEPTED"

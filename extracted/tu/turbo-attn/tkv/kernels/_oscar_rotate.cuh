@@ -342,11 +342,15 @@ static bool tq_oscar_use_wide(int heads, int n_outer)
 {
     if constexpr (D <= 256) {
         using W = TqOscarWideTile<D>;
-        int dev = 0, sms = 0;
+        static thread_local int cached_dev = -1, cached_sms = 0;
+        int dev = 0;
         cudaGetDevice(&dev);
-        cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
+        if (dev != cached_dev) {
+            cudaDeviceGetAttribute(&cached_sms, cudaDevAttrMultiProcessorCount, dev);
+            cached_dev = dev;
+        }
         const int row_tiles = (n_outer + W::TILE_R - 1) / W::TILE_R;
-        return n_outer >= 8 || (long long)(D / W::TILE_C) * heads * row_tiles >= sms;
+        return n_outer >= 8 || (long long)(D / W::TILE_C) * heads * row_tiles >= cached_sms;
     } else {
         return false;
     }

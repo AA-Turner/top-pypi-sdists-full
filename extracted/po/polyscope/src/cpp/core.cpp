@@ -1,11 +1,12 @@
+#include <nanobind/eigen/dense.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>
-#include <nanobind/eigen/dense.h>
 
 #include "Eigen/Dense"
 
 #include "polyscope/affine_remapper.h"
+#include "polyscope/annotation.h"
 #include "polyscope/camera_parameters.h"
 #include "polyscope/curve_network.h"
 #include "polyscope/imgui_config.h"
@@ -14,6 +15,7 @@
 #include "polyscope/point_cloud.h"
 #include "polyscope/polyscope.h"
 #include "polyscope/surface_mesh.h"
+#include "polyscope/text_label.h"
 #include "polyscope/types.h"
 #include "polyscope/view.h"
 #include "polyscope/volume_mesh.h"
@@ -26,6 +28,7 @@ namespace ps = polyscope;
 
 // Forward-declare bindings from other files
 void bind_surface_mesh(nb::module_& m);
+void bind_simple_triangle_mesh(nb::module_& m);
 void bind_point_cloud(nb::module_& m);
 void bind_curve_network(nb::module_& m);
 void bind_volume_mesh(nb::module_& m);
@@ -94,6 +97,8 @@ NB_MODULE(polyscope_bindings, m) {
 
   // === Render engine related things
   m.def("get_render_engine_backend_name", &ps::render::getRenderEngineBackendName);
+  m.def("get_render_engine_vendor_name", &ps::render::getRenderEngineVendorName);
+  m.def("get_render_engine_renderer_name", &ps::render::getRenderEngineRendererName);
   m.def("is_headless", &ps::isHeadless);
   m.def("set_allow_headless_backends", [](bool x) { ps::options::allowHeadlessBackends = x; });
 
@@ -112,11 +117,15 @@ NB_MODULE(polyscope_bindings, m) {
       return vec;
     }, "Take a screenshot to buffer");
   m.def("named_screenshot", nb::overload_cast<std::string, const ps::ScreenshotOptions&>(&ps::screenshot), "Take a screenshot");
+  m.def("screenshot_after_frame_finishes", nb::overload_cast<const ps::ScreenshotOptions&>(&ps::screenshotAfterFrameFinishes), "Take a screenshot after the frame finishes");
+  m.def("named_screenshot_after_frame_finishes", nb::overload_cast<std::string, const ps::ScreenshotOptions&>(&ps::screenshotAfterFrameFinishes), "Take a screenshot after the frame finishes");
+  m.def("is_ui_frame_in_progress", &ps::isUIFrameInProgress);
   m.def("set_screenshot_extension", [](std::string x) { ps::options::screenshotExtension = x; });
 
   // === Small options
   m.def("set_program_name", [](std::string x) { ps::options::programName = x; });
   m.def("set_verbosity", [](int x) { ps::options::verbosity = x; });
+  m.def("get_verbosity", []() { return ps::options::verbosity; });
   m.def("set_print_prefix", [](std::string x) { ps::options::printPrefix = x; });
   m.def("set_errors_throw_exceptions", [](bool x) { ps::options::errorsThrowExceptions = x; });
   m.def("set_max_fps", [](int x) { ps::options::maxFPS = x; });
@@ -195,14 +204,70 @@ NB_MODULE(polyscope_bindings, m) {
   m.def("get_window_resizable", &ps::view::getWindowResizable);
   m.def("set_view_from_json", &ps::view::setViewFromJson);
   m.def("get_view_as_json", &ps::view::getViewAsJson);
-  m.def("screen_coords_to_world_ray", &ps::view::screenCoordsToWorldRay);
+  m.def("screen_coords_to_world_ray", &ps::view::screenCoordsToWorldRay, "screen_coords"_a);
+  m.def("screen_coords_to_world_ray_viewport", &ps::view::screenCoordsToWorldRayViewport, "screen_coords"_a, "viewport_ind"_a = -1);
   m.def("set_background_color", [](glm::vec4 c) { for(int i = 0; i < 4; i++) ps::view::bgColor[i] = c[i]; });
   m.def("get_background_color", []() { return glm2eigen(glm::vec4{
         ps::view::bgColor[0], ps::view::bgColor[1], ps::view::bgColor[2], ps::view::bgColor[3] 
       }); 
   });
 
-  
+  // === Viewport / multi-viewport
+  m.def("set_num_viewports", &ps::view::setNumViewports, "count"_a);
+  m.def("get_num_viewports", &ps::view::getNumViewports);
+  m.def("create_viewport_grid", &ps::view::createViewportGrid, "grid_width"_a, "grid_height"_a);
+  m.def("activate_viewport", &ps::view::activateViewport, "viewport_ind"_a);
+  m.def("get_active_viewport_index", &ps::view::getActiveViewportIndex);
+  m.def("set_active_viewport_relative_location", &ps::view::setActiveViewportRelativeLocation, "pos_x"_a, "pos_y"_a);
+  m.def("set_active_viewport_relative_size", &ps::view::setActiveViewportRelativeSize, "width"_a, "height"_a);
+  m.def("get_active_viewport_buffer_width", &ps::view::getActiveViewportBufferWidth);
+  m.def("get_active_viewport_buffer_height", &ps::view::getActiveViewportBufferHeight);
+  m.def("get_viewports_share_navigation", &ps::view::getViewportsShareNavigation);
+  m.def("set_viewports_share_navigation", &ps::view::setViewportsShareNavigation, "share_navigation"_a);
+  m.def("buffer_inds_to_screen_coords", [](int x, int y) {
+      return ps::view::bufferIndsToScreenCoords(x, y);
+  }, "x_pos"_a, "y_pos"_a);
+  m.def("screen_coords_to_buffer_inds", [](glm::vec2 screen_coords) {
+      return ps::view::screenCoordsToBufferInds(screen_coords);
+  }, "screen_coords"_a);
+  m.def("buffer_inds_to_screen_coords_viewport", [](int x, int y, int32_t viewport_ind) {
+      return ps::view::bufferIndsToScreenCoordsViewport(x, y, viewport_ind);
+  }, "x_pos"_a, "y_pos"_a, "viewport_ind"_a = -1);
+  m.def("screen_coords_to_buffer_inds_viewport", [](glm::vec2 screen_coords, int32_t viewport_ind) {
+      return ps::view::screenCoordsToBufferIndsViewport(screen_coords, viewport_ind);
+  }, "screen_coords"_a, "viewport_ind"_a = -1);
+  m.def("screen_coords_to_viewport_ind", [](glm::vec2 screen_coords) {
+      return ps::view::screenCoordsToViewportInd(screen_coords);
+  }, "screen_coords"_a);
+  m.def("buffer_inds_to_viewport_ind", [](glm::ivec2 buffer_inds) {
+      return ps::view::bufferIndsToViewportInd(buffer_inds);
+  }, "buffer_inds"_a);
+  m.def("screen_coords_global_to_viewport", [](glm::vec2 screen_coords) {
+      return ps::view::screenCoordsGlobalToViewport(screen_coords);
+  }, "screen_coords"_a);
+  m.def("buffer_inds_global_to_viewport", [](glm::ivec2 buffer_inds) {
+      return ps::view::bufferIndsGlobalToViewport(buffer_inds);
+  }, "buffer_inds"_a);
+  m.def("screen_coords_viewport_to_global", [](glm::vec2 screen_coords, int32_t viewport_ind) {
+      return ps::view::screenCoordsViewportToGlobal(screen_coords, viewport_ind);
+  }, "screen_coords"_a, "viewport_ind"_a = -1);
+  m.def("buffer_inds_viewport_to_global", [](glm::ivec2 buffer_inds, int32_t viewport_ind) {
+      return ps::view::bufferIndsViewportToGlobal(buffer_inds, viewport_ind);
+  }, "buffer_inds"_a, "viewport_ind"_a = -1);
+  m.def("get_viewport_imgui_rect", &ps::view::getViewportImGuiRect, "viewport_ind"_a = -1);
+  m.def("buffer_inds_to_world_ray", [](glm::ivec2 buffer_inds) {
+      return ps::view::bufferIndsToWorldRay(buffer_inds);
+  }, "buffer_inds"_a);
+  m.def("buffer_inds_to_world_ray_viewport", [](glm::ivec2 buffer_inds, int32_t viewport_ind) {
+      return ps::view::bufferIndsToWorldRayViewport(buffer_inds, viewport_ind);
+  }, "buffer_inds"_a, "viewport_ind"_a = -1);
+  m.def("screen_coords_and_depth_to_world_position", [](glm::vec2 screen_coords, float clip_depth) {
+      return ps::view::screenCoordsAndDepthToWorldPosition(screen_coords, clip_depth);
+  }, "screen_coords"_a, "clip_depth"_a);
+  m.def("screen_coords_and_depth_to_world_position_viewport", [](glm::vec2 screen_coords, float clip_depth, int32_t viewport_ind) {
+      return ps::view::screenCoordsAndDepthToWorldPositionViewport(screen_coords, clip_depth, viewport_ind);
+  }, "screen_coords"_a, "clip_depth"_a, "viewport_ind"_a = -1);
+
   // === "Advanced" UI management
   m.def("build_polyscope_gui", &ps::buildPolyscopeGui);
   m.def("build_structure_gui", &ps::buildStructureGui);
@@ -235,13 +300,16 @@ NB_MODULE(polyscope_bindings, m) {
   nb::class_<ps::PickResult>(m, "PickResult")
    .def(nb::init<>())
    .def_ro("is_hit", &ps::PickResult::isHit)
-  //  .def_ro("structure", &ps::PickResult::structure)
+   .def("get_structure", [](const ps::PickResult& r) -> ps::Structure* { return r.structure; }, nb::rv_policy::reference)
    .def_ro("structure_handle", &ps::PickResult::structureHandle)
    .def_ro("structure_type", &ps::PickResult::structureType)
    .def_ro("structure_name", &ps::PickResult::structureName)
    .def_ro("quantity_name", &ps::PickResult::quantityName)
-   .def_ro("screen_coords", &ps::PickResult::screenCoords)
-   .def_ro("buffer_inds", &ps::PickResult::bufferInds)
+   .def_ro("screen_coords", &ps::PickResult::screenCoords)   // global, in the whole window
+   .def_ro("buffer_inds", &ps::PickResult::bufferInds)       // global, in the whole window
+   .def_ro("viewport_ind", &ps::PickResult::viewportInd)
+   .def_ro("viewport_screen_coords", &ps::PickResult::viewportScreenCoords) // local to viewport_ind
+   .def_ro("viewport_buffer_inds", &ps::PickResult::viewportBufferInds)     // local to viewport_ind
    .def_ro("position", &ps::PickResult::position)
    .def_ro("depth", &ps::PickResult::depth)
    .def_ro("local_index", &ps::PickResult::localIndex)
@@ -256,6 +324,8 @@ NB_MODULE(polyscope_bindings, m) {
   // query what is under a pixel
   m.def("pick_at_screen_coords", &ps::pickAtScreenCoords);
   m.def("pick_at_buffer_inds", &ps::pickAtBufferInds);
+  m.def("pick_at_screen_coords_viewport", &ps::pickAtScreenCoordsViewport, "screen_coords"_a, "viewport_ind"_a = -1);
+  m.def("pick_at_buffer_inds_viewport", &ps::pickAtBufferIndsViewport, "buffer_inds"_a, "viewport_ind"_a = -1);
 
   // === Ground plane and shadows
   m.def("set_ground_plane_mode", [](ps::GroundPlaneMode x) { ps::options::groundPlaneMode = x; });
@@ -286,10 +356,24 @@ NB_MODULE(polyscope_bindings, m) {
   m.def("set_SSAA_factor", [](int n) { ps::options::ssaaFactor = n; });
   
 
+  // === Quantity base class (subtypes get bound in their respective files via bindQuantity)
+  {
+    nb::class_<ps::Quantity>(m, "Quantity")
+        .def_ro("name", &ps::Quantity::name)
+        .def("get_name", [](const ps::Quantity& q) { return q.name; }, "Get the name")
+        .def("set_enabled", &ps::Quantity::setEnabled, nb::arg("val") = true, "Set enabled")
+        .def("is_enabled", &ps::Quantity::isEnabled, "Check if enabled");
+  }
+
   // === Structure
 
   // Structure management
   m.def("remove_all_structures", &ps::removeAllStructures, "Remove all structures from polyscope");
+  m.def("has_structure", &ps::hasStructure, nb::arg("type"), nb::arg("name"),
+        "Check if a structure with the given type and name exists");
+  m.def("get_structure", &ps::getStructure, nb::arg("type"), nb::arg("name"),
+        "Get a structure by type name and name (downcast to its concrete bound subtype via RTTI)",
+        nb::rv_policy::reference);
  
   // Main structure class
   { // (this is the generic structure class, subtypes get bound in their respective files)
@@ -305,6 +389,22 @@ NB_MODULE(polyscope_bindings, m) {
     s.def("is_enabled", &ps::Structure::isEnabled, "Check if the structure is enabled");
     s.def("set_transparency", &ps::Structure::setTransparency, "Set transparency alpha");
     s.def("get_transparency", &ps::Structure::getTransparency, "Get transparency alpha");
+
+    // Quantity lookup (nanobind downcasts ps::Quantity* to the concrete bound subtype via RTTI)
+    s.def("has_quantity",
+          [](ps::Structure& st, std::string name) {
+            return st.getQuantity(name) != nullptr || st.getFloatingQuantity(name) != nullptr;
+          },
+          nb::arg("name"), "Check if the structure has a quantity with the given name");
+    s.def(
+        "get_quantity",
+        [](ps::Structure& st, std::string name) -> ps::Quantity* {
+          if (ps::Quantity* q = st.getQuantity(name)) return q;
+          if (ps::FloatingQuantity* fq = st.getFloatingQuantity(name)) return fq;
+          ps::exception("structure " + st.name + " has no quantity named " + name);
+          return nullptr;
+        },
+        nb::arg("name"), "Get a quantity by name", nb::rv_policy::reference);
 
     // group things
     s.def("add_to_group", nb::overload_cast<std::string>(&ps::Structure::addToGroup), "Add to group");
@@ -328,10 +428,50 @@ NB_MODULE(polyscope_bindings, m) {
     s.def("set_transform_gizmo_enabled", &ps::Structure::setTransformGizmoEnabled);
     s.def("get_transform_gizmo_enabled", &ps::Structure::getTransformGizmoEnabled);
     s.def("get_transformation_gizmo", &ps::Structure::getTransformGizmo, nb::rv_policy::reference, "Get the TransformationGizmo associated with this structure");
+
+    // viewport visibility
+    s.def("set_viewport_visibility", &ps::Structure::setViewportVisibility, "viewport_ind"_a, "val"_a);
+    s.def("set_viewport_visibility_all", &ps::Structure::setViewportVisibilityAll, "val"_a);
+    s.def("set_viewport_visibility_exclusive", &ps::Structure::setViewportVisibilityExclusive, "viewport_ind"_a);
+    s.def("get_viewport_visibility", &ps::Structure::getViewportVisibility, "viewport_ind"_a = -1);
     ;
-      
+
   }
   
+  // === Annotations
+
+  nb::class_<ps::TextLabel>(m, "TextLabel")
+   .def_prop_ro("name", [](ps::TextLabel& l) { return l.name; })
+   .def("set_text", &ps::TextLabel::setText, nb::rv_policy::reference)
+   .def("get_text", &ps::TextLabel::getText)
+   .def("set_position", &ps::TextLabel::setPosition, "position"_a, "space"_a, nb::rv_policy::reference)
+   .def("get_position", [](ps::TextLabel& l) { return glm2eigen(l.getPosition()); })
+   .def("set_viewport_index", &ps::TextLabel::setViewportIndex, nb::rv_policy::reference)
+   .def("get_viewport_index", &ps::TextLabel::getViewportIndex)
+   .def("set_anchor", &ps::TextLabel::setAnchor, nb::rv_policy::reference)
+   .def("get_anchor", [](ps::TextLabel& l) { return glm2eigen(l.getAnchor()); })
+   .def("set_color", &ps::TextLabel::setColor, nb::rv_policy::reference)
+   .def("get_color", [](ps::TextLabel& l) { return glm2eigen(l.getColor()); })
+   .def("set_size", &ps::TextLabel::setSize, nb::rv_policy::reference)
+   .def("get_size", &ps::TextLabel::getSize)
+   .def("set_background_color", &ps::TextLabel::setBackgroundColor, nb::rv_policy::reference)
+   .def("get_background_color", [](ps::TextLabel& l) { return glm2eigen(l.getBackgroundColor()); })
+   .def("set_enabled", &ps::TextLabel::setEnabled)
+   .def("is_enabled", &ps::TextLabel::isEnabled)
+   .def("remove", &ps::TextLabel::remove)
+   ;
+
+  m.def("add_text_label", [](std::string text, glm::vec2 position, ps::AnnotationSpace space) { return ps::addTextLabel(text, position, space); }, "text"_a, "position"_a, "space"_a, nb::rv_policy::reference);
+  m.def("add_text_label", [](std::string name, std::string text, glm::vec2 position, ps::AnnotationSpace space) { return ps::addTextLabel(name, text, position, space); }, "name"_a, "text"_a, "position"_a, "space"_a, nb::rv_policy::reference);
+  m.def("add_viewport_labels", [](std::vector<std::string> texts, ps::ScreenLocation location, float size, glm::vec4 color, glm::vec4 background_color) {
+    std::vector<ps::TextLabel*> labels = ps::addViewportLabels(texts, location, size, color, background_color);
+    return labels;
+  }, "texts"_a, "location"_a, "size"_a, "color"_a, "background_color"_a, nb::rv_policy::reference);
+  m.def("get_text_label", &ps::getTextLabel, nb::rv_policy::reference);
+  m.def("has_text_label", &ps::hasTextLabel);
+  m.def("remove_text_label", &ps::removeTextLabel, "name"_a, "error_if_absent"_a = false);
+  m.def("remove_all_annotations", &ps::removeAllAnnotations);
+
   // === Groups
  
   nb::class_<ps::Group>(m, "Group")
@@ -352,6 +492,24 @@ NB_MODULE(polyscope_bindings, m) {
             }
         }
         return names;
+    })
+   .def("get_child_structures", [](ps::Group& g) {
+        std::vector<ps::Structure*> structs;
+        for(ps::WeakHandle<ps::Structure>& wh : g.childrenStructures) {
+            if(wh.isValid()) {
+              structs.push_back(&wh.get());
+            }
+        }
+        return structs;
+    }, nb::rv_policy::reference)
+   .def("get_child_structure_types_and_names", [](ps::Group& g) { 
+        std::vector<std::pair<std::string, std::string>> typesAndNames;
+        for(ps::WeakHandle<ps::Structure>& wh : g.childrenStructures) {
+            if(wh.isValid()) {
+              typesAndNames.emplace_back(wh.get().typeName(), wh.get().getName());
+            }
+        }
+        return typesAndNames;
     })
    .def("get_child_group_names", [](ps::Group& g) { 
         std::vector<std::string> names;
@@ -679,6 +837,9 @@ NB_MODULE(polyscope_bindings, m) {
     .value(ps::typeName(ps::ManagedBufferType::UVec2   ).c_str(),   ps::ManagedBufferType::UVec2   )
     .value(ps::typeName(ps::ManagedBufferType::UVec3   ).c_str(),   ps::ManagedBufferType::UVec3   )
     .value(ps::typeName(ps::ManagedBufferType::UVec4   ).c_str(),   ps::ManagedBufferType::UVec4   )
+    .value(ps::typeName(ps::ManagedBufferType::IVec2   ).c_str(),   ps::ManagedBufferType::IVec2   )
+    .value(ps::typeName(ps::ManagedBufferType::IVec3   ).c_str(),   ps::ManagedBufferType::IVec3   )
+    .value(ps::typeName(ps::ManagedBufferType::IVec4   ).c_str(),   ps::ManagedBufferType::IVec4   )
     ; 
   
   nb::enum_<ps::DeviceBufferType>(m, "DeviceBufferType")
@@ -687,6 +848,16 @@ NB_MODULE(polyscope_bindings, m) {
     .value("texture2d", ps::DeviceBufferType::Texture2d)
     .value("texture3d", ps::DeviceBufferType::Texture3d)
     ; 
+
+  nb::enum_<ps::AnnotationSpace>(m, "AnnotationSpace")
+    .value("screen", ps::AnnotationSpace::Screen)
+    .value("viewport", ps::AnnotationSpace::Viewport)
+    ;
+
+  nb::enum_<ps::ScreenLocation>(m, "ScreenLocation")
+    .value("top", ps::ScreenLocation::Top)
+    .value("bottom", ps::ScreenLocation::Bottom)
+    ;
 
 
   // === Mini bindings for a little bit of glm
@@ -718,11 +889,39 @@ NB_MODULE(polyscope_bindings, m) {
         return std::tuple<int32_t, int32_t>(x[0], x[1]); 
         });
 
+  nb::class_<glm::ivec3>(m, "glm_ivec3").
+    def(nb::init<int32_t, int32_t, int32_t>())
+   .def("as_tuple",
+        [](const glm::ivec3& x) {
+        return std::tuple<int32_t, int32_t, int32_t>(x[0], x[1], x[2]); 
+        });
+
+  nb::class_<glm::ivec4>(m, "glm_ivec4").
+    def(nb::init<int32_t, int32_t, int32_t, int32_t>())
+   .def("as_tuple",
+        [](const glm::ivec4& x) {
+        return std::tuple<int32_t, int32_t, int32_t, int32_t>(x[0], x[1], x[2], x[3]);
+        });
+
+  nb::class_<glm::uvec2>(m, "glm_uvec2").
+    def(nb::init<uint32_t, uint32_t>())
+   .def("as_tuple",
+        [](const glm::uvec2& x) {
+        return std::tuple<uint32_t, uint32_t>(x[0], x[1]);
+        });
+
   nb::class_<glm::uvec3>(m, "glm_uvec3").
     def(nb::init<uint32_t, uint32_t, uint32_t>())
    .def("as_tuple",
         [](const glm::uvec3& x) {
         return std::tuple<uint32_t, uint32_t, uint32_t>(x[0], x[1], x[2]); 
+        });
+
+  nb::class_<glm::uvec4>(m, "glm_uvec4").
+    def(nb::init<uint32_t, uint32_t, uint32_t, uint32_t>())
+   .def("as_tuple",
+        [](const glm::uvec4& x) {
+        return std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>(x[0], x[1], x[2], x[3]);
         });
 
 
@@ -732,6 +931,7 @@ NB_MODULE(polyscope_bindings, m) {
   bind_point_cloud(m);
   bind_curve_network(m);
   bind_surface_mesh(m);
+  bind_simple_triangle_mesh(m);
   bind_volume_mesh(m);
   bind_volume_grid(m);
   bind_sparse_volume_grid(m);

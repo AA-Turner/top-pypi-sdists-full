@@ -4,17 +4,21 @@
  *
  * One trial per call: --fc GHZ --esn0 DB --seed S [--secs 5] [--t0 1.333]
  * [--noiseless] [--slip K] [--no-acq] [--gap-kick D [--kick-periods N]]
- * [--no-reference] [--tau-trace FILE] [--tlm-trace FILE]. Prints the
+ * [--no-reference] [--start-on-edge] [--tau-trace FILE] [--tlm-trace FILE].
+ * Prints the
  * per-frame record as CSV on stdout (a provenance comment line first) and
  * its summary on stderr: the frames delivered, the recovery verdict and the
  * gap drift. Gates: --assert-clean, --assert-lost N,
- * --assert-verdict NAME, --assert-slips N, --assert-inverted-at-lock,
- * --assert-pre-decl N.
+ * --assert-verdict NAME, --assert-not-recovered, --assert-slips N,
+ * --assert-inverted-at-lock, --assert-pre-decl N.
  *
  * The channel draw comes from the seed ALONE, so trial k has the same draw at
  * every SNR (plan §1, §2): f0 uniform +/-DP_CCSDS_415_SPAN_HZ, rate magnitude
- * uniform [0, DP_CCSDS_415_R_ENV_HZ_S] with a random sign, and the first
- * symbol uniform over the first period. The noise seed is 8807 + seed at
+ * uniform [0, DP_CCSDS_415_R_ENV_HZ_S] with a random sign, the first symbol
+ * uniform over the first period, and the start uniform over a symbol
+ * (dp_s415_start_s()). --start-on-edge opens the signal on a symbol edge at
+ * sample 0 instead, for a pin on one seed's own case, chosen before the start
+ * was drawn (doppler#4047). The noise seed is 8807 + seed at
  * every SNR, so the noise is one realisation scaled to each SNR (common
  * random numbers).
  *
@@ -125,21 +129,28 @@ enum
    with the rest of the frame's, over a 20 s gate trial at 4 dB: about 10
    scored periods, so about 600 first-N bits and 12 errors at Pb ~ 0.02, a
    ratio standard deviation near 0.3. A position effect is called at 1.5.
-   Measured on DTTL, seeds 980003-980007 at 2.2 GHz (plan §3): with a
-   0.1-symbol gap kick, first N over rest is 0.56 to 0.93 with the
-   acquisition sequence; without it (--no-acq) three seeds read 1.5 to 2.1,
-   one slips and one reads 1.15. The gates' seed and kick were chosen for
-   the position effect: 0.1 symbol is the largest kick that slips no seed
-   with the dot pattern (at 0.2, 980006 slips; at 0.3 all five), and seed
-   980004 is one of the two whose failing case clears 1.5 furthest, 2.11
-   (980005 ties). 980003, 980005, 980006 and 980007 read 0.70, 0.56, 0.65
-   and 0.93 with the sequence, and 1.52, 2.11, a slip and 1.15 without;
-   980004 reads 0.66 and 2.11. */
+   Measured on the in-phase DTTL (doppler#3132), x86-64, seeds
+   980003-980007 at 2.2 GHz, of five:
+
+     gap kick, symbol        0.1    0.15   0.2    0.25   0.3
+     with the sequence
+       recovered             5      5      5      5      4
+     without it (--no-acq)
+       recovered             4      2      0      0      0
+       degraded              1      3      5      3      2
+       slipped               0      0      0      2      3
+
+   So the sequence decides recovery on every seed at 0.2 and at 0.25: below,
+   some seeds recover without it, and above, one slips with it. The gates
+   take 0.2, and their control asks that the trial does not recover:
+   degraded or slipped. At 0.2 first N over rest is 0.78, 0.75, 0.86,
+   0.57 and 1.03 with the sequence, and 1.89, 2.10, 2.91, 2.17 and 1.53
+   without it; the gates' seed, 980004, is the second of each. */
 #define PBT_POS_RATIO 1.5
 /* The recovery verdict's "rest sound" bound: the rest of the TC frames'
    error rate against the BPSK bound PBT_SOUND_DB below the trial's Es/N0
    (the theory floor_n_mapped_pb is read from, moved by that much). The
-   certified receiver sits 0.60 to 0.77 dB from the bound once settled
+   certified receiver sits 0.61 to 0.77 dB from the bound once settled
    (src/doppler/dsss/tests/validation/async_dsss_receiver/results.md,
    section 2.6), so 2 dB clears it with room, and a frame read one symbol
    off scores about 0.5, far over it at every Es/N0 of the plan. */
@@ -548,8 +559,11 @@ main (int argc, char **argv)
         pd.bits[n] = 0;
 
   const double     cn0 = dp_ccsds_415_cn0 (esn0);
-  dp_air_emitter_t e
-      = dp_s415_emitter (code, fc, f0, rate, cn0, 0.0, 100u + seed);
+  dp_air_emitter_t e   = dp_s415_emitter (
+      code, fc, f0, rate, cn0,
+      has_flag (argc, argv, "--start-on-edge") ? DP_S415_START_ON_EDGE
+                                               : DP_S415_START_DRAWN,
+      100u + seed);
   /* The period carries its own gap as zero bits, which render as the code
      alone: the fixed window is off. */
   e.code_only_sym = 0;
@@ -681,7 +695,7 @@ main (int argc, char **argv)
       if (!tcap)
         pbt_strobes_take (&sb, recs,
                           dp_tlm_read (tlm, 1u << 16, recs, 1u << 16));
-      const int locked = dp_async_dsss_receiver_get_locked (rx) != 0;
+      const int locked = dp_async_dsss_receiver_get_symbol_locked (rx) != 0;
       if (tlm_path)
         dp_tlm_emit (tlm, id_gl, (double)locked);
       if (locked && sync_blk < 0)
@@ -770,16 +784,17 @@ main (int argc, char **argv)
   printf ("# harness=%s build=%s host=%s argv=\"", h_sha, b_sha, host);
   for (int i = 0; i < argc; i++)
     printf ("%s%s", i ? " " : "", argv[i]);
-  printf ("\" fc_ghz=%.1f esn0_db=%.1f seed=%u "
-          "f0_hz=%.3f rate_hz_s=%.4f frame_off=%zu noise_seed=%u "
-          "noiseless=%d slip=%ld t0_s=%.6f secs=%.1f drift_chips=%.3f "
-          "lag_lock=%ld has_lag=%d t_sync_s=%.4f first_n=%zu "
-          "gap_kick_syms=%.4f kick_periods=%zu frame=builder n_periods=%zu "
-          "no_acq=%d t_decl_s=%.4f agree_lock=%.0f\n",
-          fc / 1e9, esn0, seed, f0, rate, frame_off, 8807u + seed, noiseless,
-          slip, t0, secs, drift_chips, L, has_L, t_sync, first_n, kick_syms,
-          kick_periods, pd.n_periods, has_flag (argc, argv, "--no-acq"),
-          t_decl, agree_lock);
+  printf (
+      "\" fc_ghz=%.1f esn0_db=%.1f seed=%u "
+      "f0_hz=%.3f rate_hz_s=%.4f frame_off=%zu start_us=%.3f noise_seed=%u "
+      "noiseless=%d slip=%ld t0_s=%.6f secs=%.1f drift_chips=%.3f "
+      "lag_lock=%ld has_lag=%d t_sync_s=%.4f first_n=%zu "
+      "gap_kick_syms=%.4f kick_periods=%zu frame=builder n_periods=%zu "
+      "no_acq=%d t_decl_s=%.4f agree_lock=%.0f\n",
+      fc / 1e9, esn0, seed, f0, rate, frame_off, 1e6 * e.lag_s, 8807u + seed,
+      noiseless, slip, t0, secs, drift_chips, L, has_L, t_sync, first_n,
+      kick_syms, kick_periods, pd.n_periods, has_flag (argc, argv, "--no-acq"),
+      t_decl, agree_lock);
   printf ("frame,t_start_s,scored,reason,n_payload_bits,n_errors,"
           "n_err_complement,longest_error_run,floor_n_mapped_pb,"
           "sync_flag_frac,"
@@ -1209,6 +1224,16 @@ main (int argc, char **argv)
                  pbt_verdicts[verdict]);
         fail = 1;
       }
+  /* --assert-not-recovered: the recovery gate's failing case, degraded or
+     slipped. Destroyed is refused: it is what a trial that scored nothing
+     reads, or a link gone for another reason. */
+  if (has_flag (argc, argv, "--assert-not-recovered") && verdict != 1
+      && verdict != 3)
+    {
+      fprintf (stderr, "ASSERT not recovered: read %s\n",
+               pbt_verdicts[verdict]);
+      fail = 1;
+    }
   /* --assert-slips N: the trace's slip count in scored periods. Its pin is
      a forced slip (--gap-kick 1 --kick-periods 1) reading as one, and the
      same trial undisturbed reading none. */

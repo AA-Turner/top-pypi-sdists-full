@@ -67,6 +67,7 @@ from cayu.tools.display import ToolDisplay
 from cayu.vaults import SecretRedactor
 from cayu.workspaces.base import (
     Workspace,
+    WorkspaceContentTransferError,
     WorkspaceFileReadOutcome,
     WorkspaceFileReadRequest,
     WorkspaceLineRead,
@@ -103,6 +104,9 @@ DEFAULT_LIST_RESULT_LIMIT_BYTES = 50_000
 MAX_LIST_RESULT_LIMIT_BYTES = 200_000
 MAX_LIST_OFFSET = 1_000_000
 DEFAULT_LIST_SCAN_LIMIT = 100_000
+# Git's, Mercurial's and Subversion's own files. Build output and dependencies are listed
+# unless an application excludes them: a project may keep its sources under such a name.
+DEFAULT_LIST_EXCLUDE_DIRECTORIES = (".git", ".hg", ".svn")
 MAX_LIST_SCAN_LIMIT = 1_000_000
 MAX_READ_FILES = 20
 # Room in a read_file result for its metadata header and structured fields.
@@ -2850,6 +2854,8 @@ class EditFileTool(Tool):
                 return _stale_mutation_result("Edit", path, exc)
             except FileNotFoundError:
                 return _missing_workspace_file_result("Edit", path)
+            except WorkspaceContentTransferError:
+                return _content_transfer_failed_result("Edit", path)
         after_sha256 = mutation.after_sha256
         summary = (
             f"Edited {path}: {len(edits)} edit(s), {replacement_count} replacement(s), "
@@ -3267,6 +3273,8 @@ class WriteFileTool(Tool):
             return _stale_mutation_result("Write", path, exc)
         except FileNotFoundError:
             return _missing_workspace_file_result("Write", path)
+        except WorkspaceContentTransferError:
+            return _content_transfer_failed_result("Write", path)
         return ToolResult(
             content=(f"Wrote {len(encoded)} bytes to {path}.\nRevision: {mutation.after_revision}"),
             structured={
@@ -3285,7 +3293,9 @@ class ListFilesTool(Tool):
         display=ToolDisplay(verb="Listed files"),
         name="list_files",
         effect=ToolEffect.NONE,
-        description="List files in the active workspace.",
+        description=(
+            "List files in the active workspace. Excluded folders, such as .git, are not listed."
+        ),
         input_schema={
             "type": "object",
             "properties": {
@@ -3321,7 +3331,7 @@ class ListFilesTool(Tool):
     def __init__(
         self,
         *,
-        exclude_directories: Iterable[str] = (),
+        exclude_directories: Iterable[str] = DEFAULT_LIST_EXCLUDE_DIRECTORIES,
         max_scan_entries: int = DEFAULT_LIST_SCAN_LIMIT,
         max_terminal_payload_bytes: int | None = None,
     ) -> None:
@@ -3852,6 +3862,18 @@ def _missing_workspace_file_result(operation: str, path: str) -> ToolResult:
     return ToolResult(
         content=f"{operation} refused: workspace file not found: {path}.",
         structured={"path": path, "reason": "not_found"},
+        is_error=True,
+    )
+
+
+def _content_transfer_failed_result(operation: str, path: str) -> ToolResult:
+    # The workspace refused before its only mutation, so the outcome is known.
+    return ToolResult(
+        content=(
+            f"{operation} refused: the content for {path} did not reach the workspace intact. "
+            "Nothing was changed; the same call can be retried."
+        ),
+        structured={"path": path, "reason": "content_transfer_failed"},
         is_error=True,
     )
 

@@ -230,6 +230,7 @@ __all__: list[str] = [
         "lock_reason": "Lock Reason",
         "maintenance_schedule": "Equipment Action Type",
         "material_family": "Material Family",
+        "material_family_permission_view": "Material Family Permission View",
         "measurement_group": "Request Measurement Group",
         "measurement_group_experiment_group": "Measurement Group Experiment Group",
         "measurement_group_input": "Request Measurement Group Input",
@@ -315,6 +316,7 @@ __all__: list[str] = [
         "project": "Project",
         "project_ingredient": "Project Ingredient",
         "project_output": "Project Output",
+        "project_permission_view": "Project Permission View",
         "project_user": "Project User",
         "project_workbook_comment": "Notebook Cell Comment",
         "project_workbook_lock": "Project Workbook Lock",
@@ -740,6 +742,7 @@ class EntityType(StrEnum):
     LOCK_REASON = "lock_reason"
     MAINTENANCE_SCHEDULE = "maintenance_schedule"
     MATERIAL_FAMILY = "material_family"
+    MATERIAL_FAMILY_PERMISSION_VIEW = "material_family_permission_view"
     MEASUREMENT_GROUP = "measurement_group"
     MEASUREMENT_GROUP_EXPERIMENT_GROUP = "measurement_group_experiment_group"
     MEASUREMENT_GROUP_INPUT = "measurement_group_input"
@@ -825,6 +828,7 @@ class EntityType(StrEnum):
     PROJECT = "project"
     PROJECT_INGREDIENT = "project_ingredient"
     PROJECT_OUTPUT = "project_output"
+    PROJECT_PERMISSION_VIEW = "project_permission_view"
     PROJECT_USER = "project_user"
     PROJECT_WORKBOOK_COMMENT = "project_workbook_comment"
     PROJECT_WORKBOOK_LOCK = "project_workbook_lock"

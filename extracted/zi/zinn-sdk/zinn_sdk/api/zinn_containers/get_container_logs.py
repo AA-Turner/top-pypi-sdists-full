@@ -16,14 +16,20 @@ def _get_kwargs(
     app_id: UUID,
     *,
     lines: int | Unset = 200,
+    process: str | Unset = UNSET,
     previous: bool | Unset = False,
+    since_seconds: int | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["lines"] = lines
 
+    params["process"] = process
+
     params["previous"] = previous
+
+    params["since_seconds"] = since_seconds
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -81,7 +87,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     lines: int | Unset = 200,
+    process: str | Unset = UNSET,
     previous: bool | Unset = False,
+    since_seconds: int | Unset = UNSET,
 ) -> Response[ContainerLogs | Error]:
     """The tail of a container app's live output, per pod.
 
@@ -89,12 +97,17 @@ def sync_detailed(
     the last `lines` lines (clamped to 1..1000; a non-number reads 200), cut at 256 KiB, each line
     prefixed with its RFC 3339 timestamp. `previous=true` reads each pod's last crashed run, which is
     what a crash-looping app needs. A pod with no output yet answers an empty `text`. A cluster that
-    cannot be reached answers 503: retry.
+    cannot be reached answers 503: retry. `since_seconds` (clamped to 1..3600) reads only the lines
+    written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
+    lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
+    workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
 
     Args:
         app_id (UUID):
         lines (int | Unset):  Default: 200.
+        process (str | Unset):
         previous (bool | Unset):  Default: False.
+        since_seconds (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,7 +120,9 @@ def sync_detailed(
     kwargs = _get_kwargs(
         app_id=app_id,
         lines=lines,
+        process=process,
         previous=previous,
+        since_seconds=since_seconds,
     )
 
     response = client.get_httpx_client().request(
@@ -122,7 +137,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     lines: int | Unset = 200,
+    process: str | Unset = UNSET,
     previous: bool | Unset = False,
+    since_seconds: int | Unset = UNSET,
 ) -> ContainerLogs | Error | None:
     """The tail of a container app's live output, per pod.
 
@@ -130,12 +147,17 @@ def sync(
     the last `lines` lines (clamped to 1..1000; a non-number reads 200), cut at 256 KiB, each line
     prefixed with its RFC 3339 timestamp. `previous=true` reads each pod's last crashed run, which is
     what a crash-looping app needs. A pod with no output yet answers an empty `text`. A cluster that
-    cannot be reached answers 503: retry.
+    cannot be reached answers 503: retry. `since_seconds` (clamped to 1..3600) reads only the lines
+    written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
+    lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
+    workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
 
     Args:
         app_id (UUID):
         lines (int | Unset):  Default: 200.
+        process (str | Unset):
         previous (bool | Unset):  Default: False.
+        since_seconds (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,7 +171,9 @@ def sync(
         app_id=app_id,
         client=client,
         lines=lines,
+        process=process,
         previous=previous,
+        since_seconds=since_seconds,
     ).parsed
 
 
@@ -158,7 +182,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     lines: int | Unset = 200,
+    process: str | Unset = UNSET,
     previous: bool | Unset = False,
+    since_seconds: int | Unset = UNSET,
 ) -> Response[ContainerLogs | Error]:
     """The tail of a container app's live output, per pod.
 
@@ -166,12 +192,17 @@ async def asyncio_detailed(
     the last `lines` lines (clamped to 1..1000; a non-number reads 200), cut at 256 KiB, each line
     prefixed with its RFC 3339 timestamp. `previous=true` reads each pod's last crashed run, which is
     what a crash-looping app needs. A pod with no output yet answers an empty `text`. A cluster that
-    cannot be reached answers 503: retry.
+    cannot be reached answers 503: retry. `since_seconds` (clamped to 1..3600) reads only the lines
+    written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
+    lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
+    workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
 
     Args:
         app_id (UUID):
         lines (int | Unset):  Default: 200.
+        process (str | Unset):
         previous (bool | Unset):  Default: False.
+        since_seconds (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -184,7 +215,9 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         app_id=app_id,
         lines=lines,
+        process=process,
         previous=previous,
+        since_seconds=since_seconds,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -197,7 +230,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     lines: int | Unset = 200,
+    process: str | Unset = UNSET,
     previous: bool | Unset = False,
+    since_seconds: int | Unset = UNSET,
 ) -> ContainerLogs | Error | None:
     """The tail of a container app's live output, per pod.
 
@@ -205,12 +240,17 @@ async def asyncio(
     the last `lines` lines (clamped to 1..1000; a non-number reads 200), cut at 256 KiB, each line
     prefixed with its RFC 3339 timestamp. `previous=true` reads each pod's last crashed run, which is
     what a crash-looping app needs. A pod with no output yet answers an empty `text`. A cluster that
-    cannot be reached answers 503: retry.
+    cannot be reached answers 503: retry. `since_seconds` (clamped to 1..3600) reads only the lines
+    written in that many seconds; `zinnector apps logs --follow` polls a short window and prints only
+    lines newer than the last timestamp it saw. `process=<name>` reads one of the app's cron jobs or
+    workers (ZDQ-04 S3) instead of its web pods; a name the app does not have answers no pods.
 
     Args:
         app_id (UUID):
         lines (int | Unset):  Default: 200.
+        process (str | Unset):
         previous (bool | Unset):  Default: False.
+        since_seconds (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +265,8 @@ async def asyncio(
             app_id=app_id,
             client=client,
             lines=lines,
+            process=process,
             previous=previous,
+            since_seconds=since_seconds,
         )
     ).parsed

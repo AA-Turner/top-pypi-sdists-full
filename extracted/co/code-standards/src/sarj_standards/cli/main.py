@@ -20,7 +20,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] -- repository co
 import sys
 import tempfile
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Final, NoReturn
+from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn
 
 import typer
 
@@ -30,12 +30,14 @@ from sarj_standards.libs.filesystem import is_link_like
 
 
 _TEXT_DIAGNOSTIC_LIMIT: Final = 50
+_MISSING_TOOLS_EXIT: Final = 69
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from pydantic import JsonValue
+    from sarj_iac_lint.declaration_fixes import KeptDeclaration
 
     from sarj_standards.libs.adoption import doctor, lifecycle, manifest, service, upgrade
     from sarj_standards.libs.diagnostics import AnalysisReport, Diagnostic, ExecutionIssue, ToolReport
@@ -73,6 +75,8 @@ _INVALID_DOCTOR_IDS = frozenset(
         "doctor.package-json.invalid",
     }
 )
+_KEPT_STATUSES: Final = "ACMRT"
+_TWO_PATH_STATUSES: Final = "CR"
 _HOOK_INSTALL_IDS: Final = frozenset(
     {
         "doctor.hooks.precommit-install",
@@ -690,7 +694,7 @@ def _prepare_update_manifest(root: Path, *, check: bool) -> bool | None:
 
 
 def _update_preflight(
-    plan: upgrade.UpgradePlan, preflight_findings: Sequence[doctor.Finding], *, preserve_baselines: bool = False
+    plan: upgrade.UpgradePlan, preflight_findings: Sequence[doctor.Finding], *, preserve_baselines: bool
 ) -> bool:
     from sarj_standards.libs.adoption import upgrade  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.adoption only when this selected operation executes.
 
@@ -733,12 +737,15 @@ def _preview_update(
         )
     else:
         print(f"current: {root} already matches standards {__version__}")
-    for finding in drifted:
-        print(f"drift: {finding.id} {finding.where} -- {finding.detail}")
-    remediations = list(dict.fromkeys(finding.remediation for finding in drifted if finding.remediation))
-    for remediation in remediations:
-        print(f"fix: {remediation}")
+    _print_drift(drifted)
     return 1 if plan.changes or drifted else 0
+
+
+def _print_drift(findings: Sequence[doctor.Finding]) -> None:
+    for finding in findings:
+        print(f"drift: {finding.id} {finding.where} -- {finding.detail}")
+    for remediation in dict.fromkeys(finding.remediation for finding in findings if finding.remediation):
+        print(f"fix: {remediation}")
 
 
 def _apply_update(
@@ -762,7 +769,7 @@ def _apply_update(
     if not plan.changes and not current_drift and not missing_hooks and not skipped_commands and not migrated_legacy:
         print(f"current: {root} already matches standards {__version__}")
         return 0
-    print(preview or f"current: {root} already matches standards {__version__}")
+    print(preview or f"current: {root} already matches standards {__version__}", flush=True)
     previewed_notes = len(plan.notes)
     status = upgrade.apply(plan, install=not args.no_install, preserve_baselines=args.preserve_baselines)
     if status:
@@ -798,15 +805,9 @@ def _report_updated(
 ) -> int:
     from sarj_standards.libs.adoption import doctor, upgrade  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.adoption only when this selected operation executes.
 
-    pending = (
-        [
-            finding
-            for finding in postflight_findings
-            if finding.level is doctor.Level.DRIFT and upgrade.is_install_remediable(finding)
-        ]
-        if no_install
-        else []
-    )
+    drifted = [finding for finding in postflight_findings if finding.level is doctor.Level.DRIFT]
+    pending = [finding for finding in drifted if no_install and upgrade.is_install_remediable(finding)]
+    remaining = [finding for finding in drifted if not (no_install and upgrade.is_install_remediable(finding))]
     if pending or skipped_commands:
         print(
             f"updated configuration: {root} now uses standards {__version__};"
@@ -818,16 +819,18 @@ def _report_updated(
         print("next: run the skipped setup command(s), then `code-standards doctor`:")
         for command in skipped_commands:
             print(f"      {shlex.join(command.argv)}  (in {command.cwd})")
+        _print_drift(remaining)
         return 0
     print(f"updated: {root} now uses standards {__version__}")
     print("next: run `code-standards check --trust-repository-code` and review every new finding")
+    _print_drift(remaining)
     return 0
 
 
 def _report_failed_update(root: Path, status: int) -> int:
-    from sarj_standards.libs.adoption import doctor  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.adoption only when this selected operation executes.
+    from sarj_standards.libs.adoption import doctor, transaction  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.adoption only when this selected operation executes.
 
-    print("error: update failed; tracked configuration files were restored", file=sys.stderr)
+    print(transaction.UPDATE_RESTORED, file=sys.stderr)
     remaining = [finding for finding in doctor.diagnose(root) if finding.level is doctor.Level.DRIFT]
     for finding in remaining:
         print(f"error: {finding.id} {finding.where} -- {finding.detail}", file=sys.stderr)
@@ -1178,10 +1181,10 @@ def cmd_check(args: _Args) -> int:
             scope.git_environment = staged_environment(root)
         except (OSError, ValueError) as exc:
             return _staged_input_error(args, root, str(exc))
-    catalog_status = 0 if args.selected_rules else _check_conventional_slack_catalog(args, root)
+    catalog_status = 0 if args.selected_rules or args.tools_only else _check_conventional_slack_catalog(args, root)
     if catalog_status:
         return catalog_status
-    if not args.staged or args.jobs == 1 or args.selected_rules:
+    if not args.staged or args.jobs == 1 or args.selected_rules or args.tools_only:
         return _run_check(args, root, scope)
     from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- only parallel staged checks start the repository checks early.
         repository_process,
@@ -1198,6 +1201,8 @@ def _run_check(args: _Args, root: Path, scope: _CheckScope) -> int:
     if len(args.files) == 1 and Path(args.files[0]).resolve() == root:
         args.files = []
         scope.repository_wide = True
+    if args.tools_only:
+        return _check_needed_tools(args, root, scope)
     if args.selected_rules:
         return _apply_check_fixes(args, root, scope) or _check_selected_rules(args, root, scope)
     preparation_status = _prepare_check_inputs(args, root, scope)
@@ -1205,7 +1210,37 @@ def _run_check(args: _Args, root: Path, scope: _CheckScope) -> int:
         return preparation_status
     if args.output_format != "text":
         return _check_machine_output(args, root, scope)
-    return _check_text_output(args, root, scope)
+    status = _with_missing_fix_tools(_check_text_output(args, root, scope), scope)
+    return max(status, 2) if scope.unproven_guards else status
+
+
+def _check_needed_tools(args: _Args, root: Path, scope: _CheckScope) -> int:
+    if args.selected_rules:
+        return 0
+    from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- only the tool check needs every analyzer's selection.
+        needed_tools,
+        runner,
+    )
+
+    files = args.files if args.files or args.staged or scope.pull_request_scoped else None
+    if args.staged:
+        files = [path for path in args.files if runner.accepts_hook_path(Path(path), root=root)]
+    missing = needed_tools.missing_tools(root, files, trusted=args.trust_repository_code, typescript=args.typescript)
+    if not missing:
+        return 0
+    print(needed_tools.missing_tools_text(missing), end="", file=sys.stderr)
+    return _MISSING_TOOLS_EXIT
+
+
+def _with_missing_fix_tools(status: int, scope: _CheckScope) -> int:
+    if not scope.missing_fix_tools:
+        return status
+    print(
+        f"code-standards: not finished, because {', '.join(scope.missing_fix_tools)} is not installed here. "
+        "Run the repository's locked package install or `code-standards setup`, then retry.",
+        file=sys.stderr,
+    )
+    return max(status, 2)
 
 
 def _prepare_check_inputs(args: _Args, root: Path, scope: _CheckScope) -> int | None:
@@ -1221,11 +1256,19 @@ def _prepare_check_inputs(args: _Args, root: Path, scope: _CheckScope) -> int | 
 
 def _apply_check_fixes(args: _Args, root: Path, scope: _CheckScope) -> int | None:
     if args.fix:
-        result = _apply_safe_fixes(root, args.files, args=args, scoped=args.staged or scope.pull_request_scoped)
-        if result.status > 1:
+        result = _apply_safe_fixes(
+            root,
+            args.files,
+            args=args,
+            scoped=args.staged or scope.pull_request_scoped,
+            past_missing_tools=args.output_format == "text",
+        )
+        scope.unproven_guards = result.unproven_guards and args.output_format == "text" and not args.selected_rules
+        if result.status > 1 and not result.only_missing_tools and not scope.unproven_guards:
             return _emit_fix_failure(args, root, result.status)
+        scope.missing_fix_tools = result.only_missing_tools
         if result.changed and args.staged:
-            return _emit_fix_review_required(args, root)
+            return _with_missing_fix_tools(_emit_fix_review_required(args, root), scope)
     return None
 
 
@@ -1309,6 +1352,8 @@ class _CheckScope:
     git_environment: dict[str, str] | None = None
     pull_request_scoped: bool = False
     react_doctor_triggered: bool = False
+    missing_fix_tools: tuple[str, ...] = ()
+    unproven_guards: bool = False
 
 
 def _select_check_scope(args: _Args, root: Path, scope: _CheckScope) -> int | None:
@@ -1339,13 +1384,12 @@ def _select_staged_check(args: _Args, root: Path, scope: _CheckScope) -> int | N
     )
 
     try:
-        staged_names = staged_file_names(root, environment=scope.git_environment)
+        changes = _staged_changes(root, environment=scope.git_environment)
+        staged_names = _change_names(changes)
         scope.react_doctor_triggered = _react_doctor_triggered_by(
             staged_names, policy=Policy.from_manifest(root, _declared_manifest(args))
         )
-        staged = _safe_staged_paths(
-            root, staged_file_names(root, include_deleted=False, environment=scope.git_environment)
-        )
+        staged = _safe_staged_paths(root, _change_names(changes, include_deleted=False))
     except (OSError, subprocess.SubprocessError) as exc:
         if args.output_format != "text":
             return _emit_analysis_report(args, root, _machine_input_error(root, f"cannot read staged files: {exc}"))
@@ -1617,8 +1661,22 @@ def cmd_analyze(args: _Args) -> int:
         prepared_only=args.prepared_only,
         python_type_check=args.python_type_check,
         typescript=args.typescript,
+        repository_wide=args.staged
+        or args.external
+        or not args.files
+        or not all(_is_existing_file(root, path) for path in args.files)
+        or any(
+            ".repo-standards" in Path(path).parts or Path(path).name == ".sarj-standards.toml" for path in args.files
+        ),
     )
     return _emit_analysis_report(args, root, report)
+
+
+def _is_existing_file(root: Path, path: str) -> bool:
+    try:
+        return (root / path).is_file()
+    except OSError, ValueError:
+        return False
 
 
 def cmd_rule_evaluate(args: _Args) -> int:
@@ -2310,9 +2368,22 @@ def _emit_staged_adoption_health(args: _Args, root: Path, drifted: Sequence[doct
     return _emit_analysis_report(args, root, report)
 
 
+class _StagedChange(NamedTuple):
+    status: str
+    name: str
+
+
 def staged_file_names(
     root: Path, *, include_deleted: bool = True, environment: Mapping[str, str] | None = None
 ) -> list[str]:
+    return _change_names(_staged_changes(root, environment=environment), include_deleted=include_deleted)
+
+
+def _change_names(changes: Iterable[_StagedChange], *, include_deleted: bool = True) -> list[str]:
+    return list(dict.fromkeys(change.name for change in changes if include_deleted or change.status in _KEPT_STATUSES))
+
+
+def _staged_changes(root: Path, *, environment: Mapping[str, str] | None = None) -> list[_StagedChange]:
     from sarj_standards.libs.staged_git import (  # ruff: ignore[import-outside-top-level] -- defer staged_git off CLI startup
         staged_environment,
     )
@@ -2321,20 +2392,20 @@ def staged_file_names(
     if git is None:
         msg = "git is required for --staged"
         raise OSError(msg)
-    command = [git, "diff", "--cached", "--name-only", "-z"]
-    if not include_deleted:
-        command.append("--diff-filter=ACMRT")
     completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
-        command,
+        [git, "diff", "--cached", "--name-status", "-z"],
         cwd=root,
         check=True,
         capture_output=True,
         env=staged_environment(root) if environment is None else environment,
     )
-    names = [part.decode("utf-8", errors="surrogateescape") for part in completed.stdout.split(b"\0") if part]
-    names = list(dict.fromkeys(names))
-    if not names:
-        return names
+    fields = iter(completed.stdout.decode("utf-8", errors="surrogateescape").split("\0"))
+    changes: list[_StagedChange] = []
+    while status := next(fields):
+        path = next(fields)
+        changes.append(_StagedChange(status[0], next(fields) if status[0] in _TWO_PATH_STATUSES else path))
+    if not changes:
+        return changes
     selected_environment = staged_environment(root) if environment is None else environment
     merge_head_path = (
         subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
@@ -2350,9 +2421,9 @@ def staged_file_names(
     try:
         merge_heads = Path(merge_head_path).read_text(encoding="ascii").splitlines()
     except FileNotFoundError:
-        return names
+        return changes
     if len(merge_heads) != 1 or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", merge_heads[0]) is None:
-        return names
+        return changes
 
     merge_head = merge_heads[0]
     unmerged = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
@@ -2363,7 +2434,7 @@ def staged_file_names(
         env=selected_environment,
     )
     if unmerged.stdout:
-        return names
+        return changes
     base = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
         [git, "merge-base", "--all", "HEAD", merge_head],
         cwd=root,
@@ -2373,7 +2444,7 @@ def staged_file_names(
     )
     bases = base.stdout.decode("ascii").splitlines()
     if base.returncode != 0 or len(bases) != 1:
-        return names
+        return changes
 
     def changed_names(*arguments: str) -> set[str]:
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
@@ -2387,7 +2458,7 @@ def staged_file_names(
 
     own_changes = changed_names(bases[0], "HEAD")
     differs_from_incoming = changed_names("--cached", merge_head)
-    return [name for name in names if name in own_changes or name in differs_from_incoming]
+    return [change for change in changes if change.name in own_changes or change.name in differs_from_incoming]
 
 
 def _changed_file_paths(root: Path, base: str) -> list[str]:
@@ -2456,7 +2527,7 @@ def _safe_scope_path(root: Path, raw: str) -> Path | None:
 
 
 def _unstaged_versions(
-    root: Path, staged_paths: Iterable[str], *, environment: Mapping[str, str] | None = None
+    root: Path, staged_paths: Iterable[str], *, environment: Mapping[str, str] | None
 ) -> tuple[str, ...]:
     if not (root / ".git").exists():
         return ()
@@ -2669,7 +2740,13 @@ def _format_adoption_status(root: Path) -> int | None:
 
 
 def _apply_safe_fixes(
-    root: Path, files: Sequence[str], *, args: _Args, trusted: bool = False, scoped: bool = False
+    root: Path,
+    files: Sequence[str],
+    *,
+    args: _Args,
+    trusted: bool = False,
+    scoped: bool = False,
+    past_missing_tools: bool = False,
 ) -> autofix.FixResult:
     from sarj_standards.libs.linting import autofix  # ruff: ignore[import-outside-top-level] -- native fixers are not needed for read-only checks.
 
@@ -2680,7 +2757,7 @@ def _apply_safe_fixes(
             from sarj_standards.libs.linting import format_only  # ruff: ignore[import-outside-top-level] -- the staged formatter proof needs the provisioned native runtime only for a trusted fix.
 
             format_only_paths = format_only.equivalent_paths(root, files, staged=True)
-        return autofix.run(
+        result = autofix.run(
             root,
             requested,
             trusted=trusted or args.trust_repository_code,
@@ -2690,10 +2767,34 @@ def _apply_safe_fixes(
             format_only_paths=format_only_paths,
             staged=args.staged,
             rules=frozenset(map(str, args.selected_rules)),
+            past_missing_tools=past_missing_tools,
         )
     except (OSError, SyntaxError, UnicodeError, ValueError) as exc:
         print(f"error: cannot apply safe fixes: {exc}", file=sys.stderr)
-        return autofix.FixResult(2, ())
+        from sarj_standards.libs.linting.iac_guard_contracts import (  # ruff: ignore[import-outside-top-level] -- only a stopped fix asks why it stopped.
+            UnprovenGuardsError,
+        )
+
+        return autofix.FixResult(2, (), unproven_guards=isinstance(exc, UnprovenGuardsError))
+    _report_refused_modules(root, result.refused_modules)
+    for refused in result.refused_files:
+        print(f"not fixed: {refused.path.relative_to(root.resolve())}: {refused.reason}", file=sys.stderr)
+    _report_kept_declarations(root, result.kept_declarations)
+    return result
+
+
+def _report_refused_modules(root: Path, modules: Sequence[Path]) -> None:
+    from sarj_standards.libs.linting import autofix  # ruff: ignore[import-outside-top-level] -- native fixers are not needed for read-only checks.
+
+    for module in modules:
+        name = module.relative_to(root.resolve()).as_posix()
+        print(f"not fixed: Terraform module {name}: {autofix.REFUSED_MODULE}", file=sys.stderr)
+
+
+def _report_kept_declarations(root: Path, declarations: Sequence[KeptDeclaration]) -> None:
+    for kept in declarations:
+        where = kept.path.relative_to(root.resolve()).as_posix()
+        print(f"not moved (SARJ224): {where}: {kept.name}: {kept}", file=sys.stderr)
 
 
 def _emit_fix_failure(args: _Args, root: Path, status: int) -> int:
@@ -2929,7 +3030,12 @@ def cmd_baseline(args: _Args) -> int:
         return 2
     budget = baseline.load_budget(args.baseline_budget) if args.baseline_budget is not None else None
     reports = _baseline_analysis_reports(args, root, selected)
-    blocked = [issue for report in reports for issue in report.issues if issue.kind != "baseline-failure"]
+    blocked = [
+        issue
+        for report in reports
+        for issue in report.issues
+        if issue.kind not in {"baseline-failure", "stale-baseline-digest"}
+    ]
     if blocked:
         for issue in blocked:
             print(f"error: {issue.kind}: {issue.message}", file=sys.stderr)
@@ -2986,13 +3092,21 @@ def _fix_diagnostic_baseline(root: Path, files: Sequence[str], rule: str) -> int
     try:
         paths = _selected_paths(root, files)
         selector = f"{namespace}:{name}"
-        analyze = partial(Standards(root).analyze, mode=AnalysisMode.CORPUS, rules=(selector,))
-        result = autofix.fix_baselined(root, paths, selector=selector, source=source, analyze=analyze)
+        standards = Standards(root)
+        result = autofix.fix_baselined(
+            root,
+            paths,
+            selector=selector,
+            source=source,
+            analyze=lambda names, rules: standards.analyze(names, mode=AnalysisMode.CORPUS, rules=rules),
+        )
     except (OSError, SyntaxError, UnicodeError, ValueError) as exc:
         print(f"error: cannot fix baselined diagnostics: {exc}", file=sys.stderr)
         return 2
     print(f"Fixed {result.files} file(s) and removed {result.removed} accepted diagnostic(s).")
-    return 0
+    _report_refused_modules(root, result.refused_modules)
+    _report_kept_declarations(root, result.kept_declarations)
+    return 1 if result.refused_modules else 0
 
 
 def _show_diagnostic_baseline(args: _Args) -> int:
@@ -3262,7 +3376,7 @@ def _react_doctor_baseline_report(
 
 
 def _eligible_baseline_diagnostics(
-    reports: Sequence[AnalysisReport], selectors: Sequence[str], *, budget: Budget | None = None
+    reports: Sequence[AnalysisReport], selectors: Sequence[str], *, budget: Budget | None
 ) -> tuple[Diagnostic, ...]:
     from sarj_standards.libs.diagnostics import baseline  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.diagnostics only when this selected operation executes.
     from sarj_standards.libs.linting.analysis import baseline_alternates  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.linting.analysis only when this selected operation executes.
@@ -3901,6 +4015,13 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
             bool,
             typer.Option("--fix", help="apply safe fixes before checking; staged edits remain unstaged for review"),
         ] = False,
+        tools_only: Annotated[
+            bool,
+            typer.Option(
+                "--tools-only",
+                help="only test that the tools this check needs are installed; exits 69 and lists them when one is missing",
+            ),
+        ] = False,
         selected_rules: Annotated[
             list[RuleSelector] | None,
             typer.Option(
@@ -3924,6 +4045,7 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
                 trust_repository_code=trust_repository_code,
                 staged=staged,
                 fix=fix,
+                tools_only=tools_only,
                 selected_rules=selected_rules if selected_rules is not None else [],
                 output_format=output_format.value,
                 output=output if output is not None else None,

@@ -145,6 +145,26 @@ def _normalize_yaml_config(config: dict, strict: bool | None = None) -> dict:
     return config
 
 
+def _strip_yaml_run_session_keys(config: dict) -> dict:
+    """Drop CLI run-session keys from agent YAML before validation/execution."""
+    if not isinstance(config, dict):
+        return config
+    keys = frozenset(
+        {"session", "session_id", "create_session", "require_existing_session"}
+    )
+    out = dict(config)
+    for key in keys:
+        out.pop(key, None)
+    nested = out.get("run")
+    if isinstance(nested, dict):
+        cleaned = {k: v for k, v in nested.items() if k not in keys}
+        if cleaned:
+            out["run"] = cleaned
+        else:
+            out.pop("run", None)
+    return out
+
+
 def _get_default_adapter_registry():
     """Lazy import for the adapter registry — defers entry-point discovery."""
     from .framework_adapters.registry import get_default_registry
@@ -292,6 +312,15 @@ class _TimeoutBoundTool:
     call would silently execute nothing. Keeping the type identity preserves the
     old in-place behaviour for every consumer while still isolating executors.
     """
+
+    def __getattribute__(self, name):
+        # The proxy subclasses the tool's class, so class-level defaults such as
+        # ``BaseTool.parameters = None`` would hide what the tool set on itself.
+        if name not in ("run", "_run"):
+            inner = object.__getattribute__(self, "__dict__").get("_inner")
+            if name in getattr(inner, "__dict__", ()):
+                return getattr(inner, name)
+        return super().__getattribute__(name)
 
     def __getattr__(self, name):
         return getattr(object.__getattribute__(self, "_inner"), name)
@@ -1644,6 +1673,7 @@ class AgentsGenerator:
         # ConfigValidator agree within one run (multi-tenant isolation). See
         # _is_strict(); module-level callers still fall back to the env var.
         config = _normalize_yaml_config(config or {}, strict=self._is_strict())
+        config = _strip_yaml_run_session_keys(config)
 
         # Apply CLI config overrides to both paths (agent_yaml and agent_file)
         if self.cli_config:
@@ -1674,6 +1704,14 @@ class AgentsGenerator:
                 "--resume / --session / --continue / --fork are not supported "
                 f"by framework {adapter_name!r}. Use --framework praisonai or "
                 "an adapter that declares SUPPORTS_SESSION_CONTINUITY = True."
+            )
+
+        if cli_config.get("declared_session") and not getattr(
+            adapter, "SUPPORTS_DECLARED_SESSION", False
+        ):
+            self.logger.warning(
+                "Framework %r restores the session named in the YAML as it was "
+                "saved, so tasks it already finished may be skipped.", adapter_name,
             )
 
         output_mode = cli_config.get("output") or cli_config.get("output_format")

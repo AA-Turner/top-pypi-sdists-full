@@ -1,7 +1,7 @@
 """Spec 166 build 11 (#3277): `views.View`, one view per result type, `views.GRAPH` holding the
 graph's text trees as a declared exception (P-1, P-3), and `present/` the package `present.py`
 became, generic: it imports only its own `Result` and `views.View` (P-2) and no `re` (P-6). The
-still-open list `progress N --holds` writes stays in the old tree, in `progress` (P-5)"""
+still-open list `progress N --holds` writes is `domain.items.status_comment`'s (P-5)"""
 
 import dataclasses
 import datetime as dt
@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from shipmill import cli, ops, present, progress, views
-from shipmill.domain import graph_filter
-from shipmill.domain.graph import Action, Answer, Because, ItemGraph, Take
-from shipmill.domain.holder import Holder
+from shipmill import ops, present, views
+from shipmill.commands.items_show import ItemsShown, MembersShown, shown
+from shipmill.domain.items import graph_filter, status_comment
+from shipmill.domain.items.graph import Action, Answer, Because, Take
+from shipmill.domain.items.holder import Holder
 from shipmill.domain.reference import ItemRef
 from shipmill.ops import Code, Done
 from shipmill.ops.result import Failure, refused
@@ -27,7 +28,7 @@ from shipmill.views import base
 from shipmill.views import items_show as graph_view
 
 from .test_s163_views import GRAPHS
-from .test_s166_domain_concepts_two import GOLDEN, dropped, met
+from .test_s166_domain_concepts_two import GOLDEN, dropped, graph_json, met
 from .test_v2_imports import SRC, imports, under
 
 REPO = "acme/app"
@@ -36,13 +37,12 @@ V2_PACKAGES = ("domain", "ops", "policy", "forge", "store", "commands")
 
 def result_types() -> set[type]:
     """Every result type v2 declares: `ops.Result`, `ops.Failure`, `ops.Done` and each subclass a
-    v2 module declares, and the item graph, `items show`'s answer, which the old tree renders through
-    `present`"""
+    v2 module declares"""
     for package in V2_PACKAGES:
         root = importlib.import_module(f"shipmill.{package}")
         for module in pkgutil.walk_packages(root.__path__, f"shipmill.{package}."):
             importlib.import_module(module.name)
-    found: set[type] = {ItemGraph}
+    found: set[type] = set()
     pending: list[type] = [ops.Result, Failure, Done]
     while pending:
         kind = pending.pop()
@@ -85,8 +85,8 @@ def test_s166_1_present_exports_what_old_code_imported_from_present_py() -> None
     """S-166-1: the package exports each generic name the old tree imported from `present.py`
     before 4.0 (`cli.py`: `chosen`, `render`, `plain`; `Format`, `json_of`, `shown`, `escaped`
     and `key_of` beside them), as `present.py` defined them; the names spec 166 section 9 takes
-    out of `present` are each at their new place: the filters in `domain.graph_filter` (P-4), the
-    graph's text in `views` (P-3), the still-open list in `progress` (P-5)"""
+    out of `present` are each at their new place: the filters in `domain.items.graph_filter` (P-4), the
+    graph's text in `views` (P-3), the still-open list in `domain.items.status_comment` (P-5)"""
     for name in ("Format", "chosen", "render", "plain", "json_of", "key_of", "shown", "escaped", "Result"):
         assert getattr(present, name).__module__.startswith("shipmill.present"), name
     for name in ("view_tree", "view_take", "view_waits", "view_waited_by", "view_members", "kept", "named_edge"):
@@ -95,24 +95,25 @@ def test_s166_1_present_exports_what_old_code_imported_from_present_py() -> None
     for name in ("graph_text", "take_lines", "tree_line", "taken", "status"):
         assert not hasattr(present, name), name
     assert callable(graph_view.take_lines) and callable(graph_view.graph_lines)
-    for name in ("STILL_OPEN", "still_open", "holds_text"):
-        assert hasattr(progress, name) and not hasattr(present, name), name
+    for name in ("STILL_OPEN", "still_open", "with_holds"):
+        assert hasattr(status_comment, name) and not hasattr(present, name), name
 
 
 # -- S-166-30: one view per result type (P-1)
 
 
 def test_s166_30_every_result_type_has_one_view() -> None:
-    """S-166-30: `views.View` exists, every result type v2 declares (and the graph) has exactly
+    """S-166-30: `views.View` exists, every result type v2 declares has exactly
     one view, and no view names a type that is no result type"""
     types = result_types()
-    assert {ops.Result, Failure, Done, ItemGraph} <= types
+    assert {ops.Result, Failure, Done, ItemsShown, MembersShown} <= types
     assert missing(types) == []
     models = [view.model for view in all_views()]
     assert set(models) == types and len(models) == len(types)
     assert views.View.of(ops.Result("x")) is views.RESULT
-    assert views.View.of(GRAPHS[0]()) is graph_view.GRAPH
-    assert graph_view.GRAPH.model is ItemGraph and graph_view.GRAPH.exception is graph_view.graph_lines
+    assert views.View.of(ItemsShown.of(GRAPHS[0]())) is graph_view.GRAPH
+    assert views.View.of(MembersShown.of(GRAPHS[0]())) is graph_view.MEMBERS
+    assert graph_view.GRAPH.model is ItemsShown and graph_view.GRAPH.exception is graph_view.shown_lines
 
 
 def test_s166_30_a_result_type_with_no_view_fails() -> None:
@@ -134,7 +135,7 @@ def test_s166_30_a_result_type_with_no_view_fails() -> None:
 
 def test_s166_30_views_declares_no_graph_filter_names() -> None:
     """S-166-30 (P-1): the graph's view declares and imports none of `items show --view`'s filter
-    names; they are `domain.graph_filter.ItemGraphFilter`'s"""
+    names; they are `domain.items.graph_filter.ItemGraphFilter`'s"""
     assert not hasattr(graph_view, "GraphView") and not hasattr(graph_view, "ItemGraphFilter")
     path = SRC / "views" / "items_show.py"
     text = path.read_text(encoding="utf-8")
@@ -182,7 +183,9 @@ def test_s166_31_a_text_exception_prints_its_lines_escaped() -> None:
     each escaped on a line of its own, and knows no field of the graph"""
     for make in GRAPHS:
         graph = make()
-        assert present.render(graph, present.Format.TEXT) == present.printed(graph_view.graph_lines(graph))
+        assert present.render(ItemsShown.of(graph), present.Format.TEXT) == present.printed(
+            graph_view.graph_lines(graph)
+        )
     assert present.printed(["a\nb", "‮c"]) == "a\\nb\n\\u202ec\n"
 
 
@@ -210,11 +213,10 @@ def test_s166_32_items_show_prints_each_view_as_before_4_0() -> None:
     found = {}
     for make in (*GRAPHS, met, dropped):
         whole = make()
-        for name, view in cli.GRAPH_VIEWS.items():
-            picked = view(whole)
-            asked = cli.GRAPH_ASKED.get(name, ())
-            found[f"{make.__name__} {name.value} json"] = present.render(picked, present.Format.JSON)
-            found[f"{make.__name__} {name.value} text"] = present.render(picked, present.Format.TEXT, asked)
+        for name in graph_filter.ItemGraphFilter:
+            picked = shown(whole, name)
+            found[f"{make.__name__} {name.value} json"] = graph_json(picked)
+            found[f"{make.__name__} {name.value} text"] = present.render(picked, present.Format.TEXT)
     assert found == golden
 
 

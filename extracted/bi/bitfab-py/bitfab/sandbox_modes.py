@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Union
 
 from bitfab.browserbase_sandbox import (
@@ -29,7 +29,7 @@ from bitfab.gmail_sandbox import (
     answer_gmail_call,
     as_mailboxes,
     is_gmail_call,
-    mailbox_from_recorded_calls,
+    mailbox_from_original_trace,
 )
 from bitfab.jira_sandbox import (
     JIRA_MODES,
@@ -72,6 +72,13 @@ from bitfab.slack_sandbox import (
 )
 from bitfab.slack_sandbox import Transport as SlackTransport
 from bitfab.warn_once import warn_once
+from bitfab.when_no_recording import (
+    EMPTY,
+    FAIL,
+    checked_when_no_recording,
+    keep_mark,
+    refuse_empty_start,
+)
 
 RECORDED = "recorded"
 SandboxModeSetting = bool | str
@@ -98,9 +105,12 @@ def _load_live(ctx: SandboxStartCtx, value: Any) -> Any:
     return load_live_state(ctx, value)
 
 
-def _load_recorded(ctx: SandboxStartCtx, value: Any) -> Any:
+def _load_recorded(ctx: SandboxStartCtx, value: Any, when: str) -> Any:
     _refuse_other_mode(value, RECORDED)
-    return as_mailboxes(ctx, value)
+    state = as_mailboxes(ctx, value)
+    for box in state["mailboxes"]:
+        keep_mark(box, dict(box), when)
+    return state
 
 
 def gmail_sandbox(
@@ -109,6 +119,8 @@ def gmail_sandbox(
     mode: str = RECORDED,
     credentials: GmailCredentials | None = None,
     _transport: Transport | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The Gmail sandbox: answers Gmail API calls during replay, never sending one to Google.
 
@@ -143,7 +155,12 @@ def gmail_sandbox(
             message (as ``drafts.get`` returns it, ``raw`` included), plain
             fields, or only the ``id`` of a message in ``messages``. For several accounts, return
             ``{"mailboxes": [{"emailAddress": ..., "messages": [...]}]}``.
-            ``None`` uses ``mailbox_from_recorded_calls``.
+            ``None`` builds it from the Gmail calls the original trace
+            recorded. When that trace recorded none, because it ran before
+            Gmail recording was turned on, a call that reads the mailbox
+            fails the replay item, and the error names the ways to replay
+            it. ``start`` is one: return the messages your own functions
+            read, from ``ctx.recorded_spans("read_inbox")``.
         account: With several mailboxes, names the account a call is for
             from the Google credentials it was made with, returning the
             account's address. ``None`` routes by a ``userId`` that is an
@@ -171,8 +188,24 @@ def gmail_sandbox(
             ``BITFAB_GMAIL_CREDENTIALS`` environment variable, a JSON object
             mapping address to credential. Credentials and access tokens are
             never written to spans, sandbox state, or the replay trace.
+        when_no_recording: ``"recorded"`` mode only. What a replay does with a
+            trace that has no Gmail recording, such as one from before
+            Gmail recording was turned on. ``"fail"`` (default) fails the replay
+            item on the first call that needs Gmail's original data, even when
+            the replayed code catches the error, and the error names the ways to
+            replay it. ``"empty"`` starts from an empty Gmail instead: searches
+            find nothing and opening a message is not found, and the replay goes
+            on. A trace that did record Gmail is replayed from its recording
+            either way, and with ``start`` this has no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
+    when = checked_when_no_recording(GMAIL_SANDBOX_NAME, when_no_recording)
     if mode == READ_REAL_WRITE_FAKE:
+        refuse_empty_start(GMAIL_SANDBOX_NAME, mode, when)
         if start is not None:
             raise ValueError(
                 f'gmail_sandbox(start=...) builds a recorded mailbox; mode="'
@@ -192,6 +225,7 @@ def gmail_sandbox(
             load=_load_live,
             is_write=is_gmail_write,
             accessed_object=gmail_accessed_object,
+            inside_trace_only=inside_trace_only,
         )
     if mode != RECORDED:
         raise ValueError(
@@ -203,17 +237,21 @@ def gmail_sandbox(
             f'gmail_sandbox(credentials=...) is for mode="{READ_REAL_WRITE_FAKE}"; '
             f'mode="{RECORDED}" never reads the real mailbox.'
         )
-    chosen = start or mailbox_from_recorded_calls
     return Sandbox(
         name=GMAIL_SANDBOX_NAME,
         match=is_gmail_call,
         handle=lambda state, call: answer_gmail_call(state, call, account),
-        start=lambda ctx: as_mailboxes(ctx, chosen(ctx)),
+        start=(
+            (lambda ctx: mailbox_from_original_trace(ctx, when))
+            if start is None
+            else lambda ctx: as_mailboxes(ctx, start(ctx))
+        ),
         integration="gmail",
         mode=RECORDED,
-        load=_load_recorded,
+        load=lambda ctx, value: _load_recorded(ctx, value, when),
         is_write=is_gmail_write,
         accessed_object=gmail_accessed_object,
+        inside_trace_only=inside_trace_only,
     )
 
 
@@ -248,6 +286,8 @@ def slack_sandbox(
     mode: str = READ_REAL_WRITE_FAKE,
     start: Callable[[SandboxStartCtx], Any] | None = None,
     _transport: SlackTransport | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The Slack sandbox: answers Slack Web API calls during replay, never sending a write to Slack.
 
@@ -300,6 +340,21 @@ def slack_sandbox(
             "response": {...}}]}``; either key may be left out. ``None`` uses
             ``recorded_start_state``. A sandbox store's Slack entry takes the
             same shape.
+        when_no_recording: ``"recorded"`` and ``"test-read-whole-object"`` modes
+            only. What a replay does with a trace that has no Slack
+            recording, such as one from before Slack recording was turned on.
+            ``"fail"`` (default) fails the replay item on the first call that
+            needs Slack's original data, even when the replayed code catches the
+            error, and the error names the ways to replay it. ``"empty"`` starts
+            from an empty Slack instead: lists and searches are empty and any
+            other read gets Slack's not-found error, and the replay goes on. A
+            trace that did record Slack is replayed from its recording either
+            way, and with ``start`` this has no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
     if mode != READ_REAL_WRITE_FAKE and (token is not None or api_url is not None):
         raise ValueError(
@@ -312,14 +367,22 @@ def slack_sandbox(
             f'{READ_REAL_WRITE_FAKE}" reads the real one instead. Pass one or the other.'
         )
     install_slack_interception()
-    return build_slack_sandbox(
-        token, api_url, _transport or urllib_transport, mode, start
+    sandbox = build_slack_sandbox(
+        token,
+        api_url,
+        _transport or urllib_transport,
+        mode,
+        start,
+        when_no_recording,
     )
+    return replace(sandbox, inside_trace_only=inside_trace_only)
 
 
 def linear_sandbox(
     mode: str = LINEAR_READ_WHOLE_OBJECT,
     start: Callable[[SandboxStartCtx], Any] | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The Linear sandbox: answers Linear GraphQL calls during replay, never reaching Linear.
 
@@ -360,6 +423,20 @@ def linear_sandbox(
             object with an ``id``, such as an issue's ``team``, links to that
             entity, and each issue counts as whole. State seeded for Linear
             in a sandbox store takes the same shape.
+        when_no_recording: What a replay does with a trace that has no
+            Linear recording, such as one from before Linear recording was turned on.
+            ``"fail"`` (default) fails the replay item on the first call that
+            needs Linear's original data, even when the replayed code catches
+            the error, and the error names the ways to replay it. ``"empty"``
+            starts from an empty Linear instead: lists are empty and any other
+            read gets ``Entity not found``, and the replay goes on. A trace that
+            did record Linear is replayed from its recording either way, and
+            with ``start`` this has no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
     if mode not in LINEAR_MODES:
         raise ValueError(
@@ -367,12 +444,15 @@ def linear_sandbox(
             f"{', '.join(repr(m) for m in LINEAR_MODES)}."
         )
     install_linear_interception()
-    return build_linear_sandbox(start, mode)
+    sandbox = build_linear_sandbox(start, mode, when_no_recording)
+    return replace(sandbox, inside_trace_only=inside_trace_only)
 
 
 def jira_sandbox(
     mode: str = JIRA_READ_WHOLE_OBJECT,
     start: Callable[[SandboxStartCtx], Any] | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The Jira sandbox: answers Jira REST calls during replay, never reaching Jira.
 
@@ -400,6 +480,20 @@ def jira_sandbox(
             ``SandboxStartCtx``, in place of the recording. Return ``{"issues": [...]}``, each an issue shaped as Jira returns it, with its comments in ``"comments"``.
             Each one counts as whole. State seeded for Jira in a sandbox
             store takes the same shape.
+        when_no_recording: What a replay does with a trace that has no
+            Jira recording, such as one from before Jira recording was turned on.
+            ``"fail"`` (default) fails the replay item on the first call that
+            needs Jira's original data, even when the replayed code catches the
+            error, and the error names the ways to replay it. ``"empty"`` starts
+            from an empty Jira instead: searches find nothing and any other read
+            or edit gets Jira's 404, and the replay goes on. A trace that did
+            record Jira is replayed from its recording either way, and with
+            ``start`` this has no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
     if mode not in JIRA_MODES:
         raise ValueError(
@@ -407,12 +501,15 @@ def jira_sandbox(
             f"{', '.join(repr(m) for m in JIRA_MODES)}."
         )
     install_jira_interception()
-    return build_jira_sandbox(start, mode)
+    sandbox = build_jira_sandbox(start, mode, when_no_recording)
+    return replace(sandbox, inside_trace_only=inside_trace_only)
 
 
 def notion_sandbox(
     mode: str = NOTION_READ_WHOLE_OBJECT,
     start: Callable[[SandboxStartCtx], Any] | None = None,
+    when_no_recording: str = FAIL,
+    inside_trace_only: bool = False,
 ) -> Sandbox:
     """The Notion sandbox: answers Notion REST calls during replay, never reaching Notion.
 
@@ -440,6 +537,20 @@ def notion_sandbox(
             ``SandboxStartCtx``, in place of the recording. Return ``{"pages": [...]}``, each a page shaped as Notion returns it, with its blocks in ``"blocks"`` (each block's own in ``"children"``) and its comments in ``"comments"``.
             Each one counts as whole. State seeded for Notion in a sandbox
             store takes the same shape.
+        when_no_recording: What a replay does with a trace that has no
+            Notion recording, such as one from before Notion recording was turned on.
+            ``"fail"`` (default) fails the replay item on the first call that
+            needs Notion's original data, even when the replayed code catches
+            the error, and the error names the ways to replay it. ``"empty"``
+            starts from an empty Notion instead: queries and searches find
+            nothing and any other read or edit gets ``object_not_found``, and
+            the replay goes on. A trace that did record Notion is replayed from
+            its recording either way, and with ``start`` this has no effect.
+        inside_trace_only: ``True`` answers only the calls your traced
+            function makes before it returns. A call made outside it, such as
+            one in a background task that runs after the response, goes to the
+            real service, and what it writes there stays. ``False`` (default)
+            answers every call during a replay.
     """
     if mode not in NOTION_MODES:
         raise ValueError(
@@ -447,7 +558,8 @@ def notion_sandbox(
             f"{', '.join(repr(m) for m in NOTION_MODES)}."
         )
     install_notion_interception()
-    return build_notion_sandbox(start, mode)
+    sandbox = build_notion_sandbox(start, mode, when_no_recording)
+    return replace(sandbox, inside_trace_only=inside_trace_only)
 
 
 @dataclass(frozen=True)
@@ -687,6 +799,16 @@ def resolve_sandboxes(
     return combine_sandboxes([*(sandboxes or []), *configured], default_sandboxes())
 
 
+STARTS_FROM_THE_TRACE: Mapping[str, Callable[..., Sandbox]] = {
+    "gmail": gmail_sandbox,
+    "github": github_sandbox,
+    "linear": linear_sandbox,
+    "jira": jira_sandbox,
+    "notion": notion_sandbox,
+    "slack": slack_sandbox,
+}
+
+
 SANDBOXES_ENV = "BITFAB_SANDBOXES"
 SANDBOX_RECORDING_CONTEXT_KEY = "__bitfabSandboxRecording"
 RECORD_MODE = "mode"
@@ -872,6 +994,28 @@ def _checked_mode(where: str, service: str, mode: Any) -> str:
     return mode
 
 
+def _with_trace_limit(sandbox: Sandbox, inside_trace_only: bool) -> Sandbox:
+    return replace(sandbox, inside_trace_only=inside_trace_only)
+
+
+def _checked_inside_trace_only(
+    where: str, service: str, setting: Mapping[str, Any]
+) -> bool:
+    value = setting.get("inside_trace_only", False)
+    if not isinstance(value, bool):
+        raise TypeError(
+            f"{where}[{service!r}] inside_trace_only must be True or False, not "
+            f"{type(value).__name__}."
+        )
+    if value and service == POSTGRES_SANDBOX_NAME:
+        raise ValueError(
+            f"{where}[{service!r}] takes no inside_trace_only: a query goes to the "
+            "database your code connected to, so connect to your real database for "
+            "the ones that should reach it."
+        )
+    return value
+
+
 def _parsed_setting(
     where: str, service: str, setting: Any
 ) -> tuple[Any, SandboxRecording | None]:
@@ -891,10 +1035,13 @@ def _parsed_setting(
             return setting, None
         return setting, SandboxRecording(setting.mode, RECORD_MODE)
     if isinstance(setting, Mapping):
-        unknown = sorted(set(setting) - {"mode", "record"})
+        unknown = sorted(
+            set(setting) - {"mode", "record", "when_no_recording", "inside_trace_only"}
+        )
         if unknown or "mode" not in setting:
             raise ValueError(
-                f'{where}[{service!r}] takes {{"mode": ..., "record": ...}}; got '
+                f'{where}[{service!r}] takes {{"mode": ..., "record": ..., '
+                f'"when_no_recording": ..., "inside_trace_only": ...}}; got '
                 f"{dict(setting)!r}."
             )
         record = setting.get("record", RECORD_MODE)
@@ -904,6 +1051,25 @@ def _parsed_setting(
                 f"{' or '.join(repr(r) for r in RECORD_SETTINGS)}; got {record!r}."
             )
         mode = _checked_mode(where, service, setting["mode"])
+        inside_trace_only = _checked_inside_trace_only(where, service, setting)
+        when = setting.get("when_no_recording", FAIL)
+        name = _sandbox_name_of(service)
+        if checked_when_no_recording(name, when) == EMPTY:
+            build = STARTS_FROM_THE_TRACE.get(service)
+            if build is None:
+                refuse_empty_start(name, mode, when)
+            else:
+                return (
+                    _with_trace_limit(
+                        build(mode=mode, when_no_recording=when), inside_trace_only
+                    ),
+                    SandboxRecording(mode, record),
+                )
+        if inside_trace_only:
+            return (
+                _with_trace_limit(SERVICE_MODES[service].modes[mode](), True),
+                SandboxRecording(mode, record),
+            )
         return mode, SandboxRecording(mode, record)
     mode = _checked_mode(where, service, setting)
     return mode, SandboxRecording(mode, RECORD_MODE)
@@ -1081,6 +1247,16 @@ def sandbox_recording_of(contexts: Any) -> dict[str, Any] | None:
     return None
 
 
+def recorded_modes_of(
+    sandbox_recording: Mapping[str, Any] | None, sandbox: Sandbox
+) -> tuple[str, ...] | None:
+    service = _service_of(sandbox)
+    entry = (sandbox_recording or {}).get(service) if service else None
+    if not isinstance(entry, Mapping) or not isinstance(entry.get("modes"), list):
+        return None
+    return tuple(mode for mode in entry["modes"] if isinstance(mode, str))
+
+
 def refuse_unrecorded_modes(
     sandbox_recording: Mapping[str, Any] | None, sandboxes: Sequence[Sandbox] | None
 ) -> None:
@@ -1088,16 +1264,14 @@ def refuse_unrecorded_modes(
         return
     for sandbox in sandboxes or []:
         service = _service_of(sandbox)
-        entry = sandbox_recording.get(service) if service else None
+        recorded_modes = recorded_modes_of(sandbox_recording, sandbox)
         if (
             service is None
-            or not isinstance(entry, Mapping)
-            or not isinstance(entry.get("modes"), list)
+            or recorded_modes is None
             or is_sandbox_off(sandbox)
             or sandbox.mode is None
         ):
             continue
-        recorded_modes = [m for m in entry["modes"] if isinstance(m, str)]
         if sandbox.mode in recorded_modes:
             continue
         found = SERVICE_RECORDINGS[service].modes.get(sandbox.mode)
@@ -1163,4 +1337,6 @@ def _recorded_sandbox(
     if not isinstance(recorded, str) or sandbox.mode == recorded:
         return sandbox
     build = SERVICE_MODES[service].modes.get(recorded)
-    return build() if build is not None else sandbox
+    if build is None:
+        return sandbox
+    return _with_trace_limit(build(), sandbox.inside_trace_only)

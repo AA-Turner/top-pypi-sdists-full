@@ -15,8 +15,7 @@ RECIPES = "tkv-bake-recipes.jsonl"
 
 
 def _planned_modules(recipes: str) -> list[str]:
-    """The ``<generation>/<name>-<key>-<arch>`` entries THIS tree builds for the
-    recorded recipes, planned with every compile stubbed."""
+    """Return generation and module paths for the recorded recipes without compiling."""
     import torch.utils.cpp_extension as cpp_extension
 
     from tkv.kernels import _jit_common as jc
@@ -54,7 +53,7 @@ def _planned_modules(recipes: str) -> list[str]:
 
 
 def coverage_holes(root: str) -> list[str] | None:
-    """The planned modules the root lacks; ``None`` when it carries no record."""
+    """Return missing modules from the build plan or ``None`` if no record exists."""
     recipes = os.path.join(root, RECIPES)
     if not os.path.isfile(recipes):
         return None

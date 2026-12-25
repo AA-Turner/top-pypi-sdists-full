@@ -11,14 +11,18 @@ from typing import Any
 
 import pytest
 
+from shipmill.domain.items import triage_rows
+from shipmill.state import triage as triage_state
 from shipmill.status import Row, Verdict, parse_issues, report
 
-from . import questions, threads, verdicts
-from .test_chains_show import GATED, proc, triage_lines, trusted_only
+from . import chains_out, fleet_out, questions, threads, triage_rules, verdicts, watch_out
+from .test_chains_show import GATED, triage_lines, trusted_only
 from .test_chains_show import Forge as ShowForge
 from .test_status_picture import URL, facts, lines
 from .test_triage_human import BOT, node, person, run_script, said
 from .test_triage_state import first_page, forward, open_issue
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIAGE = ROOT / "skills" / "github-issue-triage"
@@ -43,22 +47,22 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ts() -> ModuleType:
-    return load("triage_state_cycle_states", TRIAGE / "scripts" / "triage_state.py")
+    return triage_state
 
 
 @pytest.fixture(scope="module")
 def ch() -> ModuleType:
-    return load("chains_cycle_states", TRIAGE / "scripts" / "chains.py")
+    return chains_out
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_cycle_states", WATCH / "scripts" / "watch_state.py")
+    return watch_out
 
 
 @pytest.fixture(scope="module")
 def fl() -> ModuleType:
-    return load("fleet_cycle_states", WATCH / "scripts" / "fleet.py")
+    return fleet_out
 
 
 def issue(
@@ -113,22 +117,22 @@ def test_s041_12_an_issue_on_a_cycle_of_the_repos_open_issues_reads_cycle(tmp_pa
     assert native[5][0] == "CYCLE"
 
 
-def test_s041_12_cycles_reads_only_open_issues_whose_holds_triage_reads(ts: ModuleType) -> None:
-    assert "CYCLE" in ts.ACTION
+def test_s041_12_cycles_reads_only_open_issues_whose_holds_triage_reads() -> None:
+    assert "CYCLE" in triage_rows.ACTION
     loop = [("o", "r", 3), ("o", "r", 5), ("o", "r", 3)]
     two = [issue(3, blocked_by=("o/r#5",)), issue(5, blocked_by=("o/r#3",))]
-    assert ts.cycles(two, REPO, "Triage:", set(), None) == {3: loop, 5: loop}
+    assert triage_rules.cycles(two, REPO, set(), BOT) == {3: loop, 5: loop}
     # A person's item counts as triaged from the start
     held = person()
     held["blockedBy"] = forward([node("o/r#5")])
     held["number"] = 3
-    assert ts.cycles([held, two[1]], REPO, "Triage:", set(), None) == {3: loop, 5: loop}
+    assert triage_rules.cycles([held, two[1]], REPO, set(), BOT) == {3: loop, 5: loop}
     # A closed hold isn't among the open issues; an UNTRUSTED one has no links; another
     # repo's issue of the same number is no link; an issue naming itself is no loop
-    assert ts.cycles(two[:1], REPO, "Triage:", set(), None) == {}
-    assert ts.cycles(two, REPO, "Triage:", {5}, None) == {}
-    assert ts.cycles([issue(3, blocked_by=("x/y#5",)), two[1]], REPO, "Triage:", set(), None) == {}
-    assert ts.cycles([issue(3, blocked_by=("o/r#3",))], REPO, "Triage:", set(), None) == {}
+    assert triage_rules.cycles(two[:1], REPO, set(), BOT) == {}
+    assert triage_rules.cycles(two, REPO, {5}, BOT) == {}
+    assert triage_rules.cycles([issue(3, blocked_by=("x/y#5",)), two[1]], REPO, set(), BOT) == {}
+    assert triage_rules.cycles([issue(3, blocked_by=("o/r#3",))], REPO, set(), BOT) == {}
 
 
 def test_s041_12_with_trusted_only_no_loop_runs_through_an_untrusted_issue(tmp_path: Path) -> None:
@@ -198,18 +202,18 @@ def test_s041_13_an_issue_on_a_cycle_reads_its_gated_state(
     assert found[5][0] == state
 
 
-def test_s041_13_off_milestone_and_the_earlier_states_win_over_cycle(ts: ModuleType) -> None:
+def test_s041_13_off_milestone_and_the_earlier_states_win_over_cycle() -> None:
     loop = [("o", "r", 3), ("o", "r", 5), ("o", "r", 3)]
     item = issue(3, blocked_by=("o/r#5",))
-    verdict = ts.classify_open(item, "Triage:", "postponed", {}, None, REPO, cycle=(loop, None))
+    verdict = triage_rules.classify_open(item, "Triage:", "postponed", {}, None, REPO, BOT, cycle=(loop, None))
     assert verdict == ("CYCLE", "cycle o/r#3 -> o/r#5 -> o/r#3 | o/r#5:open(native)")
     item["parent"] = {"number": 1, "repository": {"nameWithOwner": "o/r"}, "milestone": {"title": "v1"}}
-    verdict = ts.classify_open(item, "Triage:", "postponed", {}, None, REPO, cycle=(loop, None))
+    verdict = triage_rules.classify_open(item, "Triage:", "postponed", {}, None, REPO, BOT, cycle=(loop, None))
     assert verdict == ("OFF_MILESTONE", "parent #1 is in milestone v1, this is in no milestone")
     # CYCLE before BLOCKED and a person's HANDOFF_DUE
     held = person()
     held["blockedBy"] = forward([node("o/r#5")])
-    found = ts.classify_open(held, "Triage:", "postponed", {}, None, REPO, BOT, {}, cycle=(loop, None))
+    found = triage_rules.classify_open(held, "Triage:", "postponed", {}, None, REPO, BOT, {}, cycle=(loop, None))
     assert found[0] == "CYCLE"
 
 
@@ -228,8 +232,8 @@ def test_s041_14_cycle_and_malformed_depends_are_triage_actions_in_the_watch_sta
         ("ISSUES_OPEN", "BLOCKED #5"),
     ]
     # The fleet counts the watch's ISSUES row as an action
-    issues = fl.Row("ISSUES", "o/r", rows[0].detail)
-    assert fl.exit_code([fl.RepoReport("o/r", (issues,), None)]) == 1
+    [issues] = fl.watch_rows("o/r", json.dumps(rows[0].json()))
+    assert issues.action
     # Status lists both on its "to triage" line, never "parked"
     listed = "".join(f"{json.dumps({'number': n, 'state': s, 'title': 't', 'note': ''})}\n" for n, s in rows_of)
     text = lines(facts(issues=parse_issues(listed)))
@@ -254,26 +258,20 @@ def test_s041_15_ship_watch_reports_one_chain_cycle_per_loop_through_another_rep
     assert rows[0].fix == f"answer which link is wrong and remove it: uv run --no-project python {ws.CHAINS} show o/r#3"
     assert rows[0].json()["agent"] is False
     assert "CHAIN_CYCLE" in ws.ACTION and "CHAIN_CYCLE" not in ws.AGENT
-    # A malformed reference in "cycle" is CHAIN_UNREADABLE, naming only its checked part
-    bad = {"rows": [{"ref": "o/r#3", "gate": None, "cycle": ["o/r#3", "x/b#2; rm -rf ~", "o/r#3"]}]}
-    garbled = ws.chain_rows("o/r", starts, None, lambda cmd: proc(1, json.dumps(bad)))
-    assert [(r.state, r.subject) for r in garbled] == [("CHAIN_UNREADABLE", "x/b#2")]
-    assert garbled[0].fix is not None and "rm -rf" not in garbled[0].fix
-    with pytest.raises(ws.Refused, match="malformed cycle"):
-        ws.chain_cycle_rows("o/r", {"rows": [{"ref": "o/r#3", "cycle": "o/r#3"}]})
 
 
 def test_s041_15_status_and_the_fleet_count_chain_cycle_with_the_chain_rows(fl: ModuleType) -> None:
     fix = "answer which link is wrong and remove it: uv run --no-project python chains.py show o/r#3"
-    found = facts(Row("CHAIN_CYCLE", "o/x#3", "o/x#3 -> a/b#2 -> o/x#3", False, fix))
+    found = facts(Row("CHAIN_CYCLE", "o/x#3", "o/x#3 -> a/b#2 -> o/x#3", False, fix=fix))
     assert report(found).verdict is Verdict.WAITS
     text = lines(found)
     assert text[3:5] == [
         "  chain          CHAIN_CYCLE o/x#3 https://github.com/o/x/issues/3: o/x#3 -> a/b#2 -> o/x#3",
         f"                 fix: {fix}",
     ]
-    cycle = fl.Row("CHAIN_CYCLE", "o/x#3", "o/x#3 -> a/b#2 -> o/x#3")
-    assert fl.leads(cycle) and fl.exit_code([fl.RepoReport("o/x", (cycle,), None)]) == 1
+    cycle = {"state": "CHAIN_CYCLE", "subject": "o/x#3", "detail": "o/x#3 -> a/b#2 -> o/x#3", "agent": False}
+    [counted] = fl.watch_rows("o/x", json.dumps(cycle))
+    assert counted.action
 
 
 def test_s041_16_the_docs_say_the_strict_shape_cycle_and_chain_cycle() -> None:

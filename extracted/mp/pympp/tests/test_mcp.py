@@ -57,12 +57,12 @@ async def _challenge(handler: ComposedHandler, tool: str = "test-tool") -> MCPCh
 
 
 def _method(intent: Any, *, name: str = "tempo", request: dict[str, Any] | None = None) -> Any:
-    """A server method whose hooks are the intent's verify, or validate and broadcast."""
+    """A server method whose hooks are the intent's validate and broadcast, or its verify."""
     hooks = {
-        hook: getattr(intent, hook)
-        for hook in ("verify", "validate", "broadcast")
-        if hasattr(intent, hook)
+        hook: getattr(intent, hook) for hook in ("validate", "broadcast") if hasattr(intent, hook)
     }
+    if "broadcast" not in hooks:
+        hooks["broadcast"] = intent.verify
     return server_method(name=name, intent=intent.name, request=request, **hooks)
 
 
@@ -983,11 +983,8 @@ class TestVerifyOrChallenge:
 
     @pytest.mark.parametrize(
         "make_error",
-        [
-            lambda challenge: PaymentOutcomeUnknownError(challenge, RuntimeError("lost")),
-            lambda challenge: InternalPaymentError(),
-        ],
-        ids=["outcome-unknown", "internal"],
+        [lambda challenge: InternalPaymentError()],
+        ids=["internal"],
     )
     async def test_propagates_unretryable_errors_without_fresh_challenge(
         self, make_error: Callable[[Any], PaymentError]
@@ -1023,6 +1020,44 @@ class TestVerifyOrChallenge:
             )
 
         assert raised.value is raised_errors[0]
+
+    async def test_outcome_unknown_offers_no_challenge(self) -> None:
+        """An unknown payment outcome is refused with its problem and no Challenge, so a client
+        may only send the same Credential again (mppx#1658)."""
+
+        class VerifiableIntent:
+            name = "charge"
+
+            async def validate(self, context: ValidateContext) -> object:
+                return Validation(
+                    credential=context.credential,
+                    details={},
+                    intent=self.name,
+                    request=context.challenge.request,
+                )
+
+            async def broadcast(self, context: VerifyContext) -> Receipt:
+                raise PaymentOutcomeUnknownError(context.credential.challenge, RuntimeError("lost"))
+
+        challenge = _make_bound_mcp_challenge(request={"amount": "1000"})
+        mcp_credential = MCPCredential(
+            challenge=challenge,
+            payload={"type": "transaction", "signature": "0x1234"},
+        )
+
+        with pytest.raises(PaymentVerificationError) as raised:
+            await verify_or_challenge(
+                _handler(VerifiableIntent(), {"amount": "1000"}),
+                tool="test-tool",
+                meta=mcp_credential.to_meta(),
+            )
+
+        error = raised.value.to_jsonrpc_error()
+        assert error["code"] == CODE_PAYMENT_VERIFICATION_FAILED
+        assert error["data"]["httpStatus"] == 402
+        assert error["data"]["challenges"] == []
+        assert error["data"]["failure"]["reason"] == "payment-outcome-unknown"
+        assert challenge.id in error["data"]["failure"]["detail"]
 
     async def test_rejects_credential_with_wrong_realm(self) -> None:
         """Credential issued for realm-A should be rejected at realm-B."""
@@ -1766,7 +1801,7 @@ async def test_tool_calls_carry_a_body_and_management_responses_stop_the_tool() 
         return Response(204) if len(seen) > 1 else None
 
     server = Mpp(
-        methods=server_method(name="tempo", intent="charge", verify=verify, respond=respond),
+        methods=server_method(name="tempo", intent="charge", broadcast=verify, respond=respond),
         realm="api.example.com",
         secret_key=MCP_TEST_SECRET,
     )

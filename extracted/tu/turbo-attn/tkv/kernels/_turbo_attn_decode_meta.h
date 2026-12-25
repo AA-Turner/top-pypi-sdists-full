@@ -22,7 +22,7 @@
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning;
 // the adapter refuses a module that carries another.
-#define TQ_DECODE_META_ABI 8
+#define TQ_DECODE_META_ABI 10
 // Also used as the split-reduction store template argument; bool false/true retain their ABI.
 constexpr int kTqRoundedFloatStore = 2;
 
@@ -113,6 +113,20 @@ enum TqDecodeRole : int {
     kTqReduceSplitChunkedLse,
     kTqMtpReduceLse,
     kTqReduceMlaRoundedFloatLse,
+    // From meta ABI 9 every MTP build carries the phase-2 split-K reduce at all three
+    // warp counts {1, 4, 8} (both with and without LSE write), selected at launch time.
+    kTqMtpReduce4,
+    kTqMtpReduce8,
+    kTqMtpReduce4Lse,
+    kTqMtpReduce8Lse,
+    // From meta ABI 10 every MTP build carries separate RangePolicy_SWA attend
+    // entry points alongside RangePolicy_FullAttention so full-attention MTP
+    // keeps compile-time row_lo_for == 0 (zero register/spill regression) while
+    // SWA MTP still shares the same .so without a separate _rngswa build.
+    kTqMtpAttendCodecSwa,
+    kTqMtpAttendBypassSwa,
+    kTqMtpAgingSumSwa,
+    kTqMtpAttendMlaSwa,
     kTqRoleCount
 };
 

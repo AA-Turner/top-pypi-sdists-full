@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import torch
 
+from tkv.rel_bias import RelBias
 from tkv.runtime.host_mirror import host_ints
 
 #: The metadata attribute an engine builder sets: this step is a ragged verify
@@ -121,3 +124,31 @@ def pad_verify(attn_metadata: Any, num_tokens: int, num_seqs: int, block_m: int)
     except AttributeError:  # a slotted or frozen metadata struct: rebuilt per layer
         pass
     return plan
+
+
+@contextlib.contextmanager
+def padded_token_inputs(impls: Iterable[Any], pad: PaddedVerify, num_tokens: int) -> Iterator[None]:
+    """Lay the call's per-query-token inputs out as ``pad`` lays out the query, for the block's launch.
+
+    The kernels index a ``[T, Hq]`` sink and a relative bias's ``factors`` (its logits, in the
+    per-distance form) by the row of the query they are given, so they move with the query. The
+    ``[Hq]`` sink and the bias's table are shared by every token and stay as they are. The gather
+    reads the staged tensors on the launch's own stream: a captured graph re-reads them at every
+    replay. The staged tensors themselves are put back on exit.
+    """
+    staged = []
+    for impl in {id(i): i for i in impls if i is not None}.values():
+        sink = getattr(impl, "_attn_sink", None)
+        if isinstance(sink, torch.Tensor) and sink.dim() == 2:
+            staged.append((impl, "_attn_sink", sink, sink[:num_tokens].index_select(0, pad.gather)))
+        bias = getattr(impl, "_rel_bias", None)
+        if isinstance(bias, RelBias):
+            factors = bias.factors[:num_tokens].index_select(0, pad.gather)
+            staged.append((impl, "_rel_bias", bias, bias._replace(factors=factors)))
+    try:
+        for impl, name, _, padded in staged:
+            setattr(impl, name, padded)
+        yield
+    finally:
+        for impl, name, original, _ in staged:
+            setattr(impl, name, original)

@@ -1,0 +1,262 @@
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.try_catch_catch_item_suspend_skin import TryCatchCatchItemSuspendSkin
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.try_catch_catch_item_suspend_resume_form import TryCatchCatchItemSuspendResumeForm
+    from ..models.try_catch_catch_item_suspend_user_groups_required_type_0 import (
+        TryCatchCatchItemSuspendUserGroupsRequiredType0,
+    )
+    from ..models.try_catch_catch_item_suspend_user_groups_required_type_1 import (
+        TryCatchCatchItemSuspendUserGroupsRequiredType1,
+    )
+    from ..models.try_catch_catch_item_suspend_user_groups_required_type_2 import (
+        TryCatchCatchItemSuspendUserGroupsRequiredType2,
+    )
+
+
+T = TypeVar("T", bound="TryCatchCatchItemSuspend")
+
+
+@_attrs_define
+class TryCatchCatchItemSuspend:
+    """Configuration for approval/resume steps that wait for user input
+
+    Attributes:
+        required_events (Union[Unset, int]): Number of approvals required before continuing
+        timeout (Union[Unset, int]): Timeout in seconds before auto-continuing or canceling
+        resume_form (Union[Unset, TryCatchCatchItemSuspendResumeForm]): Form schema for collecting input when resuming
+        user_auth_required (Union[Unset, bool]): If true, only authenticated users can approve
+        user_groups_required (Union['TryCatchCatchItemSuspendUserGroupsRequiredType0',
+            'TryCatchCatchItemSuspendUserGroupsRequiredType1', 'TryCatchCatchItemSuspendUserGroupsRequiredType2', Unset]):
+            Maps input parameters for a step. Can be a static value or a JavaScript expression that references previous
+            results or flow inputs
+        self_approval_disabled (Union[Unset, bool]): If true, the user who started the flow cannot approve
+        hide_cancel (Union[Unset, bool]): If true, hide the cancel button on the approval form
+        continue_on_disapprove_timeout (Union[Unset, bool]): If true, continue flow on timeout instead of canceling
+        skin (Union[Unset, TryCatchCatchItemSuspendSkin]): How the approval request is presented, on the approval page
+            and in Slack/Teams approval messages. 'detailed' (used when unset) shows the flow details (arguments, graph,
+            approvers); 'minimal' shows only the request: the step description, form and approve/reject actions
+        show_on_home (Union[Unset, bool]): If true, a run waiting on this step is listed on the Home page of each user
+            who can approve it. Leave unset when the approval request is sent through another channel (Slack, Discord,
+            email), so it does not sit there unanswered
+    """
+
+    required_events: Union[Unset, int] = UNSET
+    timeout: Union[Unset, int] = UNSET
+    resume_form: Union[Unset, "TryCatchCatchItemSuspendResumeForm"] = UNSET
+    user_auth_required: Union[Unset, bool] = UNSET
+    user_groups_required: Union[
+        "TryCatchCatchItemSuspendUserGroupsRequiredType0",
+        "TryCatchCatchItemSuspendUserGroupsRequiredType1",
+        "TryCatchCatchItemSuspendUserGroupsRequiredType2",
+        Unset,
+    ] = UNSET
+    self_approval_disabled: Union[Unset, bool] = UNSET
+    hide_cancel: Union[Unset, bool] = UNSET
+    continue_on_disapprove_timeout: Union[Unset, bool] = UNSET
+    skin: Union[Unset, TryCatchCatchItemSuspendSkin] = UNSET
+    show_on_home: Union[Unset, bool] = UNSET
+    additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        from ..models.try_catch_catch_item_suspend_user_groups_required_type_0 import (
+            TryCatchCatchItemSuspendUserGroupsRequiredType0,
+        )
+        from ..models.try_catch_catch_item_suspend_user_groups_required_type_1 import (
+            TryCatchCatchItemSuspendUserGroupsRequiredType1,
+        )
+
+        required_events = self.required_events
+        timeout = self.timeout
+        resume_form: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.resume_form, Unset):
+            resume_form = self.resume_form.to_dict()
+
+        user_auth_required = self.user_auth_required
+        user_groups_required: Union[Dict[str, Any], Unset]
+        if isinstance(self.user_groups_required, Unset):
+            user_groups_required = UNSET
+
+        elif isinstance(self.user_groups_required, TryCatchCatchItemSuspendUserGroupsRequiredType0):
+            user_groups_required = UNSET
+            if not isinstance(self.user_groups_required, Unset):
+                user_groups_required = self.user_groups_required.to_dict()
+
+        elif isinstance(self.user_groups_required, TryCatchCatchItemSuspendUserGroupsRequiredType1):
+            user_groups_required = UNSET
+            if not isinstance(self.user_groups_required, Unset):
+                user_groups_required = self.user_groups_required.to_dict()
+
+        else:
+            user_groups_required = UNSET
+            if not isinstance(self.user_groups_required, Unset):
+                user_groups_required = self.user_groups_required.to_dict()
+
+        self_approval_disabled = self.self_approval_disabled
+        hide_cancel = self.hide_cancel
+        continue_on_disapprove_timeout = self.continue_on_disapprove_timeout
+        skin: Union[Unset, str] = UNSET
+        if not isinstance(self.skin, Unset):
+            skin = self.skin.value
+
+        show_on_home = self.show_on_home
+
+        field_dict: Dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({})
+        if required_events is not UNSET:
+            field_dict["required_events"] = required_events
+        if timeout is not UNSET:
+            field_dict["timeout"] = timeout
+        if resume_form is not UNSET:
+            field_dict["resume_form"] = resume_form
+        if user_auth_required is not UNSET:
+            field_dict["user_auth_required"] = user_auth_required
+        if user_groups_required is not UNSET:
+            field_dict["user_groups_required"] = user_groups_required
+        if self_approval_disabled is not UNSET:
+            field_dict["self_approval_disabled"] = self_approval_disabled
+        if hide_cancel is not UNSET:
+            field_dict["hide_cancel"] = hide_cancel
+        if continue_on_disapprove_timeout is not UNSET:
+            field_dict["continue_on_disapprove_timeout"] = continue_on_disapprove_timeout
+        if skin is not UNSET:
+            field_dict["skin"] = skin
+        if show_on_home is not UNSET:
+            field_dict["show_on_home"] = show_on_home
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.try_catch_catch_item_suspend_resume_form import TryCatchCatchItemSuspendResumeForm
+        from ..models.try_catch_catch_item_suspend_user_groups_required_type_0 import (
+            TryCatchCatchItemSuspendUserGroupsRequiredType0,
+        )
+        from ..models.try_catch_catch_item_suspend_user_groups_required_type_1 import (
+            TryCatchCatchItemSuspendUserGroupsRequiredType1,
+        )
+        from ..models.try_catch_catch_item_suspend_user_groups_required_type_2 import (
+            TryCatchCatchItemSuspendUserGroupsRequiredType2,
+        )
+
+        d = src_dict.copy()
+        required_events = d.pop("required_events", UNSET)
+
+        timeout = d.pop("timeout", UNSET)
+
+        _resume_form = d.pop("resume_form", UNSET)
+        resume_form: Union[Unset, TryCatchCatchItemSuspendResumeForm]
+        if isinstance(_resume_form, Unset):
+            resume_form = UNSET
+        else:
+            resume_form = TryCatchCatchItemSuspendResumeForm.from_dict(_resume_form)
+
+        user_auth_required = d.pop("user_auth_required", UNSET)
+
+        def _parse_user_groups_required(
+            data: object,
+        ) -> Union[
+            "TryCatchCatchItemSuspendUserGroupsRequiredType0",
+            "TryCatchCatchItemSuspendUserGroupsRequiredType1",
+            "TryCatchCatchItemSuspendUserGroupsRequiredType2",
+            Unset,
+        ]:
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                _user_groups_required_type_0 = data
+                user_groups_required_type_0: Union[Unset, TryCatchCatchItemSuspendUserGroupsRequiredType0]
+                if isinstance(_user_groups_required_type_0, Unset):
+                    user_groups_required_type_0 = UNSET
+                else:
+                    user_groups_required_type_0 = TryCatchCatchItemSuspendUserGroupsRequiredType0.from_dict(
+                        _user_groups_required_type_0
+                    )
+
+                return user_groups_required_type_0
+            except:  # noqa: E722
+                pass
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                _user_groups_required_type_1 = data
+                user_groups_required_type_1: Union[Unset, TryCatchCatchItemSuspendUserGroupsRequiredType1]
+                if isinstance(_user_groups_required_type_1, Unset):
+                    user_groups_required_type_1 = UNSET
+                else:
+                    user_groups_required_type_1 = TryCatchCatchItemSuspendUserGroupsRequiredType1.from_dict(
+                        _user_groups_required_type_1
+                    )
+
+                return user_groups_required_type_1
+            except:  # noqa: E722
+                pass
+            if not isinstance(data, dict):
+                raise TypeError()
+            _user_groups_required_type_2 = data
+            user_groups_required_type_2: Union[Unset, TryCatchCatchItemSuspendUserGroupsRequiredType2]
+            if isinstance(_user_groups_required_type_2, Unset):
+                user_groups_required_type_2 = UNSET
+            else:
+                user_groups_required_type_2 = TryCatchCatchItemSuspendUserGroupsRequiredType2.from_dict(
+                    _user_groups_required_type_2
+                )
+
+            return user_groups_required_type_2
+
+        user_groups_required = _parse_user_groups_required(d.pop("user_groups_required", UNSET))
+
+        self_approval_disabled = d.pop("self_approval_disabled", UNSET)
+
+        hide_cancel = d.pop("hide_cancel", UNSET)
+
+        continue_on_disapprove_timeout = d.pop("continue_on_disapprove_timeout", UNSET)
+
+        _skin = d.pop("skin", UNSET)
+        skin: Union[Unset, TryCatchCatchItemSuspendSkin]
+        if isinstance(_skin, Unset):
+            skin = UNSET
+        else:
+            skin = TryCatchCatchItemSuspendSkin(_skin)
+
+        show_on_home = d.pop("show_on_home", UNSET)
+
+        try_catch_catch_item_suspend = cls(
+            required_events=required_events,
+            timeout=timeout,
+            resume_form=resume_form,
+            user_auth_required=user_auth_required,
+            user_groups_required=user_groups_required,
+            self_approval_disabled=self_approval_disabled,
+            hide_cancel=hide_cancel,
+            continue_on_disapprove_timeout=continue_on_disapprove_timeout,
+            skin=skin,
+            show_on_home=show_on_home,
+        )
+
+        try_catch_catch_item_suspend.additional_properties = d
+        return try_catch_catch_item_suspend
+
+    @property
+    def additional_keys(self) -> List[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

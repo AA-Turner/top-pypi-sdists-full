@@ -6,7 +6,7 @@
   license = "Apache-2.0"
   readme = "README.md"
   requires-python = ">=3.9"
-  version = "7.1.1"
+  version = "8.0.0"
   [project.urls]
     Homepage = "https://pulumi.io"
     Repository = "https://github.com/pulumi/pulumi-okta"

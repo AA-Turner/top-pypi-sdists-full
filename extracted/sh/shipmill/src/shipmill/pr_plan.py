@@ -1,69 +1,33 @@
 """Spec 055: the plan is written when the pull request opens (S-055-17).
 
 `shipmill gh pr create`, and `shipmill gh api`'s POST on `repos/<owner>/<repo>/pulls`, as the
-App read the body they would send with `pr_gate.py`'s `plan_problems` and the ids its
+App read the body they would send with `domain.items.pull_plan` and the ids its
 `direction_ids` reads from the default branch, so a body the merge gate would refuse for its
-plan never opens. The wheel's `pr_gate.py` is the one reading:
-nothing here parses a plan or the direction itself.
+plan never opens. The gate reads a plan by the same module: nothing here parses a plan or the
+direction itself.
 """
 
 import importlib
-import re
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
 from shipmill.app_gh import PR_CREATE, created_body, created_pull_body, other_body, write_command
-from shipmill.classify import DEFAULT_REF
+from shipmill.domain.gate.merge_verdict import GateError
+from shipmill.domain.items.pull_plan import plan_problems
+from shipmill.domain.items.pull_text import spec_refs
 from shipmill.errors import ReleaseError
-from shipmill.gitrepo import REMOTE, Git
+from shipmill.gitrepo import Git
+from shipmill.store.merge_base import DIRECTION, direction_ids
+from shipmill.store.pull_branch import default_ref
 
 _GATE = "shipmill.scripts.pr_gate"  # pr_gate.py's logic (spec 148, S-148-9)
-_SYMREF = re.compile(r"^ref: refs/heads/(\S+)\tHEAD$", re.MULTILINE)  # `git ls-remote --symref origin HEAD`
 
 
 def _gate() -> ModuleType:
     """pr_gate.py's logic, imported on first use, as the file was loaded only then: no load from a
     file (S-148-9)"""
     return importlib.import_module(_GATE)
-
-
-def _commit(git: Git, ref: str) -> bool:
-    return git.ok("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-
-
-def default_ref(top: Path, direction: str, what: str) -> str:
-    """The ref the default branch is read at: origin/HEAD when set; else origin/<branch>, the
-    branch `git ls-remote --symref origin HEAD` names, fetched when the checkout lacks it (a
-    checkout made by `git fetch` or actions/checkout sets no origin/HEAD). No gh call, no token;
-    git never prompts for credentials. Raises naming what failed, and what, the command it
-    refuses, when the branch can't be had"""
-    git = Git(top)
-    git.env = {"GIT_TERMINAL_PROMPT": "0"}
-    if _commit(git, DEFAULT_REF):
-        return DEFAULT_REF
-    why = f"so whether the default branch holds {direction}, which the body's plan is checked by (spec 055), is unknown"
-    try:
-        listed = git.run("ls-remote", "--symref", REMOTE, "HEAD")
-    except ReleaseError as exc:
-        raise ReleaseError(
-            f"{what} is refused: {DEFAULT_REF} is not set in {top}, and origin's default branch can't be read: "
-            f"{exc}; {why}"
-        ) from None
-    named = _SYMREF.search(listed)
-    if named is None:
-        raise ReleaseError(
-            f"{what} is refused: {DEFAULT_REF} is not set in {top}, and `git ls-remote --symref origin HEAD` "
-            f"names no default branch; {why}"
-        )
-    branch = named.group(1)
-    ref = f"{REMOTE}/{branch}"
-    if not _commit(git, ref):
-        try:
-            git.run("fetch", "--quiet", REMOTE, f"+refs/heads/{branch}:refs/remotes/{ref}")
-        except ReleaseError as exc:
-            raise ReleaseError(f"{what} is refused: {ref} can't be fetched: {exc}; {why}") from None
-    return ref
 
 
 def hold_plan(top: Path, gh_args: Sequence[str], repo: str) -> None:
@@ -85,9 +49,8 @@ def hold_plan(top: Path, gh_args: Sequence[str], repo: str) -> None:
         flag = other_body(gh_args)
     else:
         return
-    gate = _gate()
-    direction: str = gate.DIRECTION
-    if any(owner is None or owner.lower() == repo.lower() for owner, _ in gate.spec_refs(body)):
+    direction = DIRECTION
+    if any(owner is None or owner.lower() == repo.lower() for owner, _ in spec_refs(body)):
         return
     ref = default_ref(top, direction, what)
     git = Git(top)
@@ -99,10 +62,10 @@ def hold_plan(top: Path, gh_args: Sequence[str], repo: str) -> None:
             "checks (spec 055); write the body, with its `## Plan`, to a file and pass --body-file"
         )
     try:
-        ids: frozenset[str] = gate.direction_ids(lambda path: git.show(ref, path))
-    except gate.GateError as exc:
+        ids = direction_ids(lambda path: git.show(ref, path))
+    except GateError as exc:
         raise ReleaseError(f"{what} is refused: the plan can't be checked: {exc}") from None
-    problems: list[str] = gate.plan_problems(body, ids)
+    problems = plan_problems(body, ids)
     if problems:
         listed = "\n".join(f"  {problem}" for problem in problems)
         raise ReleaseError(

@@ -1,8 +1,8 @@
 #include "Eigen/Dense"
 
+#include "polyscope/curve_network.h"
 #include "polyscope/polyscope.h"
 #include "polyscope/surface_mesh.h"
-#include "polyscope/curve_network.h"
 
 #include "utils.h"
 
@@ -11,11 +11,10 @@ void bind_surface_mesh(nb::module_& m) {
 
   // == Helper classes
   nb::class_<ps::SurfaceMeshPickResult>(m, "SurfaceMeshPickResult")
-   .def(nb::init<>())
-   .def_ro("element_type", &ps::SurfaceMeshPickResult::elementType)
-   .def_ro("index", &ps::SurfaceMeshPickResult::index)
-   .def_ro("bary_coords", &ps::SurfaceMeshPickResult::baryCoords)
-  ;
+      .def(nb::init<>())
+      .def_ro("element_type", &ps::SurfaceMeshPickResult::elementType)
+      .def_ro("index", &ps::SurfaceMeshPickResult::index)
+      .def_ro("bary_coords", &ps::SurfaceMeshPickResult::baryCoords);
 
 
   // Scalar quantities
@@ -24,50 +23,45 @@ void bind_surface_mesh(nb::module_& m) {
   bindScalarQuantity<ps::SurfaceEdgeScalarQuantity>(m, "SurfaceEdgeScalarQuantity");
   bindScalarQuantity<ps::SurfaceHalfedgeScalarQuantity>(m, "SurfaceHalfedgeScalarQuantity");
   bindScalarQuantity<ps::SurfaceCornerScalarQuantity>(m, "SurfaceCornerScalarQuantity");
-  nb::class_<ps::SurfaceTextureScalarQuantity> boundScalarQ = 
-     bindScalarQuantity<ps::SurfaceTextureScalarQuantity>(m, "SurfaceTextureScalarQuantity");
+  auto boundScalarQ = bindScalarQuantity<ps::SurfaceTextureScalarQuantity>(m, "SurfaceTextureScalarQuantity");
   addTextureMapQuantityBindings<ps::SurfaceTextureScalarQuantity>(boundScalarQ);
 
   // Color quantities
   bindColorQuantity<ps::SurfaceVertexColorQuantity>(m, "SurfaceVertexColorQuantity");
   bindColorQuantity<ps::SurfaceFaceColorQuantity>(m, "SurfaceFaceColorQuantity");
-  nb::class_<ps::SurfaceTextureColorQuantity> boundColorQ = 
-     bindColorQuantity<ps::SurfaceTextureColorQuantity>(m, "SurfaceTextureColorQuantity");
+  auto boundColorQ = bindColorQuantity<ps::SurfaceTextureColorQuantity>(m, "SurfaceTextureColorQuantity");
   addTextureMapQuantityBindings<ps::SurfaceTextureColorQuantity>(boundColorQ);
 
 
   // Parameterization quantities
-  nb::class_<ps::SurfaceCornerParameterizationQuantity>(m, "SurfaceCornerParameterizationQuantity")
-      .def("set_enabled", &ps::SurfaceCornerParameterizationQuantity::setEnabled, "Set enabled")
-      .def("set_style", &ps::SurfaceCornerParameterizationQuantity::setStyle, "Set style")
-      .def("set_grid_colors", &ps::SurfaceCornerParameterizationQuantity::setGridColors, "Set grid colors")
-      .def("set_checker_colors", &ps::SurfaceCornerParameterizationQuantity::setCheckerColors, "Set checker colors")
-      .def("set_checker_size", &ps::SurfaceCornerParameterizationQuantity::setCheckerSize, "Set checker size")
-      .def("set_color_map", &ps::SurfaceCornerParameterizationQuantity::setColorMap, "Set color map")
+  bindParameterizationQuantity<ps::SurfaceCornerParameterizationQuantity>(m, "SurfaceCornerParameterizationQuantity")
       .def("set_island_labels", &ps::SurfaceCornerParameterizationQuantity::setIslandLabels<Eigen::VectorXf>)
-      .def("create_curve_network_from_seams", &ps::SurfaceCornerParameterizationQuantity::createCurveNetworkFromSeams, nb::rv_policy::reference);
-  nb::class_<ps::SurfaceVertexParameterizationQuantity>(m, "SurfaceVertexParameterizationQuantity")
-      .def("set_enabled", &ps::SurfaceVertexParameterizationQuantity::setEnabled, "Set enabled")
-      .def("set_style", &ps::SurfaceVertexParameterizationQuantity::setStyle, "Set style")
-      .def("set_grid_colors", &ps::SurfaceVertexParameterizationQuantity::setGridColors, "Set grid colors")
-      .def("set_checker_colors", &ps::SurfaceVertexParameterizationQuantity::setCheckerColors, "Set checker colors")
-      .def("set_checker_size", &ps::SurfaceVertexParameterizationQuantity::setCheckerSize, "Set checker size")
-      .def("set_color_map", &ps::SurfaceVertexParameterizationQuantity::setColorMap, "Set color map")
+      .def("create_curve_network_from_seams", &ps::SurfaceCornerParameterizationQuantity::createCurveNetworkFromSeams,
+           nb::rv_policy::reference);
+  bindParameterizationQuantity<ps::SurfaceVertexParameterizationQuantity>(m, "SurfaceVertexParameterizationQuantity")
       .def("set_island_labels", &ps::SurfaceVertexParameterizationQuantity::setIslandLabels<Eigen::VectorXf>)
-      .def("create_curve_network_from_seams", &ps::SurfaceVertexParameterizationQuantity::createCurveNetworkFromSeams, nb::rv_policy::reference);
+      .def("create_curve_network_from_seams", &ps::SurfaceVertexParameterizationQuantity::createCurveNetworkFromSeams,
+           nb::rv_policy::reference);
 
   // Vector quantities
   bindVectorQuantity<ps::SurfaceVertexVectorQuantity>(m, "SurfaceVertexVectorQuantity");
   bindVectorQuantity<ps::SurfaceFaceVectorQuantity>(m, "SurfaceFaceVectorQuantity");
-  bindVectorQuantity<ps::SurfaceVertexTangentVectorQuantity>(m, "SurfaceVertexTangentVectorQuantity");
-  bindVectorQuantity<ps::SurfaceFaceTangentVectorQuantity>(m, "SurfaceFaceTangentVectorQuantity");
-  bindVectorQuantity<ps::SurfaceOneFormTangentVectorQuantity>(m, "SurfaceOneFormTangentVectorQuantity");
+  bindTangentVectorQuantity<ps::SurfaceVertexTangentVectorQuantity>(m, "SurfaceVertexTangentVectorQuantity");
+  bindTangentVectorQuantity<ps::SurfaceFaceTangentVectorQuantity>(m, "SurfaceFaceTangentVectorQuantity");
+  bindVectorQuantityBase<ps::SurfaceOneFormTangentVectorQuantity>(m, "SurfaceOneFormTangentVectorQuantity")
+      .def_ro("values", &ps::SurfaceOneFormTangentVectorQuantity::tangentVectors, nb::rv_policy::reference)
+      .def("update_data", &ps::SurfaceOneFormTangentVectorQuantity::updateData<Eigen::VectorXf>, nb::arg("values"))
+      .def(
+          "update_data",
+          &ps::SurfaceOneFormTangentVectorQuantity::updateData<Eigen::VectorXf, Eigen::Matrix<bool, Eigen::Dynamic, 1>>,
+          nb::arg("values"), nb::arg("orientations"));
 
 
   // == Main class
   bindStructure<ps::SurfaceMesh>(m, "SurfaceMesh")
 
       // basics
+      .def_ro("vertex_positions", &ps::SurfaceMesh::vertexPositions, nb::rv_policy::reference)
       .def("update_vertex_positions", &ps::SurfaceMesh::updateVertexPositions<Eigen::MatrixXf>,
            "Update vertex positions")
       .def("update_vertex_positions2D", &ps::SurfaceMesh::updateVertexPositions2D<Eigen::MatrixXf>,
@@ -84,6 +78,18 @@ void bind_surface_mesh(nb::module_& m) {
       .def("set_edge_color", &ps::SurfaceMesh::setEdgeColor, "Set edge color")
       .def("get_edge_color", &ps::SurfaceMesh::getEdgeColor, "Get edge color")
       .def("set_edge_width", &ps::SurfaceMesh::setEdgeWidth, "Set edge width")
+      .def(
+          "add_vertex_index_labels",
+          [](ps::SurfaceMesh& s, std::optional<std::string> name) {
+            return name ? s.addVertexIndexLabels(*name) : s.addVertexIndexLabels();
+          },
+          nb::arg("name") = nb::none(), nb::rv_policy::reference)
+      .def(
+          "add_face_index_labels",
+          [](ps::SurfaceMesh& s, std::optional<std::string> name) {
+            return name ? s.addFaceIndexLabels(*name) : s.addFaceIndexLabels();
+          },
+          nb::arg("name") = nb::none(), nb::rv_policy::reference)
       .def("get_edge_width", &ps::SurfaceMesh::getEdgeWidth, "Get edge width")
       .def("set_smooth_shade", &ps::SurfaceMesh::setSmoothShade, "Set smooth shading")
       .def("get_smooth_shade", &ps::SurfaceMesh::isSmoothShade, "Get if smooth shading is enabled")
@@ -97,7 +103,7 @@ void bind_surface_mesh(nb::module_& m) {
       .def("get_back_face_policy", &ps::SurfaceMesh::getBackFacePolicy, "Get back face policy")
       .def("set_back_face_color", &ps::SurfaceMesh::setBackFaceColor, "Set back face color")
       .def("get_back_face_color", &ps::SurfaceMesh::getBackFaceColor, "Get back face color")
-    
+
       // picking
       .def("interpret_pick_result", &ps::SurfaceMesh::interpretPickResult)
 
@@ -106,14 +112,14 @@ void bind_surface_mesh(nb::module_& m) {
       .def("set_halfedge_permutation", &ps::SurfaceMesh::setHalfedgePermutation<Eigen::VectorXi>,
            "Set halfedge permutation")
       .def("set_corner_permutation", &ps::SurfaceMesh::setCornerPermutation<Eigen::VectorXi>, "Set corner permutation")
-      
+
       .def("mark_edges_as_used", &ps::SurfaceMesh::markEdgesAsUsed)
       .def("mark_halfedges_as_used", &ps::SurfaceMesh::markHalfedgesAsUsed)
       .def("mark_corners_as_used", &ps::SurfaceMesh::markCornersAsUsed)
 
       // scalar transparency
-      .def("set_transparency_quantity", 
-          nb::overload_cast<std::string>(&ps::SurfaceMesh::setTransparencyQuantity), nb::arg("quantity_name"))
+      .def("set_transparency_quantity", nb::overload_cast<std::string>(&ps::SurfaceMesh::setTransparencyQuantity),
+           nb::arg("quantity_name"))
       .def("clear_transparency_quantity", &ps::SurfaceMesh::clearTransparencyQuantity)
 
       // = quantities
@@ -136,7 +142,7 @@ void bind_surface_mesh(nb::module_& m) {
            nb::arg("data_type") = ps::DataType::STANDARD, nb::rv_policy::reference)
       .def("add_texture_scalar_quantity",
            nb::overload_cast<std::string, std::string, size_t, size_t, const Eigen::VectorXf&, ps::ImageOrigin,
-                          polyscope::DataType>(&ps::SurfaceMesh::addTextureScalarQuantity<Eigen::VectorXf>),
+                             polyscope::DataType>(&ps::SurfaceMesh::addTextureScalarQuantity<Eigen::VectorXf>),
            "Add a scalar function from a texture map", nb::arg("name"), nb::arg("param_name"), nb::arg("dimX"),
            nb::arg("dimY"), nb::arg("values"), nb::arg("image_origin"), nb::arg("data_type") = ps::DataType::STANDARD,
            nb::rv_policy::reference)
@@ -197,7 +203,6 @@ void bind_surface_mesh(nb::module_& m) {
         nb::rv_policy::reference);
 
   m.def("remove_surface_mesh", &polyscope::removeSurfaceMesh, "Remove a surface mesh by name");
-  m.def("get_surface_mesh", &polyscope::getSurfaceMesh, "Get a surface mesh by name",
-        nb::rv_policy::reference);
+  m.def("get_surface_mesh", &polyscope::getSurfaceMesh, "Get a surface mesh by name", nb::rv_policy::reference);
   m.def("has_surface_mesh", &polyscope::hasSurfaceMesh, "Check for a surface mesh by name");
 }

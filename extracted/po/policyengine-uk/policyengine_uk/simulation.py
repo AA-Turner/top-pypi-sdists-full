@@ -32,6 +32,7 @@ from policyengine_core.tracers import FullTracer, SimpleTracer
 from policyengine_uk.utils.dated_reforms import read_parameter_changes
 from policyengine_uk.utils.uc_reclaim import (
     RECLAIM_VARIABLES,
+    check_reclaim_calculation,
     check_reclaim_input,
     check_reclaim_start,
 )
@@ -417,6 +418,9 @@ class Simulation(CoreSimulation):
     # parameters the data is built with may not be current law's. Such a
     # simulation neither reads nor writes the URL dataset cache.
     _scenario_before_data_load: bool = False
+    # Arguments only a subclass's constructor takes, for the baseline of its
+    # own type that a simulation with a reform builds.
+    _baseline_options: dict = {}
 
     def __init__(
         self,
@@ -583,12 +587,15 @@ class Simulation(CoreSimulation):
         self.input_variables = self.get_known_variables()
 
         if scenario is not None:
-            self.baseline = Simulation(
+            # Of this simulation's own type, as the clone below is, so a
+            # Microsimulation's baseline returns weighted results.
+            self.baseline = type(self)(
                 scenario=None,
                 situation=situation,
                 dataset=dataset,
                 trace=trace,
                 capital_gains_projection=capital_gains_projection,
+                **self._baseline_options,
             )
         else:
             # Finish framework input invalidation before copying the baseline.
@@ -2690,7 +2697,7 @@ class Simulation(CoreSimulation):
 
         # A cache hit in Core can bypass both formula and period validation.
         if variable_name in RECLAIM_VARIABLES:
-            check_reclaim_start(period)
+            check_reclaim_calculation(variable_name, period)
 
         projection = self.tax_benefit_system.capital_gains_projection
         if projection is not None and variable_name in CGT_INPUTS:
@@ -2778,7 +2785,7 @@ class Simulation(CoreSimulation):
     def calculate_add(self, variable_name: str, period: Period = None, *args, **kwargs):
         # Core splits the period into months starting on the first.
         if variable_name in RECLAIM_VARIABLES:
-            check_reclaim_start(period)
+            check_reclaim_calculation(variable_name, period)
         if variable_name in REGISTERED_DRAW_NAMES and built_from_data(self):
             check_option_request(self, variable_name, "calculate_add")
         with calculation():

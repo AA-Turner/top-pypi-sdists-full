@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- only catch bounded runner timeout failures.
 import tempfile
@@ -85,7 +86,7 @@ def analyze_sources(
     policy: Policy | None = None,
 ) -> tuple[ToolReport, ...]:
     root = root.resolve()
-    sources = _select_sources(root, paths)
+    sources = select_sources(root, paths)
     reports: list[ToolReport] = []
     if "actionlint" in selected and sources.workflows:
         reports.append(_actionlint_report(root, sources.workflows, runner, shared_shellcheck=shared_shellcheck))
@@ -125,7 +126,44 @@ def analyze_sources(
     return tuple(reports)
 
 
-def _select_sources(root: Path, paths: tuple[str, ...]) -> SourcePaths:
+def required_tools(
+    root: Path, paths: tuple[str, ...], selected: frozenset[str], *, trusted: bool, policy: Policy
+) -> dict[str, str | None]:
+    from sarj_standards.libs.adoption import manifest  # ruff: ignore[import-outside-top-level] -- resolve the consumer contract after adoption initialization.
+
+    root = root.resolve()
+    sources = select_sources(root, paths)
+    needed: dict[str, str | None] = {
+        name: None
+        for name, needs in (
+            ("actionlint", bool(sources.workflows)),
+            ("hadolint", bool(sources.dockerfiles)),
+            ("terraform", bool(sources.terraform or sources.terraform_format)),
+            ("tflint", trusted and bool(sources.terraform)),
+        )
+        if needs and name in selected
+    }
+    adopted = manifest.load(root)
+    if (
+        "compose" in selected
+        and adopted is not None
+        and adopted.compose_version is not None
+        and _compose_inputs(root, paths, adopted.compose_projects, scope=paths, policy=policy)
+    ):
+        needed["docker"] = adopted.compose_version
+    return needed
+
+
+def lacks_terraform_inputs(root: Path, project: Path) -> bool:
+    report = _terraform_validation(root, project, (), DEFAULT_EXECUTOR)
+    return any(
+        issue.message == message or issue.message.startswith(f"{message}; ")
+        for issue in report.issues
+        for message in _MISSING_TERRAFORM_INPUTS
+    )
+
+
+def select_sources(root: Path, paths: tuple[str, ...]) -> SourcePaths:
     inputs = tuple(_contained(root, path) for path in paths)
     return SourcePaths(
         workflows=tuple(
@@ -205,7 +243,7 @@ def _compose_selected(project: tuple[Path, ...], scopes: tuple[Path, ...], *, po
 
 
 def _actionlint_report(
-    root: Path, paths: tuple[Path, ...], runner: ProcessExecutor, *, shared_shellcheck: bool = False
+    root: Path, paths: tuple[Path, ...], runner: ProcessExecutor, *, shared_shellcheck: bool
 ) -> ToolReport:
     shellcheck_path = ""
     if not shared_shellcheck:
@@ -375,7 +413,7 @@ def parse_terraform(payload: str, root: Path, *, cwd: Path | None = None) -> tup
     for item in records:
         summary = _text(item, "summary")
         if summary in _MISSING_TERRAFORM_INPUTS:
-            raise NativeToolError(summary)
+            raise NativeToolError(_missing_terraform_inputs_message(summary, root, cwd))
         if item.get("severity") not in {"error", "warning"}:
             message = "Terraform reported an unknown severity"
             raise ValueError(message)
@@ -412,6 +450,21 @@ def parse_terraform(payload: str, root: Path, *, cwd: Path | None = None) -> tup
         message = "Terraform validity and error count disagree"
         raise ValueError(message)
     return tuple(diagnostics)
+
+
+def _missing_terraform_inputs_message(summary: str, root: Path, cwd: Path | None) -> str:
+    if cwd is None:
+        return f"{summary}; run `terraform init -backend=false`"
+    resolved_root = root.resolve()
+    resolved_cwd = cwd.resolve()
+    if resolved_cwd == resolved_root:
+        return f"{summary}; run `terraform init -backend=false`"
+    relative = (
+        resolved_cwd.relative_to(resolved_root).as_posix()
+        if resolved_cwd.is_relative_to(resolved_root)
+        else str(resolved_cwd)
+    )
+    return f"{summary}; run `terraform -chdir={shlex.quote(relative)} init -backend=false`"
 
 
 def _project_inputs(paths: tuple[Path, ...]) -> tuple[tuple[Path, tuple[Path, ...]], ...]:
@@ -499,19 +552,23 @@ def _terraform_reports(
             runner,
             tools=("terraform",),
             outcomes=outcomes,
-            compute=lambda: _json_tool(
-                "terraform",
-                ("validate", "-json", "-no-color"),
-                project,
-                project_paths,
-                lambda payload, project_root: parse_terraform(payload, root, cwd=project_root),
-                runner=runner,
-            ),
+            compute=lambda: _terraform_validation(root, project, project_paths, runner),
         )
 
     reports.extend(_per_project(projects, validate))
     notice_outcomes("terraform-validate", outcomes)
     return tuple(reports)
+
+
+def _terraform_validation(root: Path, project: Path, paths: tuple[Path, ...], runner: ProcessExecutor) -> ToolReport:
+    return _json_tool(
+        "terraform",
+        ("validate", "-json", "-no-color"),
+        project,
+        paths,
+        lambda payload, project_root: parse_terraform(payload, root, cwd=project_root),
+        runner=runner,
+    )
 
 
 def cached_project(

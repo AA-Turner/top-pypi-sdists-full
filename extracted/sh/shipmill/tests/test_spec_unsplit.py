@@ -3,7 +3,6 @@ gate takes it up in tier 6 and hands it to github-issue-triage, and the skills s
 specs are read from a real git origin; gh is a stand-in on PATH or a read the test passes"""
 
 import datetime as dt
-import importlib.util
 import json
 import os
 import re
@@ -21,10 +20,13 @@ from shipmill.gate import prompt
 from shipmill.status import SPEC_UNSPLIT, Row, report
 from shipmill.walk import TIERS, Changes, Handed, Rows, Swept, tier_of, walk
 
+from . import watch_out
 from .gh_fakes import ARGS
 from .in_process import GhFailed, gh_answering, triage_run
 from .test_status_picture import REPO, facts
 from .test_triage_state import first_page, forward, open_issue
+
+pytestmark = pytest.mark.usefixtures("tmp_checkout")  # the command reads its checkout's settings (#3489)
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -38,12 +40,7 @@ PULL = 40  # the pull request that added each spec, as the stand-in GitHub answe
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("watch_state_unsplit", WATCH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
+    return watch_out
 
 
 def spec_text(number: int, status: str, issues: str = "") -> str:
@@ -90,6 +87,7 @@ def origin(tmp_path: Path, specs: dict[str, str] = SPECS) -> tuple[Path, dict[st
         git("commit", "-q", "-m", f"add {path}", cwd=work)
         added[path] = git("rev-parse", "HEAD", cwd=work)
     git("push", "-q", "origin", "main", cwd=work)
+    git("remote", "set-head", "origin", "main", cwd=work)
     git("rm", "-q", "-r", "docs", cwd=work)  # the working tree is never read
     return work, added
 
@@ -199,13 +197,15 @@ def tier_6(
     }
     cmd = [sys.executable, str(WATCH), "o/r", "--repo-dir", str(work), "--json", "--tier", "6"]
     # a current directory without docs/product.md: triage_state.py's spec 111 reads stay off
-    done = subprocess.run(
-        [*cmd, "--known", str(tmp_path / "known.json")],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-        cwd=tmp_path,
+    done = watch_out.watched(
+        subprocess.run(
+            [*cmd, "--known", str(tmp_path / "known.json")],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            cwd=tmp_path,
+        )
     )
     assert done.returncode in (0, 1), done.stderr
     rows = [json.loads(r) for r in done.stdout.splitlines()]
@@ -288,10 +288,9 @@ def test_s053_12_a_shallow_clone_is_refused_not_read_as_the_wrong_pull_request(w
 
 def test_s053_12_a_draft_built_or_split_spec_is_no_row(ws: ModuleType, tmp_path: Path) -> None:
     work, _ = origin(tmp_path)
-    found = ws.unsplit_specs(ws.branch_specs(work, "main"))
+    found = ws.spec_rows("o/r", work, "main", "", lambda cmd: json.dumps([]))
     # draft 002, built 003, and the split 004 and 005 are out, and so are TEMPLATE.md and README.md
-    assert [path for path, _ in found] == ["docs/specs/001-unsplit.md"]
-    assert [p for p, _ in ws.branch_specs(work, "main")] == sorted(p for p in SPECS if re.search(r"/\d{3}-", p))
+    assert [r.subject for r in found] == ["docs/specs/001-unsplit.md"]
 
 
 def test_s053_12_triage_state_prints_the_specs_an_open_issue_links(tmp_path: Path) -> None:
@@ -316,12 +315,6 @@ def test_s053_12_triage_state_prints_the_specs_an_open_issue_links(tmp_path: Pat
     lines = {json.loads(r)["number"]: json.loads(r) for r in done.stdout.splitlines()}
     assert lines[9]["specs"] == ["docs/specs/001-unsplit.md", "docs/specs/004-split.md"]
     assert "specs" not in lines[8]  # a line without a spec path has none
-
-
-def test_s053_12_a_malformed_specs_list_is_refused(ws: ModuleType, tmp_path: Path) -> None:
-    work, _ = origin(tmp_path)
-    with pytest.raises(ws.Refused, match="specs"):
-        ws.spec_rows("o/r", work, "main", line(9, "NEW", specs="docs/specs/001-unsplit.md"), pulls({}, []))
 
 
 def unsplit_finding(path: str = "docs/specs/001-unsplit.md") -> Finding:
@@ -351,7 +344,7 @@ def test_s053_13_the_session_is_handed_the_spec_and_github_issue_triage() -> Non
 def test_s053_13_shipmill_status_lists_it_to_split() -> None:
     # D-55: shipmill status reports the pipeline, so the row has a line of its own there
     path = "docs/specs/001-unsplit.md"
-    row = Row("ISSUES", path, f"{SPEC_UNSPLIT} S-001 Spec 1 ({path}): {SAID}", True, FIX)
+    row = Row("ISSUES", path, f"{SPEC_UNSPLIT} S-001 Spec 1 ({path}): {SAID}", True, fix=FIX)
     shown = report(facts(row)).text(REPO).splitlines()
     at = next(i for i, text in enumerate(shown) if re.fullmatch(rf"\s+to split\s+S-001 {re.escape(path)}", text))
     assert shown[at + 1].split() == ["fix:", *FIX.split()]
@@ -388,7 +381,3 @@ def test_s053_14_the_skills_list_the_row() -> None:
     flags = folded(SKILLS / "github-issue-triage" / "references" / "flags.md")
     assert "- **SPEC_UNSPLIT**" in flags and "An approved spec nobody split" in flags
     assert "`shipmill spec open docs/specs/NNN-<slug>.md --issue N`" in triage
-    assert (
-        "SPEC_UNSPLIT"
-        in (ROOT / "src" / "shipmill" / "state" / "watch.py").read_text(encoding="utf-8").split('"""', 2)[1]
-    )  # the script's help, its package module's docstring (S-148-7)

@@ -3,15 +3,16 @@
 
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
 from shipmill import product
-from shipmill.cli import main
 from shipmill.errors import ReleaseError
 from shipmill.product import DIRECTION, Comparison, ItemId, Measure, Metric, Unit, check, read
 
+from .conftest import inited_checkout
+from .moved_commands import product as product_command
 from .test_direction_edit import repo
 
 WELL_FORMED = """\
@@ -46,8 +47,10 @@ GOALS = WELL_FORMED[WELL_FORMED.index("## Goals") : WELL_FORMED.index("## Non-go
 MOVED = WELL_FORMED.replace(GOALS, "## Goals\n\nSee [Goals](product/goals.md).\n\n")
 
 
-def write(root: Path, text: str, path: Path = DIRECTION) -> Path:
+def write(root: Path, text: str, path: PurePath = DIRECTION) -> Path:
     target = root / path
+    if not (root / ".git").exists():  # the command reads its checkout's settings (#3489)
+        inited_checkout(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     return root
@@ -59,7 +62,7 @@ def moved(root: Path, goals: str = GOALS) -> Path:
 
 
 def run(root: Path, *args: str) -> int:
-    return main(["--repo", str(root), "product", *args])
+    return product_command(root, *args)
 
 
 def test_s027_1_check_accepts_goals_with_and_without_a_measure(

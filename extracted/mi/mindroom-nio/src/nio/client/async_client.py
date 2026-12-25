@@ -32,10 +32,10 @@ from collections.abc import (
     Iterator,
     Sequence,
 )
-from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial, wraps
+from itertools import batched
 from json.decoder import JSONDecodeError
 from pathlib import Path
 from ssl import SSLContext
@@ -312,6 +312,11 @@ AsyncFile = (AsyncBufferedReader, AsyncTextIOWrapper)
 AsyncFileType = AsyncBufferedReader | AsyncTextIOWrapper
 
 logger = logging.getLogger(__name__)
+
+
+def _http_succeeded(response: Response) -> bool:
+    transport = response.transport_response
+    return isinstance(transport, ClientResponse) and transport.status in range(200, 300)
 
 
 @dataclass
@@ -2419,7 +2424,10 @@ class AsyncClient(Client):
 
                 # A share another caller started may end without sharing, for
                 # example when that caller is cancelled, so check again after it.
-                while self.olm.should_share_group_session(room_id):
+                while self.olm.should_share_group_session(
+                    room_id,
+                    self._room_shares_history(room_id),
+                ):
                     awaited = True
                     if durable is not None:
                         http_binding.check(self)
@@ -2442,7 +2450,10 @@ class AsyncClient(Client):
                         )
                     if (
                         self.rooms.get(room_id) is not room
-                        or self.olm.should_share_group_session(room_id)
+                        or self.olm.should_share_group_session(
+                            room_id,
+                            self._room_shares_history(room_id),
+                        )
                         or (
                             not room.members_synced
                             and durable._outbound.member_cache.get(room_id) is None
@@ -3151,7 +3162,7 @@ class AsyncClient(Client):
         await loop.run_in_executor(None, export_keys)
 
     @store_loaded
-    async def import_keys(self, infile: str, passphrase: str):
+    async def import_keys(self, infile: str, passphrase: str) -> int:
         """Import Megolm decryption keys.
 
         The keys will be added to the current instance as well as written to
@@ -3160,6 +3171,8 @@ class AsyncClient(Client):
         Args:
             infile (str): The file containing the keys.
             passphrase (str): The decryption passphrase.
+
+        Returns the number of keys read from the file, including keys already held.
 
         Raises `EncryptionError` if the file is invalid or couldn't be
             decrypted.
@@ -3175,18 +3188,23 @@ class AsyncClient(Client):
         sessions = await loop.run_in_executor(None, import_keys)
 
         durable = self._durable_session
-        if durable is not None:
+        if durable is None:
+            for batch in batched(sessions, 8):
+                with self.store._write_transaction():
+                    for session in batch:
+                        # SQLite has only one persistent slot for each session ID.
+                        if not self.olm.inbound_group_store.has_other_origin(session):
+                            self.olm.merge_inbound_group_session(session)
+                await asyncio.sleep(0)
+        else:
             await durable._make_durable()
-        async with (
-            nullcontext()
-            if durable is None
-            else durable._store.async_transaction(
+            async with durable._store.async_transaction(
                 phase="import_keys", on_body_error=durable._poison
-            )
-        ):
-            for session in sessions:
-                if self.olm.inbound_group_store.add(session):
-                    self.store.save_inbound_group_session(session)
+            ):
+                for session in sessions:
+                    self.olm.merge_inbound_group_session(session)
+
+        return len(sessions)
 
     @logged_in_async
     async def room_create(
@@ -3370,8 +3388,13 @@ class AsyncClient(Client):
         self,
         room_id: str,
         user_id: str,
+        *,
+        reason: str | None = None,
     ) -> RoomInviteResponse | RoomInviteError:
         """Invite a user to a room.
+
+        With durable sync, nio tries to send shareable encrypted history first.
+        A failed history share does not stop the invite.
 
         Calls receive_response() to update the client state if necessary.
 
@@ -3382,13 +3405,25 @@ class AsyncClient(Client):
             room_id (str): The room id of the room that the user will be
                 invited to.
             user_id (str): The user id of the user that should be invited.
+            reason: Optional reason sent with the invite.
         """
-        method, path, data = Api.room_invite(
-            self.access_token,
-            room_id,
-            user_id,
-        )
-        return await self._send(RoomInviteResponse, method, path, data)
+        durable = self._durable_session
+        attempted: set[str] = set()
+        success = False
+        try:
+            if durable:
+                await durable._history.share(room_id, user_id, attempted)
+            method, path, data = Api.room_invite(
+                self.access_token, room_id, user_id, reason=reason
+            )
+            response = await self._send(RoomInviteResponse, method, path, data)
+            success = isinstance(response, RoomInviteResponse) and _http_succeeded(
+                response
+            )
+            return response
+        finally:
+            if attempted and not success and self.olm:
+                self.olm.outbound_group_sessions.pop(room_id, None)
 
     @logged_in_async
     async def room_leave(self, room_id: str) -> RoomLeaveResponse | RoomLeaveError:

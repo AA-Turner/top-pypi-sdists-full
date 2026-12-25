@@ -14,8 +14,9 @@
  *
  * Stimulus: the use-case scene, native/tests/dp_air_test.h -- the shipped
  * synth sending this harness's payload with the window, the front end's
- * fixed-ratio converter to 11 MSa/s, a DopplerChannel at the carrier, the
- * shipped awgn. The C/N0 is at the antenna: the front end keeps 0.946 of a
+ * fixed-ratio converter to 11 MSa/s (or --fs), a DopplerChannel at the
+ * carrier, the shipped awgn. The C/N0 is at the antenna: at 11 MSa/s the
+ * front end keeps 0.946 of a
  * rectangular chip's power at 2.2 GHz and 0.917 at 2.8 (0.24 and 0.38 dB),
  * and every loss below includes it. Each draw draws its own frame start
  * (0 to 999 symbols), carrier (+/-1,500 Hz at time 0), data and noise; a
@@ -25,8 +26,8 @@
  * configuration (pfa 1e-3, the search +/-1,500 Hz at 400 Hz/s through the
  * window, the refine on, its design C/N0 the true one), fed 4,096-sample
  * blocks. Per block it records its three flags: tracking, code lock
- * (get_code_locked()) and symbol lock (get_locked()), the flag its users
- * act on.
+ * (get_code_locked()) and symbol lock (get_symbol_locked()), the flag its
+ * users act on.
  *
  * Per draw, against the scene's truth (dp_air_truth()):
  *   - the hand-over: the Doppler the live chain was built from minus the
@@ -86,23 +87,13 @@
  * Telemetry: `--telemetry DIR --draw FC_GHZ,ESN0,RATE,SEED [--from S
  * --to S]` runs that one draw (its row as the sweep prints it) and captures
  * the receiver's own probes over the window, with the scene's truth beside
- * them as capture probes once a block, on the block's stamp: truth.car
- * (cycles), truth.code (chips), truth.hz, truth.data. The five lock rules
- * the flags were decided by go to <stem>.rules.csv beside it. Two conventions
- * a reader of the capture needs: the carrier truth is the channel's own phase;
- * and rx.phase.code is the code NCO's word, the start of a sample's
- * dwell, where the Dll takes its prompt at the dwell's centre half an
- * increment later (dll_tap_base(), nco_dwell_center()): a prompt on the
- * code truth reads half a receive sample before it, with no correlation
- * lost -- measured at 30 dB, -0.186 chip at 2.8 GHz (2.69 samples a chip,
- * 0.500 sample) and -0.148 at 2.2 (3.42, 0.505). The code error is
- * therefore rx.phase.code - truth.code + 0.5 chip_rate / fs.
+ * them once a block, and the loops' errors against it: the eight truth.*
+ * and err.* probes of dp_truth_test.h, which states what each is and the
+ * code error's half-sample convention. The five lock rules
+ * the flags were decided by go to <stem>.rules.csv beside it.
  *
- * Four more capture probes make a slip readable, each from what the
+ * Three more capture probes make a slip readable, each from what the
  * harness already holds:
- *   - err.car_unwrapped: err.car_deg's carrier error before the half-cycle
- *     fold, unwrapped block to block from the hand-over (degrees), so a pi
- *     slip is a 180-degree step;
  *   - rx.code.hyp: the code loop's chosen look -- the symbol aid's
  *     hypothesis (dp_dll_state_t::aid_best) once a block;
  *   - err.sym_lag: the symbols' lag against the payload, re-detected with
@@ -110,13 +101,7 @@
  *     lag found at PI_LV_START symbols (0 aligned, +-1 a symbol slip);
  *   - err.count: the running count of symbol errors against the payload
  *     from that first alignment (dp_ber_score() on each block's new
- *     symbols), so a slip shows as the slope changing;
- *   - err.demod_car_deg: the carrier error the demodulator decides on --
- *     the pre-despread loop's error (err.car_deg's, before its fold) less
- *     the demodulator's LO phase (dp_lo_get_phase() of its matched front
- *     end, which multiplies its input by the LO), folded to BPSK's half
- *     cycle, once a block. The LO's phase is read at the block's start, so
- *     it lags the samples it mixes by the cascade's own delay.
+ *     symbols), so a slip shows as the slope changing.
  *
  * `--spc N` renders the scene at N samples a chip (2: the front end
  * interpolates, and the held chips' images pass its transition band) for
@@ -188,6 +173,9 @@
  *
  * Usage:  validate_async_dsss_receiver_pullin [--check] [--emit]
  *             [--draws N] [--secs S] [--shard i/n] [--spc N]
+ *             [--fs MSPS]  (the capture's sample rate, 11 unless given;
+ *                           refused with --check, whose draws are pinned
+ *                           at 11, as validate_async_dsss_receiver_ber's)
  *             [--bn-carrier BN|rule]
  *             [--design] [--windows W]
  *             [--fc GHZ] [--esn0 DB] [--rate HZ_S]   (a slice of the grid)
@@ -215,13 +203,20 @@
 #include "dp_stats_test.h"
 #include "dp_sym_test.h"
 #include "dp_test.h"
+#include "dp_truth_test.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define PI_PUSH 4096u
-#define PI_SUSTAIN 200u /* blocks: 74 ms */
+/* The capture rate, --fs: the point's default unless given. */
+static double pi_fs = DP_CCSDS_415_FS;
+/* A window in seconds as feed blocks, so it is one length of signal at every
+   rate. */
+#define PI_BLOCKS(s) ((size_t)llround ((s) * pi_fs / PI_PUSH))
+/* How long a flag stays up to count as sustained: 200 blocks at 11 MSa/s. */
+#define PI_SUSTAIN PI_BLOCKS (200.0 * PI_PUSH / DP_CCSDS_415_FS)
 /* The pull-in's test (t_pull_s): the carrier's frequency error against the
    truth inside this fraction of the loop's own pull-in bound
    (ASYNC_DSSS_RX_CARRIER_PULLIN_HZ at its bandwidth), half of it. */
@@ -372,8 +367,8 @@ typedef struct
                              whose second before holds a fold crossing */
   double exc_win_frac[3]; /* and the share whose second before holds a
                              carrier error past each of PI_EXC_DEG */
-  double lock_mem_s;      /* the symbol-lock statistic's memory, 1 /
-                             lock_alpha symbols, read from the receiver */
+  double lock_mem_s;      /* the symbol-lock statistic's memory: its
+                             block, read from the receiver */
   double exc_mem_frac[3]; /* the share whose lock_mem_s before holds a
                              carrier error past each of PI_EXC_DEG */
   double coast_mem_frac;  /* the share whose lock_mem_s before holds a
@@ -423,7 +418,7 @@ static const struct
   { "demod.lock", "rx.demod.lock", NULL, -1.0, 1.0, 100 },
   { "demod.sync.lock", "rx.demod.sync.lock", NULL, -1.0, 1.0, 100 },
   { "acq.stat/gate", "rx.acq.stat", "rx.acq.gate", 0.0, 5.0, 100 },
-  { "ref.stat/thr", "rx.ref.stat", "rx.ref.thr", 0.0, 5.0, 100 },
+  { "ref_fine.snr_db", "rx.ref_fine.snr_db", NULL, 0.0, 50.0, 100 },
   { "car.err_deg", NULL, NULL, -90.0, 90.0, 90 }, /* x sign(ramp) */
   { "code.err_chip", NULL, NULL, -0.5, 0.5, 100 },
   { "demod.car.e", "rx.demod.car.e", NULL, -1.0, 1.0, 100 },
@@ -961,11 +956,12 @@ pi_d10_split (const float *e_car, const float *e_cod, size_t n_blk,
 /* The slip gate's failing case, run once on the first draw that declares
    lock with a second of on-code tracking after it: the same error stream
    with a forced pi slip spliced in a second after the declared lock -- the
-   phase walking forward half a cycle over PI_FORCED_SLIP_BLK blocks, then
+   phase walking forward half a cycle over PI_FORCED_SLIP blocks, then
    holding there, refolded -- must read one net reversal more than the
    draw's own, so the gate (net_rev_post == 0) goes red on it whatever the
    draw read. */
-#define PI_FORCED_SLIP_BLK 20
+/* 20 blocks at 11 MSa/s, 7.4 ms */
+#define PI_FORCED_SLIP PI_BLOCKS (20.0 * PI_PUSH / DP_CCSDS_415_FS)
 static int pi_forced_slip_done = 0;
 
 static void
@@ -974,7 +970,7 @@ pi_forced_slip (const float *e_car, const float *e_cod, size_t n_blk,
 {
   const size_t b0 = (size_t)ceil ((d->t_lock_s + 1.0) / blk_s);
   if (pi_forced_slip_done || !d->lock20 || isnan (d->t_track_s)
-      || b0 + PI_FORCED_SLIP_BLK >= n_blk)
+      || b0 + PI_FORCED_SLIP >= n_blk)
     return;
   pi_forced_slip_done = 1;
   float *f            = dp_xmalloc (n_blk * sizeof *f);
@@ -982,8 +978,7 @@ pi_forced_slip (const float *e_car, const float *e_cod, size_t n_blk,
     {
       double add = 0.0;
       if (b >= b0)
-        add = 0.5
-              * fmin (1.0, (double)(b - b0 + 1) / (double)PI_FORCED_SLIP_BLK);
+        add = 0.5 * fmin (1.0, (double)(b - b0 + 1) / (double)PI_FORCED_SLIP);
       const double e = (double)e_car[b] + add;
       f[b] = isnan (e_car[b]) ? NAN : (float)(e - 0.5 * floor (e / 0.5 + 0.5));
     }
@@ -1045,28 +1040,25 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   if (pi_pass_r_env > 0.0 && rate_mag != 0.0
       && fabs (d->f0) > DP_CCSDS_415_SPAN_HZ - rate_mag * secs)
     d->rate = (d->f0 > 0.0 ? -1.0 : 1.0) * rate_mag;
-  d->frame_off = (size_t)(1000.0 * uni (&st));
-  if (d->frame_off > 999)
-    d->frame_off = 999;
+  d->frame_off = dp_s415_start_sym (100u + seed);
 
   /* The payload: one bit a data symbol, more than the run can send. */
   const size_t n_pay = (size_t)(secs * DP_CCSDS_415_SYM) + 2000;
   uint8_t     *pay   = dp_xmalloc (n_pay);
   for (size_t i = 0; i < n_pay; i++)
     pay[i] = (uint8_t)(uni (&st) < 0.5);
-  dp_air_emitter_t e
-      = dp_s415_emitter (code, fc, d->f0, d->rate, cn0, 0.0, 100u + seed);
-  e.frame_off = d->frame_off;
+  dp_air_emitter_t e = dp_s415_emitter (code, fc, d->f0, d->rate, cn0,
+                                        DP_S415_START_DRAWN, 100u + seed);
+  e.frame_off        = d->frame_off;
   if (pi_no_emitter)
     e.cn0_dbhz -= 400.0; /* the noise alone: amplitude 1e-20 */
   e.bits   = pay;
   e.n_bits = n_pay;
   e.spc    = spc;
   dp_air_t air;
-  DP_REQUIRE (
-      dp_air_init (&air, &e, 1, DP_CCSDS_415_FS, cn0, 8807u + seed, PI_PUSH));
+  DP_REQUIRE (dp_air_init (&air, &e, 1, pi_fs, cn0, 8807u + seed, PI_PUSH));
 
-  dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fc, true);
+  dp_async_dsss_receiver_state_t *rx = dp_s415_rx_at (code, fc, true, pi_fs);
   DP_REQUIRE (rx != NULL);
   /* --fine-k1: the fine hand-over's control. Its sums are whole code
      periods (K = 1), whose unambiguous range is 1/(4T): a seed error past
@@ -1074,7 +1066,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   if (pi_fine_k1 && rx->fine_on)
     rx->fine.k = 1;
 
-  const size_t   n_blk  = (size_t)(secs * DP_CCSDS_415_FS) / PI_PUSH;
+  const size_t   n_blk  = (size_t)(secs * pi_fs) / PI_PUSH;
   uint8_t       *f_sym  = dp_xmalloc (n_blk);
   uint8_t       *f_cod  = dp_xmalloc (n_blk);
   uint8_t       *f_x[3] = { dp_xmalloc (n_blk), dp_xmalloc (n_blk),
@@ -1149,11 +1141,8 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
      are at. Attached for the window only. */
   dp_tlm_t         *tlm    = NULL;
   dp_tlm_capture_t *cap    = NULL;
-  int               id_car = -1, id_code = -1, id_hz = -1, id_data = -1;
-  int               id_ecar = -1, id_ecod = -1;
-  int               id_ecu = -1, id_hyp = -1, id_lag = -1, id_cnt = -1;
-  int               id_edc = -1;
-  double            ecu = 0.0, ec_prev = NAN; /* err.car_unwrapped, cycles */
+  int               id_hyp = -1, id_lag = -1, id_cnt = -1;
+  dp_truth_tlm_t    tr_tlm;
   /* err.sym_lag / err.count: the live alignment against the payload. */
   uint8_t        *lv_truth = NULL;
   size_t          lv_n = 0, lv_scored = 0, lv_next = 0;
@@ -1163,11 +1152,10 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   dp_ber_t        lv_acc;
   dp_ber_init (&lv_acc, 2, ULONG_MAX);
   dp_sample_clock_t clk;
-  const size_t b_from = cp && cp->path
-                            ? (size_t)(cp->from_s * DP_CCSDS_415_FS) / PI_PUSH
-                            : SIZE_MAX;
+  const size_t      b_from
+      = cp && cp->path ? (size_t)(cp->from_s * pi_fs) / PI_PUSH : SIZE_MAX;
   const size_t b_to
-      = cp && cp->path ? (size_t)(cp->to_s * DP_CCSDS_415_FS) / PI_PUSH : 0;
+      = cp && cp->path ? (size_t)(cp->to_s * pi_fs) / PI_PUSH : 0;
   for (size_t b = 0; b < n_blk; b++)
     {
       if (b == b_from)
@@ -1176,90 +1164,33 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
           DP_REQUIRE (tlm != NULL);
           DP_REQUIRE (dp_async_dsss_receiver_set_telemetry (rx, tlm, "rx", 1)
                       == DP_OK);
-          id_car  = dp_tlm_probe (tlm, "truth.car", 1);
-          id_code = dp_tlm_probe (tlm, "truth.code", 1);
-          id_hz   = dp_tlm_probe (tlm, "truth.hz", 1);
-          id_data = dp_tlm_probe (tlm, "truth.data", 1);
-          id_ecar = dp_tlm_probe (tlm, "err.car_deg", 1);
-          id_ecod = dp_tlm_probe (tlm, "err.code_chip", 1);
-          id_ecu  = dp_tlm_probe (tlm, "err.car_unwrapped", 1);
-          id_hyp  = dp_tlm_probe (tlm, "rx.code.hyp", 1);
-          id_lag  = dp_tlm_probe (tlm, "err.sym_lag", 1);
-          id_cnt  = dp_tlm_probe (tlm, "err.count", 1);
-          id_edc  = dp_tlm_probe (tlm, "err.demod_car_deg", 1);
-          DP_REQUIRE (id_car >= 0 && id_code >= 0 && id_hz >= 0 && id_data >= 0
-                      && id_ecar >= 0 && id_ecod >= 0 && id_ecu >= 0
-                      && id_hyp >= 0 && id_lag >= 0 && id_cnt >= 0
-                      && id_edc >= 0);
-          dp_sample_clock_init (&clk, DP_CCSDS_415_FS, 0);
+          id_hyp = dp_tlm_probe (tlm, "rx.code.hyp", 1);
+          id_lag = dp_tlm_probe (tlm, "err.sym_lag", 1);
+          id_cnt = dp_tlm_probe (tlm, "err.count", 1);
+          DP_REQUIRE (dp_truth_tlm_init (&tr_tlm, tlm) && id_hyp >= 0
+                      && id_lag >= 0 && id_cnt >= 0);
+          dp_sample_clock_init (&clk, pi_fs, 0);
           cap = dp_tlm_capture_open (tlm, PI_PUSH, cp->path, &clk);
           DP_REQUIRE_MSG (cap != NULL, "the draw's capture opens");
         }
       if (tlm)
-        {
-          const uint64_t       at = (uint64_t)b * PI_PUSH;
-          const dp_air_truth_t t  = dp_air_truth (&air, 0, at);
-          dp_tlm_set_now (tlm, at);
-          dp_tlm_emit (tlm, id_car, t.car_cycles - floor (t.car_cycles));
-          dp_tlm_emit (tlm, id_code, t.code_chips);
-          dp_tlm_emit (tlm, id_hz, t.car_hz);
-          dp_tlm_emit (tlm, id_data,
-                       (double)(t.symbol >= 0
-                                && t.symbol % DP_CCSDS_415_FRAME_SYM
-                                       >= DP_CCSDS_415_CODE_ONLY_SYM));
-        }
+        dp_truth_tlm_emit (&tr_tlm, tlm, &air, rx, (uint64_t)b * PI_PUSH,
+                           was_tracking);
       /* The loops' true errors at this call's first sample, read with the
          getters the receiver's rx.phase.car / rx.phase.code probes are
-         read with, before the call runs: the carrier against the
-         channel's own phase, folded to the detector's period (half a
-         cycle); the code against the chip, the half-sample dwell-start
-         convention applied. A capture carries them as err.car_deg and
-         err.code_chip, so a figure draws them as records. */
+         read with, before the call runs (dp_rx_err()). A capture carries
+         them as err.car_deg and err.code_chip, so a figure draws them as
+         records. */
       e_car[b] = e_cod[b] = NAN;
       if (was_tracking)
         {
-          const dp_air_truth_t t
-              = dp_air_truth (&air, 0, (uint64_t)b * PI_PUSH);
-          const double ec = dp_carrier_nda_get_nco_phase_ahead (
-                                &rx->car, rx->car_carry_len)
-                            - (t.car_cycles - floor (t.car_cycles));
-          e_car[b]        = (float)(ec - 0.5 * floor (ec / 0.5 + 0.5));
-          const double ek
-              = dp_dll_get_code_phase_ahead (rx->dll, rx->car_carry_len)
-                - t.code_chips + 0.5 * chip / DP_CCSDS_415_FS;
-          e_cod[b] = (float)(ek - (double)SF * floor (ek / (double)SF + 0.5));
+          const dp_rx_err_t e = dp_rx_err (rx, &air, (uint64_t)b * PI_PUSH);
+          e_car[b]            = (float)e.car_fold;
+          e_cod[b]            = (float)e.code_chip;
           if (isnan (d->ho_code_chip))
             d->ho_code_chip = e_cod[b];
-          if (tlm)
-            {
-              /* Unwrapped: each block's step folded to half a cycle the
-                 other way, so the sum is continuous and a pi slip stays. */
-              if (!isnan (ec_prev))
-                {
-                  double dd = ec - ec_prev;
-                  dd -= floor (dd + 0.5);
-                  ecu += dd;
-                }
-              else
-                ecu = ec - floor (ec + 0.5);
-              ec_prev = ec;
-              dp_tlm_emit (tlm, id_ecar, 360.0 * e_car[b]);
-              dp_tlm_emit (tlm, id_ecod, e_cod[b]);
-              dp_tlm_emit (tlm, id_ecu, 360.0 * ecu);
-              if (rx->dll && rx->dll->aid_nhyp)
-                dp_tlm_emit (tlm, id_hyp, (double)rx->dll->aid_best);
-              if (rx->rx && !rx->rx->real && rx->rx->fe.c)
-                {
-                  /* The residual the demodulator sees is truth - NCO =
-                     -ec; its LO multiplies it by exp(j 2 pi lo), so what
-                     is left at its decisions is lo - ec, cycles. */
-                  const double lo = (double)dp_lo_get_phase (rx->rx->fe.c->lo)
-                                    / 4294967296.0;
-                  double       ed = lo - ec;
-                  ed -= 0.5 * floor (ed / 0.5 + 0.5);
-                  dp_tlm_emit (tlm, id_edc, 360.0 * ed);
-                }
-            }
+          if (tlm && rx->dll && rx->dll->aid_nhyp)
+            dp_tlm_emit (tlm, id_hyp, (double)rx->dll->aid_best);
         }
       DP_REQUIRE (dp_air_next (&air, x, PI_PUSH));
       if (itlm)
@@ -1310,7 +1241,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
                               - dp_air_truth (&air, 0, at).car_hz;
           d->fine_snr_db    = rx->fine_snr_db;
           d->fine_n         = rx->fine_n;
-          d->t_track_s      = (double)at / DP_CCSDS_415_FS;
+          d->t_track_s      = (double)at / pi_fs;
           d->ho_age_s       = d->t_track_s - d->seed_t_s;
         }
       /* The first seed: the refine's chain is built at the seed's sample,
@@ -1321,10 +1252,10 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
         {
           const uint64_t       i0 = rx->samples_in - rx->state_samples;
           const dp_air_truth_t t  = dp_air_truth (&air, 0, i0);
-          const double         ek = rx->seed_chip_phase - t.code_chips
-                                    + 0.5 * chip / DP_CCSDS_415_FS;
-          d->seed_t_s             = (double)i0 / DP_CCSDS_415_FS;
-          d->seed_err_hz          = rx->seed_doppler_hz_est - t.car_hz;
+          const double         ek
+              = rx->seed_chip_phase - t.code_chips + 0.5 * chip / pi_fs;
+          d->seed_t_s       = (double)i0 / pi_fs;
+          d->seed_err_hz    = rx->seed_doppler_hz_est - t.car_hz;
           d->seed_code_chip = ek - (double)SF * floor (ek / (double)SF + 0.5);
         }
       if (!tracking)
@@ -1394,7 +1325,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
           /* Settled: tracking, 1 s after the hand-over. */
           const int settled
               = tracking && !isnan (d->t_track_s)
-                && (double)b * PI_PUSH / DP_CCSDS_415_FS >= d->t_track_s + 1.0;
+                && (double)b * PI_PUSH / pi_fs >= d->t_track_s + 1.0;
           const size_t nr = dp_tlm_read (itlm, 0, recs, rcap);
           DP_REQUIRE_MSG (dp_tlm_dropped (itlm) == 0,
                           "the instrument's ring drops nothing");
@@ -1498,8 +1429,8 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
             dp_lockdet_rule_t r;
             double            looks, alpha, bn;
           } rules[] = {
-            { "sym", dp_async_dsss_receiver_get_sym_lock_rule (rx), 0.0,
-              rx->lock_alpha, NAN },
+            { "sym", dp_async_dsss_receiver_get_sym_lock_rule (rx),
+              (double)rx->sym_blk, 0.0, NAN },
             /* carrier_nda's block lock: a ratio of sums over the
                receiver's carrier-lock non-coherent count (create() refuses
                a design without one). */
@@ -1528,7 +1459,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   /* Lock and its transitions, over the data. */
   const int64_t s_sym = dp_ber_lock_symbol (f_sym, n_blk, PI_SUSTAIN, 0.9);
   const int64_t s_cod = dp_ber_lock_symbol (f_cod, n_blk, PI_SUSTAIN, 0.9);
-  const double  blk_s = (double)PI_PUSH / DP_CCSDS_415_FS;
+  const double  blk_s = (double)PI_PUSH / pi_fs;
   d->t_sym_s          = s_sym >= 0 ? (double)s_sym * blk_s : NAN;
   d->t_code_s         = s_cod >= 0 ? (double)s_cod * blk_s : NAN;
   int64_t first       = -1;
@@ -1619,7 +1550,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
           = win_frac (cross, e_car, e_cod, n_blk, w1, blk_s, d->t_track_s);
       /* The lock statistic's own memory, in whole blocks (at least one):
          whether the excursion sits AT the change, not a second before. */
-      d->lock_mem_s     = 1.0 / rx->lock_alpha / DP_CCSDS_415_SYM;
+      d->lock_mem_s     = (double)rx->sym_blk / DP_CCSDS_415_SYM;
       const size_t wm   = (size_t)fmax (1.0, round (d->lock_mem_s / blk_s));
       uint8_t     *mark = dp_xmalloc (n_blk);
       for (size_t x = 0; x < 3; x++)
@@ -2115,8 +2046,7 @@ run_draw (const uint8_t *code, double fc, double esn0, double rate_mag,
   free (coast);
   {
     const int64_t sp = dp_ber_lock_symbol (f_pull, n_blk, PI_SUSTAIN, 0.9);
-    d->t_pull_s
-        = sp >= 0 ? (double)sp * (double)PI_PUSH / DP_CCSDS_415_FS : NAN;
+    d->t_pull_s      = sp >= 0 ? (double)sp * (double)PI_PUSH / pi_fs : NAN;
   }
   free (f_pull);
   /* The controls' verdicts (C12), one line a draw, stderr. */
@@ -2623,9 +2553,10 @@ pi_design (const double fcs[2], const double esn0s[4])
         uint8_t      code[SF];
         for (size_t i = 0; i < SF; i++)
           code[i] = (uint8_t)(i & 1u);
-        dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fcs[f], true);
-        size_t                          nc = 0;
-        double                          pd = NAN; /* at the design C/N0 */
+        dp_async_dsss_receiver_state_t *rx
+            = dp_s415_rx_at (code, fcs[f], true, pi_fs);
+        size_t nc = 0;
+        double pd = NAN; /* at the design C/N0 */
         if (!rx || dp_correlator_get_n_noncoh (rx->acq, &nc) != DP_OK
             || dp_correlator_get_pd_predicted (rx->acq, &pd) != DP_OK)
           {
@@ -2651,7 +2582,8 @@ pi_design (const double fcs[2], const double esn0s[4])
   uint8_t pcode[SF];
   for (size_t i = 0; i < SF; i++)
     pcode[i] = (uint8_t)(i & 1u);
-  dp_async_dsss_receiver_state_t *prx = dp_s415_rx (pcode, fcs[0], true);
+  dp_async_dsss_receiver_state_t *prx
+      = dp_s415_rx_at (pcode, fcs[0], true, pi_fs);
   if (!prx)
     {
       DP_CHECK_MSG (0, "the floor's receiver builds");
@@ -2736,7 +2668,8 @@ pi_design (const double fcs[2], const double esn0s[4])
       uint8_t code[SF];
       for (size_t i = 0; i < SF; i++)
         code[i] = (uint8_t)(i & 1u);
-      dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fcs[f], true);
+      dp_async_dsss_receiver_state_t *rx
+          = dp_s415_rx_at (code, fcs[f], true, pi_fs);
       if (!rx)
         {
           DP_CHECK_MSG (0, "the floor's receiver builds");
@@ -2804,7 +2737,8 @@ pi_design (const double fcs[2], const double esn0s[4])
       uint8_t code[SF];
       for (size_t i = 0; i < SF; i++)
         code[i] = (uint8_t)(i & 1u);
-      dp_async_dsss_receiver_state_t *rx = dp_s415_rx (code, fcs[f], true);
+      dp_async_dsss_receiver_state_t *rx
+          = dp_s415_rx_at (code, fcs[f], true, pi_fs);
       if (!rx)
         {
           DP_CHECK_MSG (0, "the floor's receiver builds");
@@ -2846,9 +2780,9 @@ pi_design (const double fcs[2], const double esn0s[4])
         for (size_t i = 0; i < SF; i++)
           code[i] = (uint8_t)(i & 1u);
         dp_async_dsss_receiver_state_t *rx = dp_async_dsss_receiver_create (
-            code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, DP_CCSDS_415_FS, 2,
-            cn0, 1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, seg, 8, 0, 0.5, 4, 14.0, 64,
-            8, false, 100000, fcs[f], 0.0, false,
+            code, DP_CCSDS_415_SF, chip, DP_CCSDS_415_SYM, pi_fs, 2, cn0, 1e-3,
+            0.9, DP_CCSDS_415_SPAN_HZ, seg, 8, 0, 0.5, 4, 14.0, 64, 8, false,
+            100000, fcs[f], 0.0, false,
             (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM,
             dp_s415_r_env (), true);
         const uint32_t n = dp_async_dsss_receiver_carrier_lock_n_noncoh (
@@ -2868,7 +2802,7 @@ pi_design (const double fcs[2], const double esn0s[4])
 int
 main (int argc, char **argv)
 {
-  int         check = 0, emit = 0, design = 0;
+  int         check = 0, emit = 0, design = 0, other_fs = 0;
   unsigned    draws = PI_DRAWS, shard = 0, shards = 1, spc = 0;
   double      secs = PI_DRAW_S, from_s = 0.0, to_s = PI_DRAW_S;
   const char *tlm_dir = NULL, *one = NULL;
@@ -2882,6 +2816,12 @@ main (int argc, char **argv)
         draws = (unsigned)strtoul (argv[++i], NULL, 10);
       else if (strcmp (argv[i], "--secs") == 0 && i + 1 < argc)
         secs = strtod (argv[++i], NULL);
+      else if (strcmp (argv[i], "--fs") == 0 && i + 1 < argc)
+        {
+          other_fs = 1;
+          pi_fs    = strtod (argv[++i], NULL) * 1e6;
+          DP_REQUIRE (isfinite (pi_fs) && pi_fs > 0.0);
+        }
       else if (strcmp (argv[i], "--spc") == 0 && i + 1 < argc)
         spc = (unsigned)strtoul (argv[++i], NULL, 10);
       else if (strcmp (argv[i], "--telemetry") == 0 && i + 1 < argc)
@@ -2943,6 +2883,7 @@ main (int argc, char **argv)
       secs  = PI_CHECK_S;
     }
   DP_REQUIRE (draws >= 1 && draws <= PI_DRAWS * 4);
+  DP_REQUIRE (!other_fs || !check);
   uint8_t code[SF];
   dp_dsss_gold_1023 (code);
 
@@ -3045,10 +2986,10 @@ main (int argc, char **argv)
   if (emit)
     printf ("%s", PI_ROW_HEAD);
   else
-    dp_say ("pull-in: 415.1-B-1, 11 MSa/s, 3000 sym/s, %u draw(s) of %.0f s "
+    dp_say ("pull-in: 415.1-B-1, %g MSa/s, 3000 sym/s, %u draw(s) of %.0f s "
             "a cell; C/N0 at the antenna; works = sustained, no change over "
             "the data, not false\n",
-            draws, secs);
+            pi_fs / 1e6, draws, secs);
   draw_t *ds = dp_xmalloc (draws * sizeof *ds);
   for (size_t f = check ? 1 : 0; f < 2; f++)
     for (size_t e = check ? 3 : 0; e < (isnan (only_es) ? 4u : 5u); e++)
@@ -3177,12 +3118,12 @@ main (int argc, char **argv)
                               PI_CL_CHECK_S, spc, NULL, NULL, &cd)
                     == 0);
         dp_async_dsss_receiver_state_t *fl
-            = dp_s415_rx (code, DP_CCSDS_415_FC_HI, true);
+            = dp_s415_rx_at (code, DP_CCSDS_415_FC_HI, true, pi_fs);
         dp_async_dsss_receiver_state_t *cell = dp_async_dsss_receiver_create (
             code, DP_CCSDS_415_SF, dp_ccsds_415_chip_rate (DP_CCSDS_415_FC_HI),
-            DP_CCSDS_415_SYM, DP_CCSDS_415_FS, 2, dp_ccsds_415_cn0 (10.0),
-            1e-3, 0.9, DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8,
-            false, 100000, DP_CCSDS_415_FC_HI, 0.0, false,
+            DP_CCSDS_415_SYM, pi_fs, 2, dp_ccsds_415_cn0 (10.0), 1e-3, 0.9,
+            DP_CCSDS_415_SPAN_HZ, 4, 8, 0, 0.5, 4, 14.0, 64, 8, false, 100000,
+            DP_CCSDS_415_FC_HI, 0.0, false,
             (double)DP_CCSDS_415_CODE_ONLY_SYM / DP_CCSDS_415_SYM,
             dp_s415_r_env (), true);
         DP_REQUIRE (fl && cell);

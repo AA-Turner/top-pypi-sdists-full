@@ -688,55 +688,70 @@ class BypassBf16Attend:
             )
             return
 
-        from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
-        from tkv.kernels.loaders import BypassLoader
-
         n, ps = int(num_tokens), int(page_size)
-        block_table_i32 = (
-            block_table if block_table.dtype == torch.int32 else block_table.to(torch.int32)
+        bt = block_table if block_table.dtype == torch.int32 else block_table.to(torch.int32)
+        seq_lens_bounded = torch.clamp(seq_lens, max=int(bt.shape[1]) * ps)
+        cu_k = torch.nn.functional.pad(seq_lens_bounded.to(torch.int64).cumsum(0), (1, 0)).to(
+            device=q.device, dtype=torch.int32
         )
-        # Clamp per-seq K length to the pages the block table addresses (a
-        # static shape value — no host sync) so the page walk never indexes
-        # past block_table.
-        max_kv_tokens = int(block_table_i32.shape[1]) * ps
-        seq_lens_bounded = torch.clamp(seq_lens, max=max_kv_tokens)
-        cu_seqlens_k = torch.nn.functional.pad(
-            seq_lens_bounded.to(torch.int64).cumsum(0), (1, 0)
-        ).to(device=q.device, dtype=torch.int32)
-        if cu_seqlens_q.dtype == torch.int32 and cu_seqlens_q.device == q.device:
-            cu_seqlens_q_i32 = cu_seqlens_q
-        else:
-            cu_seqlens_q_i32 = cu_seqlens_q.to(device=q.device, dtype=torch.int32)
-
-        wsl = wsr = None
-        if self.sliding_window > 0:
-            wsl = self.sliding_window - 1
-            wsr = 0
-
-        loader = BypassLoader.from_bf16(
-            k_view,
-            v_view,
-            is_paged=True,
-            paged_block_size=ps,
-            page_table=block_table_i32,
+        cu_q = (
+            cu_seqlens_q
+            if (cu_seqlens_q.dtype == torch.int32 and cu_seqlens_q.device == q.device)
+            else cu_seqlens_q.to(device=q.device, dtype=torch.int32)
         )
-        # Write the caller's rows in place when they fit the launch; else copy.
+        wsl = (self.sliding_window - 1) if self.sliding_window > 0 else None
+        wsr = 0 if self.sliding_window > 0 else None
         dst = out[:n]
-        fits = tuple(dst.shape) == (n, *q.shape[1:]) and dst.dtype == q.dtype
-        direct = fits and dst.is_contiguous() and dst.data_ptr() != q.data_ptr()
-        res = turbo_prefill(
-            q[:n].unsqueeze(0),
-            loader=loader,
+        direct = (
+            tuple(dst.shape) == (n, *q.shape[1:])
+            and dst.dtype == q.dtype
+            and dst.is_contiguous()
+            and dst.data_ptr() != q.data_ptr()
+        )
+        eff_scale = 1.0 if q_prescaled else self.scale
+        common = dict(
             causal=bool(causal),
-            softmax_scale=1.0 if q_prescaled else self.scale,
+            softmax_scale=eff_scale,
             window_size_left=wsl,
             window_size_right=wsr,
-            cu_seqlens_q=cu_seqlens_q_i32,
-            cu_seqlens_k=cu_seqlens_k,
+            cu_seqlens_q=cu_q,
+            cu_seqlens_k=cu_k,
             num_splits=int(num_splits),
             ancestor_mask=ancestor_mask,
             out=dst if direct else None,
             **self._score_mods(q.device),
+        )
+
+        from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import (
+            bf16_paged_prefill,
+            bf16_paged_prefill_supported,
+        )
+
+        if bf16_paged_prefill_supported(
+            head_dim=self.head_dim, kv_dtype=k_view.dtype, device=q.device
+        ):
+            res = bf16_paged_prefill(
+                q[:n],
+                k_view,
+                v_view,
+                block_table=bt,
+                **common,
+                **self._call_inputs(q.device, attn_sink, rel_bias),
+            )
+            if not direct:
+                dst.copy_(res[:n])
+            return
+
+        from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
+        from tkv.kernels.loaders import BypassLoader
+
+        loader = BypassLoader.from_bf16(
+            k_view, v_view, is_paged=True, paged_block_size=ps, page_table=bt
+        )
+        res = turbo_prefill(
+            q[:n].unsqueeze(0),
+            loader=loader,
+            **common,
             **self._call_inputs(q.device, attn_sink, rel_bias, sink_key="learnable_sink"),
         )
         if not direct:

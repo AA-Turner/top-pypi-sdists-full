@@ -104,7 +104,6 @@ class HTTP2EchoClient:
         self._loop: asyncio.AbstractEventLoop = (
             loop if loop else asyncio.get_event_loop()
         )
-        self._last_ping = datetime.datetime(1, 1, 1)
         self._last_activity: datetime.datetime | None = None
         self._read_timeout = read_timeout
         self._pending_line: str = ""
@@ -325,7 +324,6 @@ class HTTP2EchoClient:
                 "authorization": f"Bearer {self._login.access_token}",
             },
         )
-        self._last_ping = datetime.datetime.now()
         _LOGGER.debug(
             "Received response: %s:%s",
             response.status_code,

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "10.0.0.dev4206"
+version = "10.0.0.dev4232"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -421,4 +421,5 @@ dev = [
     "zha==2.5.2",
     "zha-quirks==2.5.1",
     "zwave-js-server-python==0.75.0",
+    "playwright>=1.66.1",
 ]

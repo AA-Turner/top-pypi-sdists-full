@@ -25,7 +25,10 @@ def _lease_path(journal) -> str:
 PROGRESS_FEATURE = "progress-record"
 #: It sends "all of the run has arrived" only once that is so (`held/run_sent.py`). Never a reason to step aside.
 ALL_SENT_WORKER_FEATURE = "holds-run-all-sent"
-WORKER_FEATURES = frozenset({PROGRESS_FEATURE, ALL_SENT_WORKER_FEATURE})
+#: It lands `journal/row_log` files of format version 1, waits for the rows an op names and splits a refused op at its
+#: rows. A process logs to a row file only while `live_worker_has` says this; a newer format takes a name of its own.
+ROW_LOG_FEATURE = "reads-row-logs-v1"
+WORKER_FEATURES = frozenset({PROGRESS_FEATURE, ALL_SENT_WORKER_FEATURE, ROW_LOG_FEATURE})
 
 
 def _caps_path(journal):
@@ -262,6 +265,27 @@ def live_worker_has(feature: str, directory: str | None = None) -> bool | None:
         return False
     features = caps.get("features")
     return isinstance(features, list) and feature in features
+
+
+def get_worker_answer(feature: str, journal) -> bool | None:
+    """`live_worker_has` for a caller that asks several times a second: from the caps file alone. Never a look at the
+    lease, whose lock would make a worker starting at that moment give up. None: no worker says so, or the one that has
+    it cannot be seen from here (another host's or container's: its locks and clock may not be this process's)."""
+    import json
+
+    from ....foundation.identity import Liveness, ProcessIdentity
+
+    try:
+        caps = json.loads(_caps_path(journal).read_text())
+        liveness = ProcessIdentity.from_record(caps).get_liveness()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    if liveness is Liveness.GONE:
+        return None
+    features = caps.get("features")
+    if not isinstance(features, list) or feature not in features:
+        return False
+    return True if liveness is Liveness.ALIVE else None
 
 
 def ask_worker_to_step_aside(feature: str, directory: str | None = None) -> bool:

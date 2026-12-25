@@ -217,8 +217,6 @@ inline void fused_compress_store(
     const CsMeta& m = v.m;
     const int HD = m.head_dim, H = m.num_kv_heads, W = m.warps_per_block;
     int N = pre_k_raw.has_value() ? (int)slot_mapping.size(0) : (int)key.size(0);
-    TORCH_CHECK(!(pre_k_raw.has_value() && split_sides),
-                "the pre-transform prologue runs without split sides");
     int total_warps = N * H * (split_sides ? 2 : 1);
     // Round grid up so the trailing block can have idle warps (n>=N early-out).
     int grid_size = (total_warps + W - 1) / W;
@@ -256,7 +254,8 @@ inline void fused_compress_store(
 
     const CsHostPreArgs pre = pre_args(m, key, value, N, CS_PRE_ARGS);
     if (pre.k_raw != nullptr) {
-        total_warps = pre.rows * (H + pre.num_q_heads);
+        const int kv_slots = split_sides ? 2 * H : H;
+        total_warps = pre.rows * (kv_slots + pre.num_q_heads);
         grid_size = (total_warps + W - 1) / W;
     }
     if (total_warps == 0) return;
@@ -286,11 +285,15 @@ inline void fused_compress_store(
 inline bool oscar_use_wide(const CsMeta& m, int heads, int n_outer)
 {
     if (m.head_dim > 256) return false;
-    int dev = 0, sms = 0;
+    static thread_local int cached_dev = -1, cached_sms = 0;
+    int dev = 0;
     cudaGetDevice(&dev);
-    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
+    if (dev != cached_dev) {
+        cudaDeviceGetAttribute(&cached_sms, cudaDevAttrMultiProcessorCount, dev);
+        cached_dev = dev;
+    }
     const int row_tiles = (n_outer + m.oscar_wide_tile_r - 1) / m.oscar_wide_tile_r;
-    return n_outer >= 8 || (long long)(m.head_dim / m.oscar_wide_tile_c) * heads * row_tiles >= sms;
+    return n_outer >= 8 || (long long)(m.head_dim / m.oscar_wide_tile_c) * heads * row_tiles >= cached_sms;
 }
 
 // The rotation problems of one K/V pre-transform launch (see

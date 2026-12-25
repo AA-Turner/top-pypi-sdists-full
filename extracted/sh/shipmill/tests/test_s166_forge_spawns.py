@@ -2,7 +2,7 @@
 and `app_gh.tee_gh` run gh through `forge.call`, which records each in the call ledger, and no
 other gh process starts outside gh_call's spawn and the exceptions spec 155 names (F-7, S-155-2);
 each place that puts an App token in gh's environment names its bucket beside it (S-155-3); and a
-marked write carries the `call` pair `domain.codec` renders, read back before it runs again
+marked write carries the `call` pair `domain.marks.codec` renders, read back before it runs again
 (S-155-8 as spec 166 section 8 amends it). A stand-in gh on disk answers `[]`, as
 test_s155_gh_call_path's does, under a state folder of the test's own"""
 
@@ -17,26 +17,26 @@ from pathlib import Path
 import pytest
 
 from shipmill import agent_marker, forge, gate
-from shipmill.app_gh import as_app, as_person, capture_gh, feed_gh, probe_gh, run_routed, tee_gh
+from shipmill.app_gh import capture_gh, feed_gh, probe_gh, run_routed, tee_gh
 from shipmill.cli import _GhReaders, main
-from shipmill.domain import codec
-from shipmill.forge import marked
+from shipmill.domain.marks import codec
+from shipmill.forge import gate_gh, marked
 from shipmill.forge.budget import Priority, Ran, call_ran
 from shipmill.forge.call_ledger import CallLedger, CallLine, Result
 from shipmill.forge.call_path import BUCKET_ENV
+from shipmill.forge.writer import as_app, as_person
 from shipmill.github_budget import Bucket, ledger_dir
-from shipmill.scripts import pr_gate, precheck
-from shipmill.state import watch
+from shipmill.scripts import precheck
 from shipmill.tick_read import AS_APP, WITHOUT_APP, TickReads
 
+from . import watch_out as watch
 from .test_app import APP_ID, FakeSigner, key_file
 from .test_app_gh import Host, Runner, checkout
 from .test_app_token import FAKE_GH, executable
 from .test_component_read import COMPONENT, ReadApi
 from .test_github_budget import APP, FakeClock
-from .test_read_as_app import Reads, api, argv, home, repo
+from .test_read_as_app import Reads, api, cli, home, repo
 from .test_s155_gh_call_path import BAD_GATEWAY, SECONDARY, Gh, calls_env, fake_gh, lines, seeded
-from .test_status_picture import host as person
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "shipmill"
@@ -117,7 +117,7 @@ def test_s166_28_the_skill_scripts_calls_name_the_script_as_caller(tmp_path: Pat
     with the package importable and a fake gh, each write one ledger line naming the script"""
     gh = fake_gh(tmp_path / "bin")
     env = calls_env(tmp_path, gh)
-    assert pr_gate.gh_run(["gh", "pr", "view", "5"], env).returncode == 0
+    assert gate_gh.gh_run(["gh", "pr", "view", "5"], env).returncode == 0
     assert watch.run(["gh", "issue", "list"], None, env) == "[]\n"
     assert precheck.gh_transport(None, env)("repos/o/r/issues", '"etag"') == (0, None, "[]\n")
     found = [(line.caller, line.command) for line in ledger_lines(env)]
@@ -127,7 +127,7 @@ def test_s166_28_the_skill_scripts_calls_name_the_script_as_caller(tmp_path: Pat
         ("precheck.py", "gh api repos/o/r/issues"),
     ]
     named = calls_env(tmp_path / "named", fake_gh(tmp_path / "named" / "bin"), SHIPMILL_GH_CALLER="skill:triage")
-    pr_gate.gh_run(["gh", "pr", "view", "5"], named)
+    gate_gh.gh_run(["gh", "pr", "view", "5"], named)
     assert [line.caller for line in ledger_lines(named)] == ["skill:triage"]  # the env names it first
 
 
@@ -145,7 +145,6 @@ SITES = {
     ("forge/budget.py", "graphql_probe.probe"): "exception: the rate probe, GraphQL's rateLimit",
     ("host_pause.py", "rate_probe.probe"): "exception: the host pause's rate probe",
     ("app_create.py", "host_token.gh"): "exception: `gh auth token`, which asks GitHub nothing",
-    ("state/watch.py", "answer_version"): "`<program> --version`, gh's too, which asks GitHub nothing",
     ("app_gh.py", "run_gh"): "exception: `shipmill gh` from a terminal, or streaming (`--paginate`, `--watch`, stdin)",
     ("app_gh.py", "feed_gh"): "exception: `shipmill gh` from a terminal",
     ("app_gh.py", "tee_gh"): "exception: `shipmill gh` from a terminal",
@@ -157,7 +156,6 @@ SITES = {
     ("claude_auth.py", "run_auth"): "claude",
     ("claude_auth.py", "run_auth_in"): "claude",
     ("worktrees.py", "ClaudeSessions.live"): "claude",
-    ("cli.py", "_intake_runner.run"): "intake_state.py, whose gh calls go through gh_call",
     ("doctor.py", "gitleaks_version"): "gitleaks",
     ("forge/gitleaks.py", "Gitleaks.find"): "gitleaks",
     ("forge/gitleaks.py", "Gitleaks._report"): "gitleaks",
@@ -167,20 +165,17 @@ SITES = {
     ("merge_gate.py", "run_gate"): "pr_gate.py, whose gh calls go through gh_call",
     ("sandbox.py", "_probe"): "the sandbox's bwrap and socat probes",
     ("store/files.py", "mounts"): "mount",
+    ("store/watch_host.py", "answer_version"): "`<program> --version`, gh's too, which asks GitHub nothing",
     ("spec_open.py", "check_specs"): "specs.py",
     ("spec_open.py", "GitCheckout.contradictions"): "specs.py",
-    ("scripts/pr_gate.py", "tool_run"): "uvx shipmill",
-    ("scripts/pr_gate.py", "same_approval"): "specs.py",
-    ("scripts/pr_gate.py", "approved_edits"): "specs.py",
-    ("scripts/pr_gate.py", "own_merge"): "git",
-    ("scripts/retro.py", "run_metrics"): "metrics.py, whose gh calls go through gh_call",
+    ("forge/gate_gh.py", "tool_run"): "uvx shipmill",
+    ("scripts/pr_gate.py", "approved_edits.changed"): "specs.py",
+    ("store/same_change.py", "own_merge"): "git",
     ("scripts/suite_lock.py", "run"): "the test suite",
     ("scripts/test_proof.py", "run_on"): "the test command",
-    ("state/intake.py", "run_uvx"): "uvx shipmill",
-    ("state/intake.py", "triage_room.read"): "triage_state.py, whose gh calls go through gh_call",
-    ("state/intake.py", "retro_report.read"): "retro.py, whose gh calls go through gh_call",
-    ("state/watch.py", "spawn"): "a child script, whose gh calls go through gh_call",
-    ("state/watch.py", "git_bytes"): "git",
+    ("commands/state_watch.py", "spawn"): "a child script, whose gh calls go through gh_call",
+    ("store/gate_job.py", "host_run"): "launchctl and sysctl, with this process's own environment (S-112-17)",
+    ("store/watch_checkout.py", "git_bytes"): "git",
 }
 
 
@@ -282,7 +277,7 @@ def test_s155_3_a_persons_read_command_names_the_apps_bucket_and_its_lines_are_t
     read token, so a read forge.call runs in process writes its line on the App's bucket"""
     root = repo(tmp_path)
     reads = Reads()
-    main(argv(root, ("status",)), read_runner=reads, api=api(), signer=FakeSigner(), home=home(tmp_path), login=person)
+    cli(root, ("status",), reads, api(), home(tmp_path))
     bucket = Bucket.app(APP_ID, "romamo").name
     found = [env for env in reads.github() if env is not None and "GH_TOKEN" in env]
     assert found and all(env[BUCKET_ENV] == bucket for env in found)

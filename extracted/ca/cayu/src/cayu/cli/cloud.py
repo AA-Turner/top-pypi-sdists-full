@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Never
 from urllib.parse import quote, urlsplit
 
+from cayu.cli._agent_commands import named_organization
 from cayu.cli._cloud_activity import activity_command, add_activity_parser
 from cayu.cli._cloud_activity_reader import READER_CHANGES
 from cayu.cli._cloud_agent_call import add_agent_parser, agent_address, agent_command
@@ -119,6 +120,8 @@ from cayu.cli._cloud_deployment_lifecycle import (
 )
 from cayu.cli._cloud_diagnostics import CloudDeploymentFailure as _CloudDeploymentFailure
 from cayu.cli._cloud_diagnostics import parse_build_failure, safe_text
+from cayu.cli._cloud_email import CHANGES as EMAIL_CHANGES
+from cayu.cli._cloud_email import add_email_parser, email_command
 from cayu.cli._cloud_evals import CloudEvalError, add_eval_parser, eval_command
 from cayu.cli._cloud_evidence import EvidenceRecorder
 from cayu.cli._cloud_features import WRITES as FEATURE_WRITES
@@ -137,6 +140,11 @@ from cayu.cli._cloud_kept_changes import (
     add_acknowledge_dropped_change_argument,
     raise_acknowledgement_unsupported,
     raise_kept_change_refusal,
+)
+from cayu.cli._cloud_notifications import CHANGES as NOTIFICATION_CHANGES
+from cayu.cli._cloud_notifications import (
+    add_notifications_parser,
+    notifications_command,
 )
 from cayu.cli._cloud_organization_limits import WRITES as ORGANIZATION_LIMIT_WRITES
 from cayu.cli._cloud_organization_limits import (
@@ -299,6 +307,10 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("console", "deploy"): "agent_slug",
     # A decision on an inbox item acts on the Agent whose item it is.
     **{("inbox", action): "agent" for action in INBOX_DECISIONS},
+    # An Agent's address, senders and mail, and the Organization's daily cap.
+    **{("email", *action): change for action, change in EMAIL_CHANGES.items()},
+    # The Organization's notifications, and the person's own notification email there.
+    **{("notifications", *action): "organization" for action in NOTIFICATION_CHANGES},
     # The person's own marks, in the Inbox of the Organization acted in.
     **{("inbox", action): "organization" for action in INBOX_MARKS},
     ("eval", "run"): "agent",
@@ -583,8 +595,8 @@ class _CloudServicePublicationError(CloudApiError):
                         + f" interrupted with `{retry_command}`, or {wait_step}. "
                         "Any unfinished sessions named by the retry may not resume on this "
                         "release. A task held by a worker that has stopped never finishes: "
-                        f"settle those with `{settle_command}` and retry, instead of "
-                        "interrupting them."
+                        f"use `{settle_command}` for eligible tasks and check any still "
+                        "waiting before retrying."
                     )
                     commands["settle_fenced"] = settle_command
                 else:
@@ -1629,6 +1641,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             operation.add_argument("--idempotency-key")
             _add_acknowledge_breaking_argument(operation)
         if action in {"promote", "retry"}:
+            _add_control_acknowledgement(operation)
             _add_session_choice_arguments(operation)
             operation.set_defaults(_cloud_preflight=_preflight_acknowledgements)
         if action == "source":
@@ -1692,6 +1705,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             "publication failure if it refuses it."
         ),
     )
+    _add_control_acknowledgement(rollback)
     _add_session_choice_arguments(rollback)
     rollback.add_argument("--poll-seconds", type=_positive_finite_seconds, default=5.0)
     rollback.add_argument("--wait-seconds", type=_positive_finite_seconds, default=1800.0)
@@ -1787,7 +1801,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         ),
         "resume": "Start the paused Agent worker again and let its schedules run.",
         "sleep": "Scale only the Agent web service to zero.",
-        "status": "Show the Agent web, worker, schedule, and endpoint state.",
+        "status": "Show the Agent web, worker, schedule, endpoint and email state.",
         "wake": "Start only the Agent web service.",
     }
     for action, description in service_descriptions.items():
@@ -1944,6 +1958,8 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     add_compound_parser(commands, seconds=_positive_finite_seconds)
     add_console_parser(commands, application=_application_slug, seconds=_positive_finite_seconds)
     add_inbox_parser(commands)
+    add_email_parser(commands)
+    add_notifications_parser(commands)
 
     add_eval_parser(commands, seconds=_positive_finite_seconds)
 
@@ -3301,6 +3317,24 @@ def _client_command(
                 if getattr(arguments, "application", None) is not None
                 else None
             ),
+            recovery_arguments=_cloud_recovery_arguments(arguments),
+        )
+    if arguments.command == "notifications":
+        return notifications_command(
+            arguments,
+            client=client,
+            agent_ids=lambda references: _application_ids(client, references),
+        )
+    if arguments.command == "email":
+        return email_command(
+            arguments,
+            client=client,
+            application_id=(
+                _application_id(client, arguments.application)
+                if getattr(arguments, "application", None) is not None
+                else None
+            ),
+            recovery_arguments=_cloud_recovery_arguments(arguments),
         )
     if arguments.command == "eval":
         return eval_command(
@@ -6113,6 +6147,60 @@ def _diagnostic_limit(value: str) -> int:
     return number
 
 
+def _add_control_acknowledgement(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--acknowledge-unverified",
+        action="store_true",
+        help=(
+            "Accept the risk that this Release could bypass mandatory review. "
+            "Inspect the target change first. Requires a signed-in person."
+        ),
+    )
+
+
+def _control_consent(
+    client: CloudApiClient, path: str, arguments: argparse.Namespace
+) -> dict[str, Any]:
+    """Only acknowledge the saved comparison of the Release being selected."""
+    target = client.request("GET", path)
+    candidate = target.get("candidate")
+    fingerprint = candidate.get("unverified_controls") if isinstance(candidate, dict) else None
+    if fingerprint is None:
+        return {}
+    retry = getattr(arguments, "deployment_command", None) == "retry"
+    # A build retry stages another attempt. A matching selection already
+    # has a decision and can be published again.
+    if retry and (
+        target.get("status") not in _DEPLOYMENT_READY
+        or target.get("selection_acknowledged") is True
+    ):
+        return {}
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise CloudCommandError(
+            "invalid_control_evidence",
+            "Cloud returned an invalid review fingerprint. Reload the Release before proceeding.",
+        )
+    print(
+        "Warning: this Release could change or bypass mandatory review. "
+        "The registration comparison could not establish who must review its actions.",
+        file=sys.stderr,
+    )
+    if retry and target.get("selection_acknowledged") is False:
+        raise CloudCommandError(
+            "unverified_release_consent_required",
+            "The selected Release has no matching decision. Sign in as a person and inspect "
+            "it. If you accept the risk, select it again with rollback --acknowledge-unverified "
+            "before retrying publication.",
+        )
+    if not getattr(arguments, "acknowledge_unverified", False):
+        raise CloudCommandError(
+            "unverified_release_consent_required",
+            "Sign in as a person and inspect the target change. If you accept the risk, "
+            "repeat this command with --acknowledge-unverified.",
+        )
+    return {"acknowledge_unverified": True, "control_approval": fingerprint}
+
+
 def _deployment(
     arguments: argparse.Namespace,
     *,
@@ -6196,6 +6284,7 @@ def _deployment(
         payload = {
             **(_acknowledgement_payload(acknowledged) or {}),
             **(_session_choice_payload(arguments) or {}),
+            **_control_consent(client, base, arguments),
         } or None
         try:
             result = client.request(
@@ -6287,12 +6376,14 @@ def _deployment(
                 "service": service,
             }
     else:
+        consent = _control_consent(client, base, arguments)
         application = client.request("GET", f"/v1/applications/{application_id}")
         result = client.request(
             "POST",
             base + "/promote",
             payload={
                 "expected_application_revision": application["revision"],
+                **consent,
                 # Cloud checks the serving release's sessions before it publishes this one.
                 **(_session_choice_payload(arguments) or {}),
             },
@@ -6522,12 +6613,16 @@ def _rollback(
 ) -> dict[str, Any]:
     application_id = _application_id(client, arguments.application)
     application = client.request("GET", f"/v1/applications/{application_id}")
+    path = f"/v1/applications/{application_id}/deployments/{arguments.deployment_id}"
     selected = _select_release(
         client,
         application_id=application_id,
         deployment_id=arguments.deployment_id,
         revision=application["revision"],
-        session_payload=_session_choice_payload(arguments),
+        session_payload={
+            **(_session_choice_payload(arguments) or {}),
+            **_control_consent(client, path, arguments),
+        },
     )
     service = client.request(
         "PUT",
@@ -6617,6 +6712,7 @@ def _service(
             _raise_paused_without_service(exc, arguments, application_id)
             raise
         _service_status(result)
+        from cayu.cli._cloud_email_status import email_warnings, with_email_message
         from cayu.cli._cloud_gateway_agent_models import unapproved_model_warnings
         from cayu.cli._cloud_worker_handoff import (
             drain_warnings,
@@ -6625,7 +6721,7 @@ def _service(
         )
 
         result = {
-            **with_last_request_at(result),
+            **with_last_request_at(with_email_message(result)),
             "worker_exits": worker_exits_report(
                 lambda: client.request("GET", f"/v1/applications/{application_id}/worker-exits")
             ),
@@ -6634,11 +6730,17 @@ def _service(
         warnings = [
             *drain_warnings(result),
             *worker_run_warnings(result),
+            *email_warnings(result),
             *(
                 warning
                 for warning in (
                     _quarantine_warning(result, arguments, application_id),
-                    fenced_tasks_warning(result, application_id),
+                    fenced_tasks_warning(
+                        result,
+                        application_id,
+                        organization=arguments._cloud_organization,
+                        context=arguments.context,
+                    ),
                 )
                 if warning is not None
             ),
@@ -7158,14 +7260,26 @@ def cloud_client(*, context: Path | None = None, timeout_seconds: float = 30.0) 
 
     ``context`` stands for `cayu cloud --context`; without it the client uses
     ``CAYU_CLOUD_API_KEY``, ``CAYU_CLOUD_CONTEXT``, the selected context or the saved login.
+    It acts in the Organization the running command's ``--organization`` names, else
+    ``CAYU_CLOUD_ORGANIZATION``, as `cayu cloud` does.
     """
 
     arguments = argparse.Namespace(
-        api_key_file=None, context=context, timeout_seconds=timeout_seconds
+        api_key_file=None,
+        context=context,
+        intended_organization=named_organization(),
+        timeout_seconds=timeout_seconds,
     )
+    organization = _chosen_organization(arguments)
     selected = _selected_context_path(context)
     selected_context = _read_context(selected) if selected is not None else {}
-    return _cloud_client(arguments, context=selected_context, context_path=selected)
+    client = _cloud_client(
+        arguments, context=selected_context, context_path=selected, organization=organization
+    )
+    if organization is not None:
+        # An Organization API key acts only in its own, whatever the variable names.
+        require_intended_organization(organization, _acting_organization(client))
+    return client
 
 
 def resolve_application_id(client: CloudApiClient, reference: str) -> str:
@@ -7722,7 +7836,7 @@ def _promote_release(
             },
         )
     except CloudApiError as exc:
-        if exc.status_code != 409:
+        if exc.status_code != 409 or exc.code == "unverified_release_consent_required":
             raise
         conflict = exc
     else:
@@ -8629,14 +8743,12 @@ def _signed_in_as(sign_in: _SignIn, *, organization: str | None) -> SignedIn:
 
 def member_client(*, timeout_seconds: float) -> CloudApiClient | None:
     """The client a `cayu cloud` command given no options acts with: `CAYU_CLOUD_API_KEY`, the
-    selected context or the saved login; None when none of them signs in. A local process's
-    connector tools read their catalog and run with it (`cayu.connections.tools`)."""
+    selected context or the saved login, in the Organization `CAYU_CLOUD_ORGANIZATION` names; None
+    when none of them signs in. A local process's connector tools read their catalog and run with
+    it (`cayu.connections.tools`)."""
 
-    arguments = argparse.Namespace(context=None, api_key_file=None, timeout_seconds=timeout_seconds)
-    context_path = _selected_context_path(None)
-    context = _read_context(context_path) if context_path is not None else {}
     try:
-        return _cloud_client(arguments, context=context, context_path=context_path)
+        return cloud_client(timeout_seconds=timeout_seconds)
     except CloudAuthError as exc:
         if exc.category == "login_required":
             return None

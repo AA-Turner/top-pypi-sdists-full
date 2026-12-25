@@ -5,34 +5,38 @@
 from __future__ import annotations
 
 import datetime
-import logging
-from typing import Annotated, Any, Optional, Union
+from typing import Any, Self
 
-from pydantic import BeforeValidator, Field, field_serializer, field_validator
+from pydantic import Field, field_validator, model_validator
 
-from ical.types.data_types import serialize_field
 
-from .component import ComponentModel
+from .component import (
+    ComponentModel,
+    DateOrDateTime,
+    validate_uid_non_empty,
+    validate_uid_present,
+)
+from .location import Location
 from .types import CalAddress, ExtraProperty, Period, RequestStatus, Uri
 from .util import (
     dtstamp_factory,
+    elapsed_duration,
     normalize_datetime,
-    parse_date_and_datetime,
     uid_factory,
 )
 
-_LOGGER = logging.getLogger(__name__)
-
 __all__ = ["FreeBusy"]
+
+
+def _is_utc(value: datetime.datetime) -> bool:
+    """Return True if value uses UTC tzinfo (matching DateTimeEncoder 'Z' encoding)."""
+    return value.tzinfo == datetime.UTC
 
 
 class FreeBusy(ComponentModel):
     """A single free/busy entry on a calendar."""
 
-    dtstamp: Annotated[
-        Union[datetime.date, datetime.datetime],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default_factory=lambda: dtstamp_factory())
+    dtstamp: DateOrDateTime = Field(default_factory=lambda: dtstamp_factory())
     """Last revision date."""
 
     uid: str = Field(default_factory=lambda: uid_factory())
@@ -48,23 +52,17 @@ class FreeBusy(ComponentModel):
     """Contact information associated with this component."""
 
     # Has an alias of 'start'
-    dtstart: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = Field(default=None)
+    dtstart: DateOrDateTime | None = Field(default=None)
     """Start of the time range covered by this component."""
 
     # Has an alias of 'end'
-    dtend: Annotated[
-        Union[datetime.date, datetime.datetime, None],
-        BeforeValidator(parse_date_and_datetime),
-    ] = None
+    dtend: DateOrDateTime | None = None
     """End of the time range covered by this component."""
 
     freebusy: list[Period] = Field(default_factory=list)
     """The free/busy intervals."""
 
-    organizer: Optional[CalAddress] = None
+    organizer: CalAddress | None = None
     """The calendar user who requested free/busy information."""
 
     request_status: list[RequestStatus] = Field(
@@ -73,14 +71,17 @@ class FreeBusy(ComponentModel):
     )
     """Return code for the scheduling request."""
 
-    sequence: Optional[int] = None
+    sequence: int | None = None
     """The revision sequence number of this calendar component."""
 
-    url: Optional[Uri] = None
+    url: Uri | None = None
     """The URL associated with this component."""
 
     # Unknown or unsupported properties
     extras: list[ExtraProperty] = Field(default_factory=list)
+
+    locations: list[Location] = Field(alias="vlocation", default_factory=list)
+    """Structured locations associated with the free/busy entry (RFC 9073 §7.2)."""
 
     def __init__(self, **data: Any) -> None:
         """Initialize Event."""
@@ -105,35 +106,63 @@ class FreeBusy(ComponentModel):
         """Return the events start as a datetime."""
         if not self.start:
             return None
-        return normalize_datetime(self.start).astimezone(tz=datetime.timezone.utc)
+        return normalize_datetime(self.start).astimezone(tz=datetime.UTC)
 
     @property
     def end_datetime(self) -> datetime.datetime | None:
         """Return the events end as a datetime."""
         if not self.end:
             return None
-        return normalize_datetime(self.end).astimezone(tz=datetime.timezone.utc)
+        return normalize_datetime(self.end).astimezone(tz=datetime.UTC)
 
     @property
     def computed_duration(self) -> datetime.timedelta | None:
-        """Return the event duration."""
+        """Return the free/busy duration."""
         if not self.end or not self.start:
             return None
-        return self.end - self.start
+        return elapsed_duration(self.start, self.end)
+
+    _validate_uid_present = model_validator(mode="before")(validate_uid_present)
+    _validate_uid_non_empty = field_validator("uid", mode="after")(
+        validate_uid_non_empty
+    )
+
+    @model_validator(mode="after")
+    def _validate_dtstart_dtend(self) -> Self:
+        """Validate dtstart/dtend type parity, UTC requirement, and ordering."""
+        dtstart = self.dtstart
+        dtend = self.dtend
+        if isinstance(dtstart, datetime.datetime) and not _is_utc(dtstart):
+            raise ValueError(f"Freebusy start time must be in UTC format: {dtstart}")
+        if isinstance(dtend, datetime.datetime) and not _is_utc(dtend):
+            raise ValueError(f"Freebusy end time must be in UTC format: {dtend}")
+        if dtstart is not None and dtend is not None:
+            if isinstance(dtstart, datetime.datetime) != isinstance(
+                dtend, datetime.datetime
+            ):
+                raise ValueError(
+                    "Freebusy start and end must both be date or both be datetime"
+                )
+            if elapsed_duration(dtstart, dtend) <= datetime.timedelta(0):
+                raise ValueError(
+                    f"End time {dtend} must be later than start time {dtstart}"
+                )
+        return self
 
     @field_validator("freebusy")
     @classmethod
     def verify_freebusy_utc(cls, values: list[Period]) -> list[Period]:
-        """Validate that the free/busy periods must be in UTC."""
-        _LOGGER.info("verify_freebusy_utc")
+        """Validate that the free/busy periods are UTC and have positive duration."""
         for value in values:
-            if not value.start:
-                continue
-            if (
-                offset := value.start.utcoffset()
-            ) is None or offset.total_seconds() != 0:
+            if not _is_utc(value.start) or (
+                value.end is not None and not _is_utc(value.end)
+            ):
                 raise ValueError(f"Freebusy time must be in UTC format: {value}")
+            if value.end is not None and value.end <= value.start:
+                raise ValueError(
+                    f"Freebusy period end must be later than start: {value}"
+                )
+            if value.duration is not None and value.duration <= datetime.timedelta(0):
+                raise ValueError(f"Freebusy period duration must be positive: {value}")
 
         return values
-
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]

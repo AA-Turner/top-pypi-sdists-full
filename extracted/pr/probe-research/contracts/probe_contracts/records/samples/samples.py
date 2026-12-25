@@ -5,10 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, FiniteFloat
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    FiniteFloat,
+    JsonValue,
+    model_validator,
+)
 
 from ...compat import StrEnum
 from ...text import keep_text_end, measure_text_bytes
@@ -23,7 +31,7 @@ from .result import (
     cut_failure_reason,
     to_verdict,
 )
-from .task import MAX_TASK_KEY_CHARS, BlobRef, InlineText, Scenario
+from .task import MAX_INLINE_TEXT_BYTES, MAX_TASK_KEY_CHARS, BlobRef, InlineText, Scenario
 from .turns import SampleEvent, ToolDefinition, Turn, TurnsSource, check_tools
 
 #: A producer key is unique per attempt within a write epoch (DESIGN.md "Identity").
@@ -155,6 +163,48 @@ class BundleRef(BaseModel):
     length: int = Field(ge=0)
     #: Cut to the 1 MiB cap, keeping the tail.
     is_cut: bool = False
+
+
+class SampleText(BaseModel, extra="forbid"):
+    """Literal text, including text which happens to look like JSON."""
+
+    kind: Literal["text"]
+    text: str
+
+
+class SampleJson(BaseModel, extra="forbid"):
+    """A structured value, including scalars and null."""
+
+    kind: Literal["json"]
+    value: JsonValue
+
+
+class SampleFile(BaseModel, extra="forbid"):
+    """A named file already attached to this sample. Its content type determines the viewer."""
+
+    kind: Literal["file"]
+    role: str = Field(min_length=1, max_length=64)
+
+
+SampleContentPart = Annotated[SampleText | SampleJson | SampleFile, Field(discriminator="kind")]
+
+
+class SampleContent(BaseModel, extra="forbid"):
+    """Ordered content by purpose. Omitted lists allow older fields to supply that purpose. [] means empty."""
+
+    inputs: list[SampleContentPart] | None = Field(default=None, max_length=MAX_TRIAL_FILES)
+    references: list[SampleContentPart] | None = Field(default=None, max_length=MAX_TRIAL_FILES)
+    outputs: list[SampleContentPart] | None = Field(default=None, max_length=MAX_TRIAL_FILES)
+
+    @model_validator(mode="after")
+    def check_size(self) -> SampleContent:
+        """Keep inline content bounded like a response. Large values belong in attached files."""
+        # Projections fill omitted lists with None. Only drop those top-level nulls, never a JSON part's value.
+        fields = {name: items for name, items in self.model_dump().items() if items is not None}
+        encoded = json.dumps(fields, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if measure_text_bytes(encoded) > MAX_INLINE_TEXT_BYTES:
+            raise ValueError("sample content exceeds 64 KiB, attach large values as files")
+        return self
 
 
 class TrialFile(BaseModel):
@@ -311,6 +361,9 @@ class Sample(Record):
     is_over_limit: bool = False
     #: read: more than one decode version made the response.
     is_mixed_version: bool = False
+
+    #: What the model received, what to compare against and what it generated.
+    content: SampleContent | None = None
 
     # What it said.
     response: InlineText | None = None

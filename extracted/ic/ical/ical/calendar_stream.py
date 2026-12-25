@@ -33,29 +33,30 @@ stream = await IcsCalendarStream.from_url("https://example.com/calendar.ics")
 
 """
 
-# ty: allow-any-generics
-
 from __future__ import annotations
 
 import base64
 import logging
 from typing import TYPE_CHECKING
 
-from pydantic import Field, field_serializer
+from pydantic import Field
 
 from .calendar import Calendar
 from .component import ComponentModel
-from .parsing.component import encode_content, parse_content
-from .types.data_types import serialize_field
+from .parsing.component import (
+    EncodeOptions,
+    ParsedComponent,
+    encode_content,
+    parse_content,
+)
 from .exceptions import CalendarFetchError, CalendarParseError
-from pydantic import ConfigDict
 
 if TYPE_CHECKING:
     import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-__all__ = ["CalendarStream", "IcsCalendarStream"]
+__all__ = ["CalendarStream", "EncodeOptions", "IcsCalendarStream"]
 
 _ASYNC_EXTRA_ERROR = (
     "The aiohttp library is required for async URL fetching. Install it "
@@ -80,20 +81,28 @@ def _encode_basic_auth(username: str, password: str) -> str:
 class CalendarStream(ComponentModel):
     """A container that is a collection of calendaring information.
 
-    This object supports parsing an rfc5545 calendar file, but does not
-    support encoding. See `IcsCalendarStream` instead for encoding ics files.
+    Supports parsing and encoding RFC 5545 calendar streams. See
+    `IcsCalendarStream` for convenience helpers working with single calendars.
     """
 
     calendars: list[Calendar] = Field(alias="vcalendar", default_factory=list)
 
     @classmethod
-    def from_ics(cls, content: str) -> "CalendarStream":
-        """Factory method to create a new instance from an rfc5545 iCalendar content."""
+    def from_ics(cls, content: str, *, strict: bool = False) -> CalendarStream:
+        """Factory method to create a new instance from an rfc5545 iCalendar content.
+
+        When `strict=True`, raise `CalendarParseError` if the stream is empty,
+        contains any non-`VCALENDAR` root component, contains a component-named
+        property, or contains an unrecognized sub-component anywhere in the
+        component hierarchy. This check composes with `allow_partial_parse()`,
+        which only skips malformed known components.
+        """
         components = parse_content(content)
-        result: dict[str, list] = {"vcalendar": []}
-        for component in components:
-            result.setdefault(component.name, [])
-            result[component.name].append(component.as_dict())
+        if strict and not components:
+            raise CalendarParseError("Calendar stream is empty")
+        root = ParsedComponent(name="stream", components=components)
+        result = cls._component_to_dict(root, strict=strict)
+        result.setdefault("vcalendar", [])
         _LOGGER.debug("Parsing object %s", result)
         return cls(**result)
 
@@ -101,10 +110,10 @@ class CalendarStream(ComponentModel):
     async def from_url(
         cls,
         url: str,
-        session: "aiohttp.ClientSession | None" = None,
+        session: aiohttp.ClientSession | None = None,
         username: str | None = None,
         password: str | None = None,
-    ) -> "CalendarStream":
+    ) -> CalendarStream:
         """Async factory method to fetch and parse an rfc5545 iCalendar url.
 
         This avoids blocking the event loop while fetching a remote ics file
@@ -160,25 +169,34 @@ class CalendarStream(ComponentModel):
                 content = await _fetch(owned_session)
         return cls.from_ics(content)
 
-    def ics(self) -> str:
-        """Encode the calendar stream as an rfc5545 iCalendar Stream content."""
-        return encode_content(self.__encode_component_root__().components)
+    def ics(self, *, options: EncodeOptions | None = None) -> str:
+        """Encode the calendar stream as an rfc5545 iCalendar Stream content.
+
+        Pass `options=EncodeOptions(crlf=True)` to emit RFC 5545 §3.1 CRLF
+        (`\\r\\n`) line endings, including a trailing CRLF on non-empty streams.
+        """
+        return encode_content(
+            self.__encode_component_root__().components, options=options
+        )
 
 
 class IcsCalendarStream(CalendarStream):
     """A calendar stream that supports parsing and encoding ICS."""
 
     @classmethod
-    def calendar_from_ics(cls, content: str) -> Calendar:
-        """Load a single calendar from an ics string."""
-        stream = cls.from_ics(content)
+    def calendar_from_ics(cls, content: str, *, strict: bool = False) -> Calendar:
+        """Load a single calendar from an ics string.
+
+        See `from_ics` for details on `strict=True`.
+        """
+        stream = cls.from_ics(content, strict=strict)
         return cls._single_calendar(stream)
 
     @classmethod
     async def calendar_from_url(
         cls,
         url: str,
-        session: "aiohttp.ClientSession | None" = None,
+        session: aiohttp.ClientSession | None = None,
         username: str | None = None,
         password: str | None = None,
     ) -> Calendar:
@@ -197,7 +215,7 @@ class IcsCalendarStream(CalendarStream):
         return cls._single_calendar(stream)
 
     @staticmethod
-    def _single_calendar(stream: "CalendarStream") -> Calendar:
+    def _single_calendar(stream: CalendarStream) -> Calendar:
         """Return the single calendar in the stream, or raise an error."""
         if len(stream.calendars) == 1:
             return stream.calendars[0]
@@ -206,13 +224,13 @@ class IcsCalendarStream(CalendarStream):
         raise CalendarParseError("Calendar Stream had more than one calendar")
 
     @classmethod
-    def calendar_to_ics(cls, calendar: Calendar) -> str:
-        """Serialize a calendar as an ICS stream."""
-        stream = cls(vcalendar=[calendar])
-        return stream.ics()
+    def calendar_to_ics(
+        cls, calendar: Calendar, *, options: EncodeOptions | None = None
+    ) -> str:
+        """Serialize a calendar as an ICS stream.
 
-    model_config = ConfigDict(
-        validate_assignment=True,
-        populate_by_name=True,
-    )
-    serialize_fields = field_serializer("*")(serialize_field)  # type: ignore[pydantic-field]
+        Pass `options=EncodeOptions(crlf=True)` to emit RFC 5545 §3.1 CRLF
+        (`\\r\\n`) line endings, including a trailing CRLF.
+        """
+        stream = cls(vcalendar=[calendar])
+        return stream.ics(options=options)

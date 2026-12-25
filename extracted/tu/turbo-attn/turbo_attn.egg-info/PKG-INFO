@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: turbo-attn
-Version: 0.105.0
+Version: 0.106.1
 Summary: Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression.
 Author-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
 Maintainer-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
@@ -29,13 +29,13 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: NOTICE
 Requires-Dist: torch>=2.1
+Requires-Dist: cryptography>=41
 Requires-Dist: nvidia-cutlass-dsl[cu13]>=4.6.0
 Requires-Dist: quack-kernels>=0.6
 Requires-Dist: apache-tvm-ffi>=0.1.11
 Provides-Extra: codebook
 Requires-Dist: scipy>=1.10; extra == "codebook"
 Provides-Extra: store
-Requires-Dist: cryptography>=41; extra == "store"
 Provides-Extra: triton
 Requires-Dist: triton>=3.0; extra == "triton"
 Provides-Extra: kda
@@ -115,13 +115,16 @@ tkv warmup --head-dim 128 --num-kv-heads 2 --num-heads 16   # warm the decode au
 From Python, `tkv.configure(bits=4)` and `with tkv.override(bits="k4v5"):` set flags
 without touching `os.environ`, and refuse a bad value with the flag's name.
 
-The wheel is pure Python, and `pip install turbo-attn` brings the CuTeDSL kernel
-stack (`nvidia-cutlass-dsl`, `quack-kernels`, `apache-tvm-ffi`) that every GPU path
-needs (there is no separate `cute` extra). Extras are optional; quote them in a shell:
+The wheel is pure Python, and `pip install turbo-attn` brings `cryptography`
+(for signed kernel-store verification) plus the CuTeDSL kernel stack
+(`nvidia-cutlass-dsl[cu13]`, `quack-kernels`, `apache-tvm-ffi`) that every GPU path
+needs (there is no separate `cute` extra). On a **CPU-only** machine without CUDA
+wheels (or to try `TkvCodec` with minimal dependencies), install PyTorch first and
+then `pip install --no-deps turbo-attn`. Extras are optional; quote them in a shell:
 
 | Extra | Adds | For |
 |---|---|---|
-| `store` | `cryptography` | verifying prebuilt kernels from the kernel store |
+| `store` | *(included by default)* | backwards-compat alias (`cryptography>=41` is now a core dependency for verifying prebuilt kernels from the kernel store) |
 | `calibrate-hf` | `transformers` | calibrating your own model without an engine |
 | `kda` | `fla-core` | indexed chunk prefill for Kimi Delta Attention models |
 | `codebook` | `scipy` | fitting codebooks |
@@ -169,15 +172,22 @@ Pin with `turbo-attn~=0.65` (see
 
 ## Serve with a GPU engine
 
-Needs one NVIDIA GPU of compute capability 8.x or 12.0 (RTX 30/40/50-series,
-A-series, L40). One setting: `TKV_BITS` (`4` = K4V4, `k5v4`, …). A served model is
+Serving with vLLM or SGLang requires the project's engine forks
+([`arbicity/vllm-turbo`](https://github.com/arbicity/vllm-turbo) or
+[`arbicity/sglang-turbo`](https://github.com/arbicity/sglang-turbo) — stock
+upstream vLLM and SGLang cannot yet register a custom KV-cache dtype and
+attention backend at runtime), or use [`arbi-serve`](https://pypi.org/project/arbi-serve/).
+Needs one NVIDIA GPU of compute capability 8.x, 9.x, 10.x, or 12.x (Ampere,
+Ada, Hopper, or Blackwell — RTX 30/40/50-series, A-series, L40, H100/H200,
+B200/GB10; 9.x and 10.x run the SM80 `mma.sync` kernels, with native
+`wgmma`/`tcgen05` planned). One setting: `TKV_BITS` (`4` = K4V4, `k5v4`, …). A served model is
 always calibrated: from `TKV_CALIBRATION_FILE` (the model's calibration store), else
 the store that ships for it, else one fitted from the live model at boot; a boot that
 can do none of these is refused, and `TKV_CALIBRATION=none` is the explicit way to
-serve uncalibrated. The wheel ships the
-stores for the models we have calibrated: `tkv.calibrations.names()` lists them
+serve uncalibrated. The wheel ships the public
+stores (`qwen3.5-0.8b`, `minicpm5-2b`, `gpt-oss-20b`): `tkv.calibrations.names()` lists them
 and `tkv.calibrations.path("qwen3.5-0.8b")` is the file to give
-`TKV_CALIBRATION_FILE` (`gpt-oss-20b` is one of them). `python -m tkv.auto_calibrate` makes one for any other
+`TKV_CALIBRATION_FILE`. `python -m tkv.auto_calibrate` makes one for any other
 model ([details](#calibration)). The Docker commands below need a clone of the
 repository for the compose files.
 
@@ -219,7 +229,7 @@ TKV_MODELS_ROOT=~/models TKV_CALIBRATION_FILE=/models/qwen3.5-0.8b_v59.json TKV_
 uvx --python 3.12 arbi-serve run Qwen/Qwen3.5-0.8B
 ```
 
-`TKV_CUDA_ARCH`: `8.6` RTX 30, `8.9` RTX 40/L40, `12.0` RTX 50. All knobs:
+`TKV_CUDA_ARCH`: `8.0`/`8.6` Ampere, `8.9` RTX 40/L40, `9.0` Hopper, `10.0` datacenter Blackwell, `12.0` RTX 50. All knobs:
 [`compose.vllm.yaml`](docker/compose.vllm.yaml),
 [`compose.sglang.yaml`](docker/compose.sglang.yaml).
 
@@ -250,7 +260,7 @@ and per tuned shape. Set `TKV_NO_JIT=1` to refuse any compile at serve time.
 |---|---|---|
 | Widths | K and V each 2–8 bits, independently (`TKV_BITS=4`, `k5v4`). | `TKV_BITS` unset = 4 |
 | Hadamard rotation | A Walsh–Hadamard transform spreads outlier channels across the vector. Queries are rotated the same way, so scores need no un-rotation. | always |
-| OSCAR rotation | A rotation fitted per layer and KV head on top of Hadamard ([`tkv/oscar.py`](tkv/oscar.py), fitted by [`tkv/calibration/oscar_rotation.py`](tkv/calibration/oscar_rotation.py)). | served when the store's basis is OSCAR; both shipped stores are. Labelled experimental and opt-in in `tkv/oscar.py` (after OSCAR, arXiv 2605.17757); no Hadamard-versus-OSCAR A/B is committed |
+| OSCAR rotation | A rotation fitted per layer and KV head on top of Hadamard ([`tkv/oscar.py`](tkv/oscar.py), fitted by [`tkv/calibration/oscar_rotation.py`](tkv/calibration/oscar_rotation.py)). | served when the store's basis is OSCAR (`qwen3.5-0.8b` and `minicpm5-2b` are; `gpt-oss-20b` uses Hadamard). Labelled experimental and opt-in in `tkv/oscar.py` (after OSCAR, arXiv 2605.17757); no Hadamard-versus-OSCAR A/B is committed |
 | Per-channel scales | Calibrated scales fill the codebook's range per channel ([`tkv/codec/_scales.py`](tkv/codec/_scales.py)). | on (`TKV_DISABLE_PRESCALE=1` is an ablation) |
 | Norms | Each vector's length is stored once in bf16 and only its direction is quantized ([`tkv/codec/_norm.py`](tkv/codec/_norm.py)). Key-side norm correction keeps the decoded key's length. | on (`TKV_K_NC`) |
 | vq2 | At 2–4 bits, channel pairs are quantized together against a 2-D codebook of 4^bits entries. | when the store has a vq2 entry |
@@ -327,9 +337,11 @@ Why forks: neither upstream vLLM nor upstream SGLang lets a plugin register a
 new KV cache dtype and attention backend at runtime yet. Both forks are thin
 overlays on tagged releases ([`docker/PATCHES.md`](docker/PATCHES.md)).
 
-- **GPUs:** compute capability 8.x (Ampere, Ada) and 12.0 (consumer
-  Blackwell). Hopper (9.x) and datacenter Blackwell (10.x) are refused by
-  prefill. See [`docs/support_matrix.md`](docs/support_matrix.md).
+- **GPUs:** compute capability 8.x (Ampere, Ada), 9.x (Hopper), 10.x
+  (datacenter Blackwell), and 12.x (consumer Blackwell, incl. GB10). All
+  supported majors run the SM80-class `mma.sync` kernels; native
+  `wgmma`/`tcgen05` mainloops for 9.x and 10.x are planned. See
+  [`docs/support_matrix.md`](docs/support_matrix.md).
 - **Head dims:** decode 64, 80, 128, 256, 512; int8 prefill 128 and 256; the
   CuTeDSL prefill covers the rest. Head dim 80 is stored and attended at its
   own width (a block-diagonal 64 + 16 rotation). Any other head that is not a
@@ -454,8 +466,8 @@ Published reports: [index](https://arbi-tkv-reports.s3.uk.io.cloud.ovh.net/index
 Kernels resolve fastest-first: kernels baked into the image, then the local
 cache, then the kernel store, then a local nvcc compile. The kernel store is a
 public, content-addressed object store whose manifests are signed with
-ed25519. An object is used only if a trusted signed manifest lists its sha256,
-and verification needs `pip install "turbo-attn[store]"`. Any failure is a
+ed25519. An object is used only if a trusted signed manifest lists its sha256
+(verified with `cryptography`, included in the default install). Any failure is a
 miss that falls back to compiling. The same store serves arbi-serve. The store
 is new and is still being populated, so today most kernels are compiled
 locally or baked into the image. See

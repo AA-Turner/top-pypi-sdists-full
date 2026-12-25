@@ -16,9 +16,14 @@ from freezegun import freeze_time
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
 from ical.event import Event
-from ical.timezone import Timezone
+from ical.exceptions import CalendarParseError
+from ical.parse_context import with_timezones
+from ical.parsing.component import parse_content
+from ical.parsing.property import ParsedProperty
+from ical.timezone import IcsTimezoneInfo, Observance, Timezone
+from ical.types.date_time import DateTimeEncoder
 from ical.types.recur import Recur
-from ical.types import Uri, Image
+from ical.types import Uri
 from pathlib import Path
 
 
@@ -92,21 +97,13 @@ def mock_calendar_mixed() -> Calendar:
             ),
             Event(
                 summary="Event @ 7 UTC",
-                start=datetime.datetime(
-                    2000, 2, 1, 7, 00, 0, tzinfo=datetime.timezone.utc
-                ),
-                end=datetime.datetime(
-                    2000, 2, 2, 7, 00, 0, tzinfo=datetime.timezone.utc
-                ),
+                start=datetime.datetime(2000, 2, 1, 7, 00, 0, tzinfo=datetime.UTC),
+                end=datetime.datetime(2000, 2, 2, 7, 00, 0, tzinfo=datetime.UTC),
             ),
             Event(
                 summary="Event @ 5UTC",
-                start=datetime.datetime(
-                    2000, 2, 1, 5, 00, 0, tzinfo=datetime.timezone.utc
-                ),
-                end=datetime.datetime(
-                    2000, 2, 2, 5, 00, 0, tzinfo=datetime.timezone.utc
-                ),
+                start=datetime.datetime(2000, 2, 1, 5, 00, 0, tzinfo=datetime.UTC),
+                end=datetime.datetime(2000, 2, 2, 5, 00, 0, tzinfo=datetime.UTC),
             ),
         ]
     )
@@ -364,7 +361,7 @@ def test_mixed_iteration_order(calendar_mixed: Calendar) -> None:
     """Test iteration order of all day events based on the attendee timezone."""
 
     # UTC order
-    assert [e.summary for e in calendar_mixed.timeline_tz(datetime.timezone.utc)] == [
+    assert [e.summary for e in calendar_mixed.timeline_tz(datetime.UTC)] == [
         "All Day",
         "Event @ 5UTC",
         "Event @ 7 UTC",
@@ -388,18 +385,18 @@ def test_mixed_iteration_order(calendar_mixed: Calendar) -> None:
     [
         (
             "America/Los_Angeles",  # UTC-8 in Feb
-            datetime.datetime(2000, 2, 1, 7, 59, 59, tzinfo=datetime.timezone.utc),
-            datetime.datetime(2000, 2, 1, 8, 0, 0, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2000, 2, 1, 7, 59, 59, tzinfo=datetime.UTC),
+            datetime.datetime(2000, 2, 1, 8, 0, 0, tzinfo=datetime.UTC),
         ),
         (
             "America/Regina",  # UTC-6 all year round
-            datetime.datetime(2000, 2, 1, 5, 59, 59, tzinfo=datetime.timezone.utc),
-            datetime.datetime(2000, 2, 1, 6, 0, 0, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2000, 2, 1, 5, 59, 59, tzinfo=datetime.UTC),
+            datetime.datetime(2000, 2, 1, 6, 0, 0, tzinfo=datetime.UTC),
         ),
         (
             "CET",  # UTC-1 in Feb
-            datetime.datetime(2000, 1, 31, 22, 59, 59, tzinfo=datetime.timezone.utc),
-            datetime.datetime(2000, 1, 31, 23, 0, 0, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2000, 1, 31, 22, 59, 59, tzinfo=datetime.UTC),
+            datetime.datetime(2000, 1, 31, 23, 0, 0, tzinfo=datetime.UTC),
         ),
     ],
 )
@@ -431,7 +428,7 @@ def test_all_day_with_local_timezone(
     assert not start_after(local_after)
 
 
-@freeze_time(datetime.datetime(2023, 10, 25, 12, 0, 0, tzinfo=datetime.timezone.utc))
+@freeze_time(datetime.datetime(2023, 10, 25, 12, 0, 0, tzinfo=datetime.UTC))
 def test_floating_time_with_timezone_propagation() -> None:
     """Test iteration of floating time events ensuring timezones are respected."""
     cal = Calendar()
@@ -461,7 +458,7 @@ def test_floating_time_with_timezone_propagation() -> None:
     # timezone information.
     with patch("ical.util.local_timezone", side_effect=ValueError("do not invoke")):
         it = iter(cal.timeline_tz(zoneinfo.ZoneInfo("Europe/Brussels")))
-        for i in range(0, 30):
+        for _ in range(0, 30):
             next(it)
 
 
@@ -477,7 +474,7 @@ def test_rfc7986_calendar_properties() -> None:
     assert calendar.description == ["Description of the calendar"]
     assert calendar.uid == "calendar-unique-id-123"
     assert calendar.last_modified == datetime.datetime(
-        2026, 7, 8, 14, 40, 0, tzinfo=datetime.timezone.utc
+        2026, 7, 8, 14, 40, 0, tzinfo=datetime.UTC
     )
     assert calendar.url == Uri("http://example.com/calendar.ics")
     assert calendar.categories == ["WORK", "PROJECT"]
@@ -500,8 +497,8 @@ def test_rfc7986_calendar_properties() -> None:
 
     # Verify serialization
     output_ics = IcsCalendarStream.calendar_to_ics(calendar)
-    assert "NAME:My Calendar" in output_ics
-    assert "DESCRIPTION:Description of the calendar" in output_ics
+    assert "NAME;LANGUAGE=en:My Calendar" in output_ics
+    assert "DESCRIPTION;LANGUAGE=en:Description of the calendar" in output_ics
     assert "UID:calendar-unique-id-123" in output_ics
     assert "LAST-MODIFIED:20260708T144000Z" in output_ics
     assert "URL:http://example.com/calendar.ics" in output_ics
@@ -553,7 +550,7 @@ X-WR-TIMEZONE:America/New_York
 BEGIN:VEVENT
 UID:event2
 DTSTART;TZID=America/Los_Angeles:20260709T090000
-DTEND:20260709T100000Z
+DTEND:20260709T170000Z
 END:VEVENT
 END:VCALENDAR"""
 
@@ -566,9 +563,7 @@ END:VCALENDAR"""
     assert event.dtstart == datetime.datetime(
         2026, 7, 9, 9, 0, 0, tzinfo=zoneinfo.ZoneInfo("America/Los_Angeles")
     )
-    assert event.dtend == datetime.datetime(
-        2026, 7, 9, 10, 0, 0, tzinfo=datetime.timezone.utc
-    )
+    assert event.dtend == datetime.datetime(2026, 7, 9, 17, 0, 0, tzinfo=datetime.UTC)
 
 
 def test_parsing_no_impact_on_dates() -> None:
@@ -747,3 +742,121 @@ def test_programmatic_calendar_with_vtimezone_and_vevent() -> None:
     cal = Calendar(vtimezone=[tz], vevent=[ev])
     assert len(cal.timezones) == 1
     assert len(cal.events) == 1
+
+
+def test_vtimezone_parsed_once_without_mutating_parsed_properties() -> None:
+    """Calendar parses VTIMEZONE once and leaves ParsedPropertyParameter.values as str."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//Test//EN",
+            "BEGIN:VTIMEZONE",
+            "TZID:Custom/MyZone",
+            "BEGIN:STANDARD",
+            "DTSTART:19700101T000000",
+            "TZOFFSETFROM:+0200",
+            "TZOFFSETTO:+0200",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "UID:tz-once-1",
+            "DTSTAMP:20260101T000000Z",
+            "DTSTART;TZID=Custom/MyZone:20260709T090000",
+            "DTEND;TZID=Custom/MyZone:20260709T100000",
+            "SUMMARY:Custom TZ Event",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+    )
+    parsed = parse_content(ics)[0].as_dict()
+    orig_parse = Observance.__init__
+    observance_calls = 0
+
+    def counting_init(self: Observance, **data: object) -> None:
+        nonlocal observance_calls
+        observance_calls += 1
+        orig_parse(self, **data)
+
+    with patch.object(Observance, "__init__", counting_init):
+        cal = Calendar.model_validate(parsed)
+
+    # VTIMEZONE observance was parsed once, not twice.
+    assert observance_calls == 1
+    assert len(cal.events) == 1
+    assert cal.events[0].dtstart == datetime.datetime(
+        2026, 7, 9, 9, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=2))
+    )
+    # ParsedPropertyParameter.values was not mutated into a tzinfo object.
+    vevents = parsed["vevent"]
+    assert isinstance(vevents, list)
+    vevent = vevents[0]
+    assert isinstance(vevent, dict)
+    dtstart_props = vevent["dtstart"]
+    assert isinstance(dtstart_props, list)
+    dtstart_prop = dtstart_props[0]
+    assert isinstance(dtstart_prop, ParsedProperty)
+    tzid_param = dtstart_prop.get_parameter("TZID")
+    assert tzid_param is not None
+    assert tzid_param.values == ["Custom/MyZone"]
+
+
+def test_non_iterable_vtimezone_raises_parse_error() -> None:
+    """Non-iterable vtimezone input fails via CalendarParseError, not TypeError."""
+    with pytest.raises(CalendarParseError, match="Input should be a valid list"):
+        Calendar.model_validate({"vtimezone": 123})
+
+
+def test_duplicate_x_wr_timezone_raises_parse_error() -> None:
+    """Duplicate X-WR-TIMEZONE properties are rejected rather than silently truncated."""
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Test//Test//EN",
+            "X-WR-TIMEZONE:America/New_York",
+            "X-WR-TIMEZONE:Europe/London",
+            "END:VCALENDAR",
+        ]
+    )
+    with pytest.raises(CalendarParseError, match="Expected one value for field"):
+        IcsCalendarStream.calendar_from_ics(ics)
+
+
+def test_default_tzinfo_matches_uppercase_property_name() -> None:
+    """X-WR-TIMEZONE default_tzinfo applies even when ParsedProperty.name is uppercase."""
+    ny_tz = zoneinfo.ZoneInfo("America/New_York")
+    with with_timezones({}, default_tzinfo=ny_tz):
+        dt = DateTimeEncoder.__parse_property_value__(
+            ParsedProperty(name="DTSTART", value="20260709T090000")
+        )
+    assert dt == datetime.datetime(2026, 7, 9, 9, 0, tzinfo=ny_tz)
+
+
+def test_propagate_timezones_uses_custom_vtimezone_for_x_wr_timezone() -> None:
+    """X-WR-TIMEZONE resolves from a custom VTIMEZONE defined in the calendar."""
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "PRODID:-//example//1.2.3\n"
+        "VERSION:2.0\n"
+        "X-WR-TIMEZONE:Custom/MyZone\n"
+        "BEGIN:VTIMEZONE\n"
+        "TZID:Custom/MyZone\n"
+        "BEGIN:STANDARD\n"
+        "DTSTART:19701101T020000\n"
+        "TZOFFSETFROM:+0300\n"
+        "TZOFFSETTO:+0200\n"
+        "END:STANDARD\n"
+        "END:VTIMEZONE\n"
+        "BEGIN:VEVENT\n"
+        "UID:custom-1\n"
+        "DTSTART:20260501T090000\n"
+        "DTEND:20260501T100000\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    calendar = IcsCalendarStream.calendar_from_ics(ics)
+    dtstart = calendar.events[0].dtstart
+    assert isinstance(dtstart, datetime.datetime)
+    assert isinstance(dtstart.tzinfo, IcsTimezoneInfo)
+    assert dtstart.utcoffset() == datetime.timedelta(hours=2)

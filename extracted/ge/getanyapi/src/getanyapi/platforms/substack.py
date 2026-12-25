@@ -92,7 +92,7 @@ class SubstackPostsItem(BaseModel):
     comment_count: int | None = Field(
         default=None,
         alias="commentCount",
-        description="Number of top-level comments on the post.",
+        description="Number of comments on the post, replies included.",
     )
     comments: list[SubstackPostsComment] | None = Field(
         default=None,
@@ -160,7 +160,7 @@ class SubstackPostsItem(BaseModel):
     reply_count: int | None = Field(
         default=None,
         alias="replyCount",
-        description="Number of replies to comments on the post.",
+        description="Number of those comments that are replies to another comment. Subtract it from 'commentCount' for the top-level comments.",
     )
     restack_count: int | None = Field(
         default=None,

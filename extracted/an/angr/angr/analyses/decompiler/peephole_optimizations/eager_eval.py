@@ -207,6 +207,32 @@ class EagerEvaluation(PeepholeOptimizationExprBase):
                     **expr.tags,
                 )
 
+            if isinstance(op1, Const) and op1.is_int and op1.value_int == 0:
+                # x - 0  ==>  x
+                return op0
+
+            if (
+                isinstance(op1, Const)
+                and op1.is_int
+                and isinstance(op0, BinaryOp)
+                and op0.op == BinaryOpKind.Add
+                and isinstance(op0.operands[0], Const)
+                and op0.operands[0].is_int
+                and not isinstance(op0.operands[1], Const)
+            ):
+                # (A + x) - B  ==>  x - (B - A)
+                const_0, inner_expr = op0.operands
+                if const_0.value_int == op1.value_int:
+                    return inner_expr
+                mask = (1 << const_0.bits) - 1
+                return BinaryOp(
+                    op0.idx,
+                    BinaryOpKind.Sub,
+                    [inner_expr, Const(const_0.idx, (op1.value_int - const_0.value_int) & mask, const_0.bits)],
+                    expr.signed,
+                    **expr.tags,
+                )
+
             if (
                 isinstance(op1, Const)
                 and isinstance(op1.value, int)
@@ -270,7 +296,7 @@ class EagerEvaluation(PeepholeOptimizationExprBase):
                 # constant multiplication
                 mask = (1 << expr.bits) - 1
                 return Const(expr.idx, (op0.value * op1.value) & mask, expr.bits, **expr.tags)
-            if {op0.pykind, op1.pykind} == {ExpressionKind.BinaryOp, ExpressionKind.Const}:
+            if {op0.kind, op1.kind} == {ExpressionKind.BinaryOp, ExpressionKind.Const}:
                 op0, op1 = expr.operands
                 const_, x0 = (op0, op1) if isinstance(op0, Const) else (op1, op0)
                 if x0.op == BinaryOpKind.Mul and (

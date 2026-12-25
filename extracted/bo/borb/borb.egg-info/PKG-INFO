@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: borb
-Version: 3.0.9
+Version: 3.1.0
 Summary: borb is a library for reading, creating and manipulating PDF files in python.
 Home-page: https://github.com/borb-pdf/borb
 Author: Joris Schellekens
@@ -18,14 +18,10 @@ Classifier: Topic :: Multimedia :: Graphics
 Classifier: Topic :: Multimedia
 Classifier: License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.6
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Requires-Python: >=3.6
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
 Provides-Extra: dev
@@ -35,6 +31,8 @@ Requires-Dist: pydocstyle; extra == "dev"
 Provides-Extra: docs
 Requires-Dist: sphinx; extra == "docs"
 Requires-Dist: sphinx-rtd-theme; extra == "docs"
+Provides-Extra: encryption
+Requires-Dist: cryptography>=41; extra == "encryption"
 Provides-Extra: genai
 Requires-Dist: openai; extra == "genai"
 Provides-Extra: image
@@ -49,6 +47,7 @@ Requires-Dist: fonttools; extra == "text"
 Requires-Dist: requests; extra == "text"
 Provides-Extra: full
 Requires-Dist: Pillow; extra == "full"
+Requires-Dist: cryptography>=41; extra == "full"
 Requires-Dist: fonttools; extra == "full"
 Requires-Dist: matplotlib; extra == "full"
 Requires-Dist: openai; extra == "full"
@@ -75,7 +74,7 @@ Dynamic: summary
 
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 [![Public Method Documentation: 100%](https://img.shields.io/badge/public%20method%20documentation-100%25-green)]()
-[![Tests: 1400+](https://img.shields.io/badge/tests-1400%2B-green)]()
+[![Tests: 1600+](https://img.shields.io/badge/tests-1600%2B-green)]()
 [![Python Versions: 3.10, 3.11, 3.12](https://img.shields.io/badge/python-3.10%20|%203.11%20|%203.12-green)]()
 [![Type Checking: 100%](https://img.shields.io/badge/type%20checking-100%25-green)]()
 [![Downloads](https://pepy.tech/badge/borb)](https://pepy.tech/project/borb)
@@ -89,7 +88,7 @@ Dynamic: summary
 
 ## ✨ Features
 
-Explore `borb`’s capabilities in the [examples repository](https://github.com/jorisschellekens/borb-examples) for practical, real-world applications, including:
+Explore `borb`’s capabilities in the [examples repository](https://github.com/borb-pdf/borb_examples) for practical, real-world applications, including:
 
 - PDF Metadata Management (reading, editing)
 - Text and Image Extraction
@@ -150,7 +149,7 @@ The AGPL (Affero General Public License) is an open-source license, but commerci
 - Use `borb` in closed-source projects
 - Distribute `borb` in any closed-source product
 
-For more information, [contact our sales team](https://borbpdf.com/).
+For more information, [contact our sales team](https://borbpdf.com/contact-us.html).
 
 ## 🙏 Acknowledgements
 

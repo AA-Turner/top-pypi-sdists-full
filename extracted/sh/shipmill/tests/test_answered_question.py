@@ -8,16 +8,11 @@ from typing import Any
 
 import pytest
 
-from shipmill import answer, question_family
-from shipmill.agent_marker import marked
-from shipmill.answer import Comment, Item, Kind, Request
-from shipmill.asking import Row, repeat_of
-from shipmill.errors import ReleaseError
-from shipmill.model import Kind as ItemKind
-from shipmill.model import Labels
+from shipmill.domain.items import answers
+from shipmill.domain.marks import question_family
+from shipmill.domain.measures import thread_answers
 
 from . import questions
-from .test_answer import read_reply
 from .test_app_gh import host
 from .test_pr_gate import (
     DIRECTION,
@@ -173,115 +168,23 @@ ISSUE_ASK = (
     ids=["no ask", "same ask", "a new ask", "another zone", "no zone", "another head", "asks at another head", "issue"],
 )
 def test_2737_repeats_compares_zone_and_asks(newer: str, older: str, same: bool) -> None:
-    assert gate.retro().repeats(newer, older) is same
+    marks = ((question_family.question(q), answers.asked_for(q)) for q in (newer, older))
+    first, second = (answers.Turn(BOT_LOGIN, question=mark, own=True, asks=asks) for mark, asks in marks)
+    assert answers.repeats(first, second) is same
 
 
 # decision answer reads the open question from the comments, with or without the label (#2737)
-
-APP = "shipmill-demo[bot]"
-OPTIONS = ("Take every recommendation: it lands", "Keep it open: nothing lands")
-
-
-def item_of(*comments: Comment, labels: frozenset[str] = frozenset()) -> Item:
-    return Item(7, ItemKind.PULL, True, Labels.of(sorted(labels)), "", "2026-11-20T10:00:00Z", comments)
-
-
-def app_question(when: str, number: str, zone: str = "scope") -> Comment:
-    body = questions.question("which way?", OPTIONS, to="amy", zone=zone)
-    return Comment(APP, "NONE", body, when, number)
-
-
-def app_withdrawn(when: str) -> Comment:
-    return Comment(APP, "NONE", WITHDRAWN, when, "")
-
-
-def relay_of(item: Item) -> answer.Composed:
-    request = Request(Kind.QUESTION, 7, "1", "amy")
-    return answer.compose(item, request, APP, frozenset({"amy"}), frozenset)
-
-
-def relayed_question(composed: answer.Composed) -> str:
-    """The comment id the relay's marker names as the question it answers (#2625, spec 160)"""
-    found = question_family.relay(marked(composed.body), question_family.REPO)
-    assert found is not None and found.question is not None, composed.body
-    return str(found.question)
-
-
-def test_2737_decision_answer_answers_a_question_without_the_label() -> None:
-    asked = app_question("2026-11-20T10:01:00Z", "11")
-    bare = relay_of(item_of(asked))
-    assert relayed_question(bare) == "11"
-    assert not bare.unlabel  # nothing to take off
-    assert relay_of(item_of(asked, labels=frozenset({"needs-decision"}))).unlabel
-
-
-def test_2737_decision_answer_skips_a_withdrawn_question() -> None:
-    first = app_question("2026-11-20T10:01:00Z", "11")
-    second = app_question("2026-11-20T10:02:00Z", "12", zone="security")
-    composed = relay_of(item_of(first, second, app_withdrawn("2026-11-20T10:03:00Z")))
-    assert relayed_question(composed) == "11"
-
-
-def test_2737_decision_answer_refuses_only_when_no_question_is_open() -> None:
-    only = item_of(app_question("2026-11-20T10:01:00Z", "11"), app_withdrawn("2026-11-20T10:02:00Z"))
-    with pytest.raises(ReleaseError, match="carries no open needs-decision question"):
-        relay_of(only)
-    reply = Comment("amy", "OWNER", "1", "2026-11-20T10:02:00Z", "12")
-    answered = item_of(app_question("2026-11-20T10:01:00Z", "11"), *read_reply(reply, 1))
-    with pytest.raises(ReleaseError, match="carries no open needs-decision question"):
-        relay_of(answered)
-    # a typed reply no reading covers answers nothing (spec 160 section 3): the question stays open
-    assert relayed_question(relay_of(item_of(app_question("2026-11-20T10:01:00Z", "11"), reply))) == "11"
-
-
-# `decision ask` posts no question that asks again what the maintainer answered at the same head
-# (#2737); spec 150 moved the rule from shipmill gh into the operation, `asking.repeat_of`
-
-GH_BOT = "demo-agent[bot]"
-GH_QUESTION = zoned(asks=(ASK,))
-GH_RELAY = questions.relay(question_id="1")
-URL = "https://github.com/romamo/demo/pull/41#issuecomment-"
-
-
-def thread_of(*rows: tuple[str, str, str]) -> list[Row]:
-    return [Row(login, association, body, f"{URL}{n + 1}") for n, (login, association, body) in enumerate(rows)]
-
-
-def answered_thread(*more: tuple[str, str, str]) -> list[Row]:
-    return thread_of((GH_BOT, "NONE", GH_QUESTION), (GH_BOT, "NONE", GH_RELAY), *more)
-
-
-@pytest.mark.parametrize("repeat", [zoned(), zoned(asks=(ASK,))], ids=["2734: no ask named", "the same ask"])
-def test_2737_decision_ask_refuses_a_repeat_of_an_answered_question(repeat: str) -> None:
-    assert repeat_of(repeat, answered_thread(), GH_BOT) == f"{URL}1"
-
-
-@pytest.mark.parametrize(
-    ("repeat", "thread"),
-    [
-        (zoned(head="b" * 40), answered_thread()),  # another head: the gate judges whether the answer covers it
-        (zoned("security"), answered_thread()),  # another zone
-        (zoned(asks=(ASK, "security: x")), answered_thread()),  # a new ask
-        (zoned(), thread_of((GH_BOT, "NONE", GH_QUESTION))),  # the earlier question has no answer
-        (zoned(), thread_of((GH_BOT, "NONE", GH_QUESTION), ("romamo", "OWNER", "2"))),  # another option
-        (zoned(), answered_thread((GH_BOT, "NONE", WITHDRAWN))),  # nothing stands: the answered one withdrawn
-    ],
-    ids=["another head", "another zone", "a new ask", "unanswered", "another option", "withdrawn"],
-)
-def test_2737_decision_ask_posts_a_question_the_gate_may_still_need(repeat: str, thread: list[Row]) -> None:
-    assert repeat_of(repeat, thread, GH_BOT) is None
 
 
 def test_3038_f9_without_the_app_an_outsiders_pasted_question_stands_for_no_earlier_ask() -> None:
     """S-160-21, D-62: with no --bot-login, an outsider's copy of shipmill's question is not the
     earlier ask a repeat takes its answer from; a trusted author's is (#3038 review F-9)"""
-    from shipmill.scripts import retro
 
     body = zoned(asks=(ASK,))
     outsider = pr_comment(body, at(11), login="mallory", association="NONE")
     owner = pr_comment(body, at(11), login="amy", association="OWNER")
     app = pr_comment(body, at(11), login=BOT_LOGIN, association="NONE", bot=True)
-    assert not retro.own_question(outsider, frozenset())
-    assert retro.own_question(owner, frozenset())
-    assert retro.own_question(app, frozenset({BOT_LOGIN}))
-    assert not retro.own_question(owner, frozenset({BOT_LOGIN}))
+    assert not thread_answers.own_question(outsider, frozenset())
+    assert thread_answers.own_question(owner, frozenset())
+    assert thread_answers.own_question(app, frozenset({BOT_LOGIN}))
+    assert not thread_answers.own_question(owner, frozenset({BOT_LOGIN}))

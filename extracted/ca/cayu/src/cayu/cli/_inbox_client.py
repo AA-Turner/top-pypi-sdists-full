@@ -87,6 +87,11 @@ _RECOVER_REFUSALS = frozenset(
 
 #: The longest `--reason` the inbox takes.
 REASON_MAX_CHARS = 4096
+
+DENY_ANSWER_HELP = (
+    "Denying an answer lets the Agent try again. If case review is on, you can help "
+    "Compass write a case. Give the correct answer in the requested format and explain why."
+)
 #: The longest `--message` and `--answer` a recovery takes (the inbox's own bound).
 RECOVERY_TEXT_MAX_CHARS = 16_384
 
@@ -150,10 +155,16 @@ def recovery_evidence(arguments: argparse.Namespace) -> dict[str, Any]:
     return evidence
 
 
+CLOUD_SESSION_HELP = (
+    "On Cayu Cloud, sign in as an Organization admin or developer to recover a call "
+    "or end a session."
+)
+
+
 #: What `recover_unsupported` says when the Cloud itself predates recovering.
 CLOUD_CANT_RECOVER = (
-    "This Cayu Cloud can't recover a tool call yet. Recover it in the Agent's Developer "
-    "dashboard, or dismiss it."
+    "This Cayu Cloud can't recover a tool call yet. Ask an Organization admin or developer "
+    "to check the call in the Agent's Developer dashboard before recovering or dismissing it."
 )
 
 
@@ -1035,8 +1046,8 @@ class CloudInbox:
                 f"{unknown} The recovery left the call unknown; it waits again as {again}."
                 if again is not None
                 else f"{unknown} Couldn't confirm whether the item settled. Read it with "
-                f"`cayu inbox show {item_id}{self._where}`, or look for a replacement with "
-                f"`cayu inbox list --session SESSION_ID{self._where}`."
+                f"`cayu inbox show {item_id}{self._where}`, or look for a replacement "
+                f"with `cayu inbox list --session SESSION_ID{self._where}`."
             ),
             status_code=unknown.status_code,
             item=state,

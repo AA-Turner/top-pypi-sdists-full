@@ -749,6 +749,13 @@ class _FormattingMarker:
 _ACTIVE_FORMATTING_MARKER = cast("_FormattingEntry", _FormattingMarker())
 _STACK_COUNT_THRESHOLD = 32
 _UNWRAP_BATCH_THRESHOLD = 32
+_TEXT_MERGE_THRESHOLD = 256
+
+
+@dataclass(slots=True)
+class _TextChunks:
+    parts: list[str]
+    length: int
 
 
 class _CountingStack(list[Node]):
@@ -1262,6 +1269,7 @@ class ParseEngine:
         "_table_allowed_children",
         "_tag_actions",
         "_template_modes",
+        "_text_chunks",
         "_track_node_locations",
         "_track_tag_spans",
         "_url_policy",
@@ -1366,6 +1374,7 @@ class ParseEngine:
         self._nodes_to_drop: list[Element] = []
         self._nodes_to_unwrap: list[Element] = []
         self._template_modes: list[str] = []
+        self._text_chunks: dict[Text, _TextChunks] = {}
         self._stack: _CountingStack
 
     @property
@@ -1727,6 +1736,9 @@ class ParseEngine:
             self._stack = _CountingStack([doc, html_el, body])
 
         self._parse_range(0, self._length)
+        for node, chunks in self._text_chunks.items():
+            node.data = "".join(chunks.parts)
+        self._text_chunks.clear()
         if self._eof_drop_mode or self._frameset_seen:
             self._finish_document_shell()
         if self._has_selectedcontent:
@@ -1739,10 +1751,47 @@ class ParseEngine:
             self._finish_fragment_context()
         return self._doc
 
+    def _text_data(self, node: Text) -> str:
+        chunks = self._text_chunks.pop(node, None)
+        if chunks is not None:
+            node.data = "".join(chunks.parts)
+        return node.data or ""
+
+    def _text_length(self, node: Text) -> int:
+        chunks = self._text_chunks.get(node)
+        return chunks.length if chunks is not None else len(node.data or "")
+
+    def _text_has_nonspace_after(self, node: Text, offset: int) -> bool:
+        chunks = self._text_chunks.get(node)
+        if chunks is None:
+            return bool((node.data or "")[offset:].strip(_SPACE))
+        remaining = chunks.length - offset
+        for part in reversed(chunks.parts):
+            if remaining <= 0:
+                break
+            if part[-remaining:].strip(_SPACE):
+                return True
+            remaining -= len(part)
+        return False
+
+    def _extend_text(self, node: Text, text: str) -> None:
+        data = node.data or ""
+        if len(data) < _TEXT_MERGE_THRESHOLD:
+            node.data = data + text
+            return
+        # Keep the first nonempty part on the node for presence checks. Join
+        # buffered parts when the parser needs the contents or returns the DOM.
+        chunks = self._text_chunks.get(node)
+        if chunks is None:
+            self._text_chunks[node] = _TextChunks([data, text], len(data) + len(text))
+        else:
+            chunks.parts.append(text)
+            chunks.length += len(text)
+
     def _append(self, parent: Node, node: Node | Text) -> None:
         children: list[Any] = parent.children  # type: ignore[assignment]
         if type(node) is Text and children and type(children[-1]) is Text:
-            children[-1].data = (children[-1].data or "") + (node.data or "")
+            self._extend_text(children[-1], self._text_data(node))
             return
         children.append(node)
         node.parent = parent
@@ -2096,7 +2145,7 @@ class ParseEngine:
                     if text:
                         children: list[Any] = parent.children  # type: ignore[assignment]
                         if children and type(children[-1]) is Text:
-                            children[-1].data = (children[-1].data or "") + text
+                            self._extend_text(children[-1], text)
                         else:
                             node = Text(text)
                             children.append(node)
@@ -2474,7 +2523,7 @@ class ParseEngine:
             if foster is None:
                 children: list[Any] = parent.children  # type: ignore[assignment]
                 if children and type(children[-1]) is Text:
-                    children[-1].data = (children[-1].data or "") + text
+                    self._extend_text(children[-1], text)
                 else:
                     node = self._new_text(text, source_pos) if self._track_node_locations else Text(text)
                     children.append(node)
@@ -3609,12 +3658,18 @@ class ParseEngine:
                     or _SERIALIZABLE_ATTR_NAME_RE.fullmatch(key) is not None
                     or ("\ufffd" in key and _SERIALIZABLE_ATTR_NAME_RE.fullmatch(key) is not None)
                 }
-            if in_foreign_context and name in {"head", "body"}:
-                self._namespace_for_raw_start(name, attrs)
-                if name == "body" and isinstance(self._body, Element):
-                    for attr_name, attr_value in attrs.items():
-                        self._body.attrs.setdefault(attr_name, attr_value)
-                return pos
+        if in_foreign_context and name in {"head", "body"}:
+            # Both break out of foreign content, and "in body" never inserts
+            # them: a head start tag is ignored, and a body start tag only adds
+            # its attributes to the body and sets frameset-ok to "not ok".
+            self._namespace_for_raw_start(name, attrs)
+            if name == "body" and not self._fragment and not self._template_modes and isinstance(self._body, Element):
+                if not raw_mode:
+                    attrs = self._sanitize_parsed_attrs(action, attrs) if action is not None and action.allowed else {}
+                for attr_name, attr_value in attrs.items():
+                    self._body.attrs.setdefault(attr_name, attr_value)
+                self._body_explicit = True
+            return pos
         tag_end = pos
         allowed = raw_mode or (action is not None and action.allowed)
         in_template_content = bool(self._template_modes)
@@ -4415,13 +4470,13 @@ class ParseEngine:
         children: list[Any] = parent.children  # type: ignore[assignment]
         if type(node) is Text:
             if position > 0 and type(children[position - 1]) is Text:
-                children[position - 1].data = (children[position - 1].data or "") + (node.data or "")
+                self._extend_text(children[position - 1], self._text_data(node))
                 return
             if (
                 position < len(children) and type(children[position]) is Text
             ):  # pragma: no branch - opposite edge requires invalid parser state
-                children[position].data = (node.data or "") + (
-                    children[position].data or ""
+                children[position].data = self._text_data(node) + self._text_data(
+                    children[position]
                 )  # pragma: no cover - unreachable after parser-state guards
                 return  # pragma: no cover - unreachable after parser-state guards
         children.insert(position, node)
@@ -5347,11 +5402,11 @@ class ParseEngine:
         if children and type(children[-1]) is Text:
             previous = children[-1]
             prefix = self._frameset_text_prefixes.get(previous, 0)
-            if parent is not self._head and (previous.data or "")[prefix:].strip(_SPACE):
+            if parent is not self._head and self._text_has_nonspace_after(previous, prefix):
                 self._frameset_blocked = True
         self._append(parent, self._new_text(text, text_start))
         projected = cast("Text", children[-1])
-        self._frameset_text_prefixes[projected] = len(projected.data or "")
+        self._frameset_text_prefixes[projected] = self._text_length(projected)
         return pos
 
     def _parse_rcdata_element(
@@ -6665,7 +6720,7 @@ class ParseEngine:
             for child in children:
                 if type(child) is Text:
                     prefix = 0 if self._fragment else self._frameset_text_prefixes.get(child, 0)
-                    if (child.data or "")[prefix:].strip(_SPACE):
+                    if self._text_has_nonspace_after(child, prefix):
                         return False
                     continue
                 namespace = getattr(child, "namespace", None)
@@ -6699,7 +6754,7 @@ class ParseEngine:
                 continue
             for child in children:
                 if type(child) is Text:
-                    if (child.data or "").strip(_SPACE + "\ufffd"):
+                    if self._text_data(child).strip(_SPACE + "\ufffd"):
                         return False
                     continue
                 pending.append(child)

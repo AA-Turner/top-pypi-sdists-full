@@ -78,7 +78,17 @@ class UrlCleaning:
     query_deny: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        """Reject a non-ISO-639-1 language and the contradiction of two query allowlists at once."""
+        """
+        Reject a str given for a list of parameter names, a non-ISO-639-1 language, and two query allowlists at once.
+
+        :raises TypeError: if ``query_allow`` or ``query_deny`` is a str or bytes rather than a collection of names.
+        :raises ValueError: if the language is not an ISO 639-1 code, or ``strict`` comes with ``query_allow``.
+        """
+        for field, names in (("query_allow", self.query_allow), ("query_deny", self.query_deny)):
+            # a str is iterable, so query_deny="id" would otherwise drop the parameters i and d
+            if isinstance(names, (str, bytes, bytearray)):
+                msg = f"{field} must be a collection of str, not {type(names).__name__}"
+                raise TypeError(msg)
         if self.language is not None and self.language not in _ISO_639_1:
             msg = f"language must be an ISO 639-1 code, got {self.language!r}"
             raise ValueError(msg)
@@ -173,11 +183,9 @@ def normalize_url(url: str, options: UrlCleaning | None = None, /) -> str:
     form. For special schemes, a host after the scheme is recognized even when the input omits the authority slashes; a
     hostless ``file:`` path is serialized with an empty authority.
 
-    A Unicode host longer than 16384 code points, or holding a code point UTS #46 disallows in a domain (a C1
-    control, a noncharacter), keeps its lowercased Unicode form instead of punycode. The cap applies to the host both
-    as given and after the UTS #46 mapping and NFC, since one code point can map to as many as 18. The WHATWG standard
-    leaves overlong labels undefined (`whatwg/url#824 <https://github.com/whatwg/url/issues/824>`_), and DNS caps a
-    domain at 253 octets, far below the cap.
+    The IDNA input limit is 16,384 code points after removing characters UTS #46 ignores. The same limit
+    applies after mapping and Unicode normalization (NFC). A host with a disallowed code point such as a C1
+    control or a noncharacter keeps its lowercased Unicode form.
 
     :param url: an absolute or relative URL; a relative one keeps its shape, only its components are normalized.
     :param options: the cleaning options; defaults to :class:`UrlCleaning` (drop trackers, keep slash and fragment).
@@ -185,7 +193,7 @@ def normalize_url(url: str, options: UrlCleaning | None = None, /) -> str:
     :raises TypeError: if ``url`` is not a ``str``.
     :raises ValueError: if the URL cannot be split into components (e.g. an unclosed IPv6 bracket) or carries a
         forbidden or empty domain after host decoding or IDNA mapping, or a character that cannot be percent-encoded
-        (a lone surrogate).
+        (a lone surrogate), or if the host exceeds the IDNA input limit.
     """
     active = options or _DEFAULT
     return url_normalize(

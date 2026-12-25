@@ -70,11 +70,7 @@ def kernel_names(source: str) -> tuple[str, ...]:
 
 
 def source_digest(cu_path: str = _SPARSE_TOPK_CU) -> str:
-    """Digest of the module's source, every header it includes and its kernel list.
-
-    A cache keyed by module name alone (a boot pack, a census preload) holds one build per name: a
-    hand-bumped version suffix left the name unchanged when a kernel was added, and such a cache
-    served the older fatbin without it."""
+    """Hash the module source, included headers and kernel list for cache lookup."""
     with open(cu_path, encoding="utf-8") as fh:
         source = fh.read()
     from tkv.kernels import _jit_publish as publish
@@ -219,8 +215,12 @@ def tq_sparse_index_key_store(
     *,
     rot: int,
     rope_bf16: bool,
+    eps_bits: int | None = None,
     threads: int = DEFAULT_THREADS,
 ) -> None:
     """Launch the int8 index-key store (:func:`tkv.runtime.sparse_index.store_index_keys`)."""
     mod = _get_sparse_topk_module(threads=threads)
-    mod.tq_sparse_index_key_store(list(tensors), [int(rot), int(rope_bf16)])
+    ints = [int(rot), int(rope_bf16)]
+    if eps_bits is not None:
+        ints.append(int(eps_bits))
+    mod.tq_sparse_index_key_store(list(tensors), ints)

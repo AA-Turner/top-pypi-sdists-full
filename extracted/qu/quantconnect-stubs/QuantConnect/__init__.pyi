@@ -7114,7 +7114,7 @@ class Extensions(System.Object):
     @overload
     def smart_rounding(input: typing.Optional[float]) -> typing.Optional[float]:
         """
-        Provides global smart rounding, numbers larger than 1000 will round to 4 decimal places,
+        Provides global smart rounding, numbers with an absolute value larger than 1000 will round to 4 decimal places,
         while numbers smaller will round to 7 significant digits
         """
         ...
@@ -7123,7 +7123,7 @@ class Extensions(System.Object):
     @overload
     def smart_rounding(input: float) -> float:
         """
-        Provides global smart rounding, numbers larger than 1000 will round to 4 decimal places,
+        Provides global smart rounding, numbers with an absolute value larger than 1000 will round to 4 decimal places,
         while numbers smaller will round to 7 significant digits
         """
         ...

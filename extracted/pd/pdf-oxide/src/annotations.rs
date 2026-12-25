@@ -651,8 +651,22 @@ impl PdfDocument {
             Some(dict) => match dict.get("Annots") {
                 Some(Object::Array(arr)) => arr.clone(),
                 Some(Object::Reference(annot_ref)) => {
-                    // Annotations can be indirect
-                    match self.load_object(*annot_ref)? {
+                    // Annotations can be indirect. A reference to an object
+                    // the file does not hold is null (§7.3.10), and /Annots
+                    // is optional, so the page still has its content.
+                    let loaded = match self.load_object(*annot_ref) {
+                        Err(_) if self.names_no_object(*annot_ref) => {
+                            skipped(format!(
+                                "page {page_index}: /Annots {annot_ref} is not in the file; \
+                                 no annotations read"
+                            ));
+                            return Ok(Vec::new());
+                        },
+                        // One that is there and cannot be read may hold
+                        // annotations: a redaction must not pass over them.
+                        loaded => loaded?,
+                    };
+                    match loaded {
                         Object::Array(arr) => arr,
                         Object::Null => return Ok(Vec::new()),
                         other => {
@@ -2205,17 +2219,16 @@ impl PdfDocument {
             },
             "Sound" => {
                 let load = |o: &Object| self.load_one_level(o);
-                let number = |key: &str, default: f64| match dict.get(key).and_then(&load) {
+                let number = |key: &str, default: f64| match dict.get(key).and_then(load) {
                     Some(Object::Integer(i)) => i as f64,
                     Some(Object::Real(r)) => r,
                     _ => default,
                 };
-                let flag = |key: &str| {
-                    matches!(dict.get(key).and_then(&load), Some(Object::Boolean(true)))
-                };
+                let flag =
+                    |key: &str| matches!(dict.get(key).and_then(load), Some(Object::Boolean(true)));
                 Ok(LinkAction::Sound {
                     sound: dict.get("Sound").and_then(|s| s.as_reference()),
-                    params: dict.get("Sound").and_then(&load).and_then(|s| {
+                    params: dict.get("Sound").and_then(load).and_then(|s| {
                         s.as_dict()
                             .map(|d| crate::multimedia::sound_params(d, &load))
                     }),
@@ -2246,13 +2259,13 @@ impl PdfDocument {
                     )
                     .map(Box::new),
                     annotation: dict.get("Annotation").and_then(|a| a.as_reference()),
-                    title: match dict.get("T").and_then(&load) {
+                    title: match dict.get("T").and_then(load) {
                         Some(Object::String(s)) => Some(crate::text_string::decode_text_string(&s)),
                         _ => None,
                     },
                     operation: dict
                         .get("Operation")
-                        .and_then(&load)
+                        .and_then(load)
                         .and_then(|o| o.as_name().map(str::to_string))
                         .unwrap_or_else(|| "Play".to_string()),
                 })

@@ -311,6 +311,80 @@ class FuncTextWriter(System.IO.TextWriter):
         ...
 
 
+class JsonRoundingConverter:
+    """
+    Helper JsonConverter that will round decimal and double types,
+    to FRACTIONAL_DIGITS fractional digits
+    """
+
+    FRACTIONAL_DIGITS: int = 4
+    """The number of fractional digits to round to"""
+
+    @property
+    def can_read(self) -> bool:
+        """
+        Will always return false.
+        Gets a value indicating whether this Newtonsoft.Json.JsonConverter can read JSON.
+        """
+        ...
+
+    def can_convert(self, object_type: typing.Type) -> bool:
+        """
+        Determines whether this instance can convert the specified object type.
+        
+        :param object_type: Type of the object.
+        :returns: True if this instance can convert the specified object type.
+        """
+        ...
+
+    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
+        """
+        Not implemented, will throw NotImplementedException
+        
+        :param reader: The Newtonsoft.Json.JsonReader to read from.
+        :param object_type: Type of the object.
+        :param existing_value: The existing value of object being read.
+        :param serializer: The calling serializer.
+        """
+        ...
+
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """
+        Writes the JSON representation of the object.
+        
+        :param writer: The Newtonsoft.Json.JsonWriter to write to.
+        :param value: The value.
+        :param serializer: The calling serializer.
+        """
+        ...
+
+
+class JsonSmartRoundingConverter(QuantConnect.Util.JsonRoundingConverter):
+    """
+    Helper JsonConverter that will round decimal types using Extensions.smart_rounding(decimal),
+    so that small amounts, like the profit of an account in BTC, aren't lost
+    """
+
+    def can_convert(self, object_type: typing.Type) -> bool:
+        """
+        Determines whether this instance can convert the specified object type.
+        
+        :param object_type: Type of the object.
+        :returns: True if this instance can convert the specified object type.
+        """
+        ...
+
+    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
+        """
+        Writes the JSON representation of the object.
+        
+        :param writer: The Newtonsoft.Json.JsonWriter to write to.
+        :param value: The value.
+        :param serializer: The calling serializer.
+        """
+        ...
+
+
 class _Typed_EnumeratorExtensions_Where(typing.Generic[QuantConnect_Util_EnumeratorExtensions_Where_T]):
     """"""
 
@@ -2603,54 +2677,6 @@ class SingleValueListConverter(typing.Generic[QuantConnect_Util_SingleValueListC
         """
         Writes the JSON representation of the object. If the instance is not a list then it will
         be wrapped in a list
-        
-        :param writer: The Newtonsoft.Json.JsonWriter to write to.
-        :param value: The value.
-        :param serializer: The calling serializer.
-        """
-        ...
-
-
-class JsonRoundingConverter:
-    """
-    Helper JsonConverter that will round decimal and double types,
-    to FRACTIONAL_DIGITS fractional digits
-    """
-
-    FRACTIONAL_DIGITS: int = 4
-    """The number of fractional digits to round to"""
-
-    @property
-    def can_read(self) -> bool:
-        """
-        Will always return false.
-        Gets a value indicating whether this Newtonsoft.Json.JsonConverter can read JSON.
-        """
-        ...
-
-    def can_convert(self, object_type: typing.Type) -> bool:
-        """
-        Determines whether this instance can convert the specified object type.
-        
-        :param object_type: Type of the object.
-        :returns: True if this instance can convert the specified object type.
-        """
-        ...
-
-    def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
-        """
-        Not implemented, will throw NotImplementedException
-        
-        :param reader: The Newtonsoft.Json.JsonReader to read from.
-        :param object_type: Type of the object.
-        :param existing_value: The existing value of object being read.
-        :param serializer: The calling serializer.
-        """
-        ...
-
-    def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
-        """
-        Writes the JSON representation of the object.
         
         :param writer: The Newtonsoft.Json.JsonWriter to write to.
         :param value: The value.

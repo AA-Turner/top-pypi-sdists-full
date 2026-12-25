@@ -21,6 +21,7 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Net
 import System.Threading
 
 QuantConnect_Lean_Engine_DataFeeds_UpdateData_T = typing.TypeVar("QuantConnect_Lean_Engine_DataFeeds_UpdateData_T")
@@ -151,6 +152,15 @@ class LiveOptionChainProvider(QuantConnect.Lean.Engine.DataFeeds.BacktestingOpti
         Providing the option allows targeting an option ticker different than the default e.g. SPXW
         :param date: The date to ask for the option contract list for
         :returns: Option chain.
+        """
+        ...
+
+    def try_download(self, url: str, content: typing.Optional[str], status_code: typing.Optional[typing.Optional[System.Net.HttpStatusCode]]) -> typing.Tuple[bool, str, typing.Optional[System.Net.HttpStatusCode]]:
+        """
+        Tries to download the content of the given url, overridable for testing
+        
+        
+        This Class is protected.
         """
         ...
 

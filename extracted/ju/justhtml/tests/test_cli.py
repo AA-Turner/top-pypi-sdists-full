@@ -2,7 +2,9 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO, TextIOWrapper
-from tempfile import NamedTemporaryFile
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from unittest.mock import patch
 
 import justhtml.__main__ as cli
 
@@ -131,6 +133,21 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(out, "hi\nHello world\n")
         self.assertEqual(err, "")
 
+    def test_safe_defaults_across_output_formats(self):
+        source = (
+            '<p style="color:red" onclick="x">Hello <a href="https://example.test/">reader</a></p>'
+            "<script>hidden</script>"
+        )
+        expected = {
+            "html": '<p>Hello <a href="https://example.test/">reader</a></p>',
+            "markdown": "Hello [reader](https://example.test/)",
+            "text": "Hello reader",
+        }
+        for output_format, value in expected.items():
+            with self.subTest(output_format=output_format):
+                result = self._run_cli(["-", "--fragment", "--format", output_format], stdin_text=source)
+                assert result == (0, value + "\n", "")
+
     def test_format_text_sanitizes_by_default(self):
         html = "<p>Hello<script>alert(1)</script>World</p>"
         code, out, err = self._run_cli(["-", "--format", "text"], stdin_text=html)
@@ -186,6 +203,35 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertNotEqual(err, "")
+
+    def test_empty_options_and_ambiguous_safety_flags_do_not_emit_content(self):
+        for options in (["--selector", ""], ["--output", ""], ["--uns"], ["--unsafe", "--allow-tags", "p"]):
+            with self.subTest(options=options):
+                code, out, err = self._run_cli(["-", *options], stdin_text="<p>sample</p>")
+                assert code == 2
+                assert not out
+                assert err and "sample" not in err
+
+    def test_file_errors_are_reported_without_tracebacks(self):
+        with TemporaryDirectory() as directory:
+            for args in ([str(Path(directory) / "missing")], ["-", "--output", directory]):
+                with self.subTest(args=args):
+                    code, out, err = self._run_cli(args, stdin_text="sample")
+                    assert code == 1
+                    assert not out
+                    assert "justhtml: cannot" in err
+                    assert "Traceback" not in err
+
+    def test_output_is_preserved_when_serialization_fails(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "output"
+            path.write_text("original", encoding="utf-8")
+            with (
+                patch("justhtml.dom.Node.to_html", side_effect=ValueError("serialization failed")),
+                self.assertRaises(ValueError),
+            ):
+                self._run_cli(["-", "--output", str(path)], stdin_text="sample")
+            assert path.read_text(encoding="utf-8") == "original"
 
     def test_file_input_path(self):
         html = "<p>Hello</p>"

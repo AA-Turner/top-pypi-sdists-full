@@ -841,9 +841,11 @@ sampled_review_rate_bps = 500
 [[correctness_floor]]
 suite_id = "__SUITE_ID__"
 
-# What a proposed change may edit. A person approves every change.
+# This requests edits across the whole implementation. The host checks the boundary.
+# If a tool asks a person for approval on every call, add a [[mandatory_controls]]
+# entry with tool_name set to its registered name. You can keep the scope below.
 [mutable_surfaces]
-body_paths = ["prompts"]
+scope = "whole_agent"
 """
 
 _SERVE_AUTH = f"""# `cayu serve` requires {OPERATOR_USERNAME_VARIABLE} and {OPERATOR_PASSWORD_VARIABLE}
@@ -942,6 +944,9 @@ required.
 Run `uv run --no-sync cayu guide evals-first` for the shortest suite, baseline,
 and comparison workflow. Add `cayu guide evals-ai-quality` only after explicitly
 choosing judge provider, model, privacy, and same-model policy.
+If your agent finishes by calling a tool, see
+`uv run --no-sync cayu guide evals-production#portable-trials` to generate
+a separate evaluation adapter and test its recording of that answer.
 Never mount it with unauthenticated open access on a public listener;
 client-IP checks are not authentication. Public or deployed Developer
 dashboard access requires an authenticated access policy.
@@ -1095,7 +1100,7 @@ that keeps that record instead.
 | The current date or time, in a timezone | The agent already has `current_time`; your own tools call `ctx.now()`, which follows the app's clock in tests. Do not call `datetime.now()` in a tool or put the date in the prompt. | `cayu guide tool-effects#the-current-time` |
 | Reading a web page | `cayu.tools.WebFetchTool`: public HTTPS only, each redirect hop admitted, a bounded result, HTML turned into text and marked untrusted. Pass a `WebFetchHttpTransport` to change how it fetches. Do not put an HTTP client in a tool of your own. | `cayu guide tool-effects` |
 | Posting to GitHub once (a comment, an issue), with a dry run | `comment_once` and `file_issue_once` from `cayu.connectors.github` look for a hidden `Marker` before they write. GitHub lists a new write a few seconds late, so keep the comment id or issue number a call returns and pass it as `known=` when another process may retry at once. `GitHubClient.read_only_view()` refuses writes for a dry run and lists them in `refused`. Do not keep sent flags, scan comments by hand, or branch around each write. | `cayu guide durable-service-tools` |
-| A side effect that must happen once even if the worker dies (a message, a payment, any outside call) | `task_steps(step_store, task).act_once(step, act, reconcile=...)` from `cayu.tasks` claims the step before the effect and asks `reconcile` after a lost worker; for a model run, `run_once(app, RunRequest(session_id=...))` from `cayu.sessions` with a session id built from the task, not a random one. Do not add status rows or resume flags. | `cayu guide lost-worker` |
+| A side effect that must happen once even if the worker dies (a message, a payment, any outside call) | `task_steps(step_store, task).act_once(step, act, reconcile=...)` from `cayu.tasks` claims the step before the effect and asks `reconcile` after a lost worker; for one of the agent's tools, called by your code, `app.run_tool_call_once(agent, tool, arguments, session_id=...)`; for a model run, `run_once(app, RunRequest(session_id=...))` from `cayu.sessions` with a session id built from the task, not a random one. Do not add status rows or resume flags. | `cayu guide lost-worker` |
 | A web UI that shows progress or live results | `mount_cayu(...)` and `connect()` from the served `client.js`. Do not poll on a fixed timer. | `cayu guide app-ui` |
 | Work that runs in the background or later | `TaskStore`, dispatcher and worker, run as a `[tool.cayu.workers]` entry (`cayu worker NAME`), not only inside the web server | `cayu guide references#background-work` |
 | Reminders, chasing, or expiry ("remind after 24 hours", "expire after a week") | A one-shot task with `available_at` and `TaskSchedulePolicy`, run by `run_task_worker`. Do not write a polling loop over timestamps. | `cayu guide long-running#timers` |

@@ -61,6 +61,8 @@ static PyObject *node_copy_impl(PyObject *self) {
         return PyErr_NoMemory(); /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     th_tree_set_xml(tree, th_tree_is_xml(tree_of(self)));
+    /* noscript content is raw text under the scripting flag, so a copy reads and reparses it as its source does */
+    th_tree_set_scripting(tree, th_tree_scripting(tree_of(self)));
     NodeObject *source = (NodeObject *)self;
     if (source->node->type == TH_NODE_DOCUMENT) {
         /* the document mode decides quirks-mode selector matching, so a copied document keeps it */
@@ -191,8 +193,9 @@ TH_NODE_API(static, int, node_set_data, (PyObject * self, PyObject *value, void 
     }
     int rc;
     Py_BEGIN_CRITICAL_SECTION(((NodeObject *)self)->handle);
+    handle_css_data_edit((HandleObject *)((NodeObject *)self)->handle, ((NodeObject *)self)->node, points, len);
     rc = th_node_set_data(tree_of(self), ((NodeObject *)self)->node, points, len);
-    handle_clear_css_edit((HandleObject *)((NodeObject *)self)->handle, NULL, &((NodeObject *)self)->node, 1);
+    Py_CLEAR(((HandleObject *)((NodeObject *)self)->handle)->article_meta);
     Py_END_CRITICAL_SECTION();
     PyMem_Free(points);
     return rc < 0 ? -1 : 0; /* GCOVR_EXCL_BR_LINE: th_node_set_data only fails on OOM */

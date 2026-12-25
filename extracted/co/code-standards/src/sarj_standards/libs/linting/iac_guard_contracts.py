@@ -16,7 +16,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] -- immutable Git
 import tomllib
 from typing import TYPE_CHECKING
 
-from sarj_standards.libs.adoption.manifest import as_table, load, terraform_guard_contract_option
+from sarj_standards.libs.adoption.manifest import MANIFEST_NAME, as_table, load, terraform_guard_contract_option
 from sarj_standards.libs.json_boundary import parse_unique_json
 from sarj_standards.libs.staged_git import isolated_environment, staged_environment
 from sarj_standards.libs.typed_containers import is_object_list, is_object_mapping
@@ -31,7 +31,9 @@ if TYPE_CHECKING:
 
 CONTRACT_PATH = ".sarj-terraform-guards.json"
 _OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_BLOB_HEADER = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}) blob ([0-9]+)\n")
 _LIMIT = 500_000
+_SHOWN_OID = 12
 _MAX_RELOCATIONS = 8
 _MAX_HISTORY = 500
 _WORKTREE = "worktree"
@@ -42,6 +44,22 @@ _PARSE_CACHE_SIZE = 128
 
 type _Sources = Callable[[str], Mapping[str, str]]
 type _ParseContracts = Callable[[str, str], tuple[GuardContract, ...]]
+
+
+class UnprovenGuardsError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Introduction:
+    commit: str
+    parents: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ConfiguredManifest:
+    introductions: tuple[_Introduction, ...]
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +80,7 @@ class CoreIAC:
         self.staged = staged
         self.environment = staged_environment(self.root) if staged else isolated_environment()
         self._readers: dict[str, _Sources] = {}
+        self._fetched: dict[str, str] = {}
 
     def initialize(self, paths: Sequence[str], *, original_revision: str) -> str:
         self._revision(original_revision)
@@ -81,9 +100,9 @@ class CoreIAC:
         active = self._configured_manifest()
         if active is None:
             return None
-        introductions, current = active
+        introductions, current = active.introductions, active.source
+        paths = self._fetch_proof(introductions, current)
         self._check_staged_manifest(current)
-        paths = self._manifest_paths(current)
         originals = self._original_sources(introductions, current, paths)
         sources = originals.by_path
         from sarj_iac_lint.guard_contracts import contracts_for_source  # ruff: ignore[import-outside-top-level] -- load only for configured guard contract analysis.
@@ -126,12 +145,30 @@ class CoreIAC:
         for entry in gone:
             if entry.path not in deleted or (entry.path in final and entry not in parse(entry.path, final[entry.path])):
                 continue
-            if (target := follow(entry)) is None or not relocated(target):
+            target = follow(entry)
+            if not (self._retired_after_move(entry, parse) if target is None else relocated(target)):
                 message = f"guarded file is missing: {entry.path}; merge the removal of its guards before deleting it"
                 raise ValueError(message)
         return GuardContracts(self.root, found & recorded, relocated)
 
-    def _configured_manifest(self) -> tuple[tuple[str, ...], str] | None:
+    def _fetch_proof(self, introductions: Sequence[_Introduction], current: str) -> tuple[str, ...]:
+        paths = self._manifest_paths(current)
+        staged = (CONTRACT_PATH, MANIFEST_NAME, *(path for path in paths if self._exists(path))) if self.staged else ()
+        self._fetched = self._fetch(
+            (
+                *(f"{introduced.commit}:{CONTRACT_PATH}" for introduced in introductions),
+                *(f":{path}" for path in staged),
+                *(
+                    f"{introduced.parents[0]}:{path}"
+                    for introduced in introductions
+                    if introduced.parents
+                    for path in paths
+                ),
+            )
+        )
+        return paths
+
+    def _configured_manifest(self) -> _ConfiguredManifest | None:
         manifest = load(self.root)
         option = None if manifest is None else manifest.terraform_guard_contracts
         exists = (self.root / CONTRACT_PATH).exists()
@@ -143,33 +180,53 @@ class CoreIAC:
         if option != CONTRACT_PATH:
             message = "existing guard contracts require their SARJ222 rule option"
             raise ValueError(message)
-        return introductions, self._read_file(CONTRACT_PATH)
+        return _ConfiguredManifest(introductions, self._read_file(CONTRACT_PATH))
 
     def _check_staged_manifest(self, current: str) -> None:
         if not self.staged:
             return
-        if self._git("show", f":{CONTRACT_PATH}") != current:
+        manifest, configuration = self._blobs([f":{CONTRACT_PATH}", f":{MANIFEST_NAME}"])
+        if manifest != current:
             message = "staged guard contract manifest differs from analyzed worktree"
             raise ValueError(message)
-        staged_config: object = tomllib.loads(self._git("show", ":.sarj-standards.toml"))
+        staged_config: object = tomllib.loads(configuration)
         if terraform_guard_contract_option(as_table(staged_config)) != CONTRACT_PATH:
             message = "staged SARJ222 rule option is missing or malformed"
             raise ValueError(message)
 
-    def _original_revision(self, introductions: tuple[str, ...], current: str) -> str:
+    def _original_revision(
+        self, introductions: tuple[_Introduction, ...], current: str, *, promoted: bool = False
+    ) -> str:
         if len(introductions) > 1:
             message = "guard contract manifest was removed and reintroduced"
             raise ValueError(message)
         if not introductions:
             return self._git("rev-parse", "--verify", "HEAD").strip()
         introduced = introductions[0]
-        if self._git("show", f"{introduced}:{CONTRACT_PATH}") != current:
-            message = "immutable guard contract manifest was changed"
+        if self._blobs([f"{introduced.commit}:{CONTRACT_PATH}"]) != (current,):
+            if promoted:
+                message = "immutable guard contract manifest was changed on the merged branch after it was added there"
+                raise ValueError(message)
+            message = (
+                f"immutable guard contract manifest was changed: {CONTRACT_PATH} is a fixed record and stays as it was "
+                "added, also when you remove a guard it lists. Restore it, then run the same command again: "
+                f"git restore --source={introduced.commit[:_SHOWN_OID]} --staged --worktree -- ':(top){CONTRACT_PATH}'"
+            )
             raise ValueError(message)
-        return self._git("rev-parse", "--verify", f"{introduced}^1").strip()
+        if not introduced.parents:
+            message = "guard contract manifest has no immutable original revision"
+            raise ValueError(message)
+        return introduced.parents[0]
 
-    def _original_sources(self, introductions: tuple[str, ...], current: str, paths: Sequence[str]) -> _OriginalSources:
-        revision = self._original_revision(introductions, current)
+    def _original_sources(
+        self,
+        introductions: tuple[_Introduction, ...],
+        current: str,
+        paths: Sequence[str],
+        *,
+        promoted: bool = False,
+    ) -> _OriginalSources:
+        revision = self._original_revision(introductions, current, promoted=promoted)
         modes = self._tree_modes(revision, paths)
         sources = {path: _OriginalSource(revision, modes[path]) for path in paths if path in modes}
         missing = tuple(path for path in paths if path not in sources)
@@ -179,15 +236,14 @@ class CoreIAC:
             message = "guard original must be a regular immutable Git blob"
             raise ValueError(message)
         imported = self._imported_contract_source(introductions[0], current)
-        sources.update(self._original_sources(self._introductions(imported), current, missing).by_path)
+        sources.update(self._original_sources(self._introductions(imported), current, missing, promoted=True).by_path)
         return _OriginalSources(revision, sources)
 
-    def _imported_contract_source(self, introduced: str, current: str) -> str:
-        parents = self._git("show", "--no-patch", "--format=%P", introduced).split()
-        if len(parents) != _PROMOTION_PARENT_COUNT:
+    def _imported_contract_source(self, introduced: _Introduction, current: str) -> str:
+        if len(introduced.parents) != _PROMOTION_PARENT_COUNT:
             message = "missing guard originals require a two-parent contract promotion"
             raise ValueError(message)
-        source = parents[1]
+        source = introduced.parents[1]
         mode = self._git("ls-tree", source, "--", CONTRACT_PATH).split(maxsplit=1)
         if not mode or mode[0] != "100644" or self._git("show", f"{source}:{CONTRACT_PATH}") != current:
             message = "promoted guard contract differs from its immutable source"
@@ -327,27 +383,48 @@ class CoreIAC:
         return candidate.exists() or candidate.is_symlink()
 
     def _follow_relocations(self, entry: GuardContract) -> GuardContract | None:
+        for candidates in (self._other_file_of_module, self._relocations):
+            try:
+                if (found := next((target for target in candidates(entry) if self._present(target)), None)) is not None:
+                    return found
+            except ValueError, TypeError, OSError, subprocess.SubprocessError, UnicodeDecodeError:
+                continue
+        return None
+
+    def _other_file_of_module(self, entry: GuardContract) -> Iterator[GuardContract]:
+        from sarj_iac_lint.guard_contracts import contract_in_other_file  # ruff: ignore[import-outside-top-level] -- load only for selected IaC contract analysis.
+
+        target = contract_in_other_file(entry, self._reader(_WORKTREE)(posixpath.dirname(entry.path)))
+        if target is not None:
+            yield target
+
+    def _retired_after_move(self, entry: GuardContract, parse: _ParseContracts) -> bool:
+        moves = tuple(self._relocations(entry))
+        if not moves or len(moves) == _MAX_RELOCATIONS:
+            return False
+        last = moves[-1]
+        if self._exists(last.path):
+            return last not in parse(last.path, self._read_file(last.path))
+        final = self._sources_before_deletion([last.path])
+        return last.path in final and last not in parse(last.path, final[last.path])
+
+    def _relocations(self, entry: GuardContract) -> Iterator[GuardContract]:
         from sarj_iac_lint.guard_contracts import relocated_contract  # ruff: ignore[import-outside-top-level] -- load only for selected IaC contract analysis.
 
         seen = {entry}
         current = entry
         for _ in range(_MAX_RELOCATIONS):
-            try:
-                evidence = self._removal_evidence(current)
-                target = (
-                    None
-                    if evidence is None
-                    else relocated_contract(current, evidence.before, evidence.after, evidence.directories)
-                )
-                if target is None or target in seen:
-                    return None
-                if self._present(target):
-                    return target
-            except ValueError, TypeError, OSError, subprocess.SubprocessError, UnicodeDecodeError:
-                return None
+            evidence = self._removal_evidence(current)
+            target = (
+                None
+                if evidence is None
+                else relocated_contract(current, evidence.before, evidence.after, evidence.directories)
+            )
+            if target is None or target in seen:
+                return
+            yield target
             seen.add(target)
             current = target
-        return None
 
     def _removal_evidence(self, entry: GuardContract) -> _Evidence | None:
         if not self._git("rev-parse", "--verify", "--quiet", "HEAD", absent_ok=True):
@@ -405,14 +482,11 @@ class CoreIAC:
         )
 
     def _present(self, contract: GuardContract) -> bool:
-        from sarj_iac_lint.guard_contracts import contracts_for_source  # ruff: ignore[import-outside-top-level] -- load only for selected IaC contract analysis.
+        from sarj_iac_lint.guard_contracts import holds_only_declaration  # ruff: ignore[import-outside-top-level] -- load only for selected IaC contract analysis.
 
         directory = posixpath.dirname(contract.path)
-        for tree in (_WORKTREE, _PENDING) if self.staged else (_WORKTREE,):
-            source = self._reader(tree)(directory).get(contract.path)
-            if source is None or contract not in contracts_for_source(contract.path, source):
-                return False
-        return True
+        trees = (_WORKTREE, _PENDING) if self.staged else (_WORKTREE,)
+        return all(holds_only_declaration(contract, self._reader(tree)(directory)) for tree in trees)
 
     def _reader(self, tree: str) -> _Sources:
         if tree == _PENDING and not self.staged:
@@ -484,16 +558,30 @@ class CoreIAC:
             raise ValueError(message)
         return candidate.read_text(encoding="utf-8")
 
-    def _introductions(self, revision: str = "HEAD") -> tuple[str, ...]:
+    def _introductions(self, revision: str = "HEAD") -> tuple[_Introduction, ...]:
         if not self._git("rev-parse", "--verify", "--quiet", "HEAD", absent_ok=True):
             return ()
-        return tuple(
-            self._git(
-                "log", "--first-parent", "--diff-filter=A", "--format=%H", revision, "--", CONTRACT_PATH
-            ).splitlines()
-        )
+        history = self._git("log", "--first-parent", "--diff-filter=A", "--format=%H %P", revision, "--", CONTRACT_PATH)
+        return tuple(_Introduction(commit, tuple(parents)) for commit, *parents in map(str.split, history.splitlines()))
+
+    def _fetch(self, names: Sequence[str]) -> dict[str, str]:
+        output = self._run(("cat-file", "--batch", "-z"), "".join(f"{name}\0" for name in names).encode()).stdout
+        fetched: dict[str, str] = {}
+        offset = 0
+        for name in names:
+            header = _BLOB_HEADER.match(output, offset)
+            if header is None:
+                break
+            end = header.end() + int(header.group(1))
+            if end - header.end() > _LIMIT or end >= len(output):
+                break
+            fetched[name] = output[header.end() : end].decode("utf-8")
+            offset = end + 1
+        return fetched
 
     def _blobs(self, names: Sequence[str]) -> tuple[str, ...]:
+        if all(name in self._fetched for name in names):
+            return tuple(self._fetched[name] for name in names)
         output = self._run(("cat-file", "--batch", "-z"), "".join(f"{name}\0" for name in names).encode())
         output.check_returncode()
         blobs: list[str] = []

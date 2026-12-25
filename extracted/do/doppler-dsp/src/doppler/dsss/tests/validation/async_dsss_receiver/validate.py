@@ -3,38 +3,44 @@
 Run:  make validate-py VALIDATORS=<this file>   (this report)
       make validate-async-receiver-sweep        (re-run the full sweeps into
                                                  data/, then this)
+      make validate-async-receiver-ber          (re-run the error-rate sweep
+                                                 alone, then this)
       make validate          (regenerates every report)
       make validate-check    (fails if the committed report is stale)
 
-**C measures; Python renders and asserts.** Every number here is one of three
-C harnesses': `async_dsss_receiver_lock.c` (symbol lock through a dropout,
-at the 415.1-B-1 point, `native/tests/dp_s415_test.h`),
-`async_dsss_receiver_ber.c` (the error rate against the BPSK bound, at the
-same point) and `async_dsss_receiver_loss.c` (where that loss goes, stage
-by stage), which still runs at the retired 3.069 Mcps point
-(`native/validation/async_dsss_receiver_common.h`) until it moves. All
-three drive the shipped continuous-DSSS synth (`wfm_synth`) with the
-harness's own data bits, the shipped `awgn` sized from C/N0, the receiver
-in the specification configuration. This file
-parses their CSV blocks, characterises, reviews and asserts the limits
-through the same `Report` every other certified object uses -- the
-`conv` shape.
+**C measures; Python renders and asserts.** Every number here is one of four C
+harnesses': `async_dsss_receiver_lock.c` (symbol lock through a dropout, at the
+415.1-B-1 point, `native/tests/dp_s415_test.h`), `async_dsss_receiver_ber.c`
+(the error rate against the BPSK bound, at the same point) and
+`async_dsss_receiver_loss.c` (where that loss goes, stage by stage), which
+still runs at the retired 3.069 Mcps point
+(`native/validation/async_dsss_receiver_common.h`) until it moves; the fourth,
+`async_dsss_receiver_refine.c`, runs the receiver on noise alone (section 2.4).
+The first three drive the shipped continuous-DSSS synth (`wfm_synth`) with the
+harness's own data bits, the shipped `awgn` sized from C/N0, the receiver in
+the specification configuration. This file parses their CSV blocks,
+characterises, reviews and asserts the limits through the same `Report` every
+other certified object uses -- the `conv` shape.
 
-**Two runs, two roles.** The limits are asserted on each harness's
-regression subset, `--check --emit`, re-run on every push (about 3 s and
-8 s), so the evidence and the gate are one run and cannot disagree. The
-full sweeps are committed and rendered: `data/sweep.txt` -- twenty
-settled dropout draws a carrier at 10 and 4 dB -- in section 2.5,
-`data/ber_sweep.txt` -- the error rate at both carriers, 4 to 7 dB, 200
-errors a point --
-in section 2.6,
-`data/loss_sweep.txt` -- the loss by stage at 5 and 8 dB -- in section 2.7,
-and `data/pullin_windows.txt` -- the errors in the demodulator's timing
-pull-in after each hand-over -- in section 2.8.
-The loss harness asserts its own gates in ctest (`--check`); this report
-renders its sweep and asserts nothing on it. The findings and the executive
-summary quote them, computed from those files, never typed.
-`make validate-async-receiver-sweep` refreshes all three on purpose.
+**Two runs, two roles.** The limits are asserted on each harness's regression
+subset, `--check --emit`, re-run on every push (seconds each), so the
+evidence and the gate are one run and cannot disagree. The full
+sweeps are committed and rendered: `data/sweep.txt` -- twenty settled dropout
+draws a carrier at 10 and 4 dB -- in section 2.5, `data/ber_sweep.txt` -- the
+error rate at both carriers, 4 to 7 dB, 4,000 errors a point -- in section 2.6,
+`data/noise_search.txt` -- three hours of noise through the receiver's own
+search -- in section 2.4, `data/loss_sweep.txt` -- the loss by stage at 5 and 8
+dB -- in section 2.7, and `data/pullin_windows.txt` -- the errors in the
+demodulator's timing pull-in after each hand-over -- in section 2.8, and
+`data/speed_*.json` -- the C benchmark's times, which `make bench-levels`
+records and no sweep refreshes -- in section 2.9. `data/hold.txt` -- one-second
+dropouts at the 4 dB floor -- is section 2.11's, and `make
+validate-async-receiver-hold` alone refreshes it. The loss
+harness asserts its own gates in ctest (`--check`); this report renders its
+sweep and asserts nothing on it. The findings and the executive summary quote
+them, computed from those files, never typed. `make
+validate-async-receiver-sweep` refreshes them all on purpose, and `make
+validate-async-receiver-noise` the noise alone.
 
 **Scope: BPSK.** The receiver accepts m = 2 or 4; the owner scoped this
 certification to BPSK (2026-10-19), and the test library spreads BPSK only,
@@ -51,19 +57,41 @@ gate.
 from __future__ import annotations
 
 import csv
+import json
+import math
+import os
 import statistics
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Union
 
+import numpy as np
+
+from doppler.dsss import Ccsds415Receiver
 from doppler.tests._repo import build_dir, exe, repo_root
-from doppler.tests._validation_common import Report, cli, parse_blocks
+from doppler.tests._validation_common import (
+    Report,
+    cli,
+    parse_blocks,
+    read_capture,
+    run_stamp,
+    wilson,
+)
+from doppler.wfm import Gold
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 SWEEP = DATA / "sweep.txt"
 BER_SWEEP = DATA / "ber_sweep.txt"
+BER_PROVENANCE = DATA / "ber_sweep_provenance.txt"
+#: The error-rate sweep's points at the other certified capture rates, MSa/s.
+#: The harness prints the rate of each row (`fs_msps`).
+BER_RATES = DATA / "ber_rates.txt"
+BER_RATES_PROVENANCE = DATA / "ber_rates_provenance.txt"
+OTHER_FS = ("10", "12")
 LOSS_SWEEP = DATA / "loss_sweep.txt"
 # Where and on what the full sweeps ran: `--sweep` writes it, the report
 # names it, so a regenerated report carries its machine and commit.
@@ -83,12 +111,88 @@ PULLIN_HARNESS = exe(
     build_dir(__file__)
     / "native/validation/validate_async_dsss_receiver_pullin"
 )
+REFINE_HARNESS = exe(
+    build_dir(__file__)
+    / "native/validation/validate_async_dsss_receiver_refine"
+)
+#: Section 2.4's gated run: false seeds given by hand, one after another.
+NOISE_ARGS = ["--check", "--noise-only", "--emit"]
+#: And its other side: a real signal at the 4 dB floor, given by hand.
+SIGNAL_ARGS = ["--check", "--signal-rates", "--emit"]
+#: Section 2.4's committed runs, and the machine and commit they ran on.
+NOISE_DWELLS = 96_000
+NOISE_RATES = DATA / "noise_rates.txt"
+NOISE_SEARCH = DATA / "noise_search.txt"
+#: The fewest tests a carrier at which 1.8 times the pfa would be rejected
+#: with room: the committed run makes about 117,000 (#4042).
+SEARCH_TESTS = 100_000
+SIGNAL_DWELLS = 4_000
+#: The code-only window's share of a frame: DP_CCSDS_415_CODE_ONLY_SYM over
+#: DP_CCSDS_415_FRAME_SYM.
+CODE_ONLY_SHARE = 275 / 1000
+SIGNAL_RATES = DATA / "signal_rates.txt"
+#: What the fine hand-over is designed to miss of real signals:
+#: 1 - ASYNC_DSSS_RX_FINE_P_HO (async_dsss_receiver_core.h). The harness
+#: holds the run to the header's own constant; this only prints it.
+FINE_MISS = 0.01
+#: What the fine check is designed to pass of noise, and the search to
+#: declare a test: the 415.1-B-1 receiver's
+#: pfa (ccsds_415.c). The harness holds the run to the receiver's own.
+FINE_PFA = 1e-3
+#: The fine estimate on the search's own hits (#4006), and the
+#: machine, commit and dwells a cell of the run.
+HITS = DATA / "refine_hits.txt"
+HITS_PROVENANCE = DATA / "refine_hits_provenance.txt"
+HITS_DWELLS = 2_000
+#: The cells that inform and do not decide: weaker, or seeds given by hand.
+HITS_CHAR_DWELLS = 200
+NOISE_PROVENANCE = DATA / "noise_search_provenance.txt"
+#: Section 2.11's run: one-second dropouts at the 4 dB floor, and the
+#: machine and commit they ran on.
+HOLD = DATA / "hold.txt"
+HOLD_PROVENANCE = DATA / "hold_provenance.txt"
+HOLD_DRAWS = 100
+#: The scenes, a cut this long after the hand-over each: plain, the point's
+#: ramp (11 Hz/s) and the most the chip rate may be off the carrier's ratio
+#: (415.1-B-1 table 4-2, 0.01 chips/s), either sign.
+HOLD_AFTER_S = 5.0
+HOLD_SCENES = [
+    [],
+    ["--ramp", "11"],
+    ["--ramp", "-11"],
+    ["--chip-off", "0.01"],
+    ["--chip-off", "-0.01"],
+]
+#: The harness's `hold` column: what the code loop held.
+HOLD_AID, HOLD_LOOP = 0, 1
+#: The share of dropouts that come back, at least, a carrier at 95%
+#: confidence: the header's claim, over the 500 draws a carrier.
+HOLD_BACK = 0.99
 #: Section 2.8's run, one per carrier: 16 static draws of 3 s at 10 dB, the
 #: symbol errors in each 25-symbol window from the hand-over.
 PULLIN_ARGS = [
     "--esn0", "10", "--rate", "0", "--draws", "16", "--secs", "3",
     "--windows", "25",
 ]  # fmt: skip
+
+#: Section 2.9's rows: the C benchmark's, by state and carrier, with the
+#: input samples of one timed round (a dwell searching, a block tracking),
+#: as the benchmark prints them. The counts belong to the committed records.
+SPEED_ROWS = {
+    ("searching", "2.2"): ("steps[search,415.1,2.2GHz]", 504_092),
+    ("searching", "2.8"): ("steps[search,415.1,2.8GHz]", 495_091),
+    ("tracking", "2.2"): ("steps[track,415.1,2.2GHz]", 65_536),
+    ("tracking", "2.8"): ("steps[track,415.1,2.8GHz]", 65_536),
+}
+
+#: The allowed loss from the BPSK bound, dB, on the upper end of the 99%
+#: interval: LOSS_LIMIT_DB in async_dsss_receiver_ber.c, which asserts it.
+LOSS_LIMIT_DB = 1.0
+#: The committed error-rate sweep: errors a point, and its eight points. At
+#: 4 dB a burst holds about 280 errors, so this is 14 bursts, enough for the
+#: per-burst histogram to have a shape.
+BER_ERRORS = 4000
+BER_POINTS = [(fc, es) for fc in ("2.2", "2.8") for es in "4567"]
 
 R = Report()
 
@@ -183,6 +287,17 @@ def _ber_sweep() -> Blocks:
     )
 
 
+def _ber_rates() -> Rows:
+    if not BER_RATES.exists():
+        raise SystemExit(
+            "async_dsss_receiver: data/ber_rates.txt is missing -- run this "
+            "validator with --sweep-ber"
+        )
+    return _blocks(
+        BER_RATES.read_text(encoding="utf-8"), "data/ber_rates.txt", ("ber",)
+    )["ber"]
+
+
 def _loss_sweep() -> Blocks:
     if not LOSS_SWEEP.exists():
         raise SystemExit(
@@ -196,6 +311,193 @@ def _loss_sweep() -> Blocks:
     )
 
 
+def _noise_data(path: Path, block: str, target: str = "noise") -> Rows:
+    name = f"data/{path.name}"
+    if not path.exists():
+        raise SystemExit(
+            f"async_dsss_receiver: {name} is missing -- run "
+            f"`make validate-async-receiver-{target}`"
+        )
+    return _blocks(path.read_text(encoding="utf-8"), name, (block,))[block]
+
+
+def _false_alarms(rows: Rows) -> tuple[int, int]:
+    """The search's tests on noise, and how many of them it declared on.
+
+    A detection still refining when its stream ends is one it declared.
+    """
+    return (
+        sum(int(r["tests"]) for r in rows),
+        sum(int(r["seeds"]) for r in rows),
+    )
+
+
+def _rate_span(k: int, n: int) -> str:
+    lo, hi = wilson(k, n)
+    return f"{lo:.3%} to {hi:.3%}"
+
+
+def section_noise(ns: Rows, nr: Rows, sr: Rows) -> None:
+    """Section 2.4: what a false detection does to the receiver."""
+    R.md("### 2.4 False detections: noise alone")
+    R.md()
+    R.md(
+        "The search declares on noise now and then. Each false detection is "
+        "a seed: the refine works on it for one dwell and, when its "
+        "fine check does not pass, refuses it, and the receiver "
+        "searches again (#3791). Two runs on noise alone, at the design "
+        "C/N0's reference. The first is the receiver's own search, so it "
+        "says how often a false detection comes, by the clock and a test: a "
+        "test is one decided dwell, by the search's own count "
+        "(`validate_async_dsss_receiver_refine --search-noise`, "
+        "`data/noise_search.txt`):"
+    )
+    R.md()
+
+    def row(tag: str, rs: Rows) -> list[str]:
+        t = sum(float(r["secs"]) for r in rs)
+        n = int(sum(float(r["seeds"]) - float(r["open"]) for r in rs))
+        tests, declared = _false_alarms(rs)
+        no = int(sum(float(r["refused"]) for r in rs))
+        k = n - no
+        return [
+            tag,
+            f"{t:,.0f} s",
+            f"{tests:,}",
+            f"{n}",
+            f"one in {t / n:.0f} s" if n else "none",
+            f"{declared / tests:.3%} ({_rate_span(declared, tests)})",
+            f"{no}",
+            f"{k}",
+            f"{wilson(k, n)[1]:.2%}" if n else "",
+        ]
+
+    R.table(
+        [
+            "carrier",
+            "noise",
+            "tests",
+            "false seeds",
+            "how often",
+            "a test",
+            "refused",
+            "reached tracking",
+            "at most (95%)",
+        ],
+        [
+            row(f"{fc:.1f} GHz", [r for r in ns if float(r["fc_ghz"]) == fc])
+            for fc in sorted({float(r["fc_ghz"]) for r in ns})
+        ]
+        + [row("both", ns)],
+    )
+    R.md()
+    R.md(
+        "The second gives the receiver false seeds one after another, at "
+        "drawn code phases and Dopplers, so it can measure how often one "
+        f"gets through (`--noise-only --rates --dwells {NOISE_DWELLS}`, "
+        "`data/noise_rates.txt`):"
+    )
+    R.md()
+
+    def rate(k: float, n: float) -> str:
+        lo, hi = wilson(int(k), int(n))
+        return f"{int(k)}: {k / n:.3%} ({lo:.3%} to {hi:.3%})"
+
+    R.table(
+        [
+            "carrier",
+            "false seeds",
+            "refused",
+            "handed over by the fine check",
+            "mean dwell",
+        ],
+        [
+            [
+                f"{float(r['fc_ghz']):.1f} GHz",
+                f"{int(r['dwells']):,}",
+                f"{int(r['refused']):,}",
+                rate(float(r["fine"]), float(r["dwells"])),
+                f"{float(r['mean_s']):.3f} s",
+            ]
+            for r in nr
+        ],
+    )
+    R.md()
+    R.md(
+        "The same check can refuse a real signal. The third run seeds the "
+        "receiver on an emitter at the design point, 4 dB, with the seed's "
+        "Doppler error drawn across one search row, static and on the "
+        "Doppler ramp the receiver is built for "
+        f"(`--signal-rates --dwells {SIGNAL_DWELLS}`, "
+        "`data/signal_rates.txt`). Each stream starts at a drawn point of a "
+        "symbol. The dwells that can show a refusal of a good seed by a "
+        "data transition (doppler#4044) are those with a symbol edge in the "
+        "middle half of the refine's first code period where the sign turns, "
+        "so they are counted:"
+    )
+    R.md()
+    R.table(
+        [
+            "carrier",
+            "ramp",
+            "real seeds",
+            "sign turned in mid first period",
+            "handed over by the fine check",
+            "refused",
+        ],
+        [
+            [
+                f"{float(r['fc_ghz']):.1f} GHz",
+                "static"
+                if float(r["rate_hz_s"]) == 0
+                else f"±{float(r['rate_hz_s']):.0f} Hz/s",
+                f"{int(r['dwells']):,}",
+                f"{int(r['turn_mid']):,}",
+                f"{int(r['fine']):,}",
+                rate(float(r["refused"]), float(r["dwells"])),
+            ]
+            for r in sr
+        ],
+    )
+    R.md()
+    sk = sum(int(r["refused"]) for r in sr)
+    sn = sum(int(r["dwells"]) for r in sr)
+    st = sum(int(r["turn_mid"]) for r in sr)
+    R.md(
+        "**What this settles.** A false detection costs the receiver the "
+        "refine's dwell and the wait for the next block boundary, unless the "
+        "fine check passes on noise. One that passes is tracked until "
+        "the release rule lets it go. The check is designed to pass noise "
+        "on 0.100% of false seeds. "
+        "That its rate is not shown to exceed it is asserted in section 4. "
+        "This run cannot show more than that: the bound it reached is the "
+        "upper end of each interval above. That the fine check's threshold "
+        "holds noise under 0.100% is shown on the estimator alone, over "
+        "millions of dwells, in [its own report](../../../../estimation/"
+        "tests/validation/ppe/results.md) (section 2.9). "
+        f"Of {sn:,} real signals at the design C/N0, {sk} were "
+        f"refused: at most {wilson(sk, sn)[1]:.2%} (95%), against the "
+        f"{FINE_MISS:.0%} the fine hand-over is designed to miss (section "
+        "4). One that is refused waits for the search to find it again. "
+        f"The sign turned in the middle of the first period on {st:,} of "
+        "them; were every refusal one of those, that is at most "
+        f"{wilson(min(sk, st), st)[1]:.2%} of the times it happens."
+    )
+    R.md()
+    R.md(
+        "**What it does not.** How often a signal weaker than the design "
+        "C/N0 is refused is not measured. Whether the lock flags declare on "
+        "noise "
+        "while such a hand-over is tracked is not measured: their false-lock "
+        "limit needs the lock budget, which waits on the owner "
+        "(doppler#3143, doppler#3157). A receiver built with `refine` false, "
+        "or at a configuration with no fine hand-over (m = 4), tracks its "
+        "seed unconfirmed. And this noise is white: a self-jammer or another "
+        "code's sidelobe is not in it."
+    )
+    R.md()
+
+
 #: The loss harness's stages, in the order they compose, and what each adds.
 LOSS_STAGES = (
     ("S0", "the ideal despread: exact carrier, code and symbol edges"),
@@ -205,6 +507,48 @@ LOSS_STAGES = (
     ("S3", "+ the shipped MpskReceiver, the receiver's parameters"),
     ("S4", "the whole receiver: its search, refine and hand-over"),
 )
+
+
+def section_rates(rows: Rows) -> None:
+    """Section 2.6's points again, at the other certified capture rates."""
+    R.md("#### At the other capture rates (`data/ber_rates.txt`)")
+    R.md()
+    R.md(
+        "The same points, bursts and error count, in a capture of "
+        f"{' and '.join(OTHER_FS)} MSa/s in place of 11. The capture loss is "
+        "what sampling the shaped signal at that rate costs, derived, and it "
+        "is inside the loss beside it. Held to the same limit (section 4)."
+    )
+    R.md()
+    R.table(
+        [
+            "capture",
+            "carrier",
+            "Es/N0",
+            "slipped",
+            "BER, unslipped bursts",
+            f"loss ({100.0 * float(rows[0]['conf']):.0f}% interval)",
+            "of which capture",
+            "bursts settled",
+        ],
+        [
+            [
+                f"{float(r['fs_msps']):.0f} MSa/s",
+                f"{float(r['fc_ghz']):.1f} GHz",
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{int(r['slipped'])}",
+                f"{float(r['ber']):.2e}",
+                f"{float(r['loss_db']):.2f} dB "
+                f"({float(r['loss_lo_db']):.2f} to "
+                f"{float(r['loss_hi_db']):.2f})",
+                f"{float(r['capture_loss_db']):.2f} dB",
+                f"{int(r['bursts']) - int(r['unsettled'])} of "
+                f"{int(r['bursts'])}",
+            ]
+            for r in rows
+        ],
+    )
+    R.md()
 
 
 def section_loss(lsw: Blocks) -> None:
@@ -225,15 +569,19 @@ def section_loss(lsw: Blocks) -> None:
     R.md("### 2.7 Where the loss goes (`data/loss_sweep.txt`)")
     R.md()
     R.md(
-        "`native/validation/async_dsss_receiver_loss.c`, on the stimulus "
-        "above at known truth (the synth's carrier, its chips from sample 0, "
-        "its symbol edges): more and more of the shipped chain, each stage "
-        "scored as a BER-equivalent loss, the Es/N0 the bound needs for the "
-        "stage's rate subtracted from the Es/N0 applied. Every stage but S4 "
-        "is scored on the same symbols and noise, so a step between stages "
-        "carries less counting noise than either loss. S4 is the whole "
-        "receiver on the same bursts, scored over its own settled window, "
-        "like section 2.6."
+        "`native/validation/async_dsss_receiver_loss.c`, at the retired "
+        "3.069 Mcps point (two samples a chip, 2,700 sym/s) and not at "
+        "415.1-B-1, whose split is not measured yet (doppler#3156). The "
+        "stimulus is at known truth (the synth's carrier, its chips from "
+        "sample 0, its symbol edges), so its start is fixed, not drawn: it "
+        "explains the loss and certifies nothing. More and more of the "
+        "shipped chain, "
+        "each stage scored as a BER-equivalent loss, the Es/N0 the bound "
+        "needs for the stage's rate subtracted from the Es/N0 applied. "
+        "Every stage but S4 is scored on the same symbols and noise, so a "
+        "step between stages carries less counting noise than either loss. "
+        "S4 is the whole receiver on the same bursts, scored over its own "
+        "settled window, like section 2.6."
     )
     R.md()
     head = ["stage"]
@@ -370,6 +718,397 @@ def section_pullin(pw: dict[str, dict[str, list[list[int]]]]) -> None:
     R.md()
 
 
+def _hits_sum(rows: Rows, *keys: str) -> list[int]:
+    return [sum(int(r[k]) for r in rows) for k in keys]
+
+
+def section_hits(rows: Rows) -> None:
+    """Section 2.10: the fine estimate on the search's own hits."""
+    R.md("### 2.10 The refine's estimate (`data/refine_hits.txt`)")
+    R.md()
+    R.md(
+        "The refine measures the carrier once a seed, with the fine "
+        "estimate, and hands it over when its check passes; else the seed "
+        "is refused. `validate_async_dsss_receiver_refine --hits` compares "
+        "what was handed over with the channel's own offset (#4006). Right "
+        "is within `ASYNC_DSSS_RX_CARRIER_PULLIN_HZ`, the error inside "
+        "which the carrier loop locks in its normal time; a larger one "
+        "takes longer and is not lost for it. Until #4006 a refused seed "
+        "could still be handed over with `CarrierAcquisition`'s estimate; "
+        "[the run that compared the two](../../../../../../docs/design/"
+        "async-dsss-receiver-measurements/estimators-c833269b0/"
+        "refine_both.txt) is why it no longer is. Run on "
+        + HITS_PROVENANCE.read_text(encoding="utf-8").strip()
+        + "."
+    )
+    R.md()
+    R.md(
+        "**What the receiver's own search produces.** Each dwell's seed is "
+        "the search's first hit on the emitter. A hit more than a chip off "
+        "in code phase is a false one: it is passed over, counted in the "
+        "last column, and not followed through the refine, so this run does "
+        "not say what becomes of it. 4 dB is the requirement, 3 dB its "
+        "margin. The "
+        "interval is Wilson's, 95%, on the dwells where the estimate "
+        "was wrong or refused. The signal's sign turning in the "
+        "middle half of the refine's first code period is what could refuse "
+        "a good hit (doppler#4044), so the dwells where it did are counted. "
+        "They are few: the search finds most of its hits inside the "
+        "code-only window, where nothing turns."
+    )
+    R.md()
+    R.table(
+        [
+            "carrier",
+            "Es/N0",
+            "ramp",
+            "dwells",
+            "in the code-only window",
+            "sign turned in mid first period",
+            "wrong",
+            "refused",
+            "either, at most",
+            "worst seed error",
+            "false hits passed over",
+        ],
+        [
+            [
+                f"{float(r['fc_ghz']):.1f} GHz",
+                f"{float(r['esn0_db']):.0f} dB",
+                f"{float(r['rate_hz_s']):.0f} Hz/s",
+                f"{int(r['dwells']):,}",
+                f"{int(r['in_window']) / int(r['dwells']):.0%}",
+                f"{int(r['turn_mid']):,}",
+                f"{int(r['wrong'])}",
+                f"{int(r['refused'])}",
+                f"{1 - float(r['right_lo']):.2%}",
+                f"{float(r['worst_seed_err_hz']):,.0f} Hz",
+                f"{int(r['passed_over'])}",
+            ]
+            for r in rows
+            if r["range"] == "search" and float(r["esn0_db"]) >= 3
+        ],
+    )
+    R.md()
+    sel = [
+        r for r in rows if r["range"] == "search" and float(r["esn0_db"]) >= 3
+    ]
+    n, turned, refused, window = _hits_sum(
+        sel, "dwells", "turn_mid", "refused", "in_window"
+    )
+    R.md(
+        f"**Where the search finds the signal.** {window / n:.0%} of these "
+        f"hits lie in the code-only window, {CODE_ONLY_SHARE:.1%} of a frame: "
+        "with no data in it, the search's coherent sum is whole there. "
+        f"So the sign turned in the middle of the first period on only "
+        f"{turned:,} of {n:,}, and {refused} refused says little about that "
+        f"case: at most {wilson(min(refused, turned), turned)[1]:.1%} of the "
+        "times it happens (95%). Section 2.4's seeds given by hand meet it "
+        "far more often, and they are what shows that a data transition no "
+        "longer refuses a good seed."
+    )
+    R.md()
+    R.md(
+        f"**Characterization, {HITS_CHAR_DWELLS} dwells a cell, both "
+        "carriers and both ramps added.** Weaker signals, and seeds given by "
+        "hand with an error drawn evenly: `row` within one search row, "
+        "`bound` across +/-3,000 Hz, `past` from there to one alias of the "
+        "fine estimate. These inform; they decide nothing."
+    )
+    R.md()
+    out = []
+    for rng in ("search", "row", "bound", "past"):
+        for es in (4, 3, 2, 1, 0):
+            if rng == "search" and es >= 3:
+                continue
+            sel = [
+                r
+                for r in rows
+                if r["range"] == rng and float(r["esn0_db"]) == es
+            ]
+            sums = _hits_sum(sel, "dwells", "right", "wrong", "refused")
+            out.append([f"`{rng}`", f"{es} dB"] + [f"{v:,}" for v in sums])
+    R.table(
+        ["seeds", "Es/N0", "dwells", "right", "wrong", "refused"],
+        out,
+    )
+    R.md()
+
+
+def _hold_pick(rows: Rows, hold: int, after: float, fc: str) -> Rows:
+    """The settled draws of one rule, cut and carrier."""
+    return [
+        r
+        for r in rows
+        if int(r["hold"]) == hold
+        and float(r["after_s"]) == after
+        and f"{float(r['fc_ghz']):.1f}" == fc
+        and int(r["settled"])
+    ]
+
+
+def _hold_back(rows: Rows) -> int:
+    """How many came back: tracking, both flags up, on the emitter."""
+    return sum(int(r["outcome"]) == 0 for r in rows)
+
+
+def section_hold(rows: Rows) -> None:
+    """Section 2.11: a one-second dropout, and what the code loop holds."""
+    R.md("### 2.11 A signal that drops out for a second (`data/hold.txt`)")
+    R.md()
+    R.md(
+        "The receiver tracks at 4 dB Es/N0, the lowest it is designed for, "
+        "and the signal is cut for 1 s with the noise on "
+        "(`validate_async_dsss_receiver_lock --longdrop`). It is back when, "
+        "1 s after the return, the receiver still tracks with both lock "
+        "flags up and its code within half a chip of the emitter's. Cut "
+        f"{HOLD_AFTER_S:.0f} s after the hand-over, the draws are split "
+        "evenly over five scenes: plain, a carrier ramp of 11 Hz/s and a "
+        "chip rate 0.01 chips/s off the carrier's ratio, either sign. The "
+        "receiver holds the carrier's aid and no rate of the code loop's "
+        "own (#4086). The other rows are the control, the same draws with "
+        "the last rate the loop had with both flags up held instead, which "
+        "is what the receiver did before #4055. The interval is Wilson's, "
+        "95%. Run on "
+        + HOLD_PROVENANCE.read_text(encoding="utf-8").strip()
+        + "."
+    )
+    R.md()
+    names = {
+        HOLD_AID: "the aid alone, as shipped",
+        HOLD_LOOP: "control: the loop's rate too",
+    }
+    table = []
+    for after in sorted({float(r["after_s"]) for r in rows}):
+        for hold in (HOLD_AID, HOLD_LOOP):
+            for fc in ("2.2", "2.8"):
+                got = _hold_pick(rows, hold, after, fc)
+                if not got:
+                    continue
+                k = _hold_back(got)
+                lo, hi = wilson(k, len(got))
+                drift = [float(r["drift_chip"]) for r in got]
+                rms = math.sqrt(sum(d * d for d in drift) / len(drift))
+                table.append(
+                    [
+                        f"{fc} GHz",
+                        f"{after:g} s",
+                        names[hold],
+                        f"{k} of {len(got)}",
+                        f"{lo:.1%} to {hi:.1%}",
+                        f"{rms:.3f}",
+                        f"{max(abs(d) for d in drift):.2f}",
+                    ]
+                )
+    R.table(
+        [
+            "carrier",
+            "cut after",
+            "the code loop holds",
+            "back",
+            "interval",
+            "code drift, chips rms",
+            "worst",
+        ],
+        table,
+    )
+    R.md(
+        "Not covered: a dropout longer than 1 s, a signal below the design "
+        "C/N0, and a receiver with no carrier frequency to aid it, which "
+        "holds its loop's rate because nothing else knows its clock. A "
+        "second dropout soon after a return is the C test's "
+        "(`_test_what_a_hold_keeps`, row `second`)."
+    )
+    R.md()
+
+
+#: The point's capture rate, samples a second.
+FS_IN = 11.0e6
+#: The lock harness's stories: each one's carrier, Hz.
+EPOCH_STORIES = {
+    "lifecycle-10db": 2.8e9,
+    "lifecycle-4db": 2.8e9,
+    "lifecycle-10db-lo": 2.2e9,
+    "lifecycle-4db-lo": 2.2e9,
+}
+#: A close is placed to a hundredth of a chip, the count to one epoch.
+EPOCH_CHIP = 0.01
+EPOCH_COUNT = 1.0
+
+
+def epoch_closes(path: Path, fc: float, moved: float = 0.0) -> dict:
+    """How far one capture's code epochs close from where they should.
+
+    A close is the wrap of the receiver's own code NCO. The emitter's code
+    phase at that instant is its truth at the block's start run on at its
+    chip rate; what the receiver's own error (``err.code_chip``) does not
+    account for is the close's misplacing. The receiver's code reads half an
+    input sample low (the header, ``<prefix>.phase.code``). ``moved`` puts
+    every close that many chips late: the case the limit rejects.
+    """
+    cap = read_capture(path, index=True)
+    chip = fc * 31.0 / (221.0 * 96.0)
+    number = cap["rx.epoch.n"][1]
+    at = cap["rx.epoch.t"][0] + cap["rx.epoch.t"][1] + moved * FS_IN / chip
+    block, code = cap["truth.code"]
+    k = np.clip(np.searchsorted(block, at, "right") - 1, 0, None)
+    rate = chip * (1.0 + cap["truth.hz"][1][k] / fc)
+    phase = code[k] + (at - block[k]) / FS_IN * rate - 0.5 * chip / FS_IN
+    off = (phase + 511.5) % 1023.0 - 511.5
+    off = off + np.interp(at, *cap["err.code_chip"])
+    # Tracking in this block and in the one before: the closes of the block
+    # that hands over are the refine's and the tracker's both.
+    when, state = cap["rx.state"]
+    j = np.searchsorted(when, at, "right") - 1
+    live = (state[np.clip(j, 0, None)] == 2) & (
+        state[np.clip(j - 1, 0, None)] == 2
+    )
+    return {
+        "tracked": int(live.sum()),
+        "placed": int((live & np.isfinite(off)).sum()),
+        "worst": float(np.max(np.abs(off[live]))),
+        "last": float(number[-1]),
+        "elapsed": float(at[-1] / FS_IN * chip / 1023.0),
+        "steps": sorted({int(x) for x in np.diff(number)}),
+    }
+
+
+def epoch_rows() -> Rows:
+    """The four stories' closes, and the first one's moved half a chip."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _run(["--telemetry", tmp, "--emit"])
+        rows = [
+            {"story": s, "moved": 0.0}
+            | epoch_closes(Path(tmp) / f"{s}.tlm", fc)
+            for s, fc in EPOCH_STORIES.items()
+        ]
+        s, fc = next(iter(EPOCH_STORIES.items()))
+        rows.append(
+            {"story": s, "moved": 0.5}
+            | epoch_closes(Path(tmp) / f"{s}.tlm", fc, moved=0.5)
+        )
+    return rows
+
+
+def section_epoch(rows: Rows) -> None:
+    """Section 2.12: the telemetry's code epochs against the emitter's."""
+    R.md("### 2.12 The code epoch the telemetry counts")
+    R.md()
+    R.md(
+        "Four captures of one emitter's life, noise, arrival, three fades "
+        "and departure (`validate_async_dsss_receiver_lock --telemetry DIR "
+        "--emit`, 2.6 s each). While the receiver tracks, `.epoch.t` says "
+        "where each code period closed. The table compares that with where "
+        "the emitter's own code period ended, less the code error the "
+        "receiver has at that instant. The count is `.epoch.n` at the end, "
+        "against the time gone by in nominal code periods. The last row is "
+        "the first capture with every close moved half a chip. What each "
+        "probe shows is drawn in the "
+        "[measurements](../../../../../../docs/design/"
+        "async-dsss-receiver-measurements.md"
+        "#1235-what-was-measured-2026-12-24-a-signals-life-on-the-code-epoch)."
+    )
+    R.md()
+    R.table(
+        [
+            "story",
+            "closes while tracking",
+            "placed",
+            "furthest off, chips",
+            "last number",
+            "elapsed, periods",
+            "steps",
+        ],
+        [
+            [
+                str(r["story"])
+                + (f", moved {r['moved']:g} chip" if r["moved"] else ""),
+                f"{r['tracked']:,}",
+                f"{r['placed']:,}",
+                f"{r['worst']:.4f}",
+                f"{r['last']:.0f}",
+                f"{r['elapsed']:.2f}",
+                ", ".join(str(x) for x in r["steps"]),
+            ]
+            for r in rows
+        ],
+    )
+    R.md()
+
+
+def section_speed() -> None:
+    """Section 2.9: the receiver's recorded speed, before and after.
+
+    Characterisation, not a limit: a time belongs to a machine. The records
+    are ``bench_levels.py``'s own output, committed as it wrote them, so
+    each names its commit, CPU, build and starts.
+    """
+    R.md("### 2.9 Speed, recorded (`data/speed_*.json`)")
+    R.md()
+    R.md(
+        "Input samples a second on one thread, in MSa/s, at the 415.1-B-1 "
+        "point and 11 MSa/s in: the samples of one timed round over the "
+        "median, across fresh starts, of the fastest round. Searching is on "
+        "noise alone, a dwell a round, so each round carries its decision; "
+        "tracking is 65,536 samples a round with both locks up. A receiver "
+        "keeps up with its input when its rate is above 11. The pushes "
+        "that do more work than the rest, a hand-over among them, are not "
+        "in these rates. Nothing here is gated."
+    )
+    R.md()
+    R.md(
+        "The gain is that of every change since v0.92.0, not of one. The "
+        "`after` commit is the one that adds `dp_lo_mix_down()`, the "
+        "receiver's block carrier wipe-off, under the hash it had before a "
+        "rebase that changed no file the benchmark builds."
+    )
+    R.md()
+    for arch in ("x86_64", "aarch64"):
+        old, new = (
+            json.loads(
+                (DATA / f"speed_{arch}_{w}.json").read_text(encoding="utf-8")
+            )
+            for w in ("before", "after")
+        )
+        m0, m1 = old["meta"], new["meta"]
+        R.md(
+            f"**{arch}**: {m1['cpu_model']}, the {m1['variant']} build, "
+            f"{m1['starts']} starts; before is {m0['commit'][:9]} (v0.92.0), "
+            f"after {m1['commit'][:9]}, each by `make bench-levels "
+            f"VARIANT={m1['variant']} N={m1['starts']} "
+            f"COMPONENTS=async_dsss_receiver`."
+        )
+        R.md()
+        rows = []
+        for (state, fc), (name, samples) in SPEED_ROWS.items():
+            t0, t1 = (
+                statistics.median(d["values"][f"async_dsss_receiver::{name}"])
+                for d in (old, new)
+            )
+            rows.append(
+                [
+                    state,
+                    f"{fc} GHz",
+                    f"{samples / t0 / 1e6:.0f}",
+                    f"{samples / t1 / 1e6:.0f}",
+                    f"{t1 / samples * 1e9:.2f} ns",
+                    f"{t0 / t1:.2f}",
+                ]
+            )
+        R.table(
+            [
+                "state",
+                "carrier",
+                "before (MSa/s in)",
+                "after (MSa/s in)",
+                "after, a sample",
+                "after / before",
+            ],
+            rows,
+        )
+        R.md()
+
+
 def _write_csv(d: Blocks) -> None:
     DATA.mkdir(exist_ok=True)
     for name, rows in d.items():
@@ -388,7 +1127,6 @@ def _plot_ber(rows: Rows) -> None:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import numpy as np
 
     from doppler.ber import ber_theory_ber
 
@@ -423,6 +1161,183 @@ def _plot_ber(rows: Rows) -> None:
     ax.legend()
     fig.tight_layout()
     fig.savefig(HERE / "ber.png", dpi=110)
+    plt.close(fig)
+
+
+def _scored(bursts: Rows) -> list[tuple[float, float, int, int]]:
+    """(carrier, Es/N0, errors, symbols) of each burst the loss is over."""
+    return [
+        (
+            float(b["fc_ghz"]),
+            float(b["esn0_db"]),
+            int(b["errors"]),
+            int(b["scored"]),
+        )
+        for b in bursts
+        if int(b["settled"]) and not int(b["slipped"]) and int(b["scored"])
+    ]
+
+
+def _dispersion(
+    bursts: Rows,
+) -> list[tuple[float, float, int, float, float]]:
+    """How the errors scatter from burst to burst, against counting alone.
+
+    The interval on a point's loss takes its errors as independent. If they
+    came in bad bursts, the counts would scatter more than binomial counts
+    at the point's own rate do, and the interval would be too narrow. The
+    index is Pearson's chi-square over its degrees of freedom: 1 for
+    independent errors, with a standard deviation of sqrt(2 / dof).
+
+    Returns
+    -------
+    list of tuple
+        (carrier, Es/N0, bursts, index, its standard deviation) a point.
+
+    Examples
+    --------
+    Counts that scatter as a binomial's do read near 1; one bad burst
+    does not:
+
+    >>> def b(e):
+    ...     return dict(
+    ...         fc_ghz=2.2,
+    ...         esn0_db=4.0,
+    ...         settled=1,
+    ...         slipped=0,
+    ...         errors=e,
+    ...         scored=10_000,
+    ...     )
+    >>> even = [b(e) for e in (186, 214, 200, 186, 214)]
+    >>> round(_dispersion(even)[0][3], 2)
+    1.0
+    >>> round(_dispersion([*even[:4], b(400)])[0][3], 1)
+    36.3
+    """
+    rows = _scored(bursts)
+    out = []
+    for fc, es in sorted({r[:2] for r in rows}):
+        at = [r[2:] for r in rows if r[:2] == (fc, es)]
+        if len(at) < 2:
+            continue
+        p = sum(k for k, _ in at) / sum(n for _, n in at)
+        x2 = sum((k - n * p) ** 2 / (n * p * (1.0 - p)) for k, n in at)
+        dof = len(at) - 1
+        out.append((fc, es, len(at), x2 / dof, math.sqrt(2.0 / dof)))
+    return out
+
+
+def _burst_loss(es: float, k: int, n: int) -> float:
+    """One burst's loss from the BPSK bound, dB: `k` errors in `n`."""
+    from doppler.ber import ber_esn0_db_for_ser
+
+    return es - ber_esn0_db_for_ser(2, k / n) if k else -math.inf
+
+
+def _plot_loss(bursts: Rows) -> None:
+    """The loss of every burst, a panel an Es/N0, over what counting gives.
+
+    The line is no fit: it is the binomial spread of each burst's error
+    count at its carrier's pooled rate, carried to dB.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, ink2, grid, blue = "#191919", "#666666", "#e1e0d9", "#257de0"
+    box = {"fc": "white", "ec": "none", "pad": 1.5}
+    rows = _scored(bursts)
+    width = 0.1
+    seen = [_burst_loss(es, k, n) for _, es, k, n in rows]
+    # Whole bins that hold every burst, and the limit.
+    first = math.floor(min(0.0, *seen) / width) - 1
+    last = math.ceil(max(1.4, *seen) / width) + 1
+    edges = np.arange(first, last + 1) * width
+    mid = (edges[:-1] + edges[1:]) / 2
+    levels = sorted({r[1] for r in rows})
+    fig, axs = plt.subplots(
+        len(levels), 1, figsize=(7, 1.9 * len(levels)), sharex=True
+    )
+    for ax, es in zip(axs, levels):
+        at = [(fc, k, n) for fc, e, k, n in rows if e == es]
+        got, _ = np.histogram([_burst_loss(es, k, n) for _, k, n in at], edges)
+        want = np.zeros(len(mid))
+        for fc in {a[0] for a in at}:
+            mine = [(k, n) for f, k, n in at if f == fc]
+            p = sum(k for k, _ in mine) / sum(n for _, n in mine)
+            for _, n in mine:
+                m, sd = n * p, math.sqrt(n * p)
+                for k in range(max(1, int(m - 7 * sd)), int(m + 7 * sd) + 2):
+                    pk = math.exp(
+                        math.lgamma(n + 1)
+                        - math.lgamma(k + 1)
+                        - math.lgamma(n - k + 1)
+                        + k * math.log(p)
+                        + (n - k) * math.log1p(-p)
+                    )
+                    j = np.searchsorted(edges, _burst_loss(es, k, n), "right")
+                    if 0 < j <= len(want):
+                        want[j - 1] += pk
+        pooled = _burst_loss(es, sum(a[1] for a in at), sum(a[2] for a in at))
+        ax.bar(mid, got, width * 0.92, color=blue, label="bursts measured")
+        ax.plot(
+            mid,
+            want,
+            "-o",
+            color=ink,
+            lw=1.5,
+            ms=4,
+            mfc="white",
+            label="expected from counting errors alone",
+        )
+        ax.axvline(LOSS_LIMIT_DB, color=ink2, lw=1.2, ls=(0, (4, 3)), zorder=1)
+        top = max(got.max(), want.max()) * 1.22
+        ax.set_ylim(0, top)
+        ax.text(
+            edges[0] + 0.02,
+            top * 0.93,
+            f"Es/N0 {es:.0f} dB\n{len(at)} bursts\n"
+            f"pooled loss {pooled:.2f} dB",
+            va="top",
+            color=ink2,
+            fontsize=9,
+            bbox=box,
+        )
+        ax.set_ylabel("bursts", color=ink2, fontsize=9)
+        ax.grid(axis="y", color=grid, lw=0.8)
+        ax.set_axisbelow(True)
+        ax.yaxis.set_major_locator(plt.MaxNLocator(4, integer=True))
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(colors=ink2, labelsize=9, length=0)
+    axs[0].text(
+        LOSS_LIMIT_DB + 0.02,
+        axs[0].get_ylim()[1] * 0.93,
+        "1 dB limit, on\nthe pooled loss",
+        va="top",
+        color=ink2,
+        fontsize=9,
+        bbox=box,
+    )
+    axs[-1].set_xlim(edges[0], edges[-1])
+    axs[-1].set_xlabel("one burst's loss from the BPSK bound (dB)")
+    fig.suptitle(
+        "AsyncDsssReceiver loss per burst, 2.2 and 2.8 GHz, 415.1-B-1",
+        x=0.02,
+        ha="left",
+        fontsize=12,
+    )
+    fig.legend(
+        *axs[0].get_legend_handles_labels(),
+        loc="upper left",
+        bbox_to_anchor=(0.01, 0.965),
+        ncol=2,
+        frameon=False,
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.945))
+    fig.savefig(HERE / "loss_hist.png", dpi=110)
     plt.close(fig)
 
 
@@ -517,6 +1432,58 @@ def section_object() -> None:
                 "`_test_one_flag_down_is_a_degrade`",
             ],
             [
+                "with the fine hand-over on, a seed neither estimator "
+                "confirms is refused, not tracked, and counted in "
+                "`refused_hits` (section 4)",
+                "`_test_fine_hands_over`, "
+                "`_test_a_false_seed_leaves_the_receiver_free`",
+            ],
+            [
+                "a real signal at the design C/N0 is refused no more often "
+                "than 1 - `ASYNC_DSSS_RX_FINE_P_HO`",
+                "the design: `_test_fine_design`; the receiver: "
+                "`validate_async_dsss_receiver_refine --signal-rates` "
+                "(section 4)",
+            ],
+            [
+                "at the 415.1-B-1 point, from when every lock flag is up and "
+                "the polarity is declared, on a tenure with no slip, the bit "
+                "error rate is within 1 dB of the BPSK bound: at 99% "
+                "confidence at each of 2.2 and 2.8 GHz and Es/N0 4, 5, 6 and "
+                "7 dB, the carrier moving at R_env "
+                "(`dp_async_dsss_receiver_create_ccsds415`)",
+                "`validate_async_dsss_receiver_ber --check` at 4 dB on both "
+                "carriers and 7 dB at 2.8 GHz, with its failing case: 1 dB "
+                "taken from the signal reads 1 dB more (section 4); the sweep "
+                "at all eight "
+                "points (section 2.6)",
+            ],
+            [
+                "it leaves the receiver searching, where the next detection "
+                "or seed is taken",
+                "`_test_a_false_seed_leaves_the_receiver_free`",
+            ],
+            [
+                "the search restarts at the sample tracking would have "
+                "started at, its first dwell at the next block boundary, and "
+                "from there it is the search any receiver on that stream runs",
+                "`_test_a_declined_seed_searches_as_new` (against a receiver "
+                "created at that boundary, bit for bit), "
+                "`_test_a_declined_seed_is_chunk_invariant`",
+            ],
+            [
+                "a user on the air beside the false seed, or later, is found "
+                "by that search",
+                "`_test_a_false_seed_leaves_the_receiver_free`: at 2.2 GHz "
+                "and 4 dB Es/N0, on the air from the start or from 0.3 s, "
+                "one draw each, both locks up within 1.2 s of 0.3 s",
+            ],
+            [
+                "with no fine hand-over (`m` other than 2) the seed is "
+                "tracked without being confirmed",
+                "`_test_fine_hands_over` (its M = 4 row)",
+            ],
+            [
                 "a hand-off that never locks is released, on time",
                 "`_test_a_handoff_that_never_locks_is_released`",
             ],
@@ -548,11 +1515,20 @@ def section_object() -> None:
                 "`_test_held_symbols_round_trip`",
             ],
             [
-                "decodes at the Es/N0 floor (the 3.069 Mcps point's claim; "
-                "`_test_awgn_esn0_floor` is red under true noise, the "
-                "design page's open findings)",
-                "`_test_awgn_esn0_floor`, "
+                "decodes at the Es/N0 floor (the 3.069 Mcps point's claim: "
+                "BER under 5% at 4, 5, 6, 8 and 10 dB, no Doppler)",
+                "`_test_awgn_esn0_floor`",
+            ],
+            [
+                "at 5 dB on a 500 Hz/s ramp, the same point, it reaches "
+                "tracking with a finite Doppler (whether it decodes there is "
+                "not asserted)",
                 "`_test_spec_combined_scenario_at_spec_floor`",
+            ],
+            [
+                "a state saved by an earlier version is refused, and nothing "
+                "in the receiver changes",
+                "`_test_an_older_state_is_refused_whole`",
             ],
             [
                 "`differential` acts in a demap this object does not offer: "
@@ -560,17 +1536,35 @@ def section_object() -> None:
                 "differential`, #2471)",
                 "`_test_differential_does_not_change_the_symbols`",
             ],
+            [
+                "telemetry's `.epoch.n` and `.epoch.t` name each code period "
+                "and where it closed: on the nominal period while it "
+                "searches, on the despreader's own code after; the pair "
+                "comes last in its group; a probe attached changes no symbol",
+                "`_test_tlm_epoch_axis`; against the emitter's truth, "
+                "section 2.12",
+            ],
+            [
+                "a new receiver's search asks for four threads "
+                "(`ASYNC_DSSS_RX_SEARCH_THREADS`), or the online cores when "
+                "there are fewer, and starts none before its first steps() "
+                "call; the symbols are the same at any count (section 4)",
+                "`_test_search_threads_default`, "
+                "`_test_threads_change_nothing_but_cost`",
+            ],
         ],
     )
     R.md()
 
 
-def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
+def characterise(
+    d: Blocks, sw: Blocks, bsw: Blocks, ns: Rows, nr: Rows, sr: Rows
+) -> None:
     R.md("## 2. Characterisation")
     R.md()
     R.md(
-        "Section 2.3 is the `--check` run; 2.5 to 2.7 are the committed "
-        "full sweeps. 2.1, 2.2 and 2.4 say where the 3.069 Mcps rows went."
+        "Section 2.3 is the `--check` run; 2.4 to 2.7 are the committed "
+        "full sweeps. 2.1 and 2.2 say where the 3.069 Mcps rows went."
     )
     R.md()
 
@@ -595,9 +1589,8 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
         "The EVM rows, and the band they were held to, retired with the "
         "3.069 Mcps point: the band was two lines fitted to the full "
         "sweep's own draws, a threshold derived from the run it gated. Its "
-        "successor, an error rate within an allowed loss of the BPSK bound "
-        "at the floor, waits on that loss (doppler#3157); the error rate "
-        "itself is section 2.6."
+        "successor, an error rate within 1 dB of the BPSK bound, is section "
+        "2.6's, asserted in section 4."
     )
     R.md()
 
@@ -637,15 +1630,7 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
     )
     R.md()
 
-    R.md("### 2.4 False lock: waits on the lock budget")
-    R.md()
-    R.md(
-        "The 3.069 Mcps false-lock rows retired with that point. Their "
-        "successor -- on noise alone, no lock flag declares within the "
-        "receiver's lock budget -- needs the budget, which waits on the "
-        "owner (doppler#3143, doppler#3157)."
-    )
-    R.md()
+    section_noise(ns, nr, sr)
 
     R.md("### 2.5 The full sweep (`data/sweep.txt`)")
     R.md()
@@ -698,19 +1683,24 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
         "`native/validation/async_dsss_receiver_ber.c`, at 415.1-B-1: the "
         "point's receiver on the 415.1 scene, one emitter at 2.2 or 2.8 GHz, "
         "bursts of 6 s from the signal's first sample, the carrier offset "
-        "uniform over +/-1,500 Hz, the harness's own i.i.d. bits in the "
+        "uniform over +/-1,500 Hz and moving at the point's Doppler rate, "
+        "11 Hz/s, up and down in turn, the harness's own i.i.d. bits in the "
         "1,000-symbol frame with its code-only window. Every symbol "
         "the receiver emits is kept. The measurement is "
         "`native/tests/dp_ber_test.h`'s. The window starts at the latest of "
         "the receiver's five lock flags' sustained symbols (symbol, code, "
         "carrier, demodulator carrier and sync, from its status record; "
         "`dp_ber_lock_all()`), inside the lock allocation: the design page's "
-        "section 4.12, 'The error-rate window'. The demodulator's analytic "
+        "section 4.12, 'The error-rate window'. One `--check` burst, the "
+        "pin for #3629, opens it without the timing flag: it stands for a "
+        "caller who keeps symbols from the symbol lock on. The "
+        "demodulator's analytic "
         "settle budget is a check only, on hand-overs inside the carrier "
         "loop's no-slip edge (`early_lock`). The lag and the BPSK phase "
         "are detected against a marker of truth past that, and a second "
         "detection at the burst's end must agree (a burst that slipped is "
-        "counted, never folded in). Bursts run until 200 errors (inverse "
+        "counted, never folded in). Bursts run until "
+        f"{BER_ERRORS:,} errors (inverse "
         f"binomial sampling), so the {conf:.0f}% interval is exact. The "
         "**loss** is the Es/N0 the bound needs for the measured rate, "
         "subtracted from the Es/N0 applied, **over the bursts that settled**: "
@@ -722,9 +1712,10 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
         "no slip and its end in sync (the owner's rule), so a cell that "
         "slipped is a gap, not a verdict, whatever its rate reads. The bound "
         "is asserted: no rate's interval lies wholly below it. The loss is "
-        "printed: the allowed loss is the owner's to set (doppler#3157). Of "
-        "it, the Dll replica's correlation loss rho^2/kappa is derived from "
-        "the code's transitions (the design page, section 3.6; #3134); the "
+        f"held to {LOSS_LIMIT_DB:.0f} dB, on the upper end of its interval "
+        "(section 4). Of it, the Dll replica's correlation loss rho^2/kappa "
+        "is derived from the code's transitions (the design page, section "
+        "3.6; #3134); the "
         "remainder is unattributed until the stage split runs at this point "
         "(doppler#3156)."
     )
@@ -775,6 +1766,42 @@ def characterise(d: Blocks, sw: Blocks, bsw: Blocks) -> None:
     )
     R.md()
     R.md("![BER against the bound](ber.png)")
+    R.md()
+    disp = _dispersion(bursts)
+    worst = max(disp, key=lambda t: abs(t[3] - 1.0) / t[4])
+    R.md(
+        "**From burst to burst.** The interval takes a point's errors as "
+        "independent. If a few bad bursts carried them, the counts would "
+        "scatter more than counting alone makes them, and the interval would "
+        "be too narrow. The index is that scatter against a binomial's at "
+        "the point's own rate: 1 for independent errors, give or take the "
+        "standard deviation beside it. The farthest from 1 is "
+        f"{worst[3]:.2f}, at {worst[0]:.1f} GHz and {worst[1]:.0f} dB, "
+        f"{abs(worst[3] - 1.0) / worst[4]:.1f} standard deviations; it is "
+        f"the largest of {len(disp)}, and one of that many passes 2 now and "
+        "then by chance. Printed, not asserted. No two points share a draw: "
+        "each has its own seeds."
+    )
+    R.md()
+    R.table(
+        ["carrier", "Es/N0", "bursts", "scatter index", "one std. dev."],
+        [
+            [f"{fc:.1f} GHz", f"{es:.0f} dB", f"{n}", f"{x:.2f}", f"{sd:.2f}"]
+            for fc, es, n, x, sd in disp
+        ],
+    )
+    R.md()
+    R.md("![Loss per burst](loss_hist.png)")
+    R.md()
+    left_out = len(bursts) - len(_scored(bursts))
+    R.md(
+        "One bar a 0.1 dB step, both carriers together. The line is what "
+        "counting errors alone would give at each carrier's pooled rate, not "
+        "a fit. The limit is on the pooled loss: a single burst holds few "
+        "errors at 7 dB, so some lie past 1 dB by chance. "
+        f"{left_out} of the {len(bursts)} bursts had no scored window or "
+        "slipped, and are not in the bars."
+    )
     R.md()
     n_unset = sum(1 for r in bursts if not r["settled"])
     # A burst that never tracked has no hand-over (NaN): the harness's floor
@@ -874,16 +1901,12 @@ def review(sw: Blocks, bsw: Blocks) -> None:
     )
     R.find(
         "carrier_lock_flag_toggles",
-        "GAP",
-        "The pre-despread carrier loop's lock flag (`car.locked`) uses the "
-        "Costas default rule, which is sized against noise only: its "
-        "thresholds were never sized for a miss rate under signal. At "
-        "415.1-B-1, 2.8 GHz and 4 dB, the signal's own metric sits on the "
-        "declare threshold and the flag toggles in the data with the loop on "
-        "frequency, which breaks the owner's rule that a working link shows "
-        "no lock toggle in the data. The receiver never calls "
-        "`dp_costas_configure_lock()`. #3176 carries the measurement and the "
-        "closed-form statistic its sizing needs.",
+        "FIXED",
+        "The pre-despread carrier loop's lock flag toggled in the data at "
+        "415.1-B-1, 2.8 GHz and 4 dB, with the loop on frequency: its rule "
+        "was sized against noise only (#3176). It now decides on blocks sized "
+        "at `cn0_dbhz`, and its verify counts come from the miss rate counted "
+        "there and the budget `locked` has for false drops (#4040).",
     )
     R.find(
         "lock_and_release_c_only",
@@ -921,20 +1944,107 @@ def review(sw: Blocks, bsw: Blocks) -> None:
     )
 
 
-def limits(d: Blocks, sw: Blocks) -> None:
+def limits(
+    d: Blocks,
+    ber: Rows,
+    noise: Rows,
+    signal: Rows,
+    rates: Rows,
+    hits: Rows,
+    search: Rows,
+    hold: Rows,
+    other: Rows,
+    epochs: Rows,
+) -> None:
     R.md("## 4. Limits — claims a caller may rely on")
     R.md()
     R.md(
         "The 3.069 Mcps point's arrival, EVM, dropout and false-lock limits "
         "retired with it (the owner's ruling). Their successors: "
         "acquisition is asserted on the pull-in validator's cells "
-        "(415.1-B-1 section 7.4.1); the dropout time, the allowed loss and "
+        "(415.1-B-1 section 7.4.1); the dropout time and "
         "the decoding time wait on the owner, and their rows are printed "
-        "(doppler#3157); false lock waits on the lock budget (doppler#3143). "
-        "The error rate below is at 415.1-B-1, held to the BPSK bound; its "
-        "allowed loss is doppler#3157's, so section 2.6 prints it."
+        "(doppler#3157); what a false detection does is asserted below, and "
+        "the lock flags on noise wait on the lock budget (doppler#3143). "
+        "The error rate below is at 415.1-B-1, held to the BPSK bound and "
+        "to within 1 dB of it. The run on every push holds the 4 dB floor at "
+        "both carriers and 7 dB at 2.8 GHz; the committed sweep holds all "
+        "eight points. The harness shows on every run that the limit can be "
+        "missed: with 1 dB taken from the signal, the loss's whole interval "
+        "lies above it, and it reads 1 dB more than with the signal whole. "
+        "The confidence is each point's own, not all of them together."
     )
     R.md()
+    # Noise alone: false seeds given one after another, so the gate has
+    # hundreds of them in seconds where the search makes one a minute.
+    refused = [r for r in noise if int(r["ho_src"]) == 0]
+    n = len(noise)
+    R.limit(
+        n >= 300
+        and len(refused) > 0
+        and all(int(r["ho_src"]) != 1 for r in noise),
+        f"[2.8 GHz, noise alone] of {n} false seeds none is tracked on the "
+        f"seed alone: the fine estimate hands it over or it is refused",
+    )
+    # The committed run's deciding cells. Its row range at 0 dB fails this:
+    # the check can be missed.
+    top = [r for r in hits if r["range"] == "search" and r["esn0_db"] == 4]
+    miss = max((1 - float(r["right_lo"]) for r in top), default=1.0)
+    R.limit(
+        len(top) == 4
+        and all(int(r["dwells"]) >= HITS_DWELLS for r in top)
+        and miss <= FINE_MISS,
+        f"[4 dB, both carriers, static and on the ramp] of "
+        f"{_hits_sum(top, 'dwells')[0]:,} hits the receiver's own search "
+        f"made, the fine estimate is right on "
+        f"{_hits_sum(top, 'right')[0]:,}: in no cell more than "
+        f"{miss:.2%} missed (95%; section 2.10)",
+    )
+    # The harness holds the same test to the receiver's own pfa, and shows
+    # that it rejects 1.8 times it on as many tests.
+    for fc in sorted({float(r["fc_ghz"]) for r in search}):
+        m, k = _false_alarms([r for r in search if float(r["fc_ghz"]) == fc])
+        R.limit(
+            m >= SEARCH_TESTS and wilson(k, m)[0] <= FINE_PFA,
+            f"[{fc:.1f} GHz, noise alone] the search declares on {k} of "
+            f"{m:,} tests: not shown to exceed the {FINE_PFA:.1%} it is "
+            f"configured for ({_rate_span(k, m)}, 95%; section 2.4)",
+        )
+    # A regression check, named for what it is: the committed run is not
+    # shown to exceed the design. One cell a sum, the count before #3293,
+    # gave 185 and 164 where 115 is the most this lets through.
+    for r in rates:
+        k, m = int(r["fine"]), int(r["dwells"])
+        R.limit(
+            m >= NOISE_DWELLS and wilson(k, m)[0] <= FINE_PFA,
+            f"[{float(r['fc_ghz']):.1f} GHz, noise alone] the fine check "
+            f"passes {k} of {m:,} false seeds: not shown to exceed the "
+            f"{FINE_PFA:.1%} it is designed to (at most "
+            f"{wilson(k, m)[1]:.3%}, 95%; section 2.4)",
+        )
+    for r in signal:
+        k, m = int(r["refused"]), int(r["dwells"])
+        R.limit(
+            m >= 300 and wilson(k, m)[0] <= FINE_MISS,
+            f"[{float(r['fc_ghz']):.1f} GHz {float(r['esn0_db']):.0f} dB] of "
+            f"{m} seeds on a real signal {k} are refused: not shown to "
+            f"exceed the {FINE_MISS:.0%} the fine hand-over is designed to "
+            f"miss (at most {wilson(k, m)[1]:.2%}, 95%; section 2.4 has the "
+            f"larger run)",
+        )
+    # The search's default count at the same point, against the core count
+    # the receiver itself reads: 0 asks for them all, and the point's search
+    # is deep enough that its tiles do not cap the count.
+    rx = Ccsds415Receiver(
+        np.asarray(Gold().generate(1023), np.uint8), carrier_freq_hz=2.8e9
+    )
+    default = rx.threads
+    rx.set_threads(0)
+    R.limit(
+        rx.coherent_bins > 1 and default == min(4, rx.threads),
+        "a receiver nobody set a count on searches on four threads, or on "
+        "every core of a machine with fewer (#4037)",
+    )
     # The error rate at 415.1: what the harness asserts, read from the row
     # it asserted -- valid, not below the bound, and no burst handed over
     # inside the reliable pull-in left unsettled.
@@ -953,6 +2063,13 @@ def limits(d: Blocks, sw: Blocks) -> None:
             f"{float(r['theory']):.2e})",
         )
         R.limit(
+            float(r["loss_hi_db"]) <= LOSS_LIMIT_DB,
+            f"{tag} the receiver is within {LOSS_LIMIT_DB:.0f} dB of the "
+            f"BPSK bound: {float(r['loss_db']):.2f} dB, at most "
+            f"{float(r['loss_hi_db']):.2f} dB at "
+            f"{float(r['conf']):.0%} confidence",
+        )
+        R.limit(
             int(r["slipped"]) == 0,
             f"{tag} no burst slipped: each ends aligned as it started (a "
             f"link works only with no slip and its end in sync, the owner's "
@@ -964,6 +2081,87 @@ def limits(d: Blocks, sw: Blocks) -> None:
             f"{tag} every one of {int(r['bursts'])} bursts is handed over "
             f"inside the carrier loop's reliable pull-in, "
             f"{float(r['pullin_hz']):.0f} Hz, and none fails to settle",
+        )
+
+    # The header's claim on a one-second dropout, from the committed run; and
+    # the case it rejects, the same draws with the loop's rate held.
+    for fc in ("2.2", "2.8"):
+        got = _hold_pick(hold, HOLD_AID, HOLD_AFTER_S, fc)
+        k = _hold_back(got)
+        R.limit(
+            len(got) >= HOLD_DRAWS * len(HOLD_SCENES) * 0.95
+            and wilson(k, len(got))[0] >= HOLD_BACK,
+            f"[{fc} GHz 4 dB] {k} of {len(got)} one-second dropouts come "
+            f"back, at least {HOLD_BACK:.0%} at 95% confidence",
+        )
+    ctl = _hold_pick(hold, HOLD_LOOP, HOLD_AFTER_S, "2.8")
+    k = _hold_back(ctl)
+    R.limit(
+        wilson(k, len(ctl))[1] < HOLD_BACK,
+        f"[2.8 GHz 4 dB] and the limit rejects a held loop rate: {k} of "
+        f"{len(ctl)} (#4086)",
+    )
+
+    # The telemetry's code epochs, against the emitter's truth.
+    good, bad = epochs[:-1], epochs[-1]
+    R.limit(
+        len(good) == len(EPOCH_STORIES)
+        and all(
+            r["placed"] == r["tracked"] > 0 and r["worst"] <= EPOCH_CHIP
+            for r in good
+        ),
+        f"[415.1-B-1, 4 and 10 dB, both carriers] every code epoch the "
+        f"telemetry closes while tracking is within {EPOCH_CHIP:g} chip of "
+        f"the receiver's code against the emitter's",
+    )
+    R.limit(
+        bad["worst"] > EPOCH_CHIP,
+        f"[2.8 GHz 10 dB] and the limit rejects closes {bad['moved']:g} "
+        f"chip late",
+    )
+    R.limit(
+        all(abs(r["last"] - r["elapsed"]) <= EPOCH_COUNT for r in good),
+        "[415.1-B-1, 4 and 10 dB, both carriers] over a story the epoch "
+        "count stays within one of the time gone by",
+    )
+
+    # all() of `<=`, never a max(): a NaN compares false and fails, where
+    # max() could step over it. The errors: a short sweep is no record.
+    top = max(ber, key=lambda r: float(r["loss_hi_db"]))
+    R.limit(
+        len(ber) == len(BER_POINTS)
+        and all(
+            r["ok"]
+            and int(r["errors"]) >= BER_ERRORS
+            and float(r["loss_hi_db"]) <= LOSS_LIMIT_DB
+            for r in ber
+        ),
+        f"[the committed sweep, {len(ber)} points] the receiver is within "
+        f"{LOSS_LIMIT_DB:.0f} dB of the BPSK bound at every point: at most "
+        f"{float(top['loss_hi_db']):.2f} dB, at "
+        f"{float(top['fc_ghz']):.1f} GHz and {float(top['esn0_db']):.0f} dB",
+    )
+    # The other capture rates, held to every condition the 11 MSa/s points
+    # are, and to being all there.
+    for fs in OTHER_FS:
+        at = [r for r in other if float(r["fs_msps"]) == float(fs)]
+        want = {(float(fc), float(es)) for fc, es in BER_POINTS}
+        high = max((float(r["loss_hi_db"]) for r in at), default=math.nan)
+        R.limit(
+            len(at) == len(want)
+            and {(r["fc_ghz"], r["esn0_db"]) for r in at} == want
+            and all(
+                r["ok"]
+                and int(r["errors"]) >= BER_ERRORS
+                and int(r["slipped"]) == 0
+                and int(r["unsettled"]) == 0
+                and float(r["loss_hi_db"]) <= LOSS_LIMIT_DB
+                for r in at
+            ),
+            f"[the committed sweep in a {fs} MSa/s capture, {len(at)} points] "
+            f"the receiver is within {LOSS_LIMIT_DB:.0f} dB of the BPSK bound "
+            f"at every point, at most {high:.2f} dB at 99% confidence, and "
+            "every burst settles and ends aligned",
         )
 
 
@@ -980,8 +2178,9 @@ def _takeaways(sw: Blocks, bsw: Blocks) -> list[str]:
         f"the BPSK bound at 415.1-B-1, once settled** ({min(es):.0f} to "
         f"{max(es):.0f} dB, both carriers, {n_set} of {len(bursts)} bursts "
         f"settled; 2.6). {replica:.2f} dB of it is the Dll replica's "
-        f"correlation loss, derived (#3134); the allowed loss is "
-        f"doppler#3157's. "
+        f"correlation loss, derived (#3134). The limit is "
+        f"{LOSS_LIMIT_DB:.0f} dB at 99% confidence, and every point holds "
+        f"it (4). "
         + (
             f"The other {len(bursts) - n_set} never settled "
             f"({R.ref('handoff_can_miss_the_carrier')})."
@@ -1013,17 +2212,36 @@ def build(write: bool = True) -> Report:
             BER_BLOCKS,
         )
     )
+    noise = _blocks(
+        _run(NOISE_ARGS, REFINE_HARNESS), "the noise run", ("noise",)
+    )["noise"]
+    ns = _noise_data(NOISE_SEARCH, "search_noise")
+    nr = _noise_data(NOISE_RATES, "noise_rates")
+    sr = _noise_data(SIGNAL_RATES, "signal_rates")
+    signal = _blocks(
+        _run(SIGNAL_ARGS, REFINE_HARNESS), "the signal run", ("signal_rates",)
+    )["signal_rates"]
     sw = _sweep()
     bsw = _ber_sweep()
     lsw = _loss_sweep()
+    rates = _ber_rates()
     if write:
         _write_csv(d)
         _plot_ber(bsw["ber"])
-    characterise(d, sw, bsw)
+        _plot_loss(bsw["burst"])
+    characterise(d, sw, bsw, ns, nr, sr)
+    section_rates(rates)
     section_loss(lsw)
     section_pullin(_pullin_windows())
+    section_speed()
+    hits = _noise_data(HITS, "hits", "hits")
+    section_hits(hits)
+    hold = _noise_data(HOLD, "longdrop", "hold")
+    section_hold(hold)
+    epochs = epoch_rows()
+    section_epoch(epochs)
     review(sw, bsw)
-    limits(d, sw)
+    limits(d, bsw["ber"], noise, signal, nr, hits, ns, hold, rates, epochs)
     R.executive("AsyncDsssReceiver", _takeaways(sw, bsw))
     R.summary(
         "\n- Raw run: `data/dropout.csv`, `data/ramp.csv`, "
@@ -1040,11 +2258,26 @@ def build(write: bool = True) -> Report:
         "decision on the code-period window rests on (measured with the "
         "Gardner timing detector, before DTTL); "
         "`data/pullin_windows.txt` -- the pull-in harness's `--windows 25` "
-        "on the bank as built. "
+        "on the bank as built; "
+        "`data/hold.txt` -- the lock harness's `--longdrop`; "
+        "`data/speed_*.json` -- `make bench-levels`' records of the C "
+        "benchmark; "
+        "`data/noise_search.txt`, `data/noise_rates.txt` and "
+        "`data/signal_rates.txt` -- the refine harness's `--search-noise`, "
+        "`--noise-only --rates` and `--signal-rates`, run on "
+        + NOISE_PROVENANCE.read_text(encoding="utf-8").strip()
+        + ". "
         + (
             "The full sweeps ran on "
             + SWEEP_PROVENANCE.read_text(encoding="utf-8").strip()
-            + " (`data/sweep_provenance.txt`)."
+            + " (`data/sweep_provenance.txt`), and the error-rate sweep on "
+            + BER_PROVENANCE.read_text(encoding="utf-8").strip()
+            + " (`data/ber_sweep_provenance.txt`). `data/ber_rates.txt` -- "
+            "its points in a "
+            + " and a ".join(OTHER_FS)
+            + " MSa/s capture, on "
+            + BER_RATES_PROVENANCE.read_text(encoding="utf-8").strip()
+            + "."
             if SWEEP_PROVENANCE.exists()
             else ""
         )
@@ -1053,41 +2286,222 @@ def build(write: bool = True) -> Report:
     return R
 
 
+def _sweep_noise() -> None:
+    # Five runs of one core each, side by side; the two carriers' rows are
+    # one block.
+    rates = ["--noise-only", "--rates", "--emit", "--dwells"]
+    jobs = [["--search-noise", "--emit"]] + [
+        [*rates, str(NOISE_DWELLS), "--fc", fc] for fc in ("2.2", "2.8")
+    ]
+    sig = ["--signal-rates", "--emit", "--dwells", str(SIGNAL_DWELLS)]
+    jobs += [[*sig, "--fc", fc] for fc in ("2.2", "2.8")]
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        found, lo, hi, slo, shi = pool.map(
+            lambda a: _run(a, REFINE_HARNESS), jobs
+        )
+    NOISE_SEARCH.write_text(found, encoding="utf-8")
+    NOISE_RATES.write_text(
+        lo + "".join(hi.splitlines(keepends=True)[2:]), encoding="utf-8"
+    )
+    SIGNAL_RATES.write_text(
+        slo + "".join(shi.splitlines(keepends=True)[2:]), encoding="utf-8"
+    )
+    NOISE_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _sweep_hits(dwells: int) -> None:
+    # The deciding cells, the search's own hits at the floor and 1 dB under
+    # it, take `dwells`; every other cell is characterization. A process an
+    # Es/N0, carrier and range, the longest first, as many side by side as
+    # there are cores; the rows are one block.
+    jobs = [
+        [
+            "--hits",
+            "--emit",
+            "--dwells",
+            str(n),
+            "--fc",
+            fc,
+            "--esn0",
+            es,
+            "--range",
+            rng,
+        ]
+        for n, ess, rngs in (
+            (dwells, "43", ("search",)),
+            (HITS_CHAR_DWELLS, "210", ("search",)),
+            (HITS_CHAR_DWELLS, "43210", ("row", "bound", "past")),
+        )
+        for rng in rngs
+        for es in ess
+        for fc in ("2.2", "2.8")
+    ]
+    with ThreadPoolExecutor(min(len(jobs), os.cpu_count() or 1)) as pool:
+        out = list(pool.map(lambda a: _run(a, REFINE_HARNESS), jobs))
+    HITS.write_text(
+        out[0]
+        + "".join(
+            line
+            for text in out[1:]
+            for line in text.splitlines(keepends=True)[2:]
+        ),
+        encoding="utf-8",
+    )
+    HITS_PROVENANCE.write_text(
+        f"{run_stamp(ROOT)}, {dwells} dwells a deciding cell\n",
+        encoding="utf-8",
+    )
+
+
+def _sweep_hold() -> None:
+    """Section 2.11's dropouts into data/, a process a shard."""
+    late = f"{HOLD_AFTER_S:g}"
+    runs = [
+        (late, scene, ctl)
+        for ctl in ([], ["--hold-loop"])
+        for scene in HOLD_SCENES
+    ] + [("0.3", [], ctl) for ctl in ([], ["--hold-loop"])]
+    n = 10
+    common = ["--longdrop", "--emit", "--esn0", "4", "--drop", "1"]
+    common += ["--trials", str(HOLD_DRAWS)]
+    jobs = [
+        [*common, "--after", after, *scene, *ctl, "--shard", f"{i}/{n}"]
+        for after, scene, ctl in runs
+        for i in range(n)
+    ]
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        outs = [t.splitlines() for t in pool.map(_run, jobs)]
+    # One block, each run's draws in order whatever the shards.
+    head = outs[0][:2]
+    seed = head[1].split(",").index("seed")
+    body = [
+        line
+        for at in range(0, len(outs), n)
+        for line in sorted(
+            (x for o in outs[at : at + n] for x in o[2:] if x),
+            key=lambda x: (x.split(",")[0], int(x.split(",")[seed])),
+        )
+    ]
+    HOLD.write_text("\n".join(head + body) + "\n", encoding="utf-8")
+    HOLD_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _sweep_ber() -> None:
+    """The error-rate sweep into data/: one process a point, and the pool's.
+
+    The points share nothing, so splitting them changes no number. The
+    longest is minutes at BER_ERRORS. The blocks are joined under one
+    header each, in the order one process prints them.
+    """
+    jobs = [
+        ["--errors", str(BER_ERRORS), "--point", fc, es, "--emit"]
+        for fc, es in BER_POINTS
+    ] + [["--spec-only", "--emit"]]
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        outs = list(pool.map(lambda a: _run(a, BER_HARNESS), jobs))
+    joined: dict[str, list[str]] = {}
+    for out in outs:
+        for part in out.split("# ")[1:]:
+            name, head, *rows = part.rstrip("\n").split("\n")
+            have = joined.setdefault(name, [head])
+            if have[0] != head:
+                raise SystemExit(f"async_dsss_receiver: two `# {name}` heads")
+            have += rows
+    BER_SWEEP.write_text(
+        "".join(
+            "\n".join([f"# {name}", *lines]) + "\n"
+            for name, lines in joined.items()
+        ),
+        encoding="utf-8",
+    )
+    BER_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def _sweep_ber_rates() -> None:
+    """The error-rate points at OTHER_FS into data/: one process a point."""
+    jobs = [
+        ["--errors", str(BER_ERRORS), "--point", fc, es, "--fs", fs, "--emit"]
+        for fs in OTHER_FS
+        for fc, es in BER_POINTS
+    ]
+    with ThreadPoolExecutor(min(len(jobs), os.cpu_count() or 1)) as pool:
+        outs = list(pool.map(lambda a: _run(a, BER_HARNESS), jobs))
+    BER_RATES.write_text(join_rates(outs), encoding="utf-8")
+    BER_RATES_PROVENANCE.write_text(run_stamp(ROOT) + "\n", encoding="utf-8")
+
+
+def join_rates(outs: list[str]) -> str:
+    """The runs' `# ber` rows under one header; their bursts are left out."""
+    lines = ["# ber"]
+    for out in outs:
+        block = next(b for b in out.split("# ")[1:] if b.startswith("ber\n"))
+        head, *rows = block.rstrip("\n").split("\n")[1:]
+        if len(lines) > 1 and lines[1] != head:
+            raise SystemExit("async_dsss_receiver: two `# ber` heads")
+        lines += rows if len(lines) > 1 else [head, *rows]
+    return "\n".join(lines) + "\n"
+
+
+def _run_sweeps() -> None:
+    """Run every harness's full sweep into data/, with its provenance."""
+    DATA.mkdir(exist_ok=True)
+    # Side by side: each harness is one process, and none reads a clock.
+    with ThreadPoolExecutor(2) as pool:
+        sweeps = {
+            path: pool.submit(_run, ["--emit"], harness)
+            for path, harness in (
+                (SWEEP, HARNESS),
+                (LOSS_SWEEP, LOSS_HARNESS),
+            )
+        }
+        _sweep_noise()
+        _sweep_ber()
+        _sweep_ber_rates()
+    # Every result first, then the files and their stamp: a harness that
+    # fails leaves no new sweep under the old provenance. A block that ends
+    # in a blank line is cut to one newline, as the lint hook wants it.
+    texts = {
+        path: sweep.result().rstrip("\n") + "\n"
+        for path, sweep in sweeps.items()
+    }
+    machine, _, sha = run_stamp(ROOT).rpartition(" at ")
+    # Section 2.8's file: the harness's `# windows` rows for both
+    # carriers, under the one `# bank` line _pullin_windows() keys on.
+    rows = [
+        line
+        for fc in ("2.2", "2.8")
+        for line in _run(
+            ["--fc", fc, *PULLIN_ARGS], PULLIN_HARNESS
+        ).splitlines()
+        if line.startswith("# windows ")
+    ]
+    texts[PULLIN_WINDOWS] = (
+        "# bank coverage: validate_async_dsss_receiver_pullin --fc "
+        f"{{2.2,2.8}} {' '.join(PULLIN_ARGS)}, at {sha} on "
+        f"{machine}\n" + "\n".join(rows) + "\n"
+    )
+    texts[SWEEP_PROVENANCE] = f"{machine} at {sha}\n"
+    for path, text in texts.items():
+        path.write_text(text, encoding="utf-8")
+
+
 if __name__ == "__main__":
+    if "--sweep-hold" in sys.argv:
+        sys.argv.remove("--sweep-hold")
+        _sweep_hold()
+    if "--sweep-noise" in sys.argv:
+        sys.argv.remove("--sweep-noise")
+        _sweep_noise()
+    if "--sweep-hits" in sys.argv:
+        i = sys.argv.index("--sweep-hits")
+        given = sys.argv[i + 1 : i + 2]
+        _sweep_hits(int(given[0]) if given else HITS_DWELLS)
+        del sys.argv[i : i + 2]
+    if "--sweep-ber" in sys.argv:
+        sys.argv.remove("--sweep-ber")
+        _sweep_ber()
+        _sweep_ber_rates()
     if "--sweep" in sys.argv:
         sys.argv.remove("--sweep")
-        DATA.mkdir(exist_ok=True)
-        SWEEP.write_text(_run(["--emit"]), encoding="utf-8")
-        BER_SWEEP.write_text(_run(["--emit"], BER_HARNESS), encoding="utf-8")
-        LOSS_SWEEP.write_text(_run(["--emit"], LOSS_HARNESS), encoding="utf-8")
-        # The machine by its CPU model, the string the record stamps and
-        # the benchmark labels use, never its hostname: both files written
-        # below are tracked (#3858).
-        sys.path.insert(0, str(ROOT / "scripts"))
-        from bench_levels import cpu_model
-
-        machine = cpu_model()
-        sha = subprocess.run(
-            ["git", "rev-parse", "--short=9", "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=HERE,
-        ).stdout.strip()
-        # Section 2.8's file: the harness's `# windows` rows for both
-        # carriers, under the one `# bank` line _pullin_windows() keys on.
-        rows = [
-            line
-            for fc in ("2.2", "2.8")
-            for line in _run(
-                ["--fc", fc, *PULLIN_ARGS], PULLIN_HARNESS
-            ).splitlines()
-            if line.startswith("# windows ")
-        ]
-        PULLIN_WINDOWS.write_text(
-            "# bank coverage: validate_async_dsss_receiver_pullin --fc "
-            f"{{2.2,2.8}} {' '.join(PULLIN_ARGS)}, at {sha} on "
-            f"{machine}\n" + "\n".join(rows) + "\n",
-            encoding="utf-8",
-        )
-        SWEEP_PROVENANCE.write_text(f"{machine} at {sha}\n", encoding="utf-8")
+        _run_sweeps()
     sys.exit(cli(build, HERE))

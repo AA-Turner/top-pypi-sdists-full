@@ -11,12 +11,14 @@ import logging
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from uiprotect.data import Event, EventType, ModelType, SmartDetectObjectType, WSAction, WSSubscriptionMessage
 
+from unifi_core.event_history import EventBatch, EventHistoryPage, EventPosition, read_event_history
 from unifi_core.exceptions import UniFiConnectionError, UniFiMalformedResponseError, UniFiNotFoundError
-from unifi_core.protect.errors import safe_protect_error
+from unifi_core.protect.errors import nvr_status, safe_protect_error
+from unifi_core.protect.event_types import library_type
 from unifi_core.protect.models.detection_search import from_controller as detection_search_from_controller
 from unifi_core.protect.models.events import smart_detection_from_controller
 from unifi_core.request_budget import RequestBudgetSpent, charged_request_middleware
@@ -47,6 +49,12 @@ _VALID_DETECTION_LABEL_PREFIXES = frozenset(
 # Sort directions accepted by detection-search (lowercased on input, sent uppercased).
 _VALID_DETECTION_ORDERS = frozenset({"asc", "desc"})
 
+# The events endpoint answers a larger limit only when both ends of the range are sent.
+_RANGELESS_LIMIT_MAX = 100
+_EPOCH = datetime.fromtimestamp(0, tz=timezone.utc)
+
+_SMART_DETECTION_EVENT_TYPES = [EventType.SMART_DETECT.value, EventType.SMART_DETECT_LINE.value]
+
 # Inclusive bounds for the detection-search result limit.
 _DETECTION_LIMIT_MIN = 1
 _DETECTION_LIMIT_MAX = 1000
@@ -54,6 +62,31 @@ _DETECTION_LIMIT_MAX = 1000
 # Inclusive bounds for the detection-search minimum-confidence filter (percent).
 _DETECTION_CONFIDENCE_MIN = 0
 _DETECTION_CONFIDENCE_MAX = 100
+
+
+def _position(raw: dict[str, Any]) -> EventPosition:
+    return EventPosition(int(_get(raw, "start") or 0), str(_get(raw, "id") or ""))
+
+
+def _meets_confidence(raw: dict[str, Any], min_confidence: int) -> bool:
+    return (raw.get("score", 100) or 0) >= min_confidence
+
+
+async def _raw_event(client: Any, event_id: str) -> dict[str, Any]:
+    return await client.api_request_obj(f"events/{event_id}")
+
+
+def _range_for_limit(
+    start: datetime | None, end: datetime | None, limit: int
+) -> tuple[datetime | None, datetime | None]:
+    """Fill in the ends of the range the NVR insists on for this ``limit``.
+
+    An end the caller left open stays open in effect: the range reaches back to
+    the epoch and forward to now, so the answer is still the newest ``limit`` rows.
+    """
+    if limit <= _RANGELESS_LIMIT_MAX:
+        return start, end
+    return start or _EPOCH, end or datetime.now(timezone.utc)
 
 
 def _page(
@@ -721,37 +754,31 @@ class EventManager:
         an event type, bypasses uiprotect's get_events() (which has no camera
         filter, drops several metadata fields, and pages through every event
         in a range sent without types) and calls UniFi's events endpoint
-        directly. Otherwise delegates to the existing uiprotect path for full
-        backwards compatibility.
+        directly. An event type uiprotect does not know takes the same path,
+        since get_events() cannot filter by it. Otherwise delegates to the
+        existing uiprotect path for full backwards compatibility.
         """
-        # The controller requires limit=1..100 when no time range is supplied.
         # Zero requests no results and must not turn into an invalid or uncapped
         # remote query on either the SDK or raw metadata path.
         if limit == 0:
             return SourcePage(rows=[], cap=0)
+        start, end = _range_for_limit(start, end, limit)
         # uiprotect answers a start without types by walking the whole range,
         # 100 events per request, and only then applying the limit. The NVR
-        # itself honours start/end without types in one request, but rejects
-        # a start without an end once limit is above 100.
+        # itself honours start/end without types in one request.
         bounded = start is not None and end is not None
-        use_raw_path = bool(camera_id) or bool(metadata_fields) or (bounded and not event_type)
+        known_type = library_type(EventType, event_type) if event_type else None
+        nvr_must_filter = known_type is None and (bounded or event_type)
+        use_raw_path = bool(camera_id or metadata_fields or nvr_must_filter)
 
         if use_raw_path:
-            params: dict[str, Any] = {
-                "orderDirection": "DESC",
-                "limit": limit,
-                "withoutDescriptions": "true",
-            }
-            if start is not None:
-                params["start"] = int(start.timestamp() * 1000)
-            if end is not None:
-                params["end"] = int(end.timestamp() * 1000)
-            if event_type:
-                params["types"] = [event_type]
-            if camera_id:
-                params["cameras"] = [camera_id]
-
-            raw_events = await self._cm.client.api_request_list("events", params=params)
+            raw_events = await self._read_raw_events(
+                start_ms=int(start.timestamp() * 1000) if start is not None else None,
+                end_ms=int(end.timestamp() * 1000) if end is not None else None,
+                limit=limit,
+                camera_id=camera_id,
+                types=[known_type.value if known_type else event_type] if event_type else None,
+            )
 
             results: list[dict[str, Any]] = []
             for raw in raw_events:
@@ -766,19 +793,8 @@ class EventManager:
         if end:
             kwargs["end"] = end
 
-        types_filter: list[EventType] | None = None
-        if event_type:
-            try:
-                types_filter = [EventType(event_type)]
-            except ValueError:
-                for et in EventType:
-                    if et.name.lower() == event_type.lower():
-                        types_filter = [et]
-                        break
-                if types_filter is None:
-                    logger.warning("[event-mgr] Unknown event type filter: %s", event_type)
-        if types_filter:
-            kwargs["types"] = types_filter
+        if known_type:
+            kwargs["types"] = [known_type]
 
         events: list[Event] = await self._cm.client.get_events(**kwargs)
 
@@ -792,6 +808,98 @@ class EventManager:
         # uiprotect drops unknown, non-device and low-score events after the NVR
         # applied the limit, so how many rows the NVR returned is unknown.
         return _page(results, raw_count=None, limit=limit, start=start, end=end, post_filtered=True)
+
+    async def _read_raw_events(
+        self,
+        *,
+        limit: int,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+        camera_id: str | None = None,
+        types: list[str] | None = None,
+        smart_detect_types: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read raw event rows from the NVR in one request, newest first."""
+        params: dict[str, Any] = {
+            "orderDirection": "DESC",
+            "limit": limit,
+            "withoutDescriptions": "true",
+        }
+        if start_ms is not None:
+            params["start"] = start_ms
+        if end_ms is not None:
+            params["end"] = end_ms
+        if types:
+            params["types"] = types
+        if camera_id:
+            params["cameras"] = [camera_id]
+        if smart_detect_types:
+            params["smartDetectTypes"] = smart_detect_types
+        return await self._cm.client.api_request_list("events", params=params)
+
+    async def events_history(
+        self,
+        *,
+        limit: int,
+        before: EventPosition | None = None,
+        event_type: str | None = None,
+        camera_id: str | None = None,
+    ) -> EventHistoryPage:
+        """Read the event history a page at a time, newest first (see :meth:`_history`)."""
+        known_type = library_type(EventType, event_type) if event_type else None
+        return await self._history(
+            limit=limit,
+            before=before,
+            min_confidence=0,
+            camera_id=camera_id,
+            types=[known_type.value if known_type else event_type] if event_type else None,
+        )
+
+    async def smart_detections_history(
+        self,
+        *,
+        limit: int,
+        before: EventPosition | None = None,
+        camera_id: str | None = None,
+        detection_type: str | None = None,
+        min_confidence: int | None = None,
+    ) -> EventHistoryPage:
+        """Read the smart detection history a page at a time, newest first (see :meth:`_history`)."""
+        known_type = library_type(SmartDetectObjectType, detection_type) if detection_type else None
+        return await self._history(
+            limit=limit,
+            before=before,
+            min_confidence=min_confidence if min_confidence is not None else self._min_confidence,
+            camera_id=camera_id,
+            types=_SMART_DETECTION_EVENT_TYPES,
+            smart_detect_types=[known_type.value if known_type else detection_type] if detection_type else None,
+        )
+
+    async def _history(
+        self,
+        *,
+        limit: int,
+        before: EventPosition | None,
+        min_confidence: int,
+        **filters: Any,
+    ) -> EventHistoryPage:
+        """Page the raw events by time. The NVR's own ``offset`` repeats rows and is slow far back."""
+
+        async def read(until_ms: int | None, size: int) -> EventBatch:
+            start_ms = 0 if until_ms is not None else None
+            return EventBatch(await self._read_raw_events(limit=size, start_ms=start_ms, end_ms=until_ms, **filters))
+
+        page = await read_event_history(
+            read,
+            position=_position,
+            limit=limit,
+            before=before,
+            keep=lambda raw: _meets_confidence(raw, min_confidence),
+            unbounded_max=_RANGELESS_LIMIT_MAX,
+        )
+        rows = [self._raw_event_to_dict(raw) for raw in page.rows]
+        await self._apply_known_face_names(rows)
+        return EventHistoryPage(rows, page.next_before)
 
     async def list_events_raw_page(
         self,
@@ -863,22 +971,38 @@ class EventManager:
             submitted_window_ms=(start_ms, end_ms),
         )
 
+    async def _read_event(self, event_id: str, read: Callable[[Any, str], Awaitable[Any]]) -> Any:
+        """Run one read of a single event, and say what went wrong when it fails.
+
+        Not found only when the NVR said so; an NVR that could not answer is a
+        different failure. A client that cannot connect raises the connection
+        manager's own error. NVR text never leaves here.
+        """
+        event_id = object_id(event_id, "event")
+        client = self._cm.client
+        try:
+            return await read(client, event_id)
+        except Exception as exc:
+            if nvr_status(exc) == 404:
+                raise UniFiNotFoundError("event", event_id) from None
+            logger.error("[event-mgr] Event read failed: %s", type(exc).__name__)
+            raise safe_protect_error("Protect event read", exc) from None
+
     async def _fetch_event(self, event_id: str) -> Event | dict[str, Any]:
         """Read one event: parsed, or in the shape of ``_event_to_dict`` when uiprotect cannot parse it.
 
         Protect records event types uiprotect does not know (``automationDeleted``
         for a deleted alarm rule). Parsing one raises ValueError, though the event exists.
         """
-        event_id = object_id(event_id, "event")
-        client = self._cm.client
-        try:
+
+        async def read(client: Any, event_id: str) -> Event | dict[str, Any]:
             try:
                 return await client.get_event(event_id)
             except ValueError as exc:
                 logger.debug("[event-mgr] Reading event %s unparsed: %s", event_id, type(exc).__name__)
-                return self._raw_event_to_dict(await client.api_request_obj(f"events/{event_id}"))
-        except Exception as exc:
-            raise UniFiNotFoundError("event", event_id) from exc
+                return self._raw_event_to_dict(await _raw_event(client, event_id))
+
+        return await self._read_event(event_id, read)
 
     async def get_event(
         self,
@@ -892,14 +1016,11 @@ class EventManager:
         preserve the full metadata payload (filtered to caller-requested
         top-level keys).
 
-        Raises ``ValueError`` if the event is not found.
+        Raises ``UniFiNotFoundError`` if the event does not exist, and the
+        error for the failure itself if the NVR could not be read.
         """
         if metadata_fields:
-            event_id = object_id(event_id, "event")
-            try:
-                raw = await self._cm.client.api_request_obj(f"events/{event_id}")
-            except Exception as exc:
-                raise UniFiNotFoundError("event", event_id) from exc
+            raw = await self._read_event(event_id, _raw_event)
             result = self._raw_event_to_dict(raw, metadata_fields=metadata_fields)
             await self._apply_known_face_names([result])
             return result
@@ -1016,33 +1137,28 @@ class EventManager:
 
         When camera_id or metadata_fields is set, bypasses uiprotect's
         get_events() and calls UniFi's events endpoint directly (same raw-API
-        path as list_events) so that metadata fields are preserved.
+        path as list_events) so that metadata fields are preserved. So does a
+        detection type uiprotect does not know, which get_events() cannot
+        filter by.
         """
+        start, end = _range_for_limit(start, end, limit)
         min_conf = min_confidence if min_confidence is not None else self._min_confidence
-        use_raw_path = bool(camera_id) or bool(metadata_fields)
+        known_type = library_type(SmartDetectObjectType, detection_type) if detection_type else None
+        use_raw_path = bool(camera_id or metadata_fields or (detection_type and known_type is None))
 
         if use_raw_path:
-            params: dict[str, Any] = {
-                "orderDirection": "DESC",
-                "limit": limit,
-                "withoutDescriptions": "true",
-                "types": ["smartDetectZone", "smartDetectLine"],
-            }
-            if start is not None:
-                params["start"] = int(start.timestamp() * 1000)
-            if end is not None:
-                params["end"] = int(end.timestamp() * 1000)
-            if camera_id:
-                params["cameras"] = [camera_id]
-            if detection_type:
-                params["smartDetectTypes"] = [detection_type]
-
-            raw_events = await self._cm.client.api_request_list("events", params=params)
+            raw_events = await self._read_raw_events(
+                start_ms=int(start.timestamp() * 1000) if start is not None else None,
+                end_ms=int(end.timestamp() * 1000) if end is not None else None,
+                limit=limit,
+                camera_id=camera_id,
+                types=_SMART_DETECTION_EVENT_TYPES,
+                smart_detect_types=[known_type.value if known_type else detection_type] if detection_type else None,
+            )
 
             results: list[dict[str, Any]] = []
             for raw in raw_events:
-                score = raw.get("score", 100) or 0
-                if score < min_conf:
+                if not _meets_confidence(raw, min_conf):
                     continue
                 results.append(self._raw_event_to_dict(raw, compact=compact, metadata_fields=metadata_fields))
             await self._apply_known_face_names(results)
@@ -1062,17 +1178,8 @@ class EventManager:
             kwargs["end"] = end
 
         # Filter by smart detect type if specified
-        if detection_type:
-            smart_types_filter: list[SmartDetectObjectType] = []
-            try:
-                smart_types_filter = [SmartDetectObjectType(detection_type)]
-            except ValueError:
-                for sdt in SmartDetectObjectType:
-                    if sdt.name.lower() == detection_type.lower():
-                        smart_types_filter = [sdt]
-                        break
-            if smart_types_filter:
-                kwargs["smart_detect_types"] = smart_types_filter
+        if known_type:
+            kwargs["smart_detect_types"] = [known_type]
 
         events: list[Event] = await self._cm.client.get_events(**kwargs)
 

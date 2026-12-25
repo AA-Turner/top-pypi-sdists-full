@@ -78,9 +78,9 @@ class BestbuySearchInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     maxPrice: NotRequired[float]
-    """Optional maximum product price in USD. Minimum: 0."""
+    """Optional maximum product price in USD, up to 2999.99. Best Buy filters in price steps of its own (such as $250 to $499.99), so a few results can lie above it. Minimum: 0."""
     minPrice: NotRequired[float]
-    """Optional minimum product price in USD. Minimum: 0."""
+    """Optional minimum product price in USD. Best Buy filters in price steps of its own (such as $250 to $499.99), so a few results can lie outside your limits. With a price limit, products from $3,000 up are left out. Minimum: 0."""
     page: NotRequired[int]
     """1-based results page of about 18 to 24 products; Best Buy serves no products past page 100. Each page is billed as one request. Page sizes differ between sources, so deduplicate on sku. Range: 1 to 100. Default: 1."""
     preferLatencyUnderMs: NotRequired[int]

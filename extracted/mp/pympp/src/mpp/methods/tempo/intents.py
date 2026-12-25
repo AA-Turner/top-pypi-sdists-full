@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
 import re
@@ -34,6 +35,7 @@ from mpp.errors import (
     PaymentExpiredError,
     PaymentSimulationError,
     VerificationError,
+    _BroadcastOutcomeUnknownError,
 )
 from mpp.methods.tempo import _fee_payer, _machine_token, _sponsored_admission
 from mpp.methods.tempo import sponsor_budget as _sponsor_budget
@@ -138,6 +140,10 @@ TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 TRANSFER_WITH_MEMO_TOPIC = "0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0"
 
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
+
+# The ``type`` of the record a charge server keeps of its own broadcast of a transaction for a
+# challenge, as mppx writes it.
+_OWN_BROADCAST_TYPE = "mppx:broadcast"
 
 
 class _TransactionReverted(VerificationError):
@@ -719,6 +725,32 @@ def _is_ambiguous_broadcast_error(
     return False
 
 
+def _is_duplicate_broadcast_error(error: Exception | dict[str, Any]) -> bool:
+    """Whether a failed broadcast says the node already holds the transaction ("already known",
+    "known transaction" or Tempo's ``ExpiringNonceReplay``), as mppx's
+    ``isDuplicateBroadcastError``.
+
+    ``error`` is the exception raised by the send, matched anywhere in its
+    ``__cause__``/``__context__`` chain, or the JSON-RPC error response.
+    """
+
+    def duplicate(message: str) -> bool:
+        return bool(
+            ALREADY_KNOWN_TRANSACTION_RE.search(message) or EXPIRING_NONCE_REPLAY_RE.search(message)
+        )
+
+    if isinstance(error, dict):
+        return duplicate(_rpc_error_msg(error))
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if duplicate(str(cause)):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
 def _strip_0x(hex_str: str) -> str:
     return hex_str[2:] if hex_str.startswith(("0x", "0X")) else hex_str
 
@@ -1091,7 +1123,6 @@ class ChargeIntent:
         fee_token: str | None = None,
         allowed_fee_tokens: Sequence[str] | None = None,
         sponsor_budget: _sponsor_budget.SponsorBudget | Literal[False] | None = None,
-        zone_credential_grace: float | None = None,
         credential_grace: float | None = None,
         prepare_broadcast: PrepareBroadcast | None = None,
     ) -> None:
@@ -1134,8 +1165,6 @@ class ChargeIntent:
             sponsor_budget: Caps the fees ``fee_payer`` has in flight (default:
                 :class:`~mpp.methods.tempo.sponsor_budget.SponsorBudget` on the
                 replay store). Pass ``False`` only when it is enforced elsewhere.
-            zone_credential_grace: Deprecated; use ``credential_grace``, which this sets
-                when ``credential_grace`` is not given.
             credential_grace: Seconds after its challenge expires that a ``hash`` or
                 ``zone`` credential is still accepted (default: 0, at most 300), when its
                 transaction or withdrawal settled on Tempo before the expiry: a client whose
@@ -1156,7 +1185,7 @@ class ChargeIntent:
         from mpp.methods.tempo._zone import REDEMPTION_GRACE
 
         if credential_grace is None:
-            credential_grace = 0.0 if zone_credential_grace is None else zone_credential_grace
+            credential_grace = 0.0
         if (
             isinstance(credential_grace, bool)
             or not isinstance(credential_grace, (int, float))
@@ -1522,7 +1551,9 @@ class ChargeIntent:
                 transaction hash is already claimed or its transfer is bound
                 to another challenge).
             InternalPaymentError: If settlement cannot be confirmed, including
-                any other failure after the transaction was broadcast.
+                any other failure after the transaction was broadcast. A server answers a
+                broadcast whose outcome is unknown (no receipt appeared) with
+                :class:`~mpp.errors.PaymentOutcomeUnknownError`.
         """
         # Defer the default so Mpp can inject its configured shared store.
         if self._store is None:
@@ -1595,7 +1626,7 @@ class ChargeIntent:
             source=credential.source,
             expires=credential.challenge.expires,
             digest=credential.challenge.digest,
-            replay_expires_ms=self._hash_replay_expires_ms(credential),
+            replay_expires_ms=self._transaction_replay_expires_ms(credential),
         )
         funding_currency = _funding_currency(payload.signature, req)
         if funding_currency is None:
@@ -1679,6 +1710,21 @@ class ChargeIntent:
 
         grace = REDEMPTION_GRACE if has_hash_expiry_grace(credential.challenge) else 0.0
         return _replay_expires_ms(credential.challenge.expires, grace)
+
+    def _transaction_replay_expires_ms(self, credential: Credential) -> float:
+        """When a transaction Credential's hash claims lapse. A server ``methodDetails.memo`` is
+        shared by every Challenge of a route, so a transfer that paid this one would also satisfy
+        a later one: its claims never expire (mppx). Otherwise as :meth:`_hash_replay_expires_ms`.
+        """
+        from mpp._parsing import ParseError, _b64_decode
+
+        try:
+            details = _b64_decode(credential.challenge.request).get("methodDetails")
+        except ParseError:
+            details = None
+        if is_dict(details) and details.get("memo") is not None:
+            return float(_NEVER_EXPIRES_MS)
+        return self._hash_replay_expires_ms(credential)
 
     async def _ensure_hash_unused(self, tx_hash: str) -> None:
         if await self._is_claimed(self._hash_store_key(tx_hash)):
@@ -2846,6 +2892,11 @@ class ChargeIntent:
         service must still authorize its callers and enforce its own spending
         limits: the signature it returns is broadcastable independently of
         this SDK. For regular transactions, submits directly.
+
+        Before any sponsor admission or broadcast, looks up the transaction's receipt: a
+        transaction already included onchain settles only as this server's own earlier
+        broadcast for this challenge, and is otherwise refused as replayed (mppx). That
+        record is written right before each send, and nothing is sent if it can't be.
         """
         bound_memo_required = self._requires_bound_memo(request, digest)
         legs = self._validate_transaction_payload(payload.signature, request)
@@ -2874,6 +2925,8 @@ class ChargeIntent:
         sponsor: str | None = None
         reservation: _sponsor_budget.Reservation | None = None
         budget_store: AtomicStore | None = None
+        # Set when the reservation is one an earlier broadcast of this transaction left pending.
+        resumed = False
         client_store_key: str | None = None
         recovery_expires_at = (
             datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
@@ -3058,12 +3111,27 @@ class ChargeIntent:
                 raise InternalPaymentError() from error
 
         broadcast_attempted = False
+        # Set when the node already held the transaction from someone else, so a failed
+        # settlement is not remembered as this server's own broadcast.
+        duplicate_elsewhere = False
+        # Set when the node definitively rejected this attempt's send, so this server has no
+        # evidence it sent the transaction (mppx).
+        send_rejected = False
+        # Whether an earlier attempt left this server's broadcast record for this transaction
+        # and challenge, read before this attempt writes its own. A reconciled retry resends
+        # this server's own submission.
+        had_own_record = reconciling
+        # The hash of this attempt's broadcast record, once it may have been written.
+        own_record_hash: str | None = None
         # True while a submitted transaction may still be included. The broadcast
         # marker is then kept: unlike the replay reservation it survives the
         # failure, so a retry of a locally sponsored submission whose outcome is
         # unknown is reconciled instead of refused as unpaid. Definitive
         # rejections and unsponsored submissions retain nothing.
         outcome_unknown = False
+        # The broadcast error receipt recovery raises again when no receipt appeared, with the
+        # hash of the transaction it polled for.
+        unknown_broadcast: tuple[Exception, str] | None = None
         # True when this attempt created the broadcast marker, so a definitive
         # outcome removes it again.
         marker_created = False
@@ -3097,6 +3165,52 @@ class ChargeIntent:
                 challenge_claim = payer_claim = None
 
         try:
+            if not reconciling:
+                # A transaction already included onchain may have been counted by another
+                # server or an earlier settlement, which an empty store can't rule out: it
+                # settles only as this server's own earlier broadcast for this challenge (mppx).
+                # Only a receipt that is not found allows a broadcast; a failed lookup or
+                # record read aborts before any sponsor admission, reservation or send. A
+                # reconciled retry already holds this server's record of its submission.
+                included_hash = reserved_tx_hash or _raw_transaction_hash(raw_tx)
+                included = await self._get_transaction_receipt(client, included_hash)
+                if included is not None:
+                    receipt_hash = included.get("transactionHash")
+                    if (
+                        not isinstance(receipt_hash, str)
+                        or receipt_hash.lower() != included_hash.lower()
+                    ):
+                        raise VerificationError(
+                            "Receipt transaction hash does not match the signed transaction"
+                        )
+                    # A reverted transaction can never settle, whoever broadcast it.
+                    if included.get("status") != "0x1":
+                        raise _TransactionReverted(
+                            "Payment verification failed: transaction reverted.",
+                            details={"revertedTransaction": included_hash},
+                        )
+                    if not await self._is_own_broadcast(included_hash, challenge_id, strict=True):
+                        raise CredentialReplayedError(
+                            "Transaction was already included onchain before this server "
+                            "broadcast it"
+                        )
+                    # The transaction moved funds, so a receipt that doesn't match this
+                    # Challenge must not invite a new payment.
+                    try:
+                        receipt = self._verify_recovered_receipt(
+                            included,
+                            included_hash,
+                            request,
+                            challenge_id=challenge_id,
+                            realm=realm,
+                            bound_memo_required=bound_memo_required,
+                        )
+                    except VerificationError as error:
+                        raise InternalPaymentError() from error
+                    verified = True
+                    # Settled from its receipt: its record is removed as on any settlement (mppx).
+                    own_record_hash = included_hash
+                    return receipt
             if request.methodDetails.feePayer and self.fee_payer is not None:
                 # The implicit fallback store is per intent; admission must be
                 # process-wide so separate charge methods serialize one payer.
@@ -3160,6 +3274,12 @@ class ChargeIntent:
                 )
             admitting = False
             if reconciling:
+                # The same credential sent again after an unknown outcome takes over the
+                # reservation its earlier broadcast left pending, so settling releases it (mppx).
+                budget_store, reservation = await self._resume_sponsor_budget(
+                    raw_tx, request, sponsor
+                )
+                resumed = reservation is not None
                 prior = await self._check_sponsored_validity(
                     client,
                     raw_tx,
@@ -3239,12 +3359,6 @@ class ChargeIntent:
                         await self._clear_broadcast_marker(broadcast_key)
                         return prior
 
-            # The send and any receipt recovery share one confirmation deadline.
-            # The send may use at most two thirds of it, leaving the rest for
-            # receipt recovery.
-            deadline = time.monotonic() + self._confirmation_timeout
-            send_timeout_ms = round(self._confirmation_timeout * 1000) * 2 // 3
-            send_timeout = send_timeout_ms / 1000
             if self._store is not None and broadcast_key is not None and not reconciling:
                 # Persist the marker before sending, and fail closed: a submission
                 # whose outcome could be lost must not be broadcast at all.
@@ -3291,6 +3405,33 @@ class ChargeIntent:
                 raise VerificationError(
                     "Sponsor budget reservation ownership was lost before broadcast"
                 )
+            # Remember this server's broadcast for this challenge before sending it, so a retry
+            # after an unknown outcome that finds the transaction included settles it as this
+            # server's own (mppx keeps the same record). A node already holding the transaction
+            # holds someone else's submission only if no earlier attempt left this record, so it
+            # is read first. A record that can't be written aborts the payment with nothing sent.
+            final_hash = reserved_tx_hash or _raw_transaction_hash(raw_tx)
+            if not had_own_record:
+                # A failed read aborts with nothing sent, so this attempt never mistakes an
+                # earlier attempt's record for its own and removes it.
+                had_own_record = await self._is_own_broadcast(final_hash, challenge_id, strict=True)
+            if self._store is not None:
+                own_record_hash = final_hash
+                try:
+                    await self._record_own_broadcast(
+                        final_hash,
+                        challenge_id,
+                        expires=expires,
+                        valid_before=_transaction_valid_before(raw_tx),
+                    )
+                except Exception as error:
+                    raise InternalPaymentError() from error
+            # The send and any receipt recovery share one confirmation deadline, which starts
+            # once the store writes are done. The send may use at most two thirds of it,
+            # leaving the rest for receipt recovery.
+            deadline = time.monotonic() + self._confirmation_timeout
+            send_timeout_ms = round(self._confirmation_timeout * 1000) * 2 // 3
+            send_timeout = send_timeout_ms / 1000
             broadcast_attempted = True
             outcome_unknown = True
             try:
@@ -3320,7 +3461,15 @@ class ChargeIntent:
                     )
                 if not _is_ambiguous_broadcast_error(send_error, resubmitted=reconciling):
                     outcome_unknown = False
+                    send_rejected = True
                     raise
+                duplicate_elsewhere = not had_own_record and _is_duplicate_broadcast_error(
+                    send_error
+                )
+                unknown_broadcast = (
+                    send_error,
+                    reserved_tx_hash or _raw_transaction_hash(raw_tx),
+                )
                 receipt = await self._recover_broadcast_receipt(
                     client,
                     raw_tx,
@@ -3343,6 +3492,7 @@ class ChargeIntent:
                 )
                 if not _is_ambiguous_broadcast_error(result, resubmitted=reconciling):
                     outcome_unknown = False
+                    send_rejected = True
                     # The node answered, so it may have included the transaction
                     # before its reply failed: look for a receipt once.
                     receipt = await self._lookup_broadcast_receipt(
@@ -3358,6 +3508,8 @@ class ChargeIntent:
                     verified = True
                     await self._clear_broadcast_marker(broadcast_key)
                     return receipt
+                duplicate_elsewhere = not had_own_record and _is_duplicate_broadcast_error(result)
+                unknown_broadcast = (rpc_error, reserved_tx_hash or _raw_transaction_hash(raw_tx))
                 receipt = await self._recover_broadcast_receipt(
                     client,
                     raw_tx,
@@ -3415,6 +3567,20 @@ class ChargeIntent:
             # Remove admission ownership before reopening transaction replay claims.
             # A same-envelope retry must not adopt a binding we later delete.
             await cleanup_admission()
+            # This attempt's broadcast record stays while a transaction it sent may still land,
+            # so a retry that finds it included recovers it as this server's own (mppx). The
+            # record expires on its own. It is removed only when this attempt created it and sent
+            # nothing, had its send rejected, or found the node already holding someone else's
+            # submission; a record an earlier attempt left is never removed here. It is removed
+            # before the claims are released, so it never removes the record of a retry that
+            # takes a released claim.
+            if (
+                own_record_hash is not None
+                and not verified
+                and not had_own_record
+                and (not broadcast_attempted or send_rejected or duplicate_elsewhere)
+            ):
+                await self._remove_own_broadcast(own_record_hash)
             # Only successful verification consumes a payment. Failed or cancelled
             # attempts must let retries acquire the reservation and verify again.
             if not verified and self._store is not None:
@@ -3434,6 +3600,15 @@ class ChargeIntent:
                 and not _is_reverted_broadcast(err)
             ):
                 raise InternalPaymentError() from err
+            # No receipt appeared for a broadcast whose outcome is unknown: the transaction
+            # may still be included, so only this credential may be sent again (mppx).
+            if (
+                broadcast_attempted
+                and outcome_unknown
+                and unknown_broadcast is not None
+                and err is unknown_broadcast[0]
+            ):
+                raise _BroadcastOutcomeUnknownError(unknown_broadcast[1]) from err
             # Once broadcast, the transaction may have landed: never report a
             # retryable verification failure that would invite a second payment.
             # A reverted receipt for the signed hash is final: that transaction can never
@@ -3454,11 +3629,18 @@ class ChargeIntent:
             raise
         finally:
             await cleanup_admission()
+            if verified and own_record_hash is not None:
+                # The transfer has settled, so its record is no longer needed (mppx).
+                await self._remove_own_broadcast(own_record_hash)
             if reservation is not None and budget_store is not None:
                 try:
                     # A transaction that may still land keeps its fee reserved
-                    # until a receipt is observed or it expires.
-                    if outcome_unknown and not verified:
+                    # until a receipt is observed or it expires. So does the earlier
+                    # broadcast of a resumed reservation that reconciliation neither
+                    # settled nor proved excluded before broadcasting it again.
+                    if not verified and (
+                        outcome_unknown or (resumed and reconciling and not broadcast_attempted)
+                    ):
                         await _sponsor_budget.transition(budget_store, reservation, "pending")
                     else:
                         await _sponsor_budget.release(budget_store, reservation)
@@ -3482,6 +3664,27 @@ class ChargeIntent:
                 "scoped to this process. Pass SponsorBudget(store=...) with a shared store."
             )
         return _sponsor_budget.process_store()
+
+    async def _resume_sponsor_budget(
+        self, raw_tx: str, request: ChargeRequest, sponsor: str | None
+    ) -> tuple[AtomicStore | None, _sponsor_budget.Reservation | None]:
+        """Take over the pending reservation of ``raw_tx`` an earlier attempt left after an
+        unknown outcome, when the sponsor budget is enforced and the sponsor is known."""
+        store = self._sponsor_budget_store()
+        if self._sponsor_budget is None or store is None or sponsor is None:
+            return None, None
+        try:
+            reservation = await _sponsor_budget._resume(  # pyright: ignore[reportPrivateUsage]
+                store,
+                chain_id=request.methodDetails.chainId,
+                sponsor=sponsor,
+                transaction_hash=_raw_transaction_hash(raw_tx),
+            )
+        except NotImplementedError:
+            # A store without compare-and-set holds no reservation (the budget fell back to a
+            # process-scoped one), so there is nothing to take over.
+            return None, None
+        return (store, reservation) if reservation is not None else (None, None)
 
     async def _reserve_sponsor_budget(
         self,
@@ -3646,6 +3849,85 @@ class ChargeIntent:
         if block_timestamp < valid_before:
             return False
         return await self._get_transaction_receipt(client, tx_hash) is None
+
+    @staticmethod
+    def _own_broadcast_store_key(tx_hash: str) -> str:
+        return f"mpp:charge:broadcast:{tx_hash.lower()}"
+
+    async def _is_own_broadcast(
+        self, tx_hash: str, challenge_id: str, *, strict: bool = False
+    ) -> bool:
+        """Whether this server broadcast ``tx_hash`` for ``challenge_id`` on an earlier attempt
+        (mppx ``isOwnBroadcast``).
+
+        With ``strict``, a failed read raises ``InternalPaymentError`` rather than counting as
+        no record.
+        """
+        if self._store is None:
+            return False
+        try:
+            record: Any = await self._store.get(self._own_broadcast_store_key(tx_hash))
+        except Exception as error:
+            if strict:
+                raise InternalPaymentError() from error
+            return False
+        if isinstance(record, bytes):
+            record = record.decode("utf-8", errors="replace")
+        if isinstance(record, str):
+            try:
+                record = json.loads(record)
+            except ValueError:
+                return False
+        if not is_dict(record):
+            return False
+        expires = record.get("expires")
+        return (
+            record.get("type") == _OWN_BROADCAST_TYPE
+            and record.get("challengeId") == challenge_id
+            and isinstance(expires, (int, float))
+            and not isinstance(expires, bool)
+            and expires > time.time() * 1000
+        )
+
+    async def _record_own_broadcast(
+        self,
+        tx_hash: str,
+        challenge_id: str,
+        *,
+        expires: str | None,
+        valid_before: int | None,
+    ) -> None:
+        """Record that this server broadcasts ``tx_hash`` for ``challenge_id`` (mppx's broadcast
+        record), until its challenge expires or its transaction can no longer be included, plus
+        a minute. It is written before the send, so a store failure raises."""
+        if self._store is None:
+            return
+        challenge_expires_ms = (
+            datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp() * 1000
+            if expires is not None
+            else time.time() * 1000 + 3_600_000
+        )
+        record_expires_ms = int(max(challenge_expires_ms, (valid_before or 0) * 1000) + 60_000)
+        ttl_ms = record_expires_ms - time.time() * 1000
+        if ttl_ms <= 0:
+            return
+        # Keys in mppx's order, as JSON text like the other records this server keeps.
+        record = json.dumps(
+            {
+                "challengeId": challenge_id,
+                "expires": record_expires_ms,
+                "type": _OWN_BROADCAST_TYPE,
+            },
+            separators=(",", ":"),
+        )
+        await self._store.put(self._own_broadcast_store_key(tx_hash), record, ttl_ms=ttl_ms)
+
+    async def _remove_own_broadcast(self, tx_hash: str) -> None:
+        """Remove this server's broadcast record for ``tx_hash``. Best effort: it expires on its
+        own, and the settlement outcome wins."""
+        if self._store is not None:
+            with contextlib.suppress(Exception):
+                await self._store.delete(self._own_broadcast_store_key(tx_hash))
 
     async def _clear_broadcast_marker(self, broadcast_key: str | None) -> None:
         """Drop a broadcast outcome marker once its transaction has settled."""

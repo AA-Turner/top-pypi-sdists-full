@@ -3,7 +3,7 @@ ended posts on each released item its status comment through spec 147's progress
 naming the limit, the end in UTC, the released claim, and each unpushed worktree whose branch
 names the item; the session's sessions.jsonl line keeps those worktrees under unpushed, and
 `shipmill history` prints them. Another end and a dry run do neither. GitHub's claim refs are
-test_claims.py's FakeHub, the status comments FakeProgress, both in memory; the worktrees are
+claims_hub.py's FakeHub, the status comments FakeProgress, both in memory; the worktrees are
 read from a throwaway repository with their creation times given, never the filesystem's"""
 
 import datetime as dt
@@ -13,24 +13,22 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import history, model
-from shipmill.claims import Until
+from shipmill import history
 from shipmill.claude_token import Credential
 from shipmill.commands import history as command
+from shipmill.domain.gate.claim import Until
 from shipmill.errors import ReleaseError
 from shipmill.gate import Action, limit_status, state_dir
 from shipmill.gitrepo import Git
-from shipmill.operations import Refusal
 from shipmill.walk import End
 from shipmill.worktrees import Unpushed, unpushed
 
-from . import writes as wt
-from .test_claims import FakeHub
+from .claims_hub import FakeHub
 from .test_gate import checkout
 from .test_gate_claims import EARLIER, OTHER, claimed, tip, until
 from .test_gate_ended_hands import ENDS
 from .test_gate_limit_end_claims import MINE, ended, folder, found, tick
-from .test_gate_walk import NOW, REPO
+from .test_gate_walk import NOW
 from .test_history import ends, launch_line
 from .test_worktrees import Checkout, repo, template
 
@@ -47,26 +45,15 @@ TREES = (
 
 @dataclass
 class FakeProgress:
-    """spec 147's ProgressHub: each status comment written, by number; failing's writes raise"""
+    """The gate's status writer: each status comment written, by number; failing's writes raise"""
 
     failing: frozenset[int] = frozenset()
     written: dict[int, str] = field(default_factory=dict)
-    repo: str = REPO
 
-    def write(self, number: int, text: str) -> model.Commented:
+    def __call__(self, number: int, text: str) -> None:
         if number in self.failing:
             raise ReleaseError(f"gh issue comment {number} --status exited 1")
         self.written[number] = text
-        return wt.posted(f"https://github.com/{REPO}/issues/{number}#issuecomment-{number}", text)
-
-    def viewer(self) -> str:
-        return "shipmill-demo[bot]"
-
-    def vet(self, number: int, body: str) -> list[Refusal]:
-        return []
-
-    def comments(self, number: int) -> Sequence[tuple[int, str, str]]:
-        return []
 
 
 @dataclass
@@ -322,3 +309,12 @@ def test_s157_7_another_end_writes_no_unpushed_and_posts_nothing(
     assert progress.written == {} and trees.asked == []
     line = session_line(checkout)
     assert line["end"] == end.value and history.UNPUSHED not in line
+
+
+@pytest.mark.parametrize("cost", [float("nan"), float("inf")])
+def test_3492_a_cost_that_is_no_finite_number_fails_naming_its_line(tmp_path: Path, cost: float) -> None:
+    end = history.SessionEnd("abc", None, LAUNCHED, LOG_END, 540, None, cost, "limit", None, None, None)
+    path = tmp_path / history.SESSIONS_JOURNAL
+    history.append(path, end.record())
+    with pytest.raises(ReleaseError, match="line 1 is malformed.*cost_usd"):
+        history.load_sessions(path)

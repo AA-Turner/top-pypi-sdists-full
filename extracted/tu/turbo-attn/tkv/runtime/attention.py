@@ -28,7 +28,12 @@ from tkv.runtime._slot_layout import _SlotLayoutMixin
 from tkv.runtime._store_decompress import _StoreDecompressMixin
 from tkv.runtime.core_features import PerLayerFeatures
 from tkv.runtime.metadata import TkvMetadataView
-from tkv.runtime.verify_pad import is_ragged_verify, is_uniform_verify, pad_verify
+from tkv.runtime.verify_pad import (
+    is_ragged_verify,
+    is_uniform_verify,
+    pad_verify,
+    padded_token_inputs,
+)
 
 # Public re-exports: external callers (e.g. arbi-serve admission sizing) read
 # the served verify-K ceiling and the decode-vs-prefill routing threshold via
@@ -392,15 +397,20 @@ class TKVCore(_FreshDiagonalMixin, _RotationMixin, _StoreDecompressMixin, _SlotL
             )
         pad = pad_verify(attn_metadata, num_actual_tokens, num_seqs, int(self._mtp_block_m))
         out_padded = output.new_empty((pad.rows, *output.shape[1:]))
-        self.attend_step(
-            query[:num_actual_tokens].index_select(0, pad.gather),
-            key,
-            value,
-            kv_cache,
-            pad.metadata,
-            out_padded,
-            pad.rows,
-        )
+        impls = [
+            getattr(attend, "_impl", None)
+            for attend in (self._decode_attend, self._mtp_attend, self._prefill_attend)
+        ]
+        with padded_token_inputs(impls, pad, num_actual_tokens):
+            self.attend_step(
+                query[:num_actual_tokens].index_select(0, pad.gather),
+                key,
+                value,
+                kv_cache,
+                pad.metadata,
+                out_padded,
+                pad.rows,
+            )
         output[:num_actual_tokens].copy_(out_padded.index_select(0, pad.scatter))
         return output
 

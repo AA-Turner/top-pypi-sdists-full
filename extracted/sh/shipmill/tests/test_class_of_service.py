@@ -3,7 +3,6 @@
 maintainer's choice: CLASS_CONFLICT, FIXED_DATE_AT_RISK, and FIXED_DATE_NO_DATE"""
 
 import datetime as dt
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -17,6 +16,8 @@ from shipmill.gate import Action, parse_findings
 from shipmill.gitrepo import Git
 from shipmill.status import Row, Verdict, report
 
+from . import watch_out
+from .conftest import at_origin_head
 from .test_gate import checkout
 from .test_gate_walk import Source, cfg, tick
 from .test_status_picture import URL, facts, lines
@@ -31,12 +32,7 @@ ACCEPTED = ("opportunity", "planned")
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("watch_state", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
+    return watch_out
 
 
 def person(login: str) -> dict[str, str]:
@@ -141,11 +137,11 @@ def test_s070_1_only_accepted_opportunities_with_a_class_label_are_read(ws: Modu
 
 
 def test_s070_1_an_answer_without_the_fields_asked_for_is_refused(ws: ModuleType) -> None:
-    with pytest.raises(SystemExit, match=r"o/r#5"):
+    with pytest.raises(ws.Refused, match=r"o/r#5"):
         opportunities(ws, n5={"labels": {"nodes": []}})
     many = node(("expedite",), [])
     many["subIssues"]["pageInfo"]["hasNextPage"] = True
-    with pytest.raises(SystemExit, match=r"more than 100 sub-issues"):
+    with pytest.raises(ws.Refused, match=r"more than 100 sub-issues"):
         opportunities(ws, n5=many)
 
 
@@ -253,10 +249,10 @@ def class_rows(ws: ModuleType) -> list[Any]:
 
 
 def test_s070_13_the_class_rows_wait_on_the_maintainer_in_shipmill_status(ws: ModuleType) -> None:
-    rows = [Row(r.state, r.subject, r.detail, r.json()["agent"], r.fix) for r in class_rows(ws)]
+    rows = [Row(r.state, r.subject, r.detail, r.json()["agent"] is True, fix=r.fix) for r in class_rows(ws)]
     found = report(facts(*rows))
     assert found.verdict is Verdict.WAITS
-    assert [(r.text, r.fix) for r in found.reasons] == [(r.text(), r.fix) for r in rows]
+    assert [(r.text, r.fix) for r in found.reasons] == [(f"{r.state} {r.subject}: {r.detail}", r.fix) for r in rows]
     text = lines(facts(*rows))
     assert text[0].endswith(": WAITS ON YOU")
     assert (
@@ -311,8 +307,9 @@ def test_1377_only_the_reads_with_the_host_rows_read_the_classes(ws: ModuleType,
     (fakes / "gh-full").write_text(FAKE_GH.replace("{python}", sys.executable), encoding="utf-8")
     (fakes / "gh").write_text(LOGGING_GH.replace("{python}", sys.executable), encoding="utf-8")
     host.env |= {"FAKE_LOG": str(host.tmp / "gh.log"), "FAKE_GH": str(fakes / "gh-full")}
-    config = 'mode = "off"\n\n[agents]\nprompt = "/triage {repo}"\n'
+    config = 'name = "demo"\nmode = "off"\n\n[agents]\nprompt = "/triage {repo}"\n'
     (host.work / ".github" / "shipmill.toml").write_text(config, encoding="utf-8")
+    at_origin_head(host.work)
     known = host.tmp / "known.json"
     empty = {"default_branch": "main", "held": False, "prs": [], "incidents": [], "runs": []}
     known.write_text(json.dumps(empty), encoding="utf-8")
@@ -321,7 +318,7 @@ def test_1377_only_the_reads_with_the_host_rows_read_the_classes(ws: ModuleType,
     assert class_reads(host, "--no-host") == 1
     # the sweep and tiers 5 and 7 keep none of them (S-070-13), so they read none
     kept = {s for n in (5, 7) for s in ws.TIERS[n]} | set(ws.SWEPT)
-    assert not set(ws.CLASS_STATES) & kept
+    assert not {"CLASS_CONFLICT", "FIXED_DATE_AT_RISK", "FIXED_DATE_NO_DATE"} & kept
     assert class_reads(host, "--sweep") == 0
     for n in (5, 7):
         assert class_reads(host, "--tier", str(n), "--known", str(known)) == 0, n

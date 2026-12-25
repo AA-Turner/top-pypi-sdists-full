@@ -4,7 +4,8 @@ Routes (auteur-inbox-service ``pkg/transport/http/server/handlers.go``):
 
 - ``POST /v1/inboxes/{name}/addresses`` ``{ownerType, ownerId}``: the owner's address;
 - ``GET /v1/messages?address=&limit=``: ``{"emails": [...]}``, newest first;
-- ``POST /v1/owners/end`` ``{ownerPrefix}``: ends every address under the prefix.
+- ``POST /v1/owners/end`` ``{ownerPrefix}``: ends every address under the prefix;
+- ``GET /v1/inboxes/{name}``: the inbox, with its ``type`` (``fixed`` or ``unique``).
 
 Auth is Basic with the user's LambdaTest username and access key. A status of 400 or more
 raises ``InboxError`` with the service's ``message``, and so does a redirect (never followed); a network error is raised as is, so a
@@ -25,6 +26,7 @@ from .session import InboxError
 # V2's last fallback (UIActions._test_inbox_request); runs set TEST_INBOX_URL.
 DEFAULT_INBOX_URL = "https://api.lambdatest.com/test-inbox"
 TIMEOUT_S = 30.0
+VALUES_TIMEOUT_S = 90.0
 
 
 def inbox_url_from_env() -> str:
@@ -74,6 +76,26 @@ class ServiceInboxClient:
 
     async def end_owner(self, prefix: str) -> None:
         _answer(await self._client.post("/v1/owners/end", json={"ownerPrefix": prefix}))
+
+    async def get_inbox(self, name: str) -> dict[str, Any]:
+        return _answer(await self._client.get(f"/v1/inboxes/{quote(name, safe='')}"))
+
+    async def next_email(self, inbox: str, *, address: str, claimed_by: str, after: str,
+                         wait: int) -> dict[str, Any]:
+        """Classic Kane's email step: wait up to ``wait`` seconds for the newest unclaimed email
+        to ``address`` that the inbox reads, claim it, and read the inbox's values from it."""
+        return _answer(await self._client.get(
+            f"/v1/inboxes/{quote(inbox, safe='')}/next",
+            params={"address": address, "claimedBy": claimed_by, "after": after, "wait": wait},
+            timeout=wait + TIMEOUT_S))
+
+    async def email_values(self, email_id: str, inbox: str, prompt: str = "") -> dict[str, Any]:
+        """The values the inbox's saved variables (or ``prompt``, saving nothing) find in an
+        email. The service may ask its model, so this waits longer than other calls."""
+        params = {"inbox": inbox, **({"prompt": prompt} if prompt else {})}
+        return _answer(await self._client.get(
+            f"/v1/messages/{quote(str(email_id), safe='')}/values", params=params,
+            timeout=VALUES_TIMEOUT_S))
 
     async def aclose(self) -> None:
         await self._client.aclose()

@@ -11,6 +11,10 @@ from probe.sdk.delivery.status_fields import StatusField
 
 #: What sends a write where no login is stored: a computer signed out, or one that only ever had a token (a pod).
 NO_LOGIN_HINT = f"{SIGN_IN_HINT}, or send it with the job's own key: `PROBE_TOKEN=<its key> probe outbox drain`"
+#: What `probe outbox drain` says once Probe refused that key: only the key itself can still send them.
+OWN_KEY_REFUSED = "the job's own key needs write access to this run again, then run this command again"
+#: What sends the writes queued under a key of the job's own (`kept_key.is_own_key`): no sign-in does.
+OWN_KEY_HINT = "with the job's own key, `PROBE_TOKEN=<its key> probe outbox drain` sends them"
 
 
 def _settings_for(context: dict | None, env: dict | None = None):
@@ -400,6 +404,17 @@ def _cooling_refusals(journal: "Journal") -> dict[str, str]:
         if (now - at).total_seconds() < CREDENTIAL_RETRY_COOLDOWN_SECONDS:
             cooling[str(refused)] = str(since)
     return cooling
+
+
+def _load_cooling_scope_refusals(journal: "Journal", cooling: dict[str, str]) -> set[str]:
+    """Subset of ``cooling`` whose recorded refusal in status.json was a scope/project 403."""
+    if not cooling:
+        return set()
+    status = Journal.read_status(journal.dir, include_receipts=False, keep_idle_refusals=True) or {}
+    recorded = status.get(StatusField.SCOPE_REFUSED_FINGERPRINTS)
+    if not isinstance(recorded, dict):
+        return set()
+    return {str(fp) for fp in recorded if str(fp) in cooling}
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import recorded_account  # noqa: E402 -- pieces need each other; the front door loads this one first

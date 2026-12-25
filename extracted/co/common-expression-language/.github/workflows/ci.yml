@@ -120,7 +120,8 @@ jobs:
         platform:
           - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-latest
+          # Name resolution fails in the 32-bit build container on ubuntu-26.04 runners.
+          - runner: ubuntu-24.04
             target: x86
           - runner: ubuntu-latest
             target: aarch64
@@ -184,10 +185,13 @@ jobs:
         platform:
           - runner: macos-latest
             target: x86_64
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64
     steps:
       - uses: actions/checkout@v7
+      - name: Set ARM64 deployment target
+        if: matrix.platform.target == 'aarch64'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=11.0' >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'

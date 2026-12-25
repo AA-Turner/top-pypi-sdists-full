@@ -1,7 +1,7 @@
 """The thread kinds' comments as shipmill writes them, for tests (spec 160 part 3d): status,
 handoff, verified, still-waits, close-confirmed, check (failed, waiting, after), veto-handled,
 waits-on and reverted. A text a command composes comes from that command's composer
-(`app_gh.status_body` for `shipmill progress` and `--status`, `wait.body` for `shipmill wait`,
+(`status_comment.status_text` for `shipmill progress` and `--status`, `ops.link.hold_text` for `shipmill wait`,
 `command_marks.reverted_pair` for `shipmill revert open`); every other text follows the skills' templates
 (comments.md, needs-decision.md), which a session posts through `shipmill gh`, opening with the
 pair `shipmill marker render` prints (`thread_marks`), the text under it.
@@ -13,25 +13,30 @@ own text"""
 
 import datetime as dt
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from typing import Any
 
-from shipmill import app_gh, command_marks, item_marks, readings, thread_marks, wait
+from shipmill import command_marks, item_marks, thread_marks
 from shipmill.agent_marker import PAIR, carries, marked
 from shipmill.command_marks import RevertMark
+from shipmill.domain.items import item_rules, item_text, readings
+from shipmill.domain.items.status_comment import status_text
+from shipmill.domain.measures import thread_answers
+from shipmill.forge import item_facts
 from shipmill.model import (
     READ_KIND,
     READ_VERSION,
     Author,
     CommentRef,
     ItemRef,
-    Kind,
     Marker,
     Remark,
     TextFacts,
 )
-from shipmill.state import triage
+from shipmill.ops.link import hold_text
 from shipmill.thread_marks import CheckKind, CheckMark, HandOffMark
+
+from . import pairs
 
 WHEN = "2026-11-24 10:15"  # a status comment's `Updated` time, UTC
 REPO = "acme/web"  # the item's repo a hand-off's waits are read against, unless a test names its own
@@ -53,9 +58,9 @@ def _signed(body: str, signed: bool) -> str:
 
 def status(text: str, when: str = WHEN) -> str:
     """The status comment as `shipmill progress` and `shipmill gh ... --status` write it
-    (`app_gh.status_body`): the status marker, `Updated <when> UTC`, a blank line, the text, marked"""
+    (`status_comment.status_text`): the status marker, `Updated <when> UTC`, a blank line, the text, marked"""
     now = dt.datetime.strptime(when, "%Y-%m-%d %H:%M").replace(tzinfo=dt.UTC)
-    return app_gh.status_body(text, now)
+    return marked(status_text(text, now))
 
 
 def quote(*lines: str) -> str:
@@ -76,7 +81,7 @@ def handoff(
     items the step waits on (each `#N` of repo or `owner/name#N`) and whether it carries a check,
     then text"""
     mark = HandOffMark(step, tuple(ItemRef.parse(w, home=repo) for w in waits), check)
-    return _thread(thread_marks.handoff_pair(mark, repo), text, signed)
+    return _thread(pairs.handoff_pair(mark, repo), text, signed)
 
 
 def your_turn(
@@ -119,35 +124,34 @@ def close_confirmed(text: str | None = None, *, signed: bool = True) -> str:
 def check_failed(text: str | None = None, *, signed: bool = True) -> str:
     """The check-failed comment (comments.md, A parent's check): its `check state=failed` pair,
     then text"""
-    return _thread(thread_marks.check_pair(CheckMark(CheckKind.FAILED)), text, signed)
+    return _thread(pairs.check_pair(CheckMark(CheckKind.FAILED)), text, signed)
 
 
 def check_waiting(text: str | None = None, *, who: str | None = None, signed: bool = True) -> str:
     """The check-waiting comment (comments.md, A parent's check): its `check state=waiting` pair
     naming who answered when given (else its author waits), then text"""
-    return _thread(thread_marks.check_pair(CheckMark(CheckKind.WAITING, who=who)), text, signed)
+    return _thread(pairs.check_pair(CheckMark(CheckKind.WAITING, who=who)), text, signed)
 
 
 def check_after(at: str, text: str | None = None, *, signed: bool = True) -> str:
     """The check-after comment (comments.md, A parent's check, spec 133): its `check state=after`
     pair naming the UTC time at (`YYYY-MM-DDTHH:MM:SSZ`), then text"""
     when = dt.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.UTC)
-    return _thread(thread_marks.check_pair(CheckMark(CheckKind.AFTER, when)), text, signed)
+    return _thread(pairs.check_pair(CheckMark(CheckKind.AFTER, when)), text, signed)
 
 
 def veto_handled(zone: str = "triage-verdict", text: str | None = None, *, signed: bool = True) -> str:
     """The veto-handled comment (needs-decision.md, Taking up a veto): its pair naming the zone of
     the decision the veto reverses, then text"""
-    return _thread(thread_marks.veto_handled_pair(zone), text, signed)
+    return _thread(pairs.veto_handled_pair(zone), text, signed)
 
 
 def waits_on(item: str, why: str | None = None, *, turn: bool = False, repo: str = REPO, signed: bool = True) -> str:
-    """The hold comment `shipmill wait N --on <item>` posts on an item of repo (`wait.body`): the
+    """The hold comment `shipmill wait N --on <item>` posts on an item of repo (`ops.link.hold_text`): the
     waits-on pair naming item (`owner/repo#M`), with turn=yes for a turn, then `Waits for:
     <why>.` for a hold"""
-    waited_repo, _, number = item.partition("#")
-    waited = wait.Facts(waited_repo, int(number), True, Kind.ISSUE)
-    return _signed(wait.body(waited, wait.WaitRequest(1, item, why, turn), repo), signed)
+    text = hold_text(ItemRef.parse(item), repo, None if turn else why or "")
+    return _signed(marked(text), signed)
 
 
 def reverted(pull: int, revert_pull: int, text: str | None = None, *, signed: bool = True) -> str:
@@ -168,7 +172,7 @@ def reading(of: int | None, edited: str, *, holds: Sequence[str] = (), repo: str
 
 
 def read_of(of: int = 1, **keys: object) -> Marker:
-    """A reading as a comment the decision rules read carries it (`triage.Comment`'s read), of the
+    """A reading as a comment the decision rules read carries it (`item_rules.Comment`'s read), of the
     comment of databaseId of: `veto=True`, `done=True`, `question=CommentRef(n)` with `option=1`,
     or `own=True`"""
     edited = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
@@ -264,9 +268,8 @@ def typed(body: str, question: int | None = None) -> dict[str, object]:
 def row(login: str, association: str, body: str) -> Any:
     """A comment as the decision rules read it (triage.Comment), a person's (one carrying no agent
     marker) read as `typed` reads its text"""
-    from shipmill.state import triage
 
-    return triage.Comment(login, association, body, None if carries(body) else read_of(1, **typed(body)))
+    return item_rules.Comment(login, association, body, None if carries(body) else read_of(1, **typed(body)))
 
 
 def rows(*found: tuple[str, str, str]) -> list[Any]:
@@ -348,13 +351,13 @@ def kind(body: str, repo: str = REPO) -> str | None:
     """The kind of the marker whose pair opens a comment, as a facts reader reads it from the
     comment's remark (`model.Remark.opening`, S-160-18); None for a person's text or a plain one"""
     node = {"body": body, "createdAt": "2026-12-01T00:00:00Z", "author": {"login": "roman"}}
-    return triage.opening_kind(triage.remark(node, (repo.split("/")[0], repo.split("/")[1])))
+    return item_text.opening_kind(item_text.remark(node, (repo.split("/")[0], repo.split("/")[1])))
 
 
 def remark(
     body: str, author: Author, at: dt.datetime, *, repo: str = REPO, id: int | None = None, app: str | None = None
 ) -> Remark:
-    """One comment of an item's facts as the triage read gives it from its text (`triage.remark`):
+    """One comment of an item's facts as the triage read gives it from its text (`item_text.remark`):
     its native facts and the markers the codec parses, which a facts reader reads (S-160-18)"""
     node = {
         "body": body,
@@ -364,11 +367,11 @@ def remark(
         "databaseId": id,
     }
     owner, name = repo.split("/")
-    return triage.remark(node, (owner, name), app)
+    return item_text.remark(node, (owner, name), app)
 
 
 def body(text: str, author: Author, at: dt.datetime, *, repo: str = REPO, app: str | None = None) -> TextFacts:
-    """An item's body as the triage read gives its facts (`triage.body_facts`): its native facts
+    """An item's body as the triage read gives its facts (`item_facts.body_facts`): its native facts
     and the markers the codec parses, never its text"""
     node = {
         "body": text,
@@ -377,7 +380,7 @@ def body(text: str, author: Author, at: dt.datetime, *, repo: str = REPO, app: s
         "authorAssociation": author.association.value,
     }
     owner, name = repo.split("/")
-    found = triage.body_facts(node, (owner, name), app)
+    found = item_facts.body_facts(node, (owner, name), app)
     assert found is not None
     return found
 
@@ -385,3 +388,12 @@ def body(text: str, author: Author, at: dt.datetime, *, repo: str = REPO, app: s
 def item_body(author: Author, at: dt.datetime, *, repo: str = REPO, **keys: object) -> TextFacts:
     """shipmill's own body opening with the `item` pair of keys (`item_marks.pair`), marked"""
     return body(marked(item_marks.pair(repo, **keys)), author, at, repo=repo)
+
+
+def answer_to(
+    comment: dict[str, Any], bots: frozenset[str], maintainers: Container[str], question: str | None = None, **read: Any
+) -> str | None:
+    """The option a comment answers a question with, as the merge gate and the retro read it
+    (`thread_answers.answers_at`), or None for no answer"""
+    found = next(thread_answers.answers_at([comment], bots, maintainers, question, read=read.get("read", {})), None)
+    return None if found is None else found[1]

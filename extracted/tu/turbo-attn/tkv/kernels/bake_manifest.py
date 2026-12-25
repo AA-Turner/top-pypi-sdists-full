@@ -83,7 +83,7 @@ def _install_prefetch() -> None:
 def _run_selector(
     precompile_argv: list[str], *, verify: bool, pp: bool = False, prefetch: bool = False
 ) -> tuple[list[str], list[str], list[str]]:
-    "Run the selector with build operations stubbed and return requested, missed, and planned modules."
+    """Trace requested modules, cache misses and the build plan without compiling."""
     work = tempfile.mkdtemp(prefix="tkv-bake-manifest-")
     request_log = os.path.join(work, "requested.txt")
     miss_log = os.path.join(work, "missed.txt")
@@ -236,7 +236,7 @@ def accepts(root: str) -> int:
 
 
 def _store_prefetch(planned: list[str], ext_dir: str | None, strict: bool) -> int:
-    "Resolve planned module entries into the extension cache."
+    """Populate the extension cache from the module plan."""
     from tkv.kernels import _kernel_store as store
 
     if ext_dir is None:

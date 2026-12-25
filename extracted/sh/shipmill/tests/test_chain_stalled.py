@@ -3,7 +3,6 @@ report-only CHAIN_STALLED row, from the chains.py show run it already makes, and
 status lists it on its own line without changing the verdict"""
 
 import datetime as dt
-import json
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,9 +12,9 @@ import pytest
 from shipmill.status import Row as StatusRow
 from shipmill.status import report
 
-from .test_chains_show import GATED, proc, triage_lines, trusted_only
+from . import chains_out, watch_out
+from .test_chains_show import GATED, triage_lines, trusted_only
 from .test_chains_show import Forge as ShowForge
-from .test_cycle_states import load
 from .test_status_picture import REPO as STATUS_REPO
 from .test_status_picture import facts, lines
 
@@ -69,8 +68,9 @@ def test_s086_8_no_row_under_a_tier_or_the_sweep(ch: ModuleType, ws: ModuleType,
 
 
 def test_s086_8_only_a_head_idle_7_days_or_more_gives_a_row(ws: ModuleType) -> None:
-    shown = {
-        "rows": [
+    shown = [
+        chains_out.row(**shown)
+        for shown in [
             row("o/r#1", 3, 7, "decision"),
             row("o/r#2", 1, 30, "items"),  # waits on another item first: no head
             row("o/r#3", 2, 30, "cycle"),
@@ -80,7 +80,7 @@ def test_s086_8_only_a_head_idle_7_days_or_more_gives_a_row(ws: ModuleType) -> N
             row("x/b#7", 4, None, None),  # closed
             row("x/b#8", 1, 9, "no gate"),
         ]
-    }
+    ]
     found = ws.chain_stalled_rows(shown)
     assert [(r.subject, r.detail) for r in found] == [
         ("o/r#1", "holds 3 open issue(s), no event for 7 day(s), waits for decision"),
@@ -88,32 +88,12 @@ def test_s086_8_only_a_head_idle_7_days_or_more_gives_a_row(ws: ModuleType) -> N
     ]
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"held": "2"},
-        {"held": True},
-        {"held": -1},
-        {"idle_days": 7.5},
-        {"waiting_for": "agent; rm -rf ~"},
-        {"ref": "o/r#1 or; rm -rf ~"},
-    ],
-)
-def test_s086_8_a_malformed_field_is_chain_unreadable(ws: ModuleType, bad: dict[str, Any]) -> None:
-    printed = json.dumps({"rows": [row("o/r#1", 2, 9, "agent") | bad]})
-    with pytest.raises(ws.Refused, match="malformed"):
-        ws.chain_stalled_rows(json.loads(printed))
-    rows = ws.chain_rows("o/r", triage_lines((1, "NEW")), None, lambda cmd: proc(0, printed), stalled=True)
-    assert [r.state for r in rows] == ["CHAIN_UNREADABLE"]
-    assert rows[0].fix is not None and "rm -rf" not in rows[0].fix
-
-
 def test_s086_8_status_lists_it_on_stalled_chains_with_the_same_verdict() -> None:
     fix = "see its chain: uv run --no-project python chains.py show o/x#3"
     stalled = StatusRow(
-        "CHAIN_STALLED", "o/x#3", "holds 2 open issue(s), no event for 9 day(s), waits for agent", False, fix
+        "CHAIN_STALLED", "o/x#3", "holds 2 open issue(s), no event for 9 day(s), waits for agent", False, fix=fix
     )
-    for others in [(), (StatusRow("HOLD", "#3", "freeze", False, "close #3"),)]:
+    for others in [(), (StatusRow("HOLD", "#3", "freeze", False, fix="close #3"),)]:
         assert report(facts(stalled, *others)).verdict is report(facts(*others)).verdict
     text = lines(facts(stalled))
     at = text.index(
@@ -127,12 +107,12 @@ def test_s086_8_status_lists_it_on_stalled_chains_with_the_same_verdict() -> Non
 
 @pytest.fixture(scope="module")
 def ch() -> ModuleType:
-    return load("chains_stalled", SCRIPTS / "github-issue-triage" / "scripts" / "chains.py")
+    return chains_out
 
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state_stalled", SCRIPTS / "github-ship-watch" / "scripts" / "watch_state.py")
+    return watch_out
 
 
 @pytest.fixture

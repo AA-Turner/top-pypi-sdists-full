@@ -2,13 +2,15 @@ import polyscope_bindings as psb
 import polyscope.imgui as psim
 
 import polyscope
+from polyscope.common import as_numpy_array
+from polyscope.device_interop import reset_device_interop_cache
 from polyscope.enums import to_enum, from_enum, Backend
 
 import os
 
 import numpy as np
 
-from typing import Literal, Tuple
+from typing import Literal, Tuple, cast
 from numpy.typing import NDArray, ArrayLike
 from collections.abc import Sequence
 
@@ -57,6 +59,7 @@ def frame_tick() -> None:
 
 
 def shutdown(allow_mid_frame_shutdown: bool = False) -> None:
+    reset_device_interop_cache()
     psb.shutdown(allow_mid_frame_shutdown)
 
 
@@ -88,15 +91,28 @@ def remove_all_structures() -> None:
 
 
 ### Screenshots
-def screenshot(filename=None, transparent_bg=True, include_UI=False):
+def screenshot(filename=None, transparent_bg=True, include_UI=False, after_frame_finishes=False):
+    if include_UI and not after_frame_finishes and psb.is_ui_frame_in_progress():
+        raise RuntimeError(
+            "Cannot take a screenshot with include_UI=True while the UI is being drawn, such as from inside the user "
+            "callback. Either pass include_UI=False, or pass after_frame_finishes=True to take the screenshot once the "
+            "frame is finished."
+        )
+
     opts = psb.ScreenshotOptions()
     opts.include_UI = include_UI
     opts.transparent_background = transparent_bg
 
-    if filename is None:
-        psb.screenshot(opts)
+    if after_frame_finishes:
+        if filename is None:
+            psb.screenshot_after_frame_finishes(opts)
+        else:
+            psb.named_screenshot_after_frame_finishes(filename, opts)
     else:
-        psb.named_screenshot(filename, opts)
+        if filename is None:
+            psb.screenshot(opts)
+        else:
+            psb.named_screenshot(filename, opts)
 
 
 def set_screenshot_extension(ext: str) -> None:
@@ -104,6 +120,13 @@ def set_screenshot_extension(ext: str) -> None:
 
 
 def screenshot_to_buffer(transparent_bg=True, vertical_flip=True, include_UI=False) -> NDArray[np.uint8]:
+    if include_UI and psb.is_ui_frame_in_progress():
+        raise RuntimeError(
+            "Cannot call screenshot_to_buffer() with include_UI=True while the UI is being drawn, such as from inside "
+            "the user callback. Either pass include_UI=False, or save to a file with "
+            "screenshot(..., include_UI=True, after_frame_finishes=True)."
+        )
+
     opts = psb.ScreenshotOptions()
     opts.include_UI = include_UI
     opts.transparent_background = transparent_bg
@@ -125,6 +148,10 @@ def set_program_name(name: str) -> None:
 
 def set_verbosity(v: int) -> None:
     psb.set_verbosity(v)
+
+
+def get_verbosity() -> int:
+    return psb.get_verbosity()
 
 
 def set_print_prefix(p: str) -> None:
@@ -348,7 +375,7 @@ def look_at_dir(camera_location, target, up_dir, fly_to: bool = False) -> None:
 
 
 def get_view_projection_mode() -> Literal["orthographic", "perspective"]:
-    return from_enum(psb.get_view_projection_mode())
+    return cast(Literal["orthographic", "perspective"], from_enum(psb.get_view_projection_mode()))
 
 
 def set_view_projection_mode(s: Literal["orthographic", "perspective"] | str) -> None:
@@ -385,8 +412,126 @@ def get_view_as_json() -> str:
     return psb.get_view_as_json()
 
 
-def screen_coords_to_world_ray(screen_coords):
+def screen_coords_to_world_ray(screen_coords: ArrayLike) -> NDArray:
     return np.array(psb.screen_coords_to_world_ray(glm2(screen_coords)).as_tuple())
+
+
+def screen_coords_to_world_ray_viewport(screen_coords: ArrayLike, viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.screen_coords_to_world_ray_viewport(glm2(screen_coords), viewport_ind).as_tuple())
+
+
+### Viewport / multi-viewport
+
+
+def set_num_viewports(count: int) -> None:
+    psb.set_num_viewports(count)
+
+
+def get_num_viewports() -> int:
+    return psb.get_num_viewports()
+
+
+def create_viewport_grid(grid_width: int, grid_height: int) -> None:
+    # to title the viewports, see add_viewport_labels()
+    psb.create_viewport_grid(grid_width, grid_height)
+
+
+def activate_viewport(viewport_ind: int) -> None:
+    psb.activate_viewport(viewport_ind)
+
+
+def get_active_viewport_index() -> int:
+    return psb.get_active_viewport_index()
+
+
+def set_active_viewport_relative_location(pos_x: float, pos_y: float) -> None:
+    psb.set_active_viewport_relative_location(pos_x, pos_y)
+
+
+def set_active_viewport_relative_size(width: float, height: float) -> None:
+    psb.set_active_viewport_relative_size(width, height)
+
+
+def get_active_viewport_buffer_width() -> int:
+    return psb.get_active_viewport_buffer_width()
+
+
+def get_active_viewport_buffer_height() -> int:
+    return psb.get_active_viewport_buffer_height()
+
+
+def get_viewports_share_navigation() -> bool:
+    return psb.get_viewports_share_navigation()
+
+
+def set_viewports_share_navigation(share_navigation: bool) -> None:
+    psb.set_viewports_share_navigation(share_navigation)
+
+
+def buffer_inds_to_screen_coords(x_pos: int, y_pos: int) -> NDArray:
+    return np.array(psb.buffer_inds_to_screen_coords(x_pos, y_pos).as_tuple())
+
+
+def screen_coords_to_buffer_inds(screen_coords: ArrayLike) -> Tuple[int, int]:
+    return psb.screen_coords_to_buffer_inds(glm2(screen_coords))
+
+
+def buffer_inds_to_screen_coords_viewport(x_pos: int, y_pos: int, viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.buffer_inds_to_screen_coords_viewport(x_pos, y_pos, viewport_ind).as_tuple())
+
+
+def screen_coords_to_buffer_inds_viewport(screen_coords: ArrayLike, viewport_ind: int = -1) -> Tuple[int, int]:
+    return psb.screen_coords_to_buffer_inds_viewport(glm2(screen_coords), viewport_ind)
+
+
+def screen_coords_to_viewport_ind(screen_coords: ArrayLike) -> int:
+    return psb.screen_coords_to_viewport_ind(glm2(screen_coords))
+
+
+def buffer_inds_to_viewport_ind(buffer_inds: ArrayLike) -> int:
+    return psb.buffer_inds_to_viewport_ind(glm2i(buffer_inds))
+
+
+def screen_coords_global_to_viewport(screen_coords: ArrayLike) -> Tuple[NDArray, int]:
+    local_coords, viewport_ind = psb.screen_coords_global_to_viewport(glm2(screen_coords))
+    return np.array(local_coords.as_tuple()), viewport_ind
+
+
+def buffer_inds_global_to_viewport(buffer_inds: ArrayLike) -> Tuple[NDArray, int]:
+    local_inds, viewport_ind = psb.buffer_inds_global_to_viewport(glm2i(buffer_inds))
+    return np.array(local_inds.as_tuple()), viewport_ind
+
+
+def screen_coords_viewport_to_global(screen_coords: ArrayLike, viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.screen_coords_viewport_to_global(glm2(screen_coords), viewport_ind).as_tuple())
+
+
+def buffer_inds_viewport_to_global(buffer_inds: ArrayLike, viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.buffer_inds_viewport_to_global(glm2i(buffer_inds), viewport_ind).as_tuple())
+
+
+def get_viewport_imgui_rect(viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.get_viewport_imgui_rect(viewport_ind).as_tuple())
+
+
+def buffer_inds_to_world_ray(buffer_inds: ArrayLike) -> NDArray:
+    return np.array(psb.buffer_inds_to_world_ray(glm2i(buffer_inds)).as_tuple())
+
+
+def buffer_inds_to_world_ray_viewport(buffer_inds: ArrayLike, viewport_ind: int = -1) -> NDArray:
+    return np.array(psb.buffer_inds_to_world_ray_viewport(glm2i(buffer_inds), viewport_ind).as_tuple())
+
+
+def screen_coords_and_depth_to_world_position(screen_coords: ArrayLike, clip_depth: float) -> NDArray:
+    return np.array(psb.screen_coords_and_depth_to_world_position(glm2(screen_coords), clip_depth).as_tuple())
+
+
+def screen_coords_and_depth_to_world_position_viewport(
+    screen_coords: ArrayLike, clip_depth: float, viewport_ind: int = -1
+) -> NDArray:
+    return np.array(
+        psb.screen_coords_and_depth_to_world_position_viewport(glm2(screen_coords), clip_depth, viewport_ind).as_tuple()
+    )
 
 
 # deprecated! use query_pick_at_screen_coords
@@ -420,7 +565,7 @@ def get_view_buffer_resolution():
 
 
 def set_camera_view_matrix(mat):
-    mat = np.asarray(mat)
+    mat = as_numpy_array(mat)
     if mat.shape != (4, 4):
         raise ValueError("mat should be a 4x4 numpy matrix")
     psb.set_camera_view_matrix(mat)
@@ -511,6 +656,9 @@ class PickResult:
         self.quantity_name = bound_pick_result.quantity_name
         self.screen_coords = bound_pick_result.screen_coords.as_tuple()
         self.buffer_inds = bound_pick_result.buffer_inds.as_tuple()
+        self.viewport_ind = bound_pick_result.viewport_ind
+        self.viewport_screen_coords = bound_pick_result.viewport_screen_coords.as_tuple()
+        self.viewport_buffer_inds = bound_pick_result.viewport_buffer_inds.as_tuple()
         self.position = np.array(bound_pick_result.position.as_tuple())
         self.depth = bound_pick_result.depth
         self.local_index = bound_pick_result.local_index
@@ -522,28 +670,13 @@ class PickResult:
         self.resolve_additional_data()
 
     def resolve_additional_data(self):
-        # resolve data from various types
+        # let the picked structure add any data specific to its type
+        from polyscope.structure import _wrap_structure  # local import to avoid circular dependencies
 
-        # Use local imports to avoid circular dependencies
-        from polyscope import point_cloud, curve_network, surface_mesh, volume_mesh, volume_grid, sparse_volume_grid
-
-        if self.structure_type_name == "Point Cloud":
-            point_cloud.get_point_cloud(self.structure_name).append_pick_data(self)
-
-        if self.structure_type_name == "Curve Network":
-            curve_network.get_curve_network(self.structure_name).append_pick_data(self)
-
-        if self.structure_type_name == "Surface Mesh":
-            surface_mesh.get_surface_mesh(self.structure_name).append_pick_data(self)
-
-        if self.structure_type_name == "Volume Mesh":
-            volume_mesh.get_volume_mesh(self.structure_name).append_pick_data(self)
-
-        if self.structure_type_name == "Volume Grid":
-            volume_grid.get_volume_grid(self.structure_name).append_pick_data(self)
-        
-        if self.structure_type_name == "Sparse Volume Grid":
-            sparse_volume_grid.get_sparse_volume_grid(self.structure_name).append_pick_data(self)
+        # (a miss, or a pick of something which is not a structure, has bound_s is None)
+        bound_s = self.raw_result.get_structure()
+        if bound_s is not None:
+            _wrap_structure(bound_s).append_pick_data(self)
 
     def __str__(self):
         return f"""
@@ -554,6 +687,9 @@ PickResult(
     quantity_name={self.quantity_name},
     screen_coords={self.screen_coords},
     buffer_inds={self.buffer_inds},
+    viewport_ind={self.viewport_ind},
+    viewport_screen_coords={self.viewport_screen_coords},
+    viewport_buffer_inds={self.viewport_buffer_inds},
     position={self.position},
     depth={self.depth},
     local_index={self.local_index},
@@ -562,19 +698,30 @@ PickResult(
 """
 
 
-def pick(*, screen_coords: ArrayLike | None = None, buffer_inds: ArrayLike | None = None) -> PickResult:
+def pick(
+    *,
+    screen_coords: ArrayLike | None = None,
+    buffer_inds: ArrayLike | None = None,
+    viewport_ind: int | None = None,
+) -> PickResult:
     if screen_coords is not None and buffer_inds is not None:
         raise ValueError("pass args one of screen_coords OR buffer_inds, but not both")
     if screen_coords is None and buffer_inds is None:
         raise ValueError("must pass args one of screen_coords or buffer_inds")
 
     if screen_coords is not None:
-        raw_result = psb.pick_at_screen_coords(glm2(screen_coords))
+        if viewport_ind is None:
+            raw_result = psb.pick_at_screen_coords(glm2(screen_coords))
+        else:
+            raw_result = psb.pick_at_screen_coords_viewport(glm2(screen_coords), viewport_ind)
     if buffer_inds is not None:
-        arr = np.asarray(buffer_inds)
+        arr = as_numpy_array(buffer_inds)
         if not np.issubdtype(arr.dtype, np.integer) or arr.shape != (2,):
             raise ValueError("buffer_inds should be a an array/tuple/etc of two integers")
-        raw_result = psb.pick_at_buffer_inds(glm2i(buffer_inds))
+        if viewport_ind is None:
+            raw_result = psb.pick_at_buffer_inds(glm2i(buffer_inds))
+        else:
+            raw_result = psb.pick_at_buffer_inds_viewport(glm2i(buffer_inds), viewport_ind)
 
     return PickResult(raw_result)
 
@@ -680,6 +827,16 @@ class Group:
     def get_child_group_names(self):
         # Only returns first-level children, does not recurse
         return self.bound_group.get_child_group_names()
+
+    def get_child_structures(self) -> list:
+        # Only returns first-level children, does not recurse
+        from polyscope.structure import _wrap_structure  # local import to avoid circular dependencies
+
+        return [_wrap_structure(s) for s in self.bound_group.get_child_structures()]
+
+    def get_child_groups(self) -> list["Group"]:
+        # Only returns first-level children, does not recurse
+        return [get_group(name) for name in self.get_child_group_names()]
 
 
 def create_group(name: str) -> Group:
@@ -839,10 +996,11 @@ class TransformationGizmo:
     def get_enabled(self) -> bool:
         return self.bound_gizmo.get_enabled()
 
-    def set_transform(self, T: NDArray) -> None:
-        if not isinstance(T, np.ndarray) or T.shape != (4, 4):
+    def set_transform(self, T: ArrayLike) -> None:
+        T_arr = as_numpy_array(T)
+        if T_arr.shape != (4, 4):
             raise ValueError("T should be a 4x4 numpy matrix")
-        self.bound_gizmo.set_transform(T)
+        self.bound_gizmo.set_transform(T_arr)
 
     def get_transform(self) -> NDArray:
         return self.bound_gizmo.get_transform()
@@ -966,14 +1124,14 @@ class CameraExtrinsics:
             self.instance = instance
 
         elif mat is not None:
-            mat = np.asarray(mat)
+            mat = as_numpy_array(mat)
             if mat.shape != (4, 4):
                 raise ValueError("mat should be a 4x4 numpy matrix")
             self.instance = psb.CameraExtrinsics.from_matrix(mat)
 
         elif (root is not None) and (look_dir is not None) and (up_dir is not None):
             self.instance = psb.CameraExtrinsics.from_vectors(
-                np.asarray(root), np.asarray(look_dir), np.asarray(up_dir)
+                as_numpy_array(root), as_numpy_array(look_dir), as_numpy_array(up_dir)
             )
 
         else:
@@ -1048,38 +1206,46 @@ class CameraParameters:
 
 ## Small utilities
 def glm2(vals: ArrayLike) -> psb.glm_vec2:
-    vals_arr = np.asarray(vals, dtype=np.float32)
+    vals_arr = as_numpy_array(vals, dtype=np.float32)
     if vals_arr.shape != (2,):
         raise ValueError("vals should be length-2 float array/tuple/etc. Got shape " + str(vals_arr.shape))
     return psb.glm_vec2(vals_arr[0], vals_arr[1])
 
 
 def glm2i(vals: ArrayLike) -> psb.glm_ivec2:
-    vals_arr = np.asarray(vals, dtype=np.int32)
+    vals_arr = as_numpy_array(vals, dtype=np.int32)
     if vals_arr.shape != (2,):
         raise ValueError("vals should be length-2 int array/tuple/etc. Got shape " + str(vals_arr.shape))
     return psb.glm_ivec2(vals_arr[0], vals_arr[1])
 
 
 def glm3u(vals: ArrayLike) -> psb.glm_uvec3:
-    vals_arr = np.asarray(vals, dtype=np.uint32)
+    vals_arr = as_numpy_array(vals, dtype=np.uint32)
     if vals_arr.shape != (3,):
         raise ValueError("vals should be length-3 int array/tuple/etc. Got shape " + str(vals_arr.shape))
     return psb.glm_uvec3(vals_arr[0], vals_arr[1], vals_arr[2])
 
 
 def glm3(vals: ArrayLike) -> psb.glm_vec3:
-    vals_arr = np.asarray(vals, dtype=np.float32)
+    vals_arr = as_numpy_array(vals, dtype=np.float32)
     if vals_arr.shape != (3,):
         raise ValueError("vals should be length-3 float array/tuple/etc. Got shape " + str(vals_arr.shape))
     return psb.glm_vec3(vals_arr[0], vals_arr[1], vals_arr[2])
 
 
 def glm4(vals: ArrayLike) -> psb.glm_vec4:
-    vals_arr = np.asarray(vals, dtype=np.float32)
+    vals_arr = as_numpy_array(vals, dtype=np.float32)
     if vals_arr.shape != (4,):
         raise ValueError("vals should be length-4 float array/tuple/etc. Got shape " + str(vals_arr.shape))
     return psb.glm_vec4(vals_arr[0], vals_arr[1], vals_arr[2], vals_arr[3])
+
+
+def glm4_rgba(vals: ArrayLike) -> psb.glm_vec4:
+    # accept RGB or RGBA, with an RGB color getting alpha 1
+    vals_arr = as_numpy_array(vals, dtype=np.float32)
+    if vals_arr.shape == (3,):
+        vals_arr = np.append(vals_arr, np.float32(1.0))
+    return glm4(vals_arr)
 
 
 def degrees(val: float) -> float:

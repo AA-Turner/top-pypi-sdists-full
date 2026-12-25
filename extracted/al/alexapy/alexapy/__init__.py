@@ -6,15 +6,9 @@ For more details about this api, please refer to the documentation at
 https://gitlab.com/keatontaylor/alexapy
 """
 
-try:
-    from importlib_metadata import PackageNotFoundError
-    from importlib_metadata import metadata as __load
-except ModuleNotFoundError:
-    from importlib.metadata import PackageNotFoundError
-    from importlib.metadata import metadata as __load
-
 import logging
-from pathlib import Path
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import metadata as load_metadata
 
 from .alexaapi import AlexaAPI, HistoryContinuation, HistoryPage
 from .alexahttp2 import HTTP2EchoClient
@@ -37,21 +31,29 @@ from .secureauth import (
     TokenManager,
 )
 
-pkg = Path(__file__).absolute().parent.name
-logger = logging.getLogger(pkg)
-try:
-    metadata = __load(pkg)
 
-    __uri__ = metadata.get("project-url").split("Repository,")[1].strip()
-    __title__ = metadata["name"]
-    __summary__ = metadata["summary"]
-    __license__ = metadata["license"]
-    __version__ = metadata["version"]
-    __author__ = metadata["author"]
-    __maintainer__ = metadata.get("maintainer")
-    __contact__ = metadata.get("maintainer")
+def _repository_url(urls: list[str]) -> str | None:
+    """Find the repository among the distribution's Project-URL entries."""
+    for entry in urls:
+        label, _, url = entry.partition(",")
+        if label.strip().casefold() == "repository" and url.strip():
+            return url.strip()
+    return None
+
+
+try:
+    metadata = load_metadata(__name__)
 except PackageNotFoundError:  # pragma: no cover
-    logger.error("Could not load package metadata for %s. Is it installed?", pkg)
+    logging.getLogger(__name__).debug("No installed metadata for %s", __name__)
+else:
+    __uri__ = _repository_url(metadata.get_all("Project-URL") or [])
+    __title__ = metadata["Name"]
+    __summary__ = metadata.get("Summary")
+    __license__ = metadata.get("License-Expression") or metadata.get("License")
+    __version__ = metadata["Version"]
+    __author__ = metadata.get("Author")
+    __maintainer__ = metadata.get("Maintainer")
+    __contact__ = __maintainer__
 
 __all__ = [
     "AlexaAPI",

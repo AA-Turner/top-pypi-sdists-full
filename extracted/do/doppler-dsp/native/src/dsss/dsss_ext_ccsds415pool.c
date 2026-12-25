@@ -45,10 +45,9 @@ Ccsds415PoolObj_new (PyTypeObject *type, PyObject *args, PyObject *kwds)
 static int
 Ccsds415PoolObj_init (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
 {
-  static char *kwlist[] = {
-    "code",   "n_receivers", "carrier_freq_hz", "lost_confirm_s", "threads",
-    "refine", NULL
-  };
+  static char *kwlist[]
+      = { "code",    "n_receivers", "carrier_freq_hz", "lost_confirm_s",
+          "threads", "refine",      "sample_rate",     NULL };
   PyObject          *code_obj        = NULL;
   PyObject          *n_receivers_obj = NULL;
   unsigned long long n_receivers_raw = 3;
@@ -56,10 +55,12 @@ Ccsds415PoolObj_init (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
   double             lost_confirm_s  = 2.0;
   int                threads         = 0;
   int                refine_raw      = true;
+  double             sample_rate     = DP_CCSDS_415_FS;
 
-  if (!PyArg_ParseTupleAndKeywords (args, kwds, "O|Oddip", kwlist, &code_obj,
+  if (!PyArg_ParseTupleAndKeywords (args, kwds, "O|Oddipd", kwlist, &code_obj,
                                     &n_receivers_obj, &carrier_freq_hz,
-                                    &lost_confirm_s, &threads, &refine_raw))
+                                    &lost_confirm_s, &threads, &refine_raw,
+                                    &sample_rate))
     return -1;
   if (n_receivers_obj != NULL)
     {
@@ -92,7 +93,7 @@ Ccsds415PoolObj_init (Ccsds415PoolObject *self, PyObject *args, PyObject *kwds)
   size_t code_len = (size_t)PyArray_SIZE (code_arr);
   self->handle    = dp_async_dsss_pool_create_ccsds415 (
       (const uint8_t *)PyArray_DATA (code_arr), code_len, n_receivers,
-      carrier_freq_hz, lost_confirm_s, threads, refine, &_why);
+      carrier_freq_hz, lost_confirm_s, threads, refine, sample_rate, &_why);
   Py_DECREF (code_arr);
   if (!self->handle)
     {
@@ -164,22 +165,38 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
     "carrier aid; a coasting Dll's is its held rate." },
   { "cn0_dbhz_est", "C/N0 estimate, dB-Hz (the seed's)." },
   { "code_locked", "Presence flag: the Dll's lock detector." },
-  { "locked", "Health flag: the symbol-lock detector." },
-  { "carrier_locked", "The pre-despread carrier loop's lock detector (loop 1, "
-                      "the NDA tracker), dp_carrier_nda_get_locked()." },
+  { "locked", "The symbols can be used: tracking, with `code_locked`, "
+              "`carrier_locked`, `demod_carrier_locked`, `symbol_locked` and "
+              "`sync_locked` all up. It says so of a signal at or above "
+              "`cn0_dbhz`; a weaker one can decode with this at 0." },
+  { "symbol_locked", "The symbol detector alone, on `lock_metric`: what the "
+                     "release and the coast act on, with `code_locked`." },
+  { "carrier_locked",
+    "The pre-despread carrier loop's lock detector (loop 1, the NDA tracker), "
+    "dp_carrier_nda_get_locked(). 0 in a coast, where it gets no new look." },
   { "demod_carrier_locked",
     "The demodulator's (loop 2's) carrier lock detector, "
     "dp_mpsk_receiver_get_locked(); 0 with no demodulator built." },
   { "sync_locked",
     "The demodulator's timing (sync) lock detector, "
-    "dp_mpsk_receiver_get_sync_locked(); 0 with no demodulator built. With "
-    "`locked`, `code_locked`, `carrier_locked` and `demod_carrier_locked`, "
-    "the five flags the error-rate window opens on, each read as up only "
-    "while `state` is tracking: the flags of a receiver searching or refining "
-    "are not its link's (dp_ber_lock_all(); async-dsss-receiver.md, \"The "
-    "error-rate window\")." },
-  { "lock_metric", "cos(2*phi) over the symbols, drives `locked`." },
-  { "lock_threshold", "`locked` declares strictly above this." },
+    "dp_mpsk_receiver_get_sync_locked(), once the loop's rate has settled too "
+    "(dp_async_dsss_receiver_settle_rule()). Only a symbol that differs from "
+    "the one before shows the rate, so on a signal that repeats one symbol "
+    "from the start this stays 0, and `locked` with it. 0 with no demodulator "
+    "built. With `symbol_locked`, `code_locked`, `carrier_locked` and "
+    "`demod_carrier_locked`, the five flags the error-rate window opens on, "
+    "each read as up only while `state` is tracking: the flags of a receiver "
+    "searching or refining are not its link's (dp_ber_lock_all(); "
+    "async-dsss-receiver.md, \"The error-rate window\"). It is the slowest of "
+    "the five: at the 415.1 point and 4 dB it comes up 408 ms after the "
+    "hand-over (the median; the longest of 80 draws took 892 ms). When the "
+    "signal goes it falls with the coast, about 45 ms on, though its detector "
+    "alone would take about 260 ms: in a coast the loop runs on noise, and "
+    "the rate has to settle again on the signal that returns. Read `locked` "
+    "or `symbol_locked` for a loss: about 30 ms, at worst 47 and 59 ms of 160 "
+    "measured." },
+  { "lock_metric", "cos(2*phi) over the symbols, drives `symbol_locked`." },
+  { "lock_threshold", "`symbol_locked` declares strictly above this." },
   { "car_last_error", "Pre-despread loop's residual, rad (slope 1)." },
   { "mpsk_last_error", "Post-despread carrier residual, rad." },
   { "state_samples", "Input samples since `state` was entered." },
@@ -188,8 +205,9 @@ static PyStructSequence_Field Ccsds415PoolObj_status_fields[] = {
     "clock); in lost it keeps counting -- samples since the flags dropped. "
     "With reacquire, the symbol lock flag's clock alone." },
   { "refused_hits",
-    "Searching hits refused as seeds by the seed domain (a Doppler at or past "
-    "fs/2), since create or reset. The search went on over each one's tail." },
+    "Hits refused as seeds by the seed domain (a Doppler at or past fs/2), "
+    "and seeds the refine declined because neither estimator found a signal, "
+    "since create or reset. The search went on over each one's tail." },
   { "carrier_lock_n_noncoh",
     "The carrier lock's non-coherent count, the updates one decision sums "
     "(dp_async_dsss_receiver_get_carrier_lock_n_noncoh()): fixed at create." },
@@ -201,7 +219,7 @@ static PyStructSequence_Desc Ccsds415PoolObj_status_desc
         "controller's step: state (1 refining, 2 tracking, 3 idle, 4 lost; a "
         "pooled receiver never searches), the live estimates, the five lock "
         "flags, and the two clocks in input samples.",
-        Ccsds415PoolObj_status_fields, 18 };
+        Ccsds415PoolObj_status_fields, 19 };
 static PyTypeObject *Ccsds415PoolObj_status_type = NULL;
 
 static PyObject *
@@ -264,25 +282,26 @@ Ccsds415PoolObj_status (Ccsds415PoolObject *self, PyObject *args,
   PyStructSequence_SET_ITEM (_o, 4, PyFloat_FromDouble (_r.cn0_dbhz_est));
   PyStructSequence_SET_ITEM (_o, 5, PyLong_FromLong ((long)_r.code_locked));
   PyStructSequence_SET_ITEM (_o, 6, PyLong_FromLong ((long)_r.locked));
-  PyStructSequence_SET_ITEM (_o, 7, PyLong_FromLong ((long)_r.carrier_locked));
-  PyStructSequence_SET_ITEM (_o, 8,
+  PyStructSequence_SET_ITEM (_o, 7, PyLong_FromLong ((long)_r.symbol_locked));
+  PyStructSequence_SET_ITEM (_o, 8, PyLong_FromLong ((long)_r.carrier_locked));
+  PyStructSequence_SET_ITEM (_o, 9,
                              PyLong_FromLong ((long)_r.demod_carrier_locked));
-  PyStructSequence_SET_ITEM (_o, 9, PyLong_FromLong ((long)_r.sync_locked));
-  PyStructSequence_SET_ITEM (_o, 10, PyFloat_FromDouble (_r.lock_metric));
-  PyStructSequence_SET_ITEM (_o, 11, PyFloat_FromDouble (_r.lock_threshold));
-  PyStructSequence_SET_ITEM (_o, 12, PyFloat_FromDouble (_r.car_last_error));
-  PyStructSequence_SET_ITEM (_o, 13, PyFloat_FromDouble (_r.mpsk_last_error));
-  PyStructSequence_SET_ITEM (
-      _o, 14,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
+  PyStructSequence_SET_ITEM (_o, 10, PyLong_FromLong ((long)_r.sync_locked));
+  PyStructSequence_SET_ITEM (_o, 11, PyFloat_FromDouble (_r.lock_metric));
+  PyStructSequence_SET_ITEM (_o, 12, PyFloat_FromDouble (_r.lock_threshold));
+  PyStructSequence_SET_ITEM (_o, 13, PyFloat_FromDouble (_r.car_last_error));
+  PyStructSequence_SET_ITEM (_o, 14, PyFloat_FromDouble (_r.mpsk_last_error));
   PyStructSequence_SET_ITEM (
       _o, 15,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.state_samples));
   PyStructSequence_SET_ITEM (
       _o, 16,
-      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.both_down_samples));
   PyStructSequence_SET_ITEM (
       _o, 17,
+      PyLong_FromUnsignedLongLong ((unsigned long long)_r.refused_hits));
+  PyStructSequence_SET_ITEM (
+      _o, 18,
       PyLong_FromUnsignedLongLong (
           (unsigned long long)_r.carrier_lock_n_noncoh));
   return _o;
@@ -879,7 +898,7 @@ static PyMethodDef Ccsds415PoolObj_methods[] = {
   { "status", (PyCFunction)(void *)Ccsds415PoolObj_status,
     METH_VARARGS | METH_KEYWORDS,
     "status(receiver) -> PoolReceiverStatus record (state, doppler_hz, "
-    "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, "
+    "chip_phase, code_rate, cn0_dbhz_est, code_locked, locked, symbol_locked, "
     "carrier_locked, demod_carrier_locked, sync_locked, lock_metric, "
     "lock_threshold, car_last_error, mpsk_last_error, state_samples, "
     "both_down_samples, refused_hits, carrier_lock_n_noncoh)\n"
@@ -1182,6 +1201,10 @@ static PyTypeObject Ccsds415PoolObjType = {
     "    Worker threads; 0 is the pool's own choice.\n"
     "refine : bool, default True\n"
     "    The refine stage on (true) or off.\n"
+    "sample_rate : float, default DP_CCSDS_415_FS\n"
+    "    The rate of the samples push() is fed, complex samples a second. "
+    "The\n"
+    "    error rate is measured at 11 MSa/s only.\n"
     "\n"
     "Raises\n"
     "------\n"

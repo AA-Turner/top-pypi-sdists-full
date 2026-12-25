@@ -14,7 +14,7 @@ from ..drain.drain import drain
 from ..drain.window import CollectWindow
 from ..drainer import Drainer, DrainerKind
 from ..outbox import _BACKOFF_CAP_SECONDS, _queued_names
-from ..lease import _drop_caps, _lease_path, _write_caps
+from ..lease import ROW_LOG_FEATURE, _drop_caps, _lease_path, _write_caps
 
 #: Same floor as the Miles exporter honored for PROBE_EXPORT_INTERVAL_SEC.
 MIN_INTERVAL_SECONDS = 0.05
@@ -59,8 +59,8 @@ class OutboxExporter:
         # Say what this sender delivers, as a detached worker does: without a caps file a
         # producer reads the lease holder as a pre-1.11 release and asks it (in vain: only a
         # detached worker reads the request) to step aside for every new kind.
-        # No features: the exporter publishes no progress record, so a waiter asks it in vain.
-        _write_caps(self.journal, features=frozenset())
+        # It lands rows as every drain does, but publishes no progress record, so a waiter would ask it in vain.
+        _write_caps(self.journal, features=frozenset({ROW_LOG_FEATURE}))
         return True
 
     def _loop(self) -> None:

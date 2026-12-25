@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from . import auth, integrations, locks
+from . import auth, integrations
 
 _CALLBACK_HEADERS = {
     "Cache-Control": "no-store",
@@ -216,6 +216,17 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         require(project, "editor")
         return hub.integrations.project_list(project, _request_origin(request))
 
+    @app.get(proj_base + "/available")
+    def project_available(project: str) -> dict[str, Any]:
+        """What an admin could install on this hub, and whether the caller is one."""
+        require(project, "editor")
+        try:
+            require_admin()
+            can_install = True
+        except HTTPException:
+            can_install = False
+        return {"can_install": can_install, "plugins": hub.integrations.not_installed()}
+
     @app.get(proj_base + "/{iid}/spec")
     async def project_spec(project: str, iid: str, request: Request) -> dict[str, Any]:
         require(project, "viewer")
@@ -229,7 +240,6 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     @app.post(proj_base + "/{iid}/start")
     def project_start(project: str, iid: str, request: Request) -> dict[str, Any]:
         require(project, "editor")
-        locks.refuse(hub.locks, project)
         origin = _request_origin(request)
         try:
             return hub.integrations.start_flow(
@@ -247,7 +257,6 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     @app.delete(proj_base + "/{iid}")
     def project_disconnect(project: str, iid: str, request: Request) -> list[dict[str, Any]]:
         require(project, "editor")
-        locks.refuse(hub.locks, project)
         hub.integrations.disconnect(iid, project)
         hub.env_changed([project])
         return hub.integrations.project_list(project, _request_origin(request))
@@ -263,7 +272,6 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
 
         def _authorize(project: str) -> None:
             require(project, "editor")
-            locks.refuse(hub.locks, project)
 
         result = await hub.integrations.finish_oauth(
             iid,

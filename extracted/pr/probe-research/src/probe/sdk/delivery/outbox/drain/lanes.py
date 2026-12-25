@@ -197,10 +197,16 @@ class DrainLanesMixin:
         self.held_back = {} if journal.receipt_enabled else journal.waiting_positions()
         # Runs whose lane is held after a stall (`outbox/held`): none of their writes goes this pass.
         self.held_lanes = set() if journal.receipt_enabled else held_lanes(journal.dir)
+        may_go = get_landed_check(journal)  # before the queue is read: rows it calls landed are in what is read
         # ONE parse of the queue, outside the append lock (plan 1.9): this pass's work list,
         # quarantine list and the recount's cache.
         queued, corrupt = journal._scan_ops(stamps=self.drain_hold.stamps)
         self.known = op_meta(queued)
+        for path, op in queued:
+            if not may_go(path, op):
+                # It follows logged rows not in line yet (T12): it and its run's later ops wait, those before it go.
+                lane = _lane_of(op)
+                self.held_back[lane] = min(self.held_back.get(lane, path.name), path.name.removesuffix(".json"))
         self.report.queued_runs = {
             _lane_of(op) for _, op in [*queued, *multipart_queue] if isinstance(op, dict)
         }
@@ -304,6 +310,9 @@ class DrainLanesMixin:
             return True
         if self.options.run_ref is not None and op.get("run_ref") != self.options.run_ref:
             return True
+        if not self._can_start(op):
+            self.held_runs.add(_lane_of(op))  # its later writes too, so their order holds
+            return True
         if self._waits_for_own_lane(op):
             return True
         if _is_multipart(op) and path != self.multipart_turn and not _multipart_waiting(op):
@@ -313,6 +322,9 @@ class DrainLanesMixin:
     def _is_asked_for(self, op: dict) -> bool:
         only_ops = self.options.only_ops
         return only_ops is None or op.get("op_id") in only_ops
+
+    def _can_start(self, op: dict) -> bool:
+        return self.options.limits is None or self.options.limits.can_start(op)
 
     def _waits_for_own_lane(self, op: dict) -> bool:
         """A run's own pass (its close, a takeover): an op on a lane of its own (the open's archive)
@@ -332,6 +344,8 @@ class DrainLanesMixin:
             # queue): kept too and counted, so "N kept" says how many writes wait, not how
             # many runs (#2041 round 4), and how many `discard --held` would drop (round 5).
             report.credential_held += 1
+            if lane in self.scope_lanes:
+                self.scope_held_count += 1
             if self.credential_lanes[lane]:
                 report.permanently_held += 1
             return True
@@ -450,6 +464,10 @@ class DrainLanesMixin:
         if self.elsewhere is None:
             self.elsewhere = {}
             for queue in self.journal.other_queues():
+                # Logged rows not in that queue yet (T12), before its ops: landed in between, they are those.
+                for _file, other in list_unlanded_ops(queue.dir):
+                    if other.get("run_ref") and other.get("blocking", True):
+                        self.elsewhere.setdefault(other["run_ref"], []).append(("", _write_epoch_of(other)))
                 for _other_path, other in Journal._read_dir(queue.ops_dir):
                     if isinstance(other, dict) and other.get("run_ref") and other.get("blocking", True):
                         self.elsewhere.setdefault(other["run_ref"], []).append(
@@ -472,9 +490,9 @@ class DrainLanesMixin:
         """What the serial pass would not attempt now, for `_run_window`: such an op
         ends its run's parallel window."""
         lane = _lane_of(op)
-        only_ops = self.options.only_ops
         return (
-            (only_ops is not None and op.get("op_id") not in only_ops)
+            not self._is_asked_for(op)
+            or not self._can_start(op)
             or self._waits_for_own_lane(op)
             or lane in self.skip
             or lane in self.held_lanes
@@ -504,6 +522,7 @@ class DrainLanesMixin:
 _UPLOAD_RECHECK_SECONDS = 5.0
 
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import get_landed_check, list_unlanded_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import DrainReport  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first

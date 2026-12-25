@@ -320,10 +320,11 @@ class Client(
         # below delivers them.
         # Writes still held for a busy append lock are on disk: wait briefly, then hand the rest to the drainer
         # kicked below (B-3, T20; `release_held_writes`).
-        try:
-            self.journal.release_held_writes()
-        except Exception:  # noqa: BLE001 -- a close may never raise
-            pass
+        for close_writer in (lambda: self._delivery.rows.close(timeout), self.journal.release_held_writes):
+            try:
+                close_writer()
+            except Exception:  # noqa: BLE001 -- a close may never raise
+                pass
         if self._drainer.close(timeout=timeout):
             try:
                 self._kick_drainer(force=True)

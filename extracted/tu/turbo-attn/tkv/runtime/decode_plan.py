@@ -12,7 +12,7 @@ _STEP: dict = {"key": None, "plans": {}}
 
 
 def plan_items(batch: int, num_splits: int) -> int:
-    """Work items per KV head of a planned launch: the chunk counts' bound."""
+    """Return the chunk count bound per KV head for the launch."""
     return int(batch) * (int(num_splits) + 1)
 
 

@@ -28,6 +28,12 @@
  *   §18 execute_ctrl rides the interpolator at EVERY rate
  *   §20 interp_inputs_needed is exact at every rate, not just integer ones
  *   §21 The built-in bank is sized and shaped by the public Kaiser rules
+ *   §22 Every default resampler reads one bank, computed once; a custom
+ *       bank stays the state's own
+ *   §23 Decimating, every output is the sum the bank and an integer phase
+ *       model say it is, within its rounding bound: the 19-tap vector loop
+ *       and the loop every other tap count runs. A state saved by either
+ *       with its delay line running resumes in both
  *
  * Sections numbered §10 onward were added by the validation campaign, which
  * enumerated resamp_core.h's prose claims and asked of each whether anything
@@ -373,7 +379,7 @@ eq_interp_fill (size_t nphases, size_t ntaps)
  *
  * The window is `delta` in (1.0, 1.0 + ~1.16e-10], which sounds unreachable
  * and is not: a Doppler ramp through zero sweeps a receiver's composite rate
- * straight across it. It cost async_dsss_receiver_spec_demo its lock at the
+ * straight across it. It cost async_dsss_receiver_415_demo its lock at the
  * time of closest approach — tracking cleanly to within tens of Hz, then
  * -350 Hz and lock_metric -0.109 the moment the offset crossed zero.
  *
@@ -1520,10 +1526,10 @@ set_rate_preserves_state (void)
                                    8);
     }
 
-  uint32_t phase = r->phase, cph = r->ctrl_phase, cdebt = r->ctrl_debt;
-  uint32_t cahead = r->ctrl_ahead, inc0 = r->phase_inc;
-  size_t   head = r->delay_head, ncopy = 2 * r->delay_cap;
-  float   *bank = r->bank;
+  uint32_t     phase = r->phase, cph = r->ctrl_phase, cdebt = r->ctrl_debt;
+  uint32_t     cahead = r->ctrl_ahead, inc0 = r->phase_inc;
+  size_t       head = r->delay_head, ncopy = 2 * r->delay_cap;
+  const float *bank = r->bank;
   float _Complex snap[128];
   if (ncopy > 128)
     ncopy = 128;
@@ -1719,6 +1725,287 @@ builtin_bank_uses_public_kaiser (void)
             }
         }
     }
+  return ok;
+}
+
+/* ── §22 — one built-in bank, computed once and shared (doppler#3775) ─────
+ *
+ * Every default create used to compute the bank again. The proof that a
+ * later one does not is a mark left in the shared table: a create that
+ * recomputes erases it if it writes in place, and hands back another table
+ * if it builds a fresh one. The mark comes out before the test returns. The
+ * table is not const, so writing it through the cast is defined; the public
+ * pointer is const because no caller should. */
+static int
+default_bank_is_computed_once (void)
+{
+  resamp_state_t *a = dp_resamp_create (0.5);
+  if (!a)
+    return 0;
+  float      *shared = (float *)a->bank;
+  const float was    = shared[7];
+  shared[7]          = 42.0f;
+  resamp_state_t *b  = dp_resamp_create (1.7);
+  const int ok = b && b->bank == a->bank && b->bank[7] == 42.0f && !a->bank_own
+                 && !b->bank_own;
+  shared[7]    = was;
+  dp_resamp_destroy (a);
+  dp_resamp_destroy (b);
+  return ok;
+}
+
+/* A bank passed in is copied: overwriting the caller's array after the
+   create changes nothing. The control is a create over the overwritten
+   array, which must differ. Sabotage: keep the caller's pointer -> red. */
+static int
+custom_bank_is_a_copy (void)
+{
+  const float _Complex in[8]
+      = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+  float _Complex y[3][8];
+  float  bank[4] = { 1.0f, 0.5f, 0.25f, 0.125f };
+  size_t n[3]    = { 0, 0, 0 };
+  int    ok      = 1;
+  for (int k = 0; k < 3; k++)
+    {
+      /* 0: untouched; 1: overwritten after the create; 2: before it */
+      const float f = k == 2 ? 9.0f : 1.0f;
+      const float own[4]
+          = { f * bank[0], f * bank[1], f * bank[2], f * bank[3] };
+      float mine[4];
+      memcpy (mine, own, sizeof mine);
+      /* 1.3, not 1: at rate 1 the phase stays on arm 0. */
+      resamp_state_t *r = dp_resamp_create_custom (4, 1, mine, 1.3);
+      if (k == 1)
+        for (int i = 0; i < 4; i++)
+          mine[i] = 9.0f * own[i];
+      ok   = ok && r;
+      n[k] = r ? dp_resamp_execute (r, in, 8, y[k], 8) : 0;
+      dp_resamp_destroy (r);
+    }
+  return ok && n[0] > 0 && n[1] == n[0] && n[2] == n[0]
+         && memcmp (y[1], y[0], n[0] * sizeof *y[0]) == 0
+         && memcmp (y[2], y[0], n[0] * sizeof *y[0]) != 0;
+}
+
+/* Sharing changes nothing a caller can see: a default resampler and one
+   handed a copy of the same bank emit the same bytes, before and after a
+   blob crosses from one to the other, with another sharer destroyed and
+   another one's second bank attached and dropped in between. */
+static int
+shared_bank_state_equals_owned (double rate)
+{
+  enum
+  {
+    L   = 512,
+    CUT = 200,
+    CAP = 2048
+  };
+  float _Complex in[L], x[CAP], y[CAP];
+  for (size_t i = 0; i < L; i++)
+    in[i] = (float)cos (0.21 * (double)i) + I * (float)sin (0.05 * (double)i);
+
+  resamp_state_t *gone = dp_resamp_create (rate);
+  resamp_state_t *a    = dp_resamp_create (rate);
+  resamp_state_t *peer = dp_resamp_create (rate);
+  resamp_state_t *c
+      = a ? dp_resamp_create_custom (a->num_phases, a->num_taps, a->bank, rate)
+          : NULL;
+  int ok = gone && a && peer && c;
+  if (ok)
+    {
+      ok        = c->bank == c->bank_own && c->bank != a->bank;
+      size_t nx = dp_resamp_execute (a, in, CUT, x, CAP);
+      size_t ny = dp_resamp_execute (c, in, CUT, y, CAP);
+      ok = ok && nx == ny && nx > 0 && memcmp (x, y, nx * sizeof *x) == 0;
+
+      /* the other sharers come and go; the bank stays */
+      dp_resamp_destroy (gone);
+      gone = NULL;
+      ok   = ok && dp_resamp_set_dbank (peer, peer->bank) == 0
+             && peer->dbank != peer->bank && !a->dbank
+             && dp_resamp_set_dbank (peer, NULL) == 0;
+
+      /* each resumes from the other's blob */
+      size_t nb = dp_resamp_state_bytes (a);
+      void  *ba = malloc (nb), *bc = malloc (nb);
+      ok = ok && ba && bc && dp_resamp_state_bytes (c) == nb;
+      if (ok)
+        {
+          dp_resamp_get_state (a, ba);
+          dp_resamp_get_state (c, bc);
+          ok = dp_resamp_set_state (a, bc) == DP_OK
+               && dp_resamp_set_state (c, ba) == DP_OK;
+          nx = dp_resamp_execute (a, in + CUT, L - CUT, x, CAP);
+          ny = dp_resamp_execute (c, in + CUT, L - CUT, y, CAP);
+          ok = ok && nx == ny && nx > 0 && memcmp (x, y, nx * sizeof *x) == 0;
+        }
+      free (ba);
+      free (bc);
+    }
+  dp_resamp_destroy (gone);
+  dp_resamp_destroy (a);
+  dp_resamp_destroy (peer);
+  dp_resamp_destroy (c);
+  return ok;
+}
+
+/* ── §23 — a decimated output is the sum the bank says it is ─────────────
+ *
+ * A bank of 19 taps runs a vector loop of its own; every other tap count runs
+ * the scalar one. Both are held here to a model neither shares code with.
+ *
+ * Exact, in 64-bit integers: input i has phase word (i inc) mod 2^32 and
+ * falls in output interval (i inc) >> 32, inc being the integer part of
+ * rate 2^32. So the count, the inputs taken and the phase word are known after
+ * every call, under uneven input blocks and output rooms.
+ *
+ * Bounded: input i adds x r h[arm][NT - 1 - j] to output (interval + j), for
+ * each tap j. The model sums that in double, and |x r h| beside it. An output
+ * of n inputs is a float sum of at most n products and NT partial sums. A
+ * product carries three roundings (r to float, x r, times h), so the sum is
+ * within (n + NT + 3) u of the exact one times the sum of |x r h|, u = 2^-24,
+ * in any order (Higham, Accuracy and Stability of Numerical Algorithms, 3.1);
+ * one more u covers the second-order terms.
+ *
+ * The banks are custom ones too, so under ASan this is also the proof that
+ * neither loop reads past a caller's bank: *last_arm is set when the phase
+ * reached the last arm (a rate of 1/2 reads two arms only). */
+static int
+decim_is_the_banks_sum (double rate, size_t np, size_t nt, const float *bank,
+                        double *worst, int *last_arm)
+{
+  enum
+  {
+    L   = 6000,
+    CAP = 6100
+  };
+  int             ok = 0;
+  resamp_state_t *v  = dp_resamp_create_custom (np, nt, bank, rate);
+  float _Complex *x  = calloc (L, sizeof *x);
+  float _Complex *y  = calloc (CAP, sizeof *y);
+  double         *yr = calloc (CAP + 64, sizeof *yr);
+  double         *yi = calloc (CAP + 64, sizeof *yi);
+  double         *ar = calloc (CAP + 64, sizeof *ar);
+  double         *ai = calloc (CAP + 64, sizeof *ai);
+  double         *n  = calloc (CAP + 64, sizeof *n);
+  *worst             = -1.0;
+  if (v && x && y && yr && yi && ar && ai && n && nt < 64)
+    {
+      const uint64_t inc = (uint64_t)(rate * 4294967296.0);
+      uint32_t       rng = 3970u;
+      for (size_t i = 0; i < L; i++)
+        {
+          /* Two statements: the order of two draws in one call's arguments is
+             the compiler's. */
+          const float re     = (float)(2.0 * dp_uni (&rng) - 1.0);
+          const float im     = (float)(2.0 * dp_uni (&rng) - 1.0);
+          x[i]               = CMPLXF (re, im);
+          const uint64_t at  = (uint64_t)i * inc;
+          const size_t   arm = (size_t)((at & 0xffffffffu) * np >> 32);
+          const size_t   k0  = (size_t)(at >> 32);
+          const double   xr  = (double)crealf (x[i]) * rate;
+          const double   xi  = (double)cimagf (x[i]) * rate;
+          *last_arm |= arm == np - 1;
+          for (size_t j = 0; j < nt; j++)
+            {
+              const double h = (double)bank[arm * nt + nt - 1 - j];
+              yr[k0 + j] += xr * h;
+              yi[k0 + j] += xi * h;
+              ar[k0 + j] += fabs (xr * h);
+              ai[k0 + j] += fabs (xi * h);
+              n[k0 + j] += 1.0;
+            }
+        }
+      size_t in = 0, ny = 0;
+      ok = 1;
+      for (size_t c = 0; in < L && ok; c++)
+        {
+          const size_t want = 1 + (c * 37) % 211, room = 1 + (c * 53) % 173;
+          const size_t m    = want < L - in ? want : L - in;
+          const size_t w    = dp_resamp_execute (v, x + in, m, y + ny, room);
+          const size_t took = dp_resamp_consumed (v);
+          in += took;
+          ny += w;
+          ok = took <= m && (took == m || w == room)
+               && ny == (size_t)(((uint64_t)in * inc) >> 32)
+               && v->phase == (uint32_t)((uint64_t)in * inc);
+        }
+      ok = ok && ny > 40;
+      for (size_t k = 0; ok && k < ny; k++)
+        {
+          const double b = (n[k] + (double)nt + 4.0) * ldexp (1.0, -24);
+          *worst         = fmax (
+              *worst,
+              fmax (fabs ((double)crealf (y[k]) - yr[k]) / (b * ar[k]),
+                    fabs ((double)cimagf (y[k]) - yi[k]) / (b * ai[k])));
+        }
+      ok = ok && *worst >= 0.0 && *worst <= 1.0;
+    }
+  free (n);
+  free (ai);
+  free (ar);
+  free (yi);
+  free (yr);
+  free (y);
+  free (x);
+  dp_resamp_destroy (v);
+  return ok;
+}
+
+/* A state saved with both register sets running resumes. The scalar loop
+   leaves its delay line, decim_tfd, non-zero between calls, and so does a
+   blob from 0.92.0 at 19 taps; the 19-tap loop folds it into decim_iad and
+   leaves it zero, so no round trip of its own carries one. Under zero input
+   output k is iad[k] + tfd[k], then 0: small integers, so exact. A few
+   inputs a call and room for one output, so the fold is crossed again and
+   again. Sabotage: skip adding decim_tfd, or skip clearing it -> red. */
+static int
+decim_resumes_a_running_delay_line (size_t nt)
+{
+  enum
+  {
+    NP = 64,
+    L  = 90
+  };
+  static const float zeros[NP * 20];
+  int                ok   = nt <= 20;
+  resamp_state_t    *a    = dp_resamp_create_custom (NP, nt, zeros, 0.37);
+  resamp_state_t    *b    = dp_resamp_create_custom (NP, nt, zeros, 0.37);
+  void              *blob = a ? malloc (dp_resamp_state_bytes (a)) : NULL;
+  float _Complex want[L] = { 0 }, x[L] = { 0 }, y[L];
+  size_t n = 0, in = 0;
+  if (ok && a && b && blob)
+    {
+      for (size_t t = 0; t < nt; t++)
+        {
+          const float k   = (float)t;
+          a->decim_iad[t] = CMPLXF (1.0f + k, -2.0f * (k + 3.0f));
+          want[t]         = a->decim_iad[t];
+          if (t + 1 < nt)
+            {
+              a->decim_tfd[t] = CMPLXF (100.0f * (k + 1.0f), 1000.0f + k);
+              want[t] += a->decim_tfd[t];
+            }
+        }
+      dp_resamp_get_state (a, blob);
+      ok = dp_resamp_set_state (b, blob) == DP_OK;
+      while (ok && in < L)
+        {
+          const size_t m = L - in < 4 ? L - in : 4;
+          n += dp_resamp_execute (b, x + in, m, y + n, 1);
+          ok = dp_resamp_consumed (b) > 0;
+          in += dp_resamp_consumed (b);
+        }
+      ok = ok && n > nt;
+      for (size_t k = 0; ok && k < n; k++)
+        ok = y[k] == want[k];
+    }
+  else
+    ok = 0;
+  free (blob);
+  dp_resamp_destroy (b);
+  dp_resamp_destroy (a);
   return ok;
 }
 
@@ -2268,6 +2555,53 @@ main (void)
   DP_CHECK (inputs_needed_is_exact (2.5));
   DP_CHECK (inputs_needed_is_exact (3.7));
   DP_CHECK (inputs_needed_is_exact (7.3));
+
+  /* ── §22 — the built-in bank is computed once and shared ──────────── */
+  DP_CHECK (default_bank_is_computed_once ());
+  DP_CHECK (custom_bank_is_a_copy ());
+  DP_CHECK (shared_bank_state_equals_owned (0.37));
+  DP_CHECK (shared_bank_state_equals_owned (1.7));
+
+  /* ── §23 — a decimated output is the sum the bank says it is ──────── */
+  {
+    const double rates[]  = { 0.05, 0.37, 0.5, 0.58504, 0.74459, 0.9999 };
+    int          last_arm = 0;
+    /* The built-in bank, then random ones: no tap small, no symmetry. */
+    resamp_state_t *d = dp_resamp_create (0.5);
+    DP_REQUIRE (d != NULL && d->num_taps == 19);
+    static float random[4096 * 20];
+    uint32_t     rng = 23u;
+    for (size_t i = 0; i < sizeof random / sizeof *random; i++)
+      random[i] = (float)(2.0 * dp_uni (&rng) - 1.0);
+    const struct
+    {
+      const char  *name;
+      size_t       np, nt;
+      const float *bank;
+    } banks[] = {
+      { "built-in, 4096 x 19", d->num_phases, 19, d->bank },
+      { "random, 64 x 19", 64, 19, random },
+      { "random, 4096 x 20", 4096, 20, random },
+    };
+    for (size_t b = 0; b < sizeof banks / sizeof *banks; b++)
+      {
+        last_arm = 0;
+        for (size_t i = 0; i < sizeof rates / sizeof *rates; i++)
+          {
+            double    worst = -1.0;
+            const int ok
+                = decim_is_the_banks_sum (rates[i], banks[b].np, banks[b].nt,
+                                          banks[b].bank, &worst, &last_arm);
+            printf ("  §23 %s, rate %.5f: worst %.3f of the bound\n",
+                    banks[b].name, rates[i], worst);
+            DP_CHECK (ok);
+          }
+        DP_CHECK (last_arm);
+      }
+    dp_resamp_destroy (d);
+    DP_CHECK (decim_resumes_a_running_delay_line (19));
+    DP_CHECK (decim_resumes_a_running_delay_line (20));
+  }
 
   /* The ctrl block forms report what they took (doppler#2643): they stop
      offering input once out is full, and re-offering in + consumed gives

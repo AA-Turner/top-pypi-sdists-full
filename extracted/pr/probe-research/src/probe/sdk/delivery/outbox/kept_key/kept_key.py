@@ -121,6 +121,8 @@ class KeptKey:
 
         keys = {False: credential_fingerprint(env.get("PROBE_TOKEN"), None),
                 True: credential_fingerprint(None, env.get("PROBE_INGEST_TOKEN"))}
+        if self._has_sendable_row(keys):
+            return True  # never remembered: rows come without a change in `ops/`
         marks = (_get_queue_marks(self.folder), tuple(sorted(keys.items())))
         known = _SENDABLE_LOOKS.get(str(self.folder))
         if known is not None and known[0] == marks:
@@ -130,6 +132,17 @@ class KeptKey:
             _SENDABLE_LOOKS.clear()
         _SENDABLE_LOOKS[str(self.folder)] = (marks, answer)
         return answer
+
+    def _has_sendable_row(self, keys: dict) -> bool:
+        """Whether a logged row not in line yet goes with one of ``keys``."""
+        from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows
+        from probe.sdk.delivery.outbox.drain.credentials import op_credential
+
+        for one in read_unlanded_rows(self.folder)[0]:
+            fingerprint, is_ingest = op_credential(one.op)
+            if fingerprint is None or fingerprint == keys[is_ingest]:
+                return True
+        return False
 
     def _find_sendable_write(self, keys: dict) -> bool:
         """`has_sendable_write`'s read of the queued writes, oldest first, up to the first ``keys`` send."""
@@ -328,7 +341,7 @@ def _get_stored_tokens(*, is_strict: bool = False) -> set | None:
     return {row.get(key) for row in rows for key in keys if isinstance(row.get(key), str)}
 
 
-def _is_daemon_child() -> bool:
+def is_daemon_child() -> bool:
     """Whether this process is a command the Probe daemon runs (`PROBE_DAEMON_SESSION`, or settings read from the
     jail's stripped copy): its key is the daemon's companion key, never kept, and the daemon hands its queued writes
     over to its own queue (`probe_cli.handoff`)."""
@@ -346,9 +359,9 @@ def _is_own(info: os.stat_result) -> bool:
 def find_key_to_keep(journal: Any, settings: Any) -> tuple[KeptKey, dict] | None:
     """``journal``'s kept key and the variables it may hold of ``settings``; None where none is kept: not a credential
     queue, another's token, one a stored login holds (`_get_stored_tokens`: the login sends its own token's writes, and
-    its token leaves the disk with `probe logout`), or a daemon's command (`_is_daemon_child`: its config copy holds no
+    its token leaves the disk with `probe logout`), or a daemon's command (`is_daemon_child`: its config copy holds no
     token to exclude, so the companion key would be kept)."""
-    if _is_daemon_child():
+    if is_daemon_child():
         return None
     kept = KeptKey.find(journal.dir)
     env = None if kept is None else pick_own_variables(kept.folder.name, {
@@ -455,6 +468,14 @@ def has_possible_key(queue_dir: str | Path, op: dict) -> bool:
     tokens = run_home_look(lambda: _get_stored_tokens(is_strict=True), None, config_path().parent)
     return tokens is None or any(
         wanted in (credential_fingerprint(token, None), credential_fingerprint(None, token)) for token in tokens)
+
+
+def is_own_key(root: str | Path, fingerprint: str) -> bool:
+    """Whether the credential ``fingerprint`` is a job's own: its queue under the outbox ``root`` keeps the key, which is
+    never a stored login's or the daemon's (`find_key_to_keep`). One stat."""
+    from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE
+
+    return os.path.lexists(Path(root) / CREDENTIAL_NAMESPACE / fingerprint / KEY_FILE)
 
 
 def list_kept_key_queues(root: str | Path) -> list[Path]:

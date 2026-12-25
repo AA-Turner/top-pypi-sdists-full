@@ -9,11 +9,18 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from mpp import Challenge, Credential, Receipt
-from mpp.errors import VerificationError
+from mpp.errors import InvalidChallengeError, VerificationError
 from mpp.events import PAYMENT_FAILED, PAYMENT_SUCCESS, EventDispatcher
 from mpp.server import Mpp, PaymentRequired, PaymentVerified, pay
 from mpp.server.verify import verify_or_challenge
-from tests import MockRequest, challenge, challenge_from_402, http_request, server_method
+from tests import (
+    MockRequest,
+    challenge,
+    challenge_from_402,
+    http_request,
+    make_bound_credential,
+    server_method,
+)
 
 
 async def _shared(context):
@@ -42,7 +49,7 @@ async def test_direct_metadata_binding(api):
         calls.append(context.credential)
         return Receipt.success("paid")
 
-    server = _mpp(server_method(verify=paid))
+    server = _mpp(server_method(broadcast=paid))
 
     async def run(meta, authorization=None):
         if api == "charge":
@@ -110,7 +117,7 @@ def test_http_verbs_cannot_share_credential(configured_scope):
         return Receipt.success("paid")
 
     server = Mpp(
-        methods=server_method(verify=paid, request={"_mppx_scope": configured_scope}),
+        methods=server_method(broadcast=paid, request={"_mppx_scope": configured_scope}),
         realm="testserver",
         secret_key="secret",
     )
@@ -171,7 +178,7 @@ async def test_nonce_bound_lifecycle_and_legacy_empty_metadata():
 async def test_composed_malformed_opaque_is_rejected(opaque):
     from mpp import _b64url_encode
 
-    payment = _mpp(server_method(verify=_shared))
+    payment = _mpp(server_method(broadcast=_shared))
     gate = payment.compose((payment.methods[0], {"amount": "1.00"}))
     initial = await gate(http_request())
     echo = replace(challenge(initial).to_echo(), opaque=_b64url_encode(json.dumps(opaque)))
@@ -206,7 +213,7 @@ async def test_transient_failure_reuses_authenticated_challenge():
 
 @pytest.mark.asyncio
 async def test_staged_rollout_switch_applies_to_direct_and_composed():
-    payment = _mpp(server_method(verify=_shared), unique_challenges=False)
+    payment = _mpp(server_method(broadcast=_shared), unique_challenges=False)
     direct = challenge(await payment.charge(amount="1.00")(http_request()))
     assert not direct.opaque
     gate = payment.compose((payment.methods[0], {"amount": "1.00"}))
@@ -230,7 +237,7 @@ async def test_custom_business_scope_cannot_be_overwritten(key):
         calls.append(context.credential)
         return Receipt.success("paid")
 
-    server = Mpp(methods=server_method(verify=paid), realm="testserver", secret_key="secret")
+    server = Mpp(methods=server_method(broadcast=paid), realm="testserver", secret_key="secret")
 
     def handler(account):
         return server.charge(amount="100", _mppx_scope={key: account})
@@ -411,7 +418,7 @@ async def test_composed_stable_binding_settles_against_the_whole_echoed_request(
     def gate(memo):
         details = {"feePayer": True, "memo": memo, "tag": memo}
         method = server_method(
-            request={"methodDetails": details}, stable_binding=paired, verify=verify
+            request={"methodDetails": details}, stable_binding=paired, broadcast=verify
         )
         payment = _mpp(method)
         return payment.compose((payment.methods[0], {"amount": "1.00"}))
@@ -443,7 +450,7 @@ async def test_composed_stable_binding_events_report_the_echoed_request(fails):
     def gate(memo):
         details = {"feePayer": True, "memo": memo, "tag": memo}
         method = server_method(
-            request={"methodDetails": details}, stable_binding=paired, verify=verify
+            request={"methodDetails": details}, stable_binding=paired, broadcast=verify
         )
         payment = _mpp(method)
         for name in (PAYMENT_SUCCESS, PAYMENT_FAILED):
@@ -462,3 +469,79 @@ async def test_composed_stable_binding_events_report_the_echoed_request(fails):
         if name == (PAYMENT_FAILED if fails else PAYMENT_SUCCESS)
     ]
     assert settled == [issued_memo]
+
+
+CHECKSUMMED = "0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00"
+
+
+def _address_request(address, *, nested=False):
+    if nested:
+        return {"amount": "1", "methodDetails": {"currency": address, "recipient": address}}
+    return {"amount": "1", "currency": address, "recipient": address}
+
+
+async def _verify_address_binding(issued, route, *, nested=False, stable_binding=None):
+    credential = make_bound_credential(
+        payload={},
+        request=_address_request(issued, nested=nested),
+        secret_key="secret",
+        realm="example.com",
+    )
+    return await verify_or_challenge(
+        authorization=credential.to_authorization(),
+        intent=_Paid(),
+        request=_address_request(route, nested=nested),
+        realm="example.com",
+        secret_key="secret",
+        stable_binding=stable_binding,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [False, True], ids=["top-level", "method-details"])
+@pytest.mark.parametrize(
+    ("issued", "route"),
+    [(CHECKSUMMED, CHECKSUMMED.lower()), (CHECKSUMMED.lower(), CHECKSUMMED)],
+    ids=["checksummed-challenge", "lowercase-challenge"],
+)
+async def test_binds_hex_addresses_case_insensitively(issued, route, nested):
+    result = await _verify_address_binding(issued, route, nested=nested)
+    assert isinstance(result, tuple), result
+
+
+@pytest.mark.asyncio
+async def test_stable_binding_compares_hex_addresses_case_insensitively():
+    def binding(request):
+        return {"currency": request["currency"], "recipient": request["recipient"]}
+
+    result = await _verify_address_binding(CHECKSUMMED, CHECKSUMMED.lower(), stable_binding=binding)
+    assert isinstance(result, tuple), result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("issued", "route"),
+    [(CHECKSUMMED, "0x0000000000000000000000000000000000000002"), ("0xAbC", "0xabc")],
+    ids=["another-address", "not-an-address"],
+)
+async def test_binding_still_rejects_another_currency_or_recipient(issued, route):
+    assert isinstance(await _verify_address_binding(issued, route), Challenge)
+
+
+@pytest.mark.asyncio
+async def test_mpp_binds_hex_addresses_case_insensitively():
+    server = _mpp(server_method(broadcast=_shared))
+    credential = make_bound_credential(
+        payload={},
+        request=_address_request(CHECKSUMMED),
+        secret_key="secret",
+        realm="example.com",
+    )
+    receipt = await server.broadcast_credential(
+        credential, request=_address_request(CHECKSUMMED.lower())
+    )
+    assert receipt.reference == "shared"
+    with pytest.raises(InvalidChallengeError):
+        await server.broadcast_credential(
+            credential, request=_address_request("0x0000000000000000000000000000000000000002")
+        )

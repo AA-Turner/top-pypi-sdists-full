@@ -1454,6 +1454,47 @@ def load_unified_run(args, epitope_config, options, genome, *, state=None, direc
     state.recorded_prediction_configuration = dataset.selection.get(
         'run_configuration', {}).get('effective_predictions', {})
     state.input_species_scope = scope_dict(_validate_report_scopes(reports, genome=genome))
+    if not direct and not state.upstream_stage_status:
+        state.upstream_stage_status = {
+            'dna_annotation': 'unavailable_imported_report',
+            'rna_reconstruction': 'unavailable_imported_report',
+            'rna_phase_refinement': 'unavailable_imported_report',
+        }
+    collected_topiary_frames = [
+        raw_df
+        for r in loaded_reports
+        for raw_df in getattr(r, 'topiary_frames', ())
+        if raw_df is not None and not raw_df.empty
+    ]
+    if collected_topiary_frames:
+        from .epitope_logic import build_pre_ranking_topiary_result
+        run_mode = (
+            'direct_and_saved'
+            if (direct and len(loaded_reports) > 1)
+            else ('direct_rna' if direct and getattr(args, 'bam', None)
+                  else ('direct_dna_only' if direct else 'saved_input'))
+        )
+        state.topiary_result = build_pre_ranking_topiary_result(
+            collected_topiary_frames,
+            consumer_mode=run_mode,
+            sample_name=state.input_species_scope.get('sample_id') or None,
+            context_source=getattr(args, 'vaxrank_context_source', None) or ('saved_input' if not direct else None),
+            window_scope=getattr(args, 'vaxrank_window_scope', None) or ('saved_input' if not direct else None),
+        )
+    elif state.topiary_result is None:
+        from .epitope_logic import build_pre_ranking_topiary_result
+        fallback_frames = []
+        if dataset is not None and dataset.result is not None and not dataset.result.long_df.empty:
+            fallback_frames.append(dataset.result.long_df.copy())
+        state.topiary_result = build_pre_ranking_topiary_result(
+            fallback_frames,
+            consumer_mode='imported_report' if not direct else (
+                'direct_rna' if getattr(args, 'bam', None) else 'direct_dna_only'
+            ),
+            sample_name=state.input_species_scope.get('sample_id') or None,
+            context_source=getattr(args, 'vaxrank_context_source', None),
+            window_scope=getattr(args, 'vaxrank_window_scope', None),
+        )
     from .construct_replay import initialize_construct_replay
     initialize_construct_replay(
         args, dataset, options.vaccine_config, options.manufacturability_config, state=state
@@ -1462,7 +1503,20 @@ def load_unified_run(args, epitope_config, options, genome, *, state=None, direc
     duplicate_policy = getattr(args, 'duplicate_candidates', None)
     if duplicate_policy is not None and 'candidate_id' not in dataset.result.df:
         raise ValueError("--duplicate-candidates requires generalized Topiary observations")
-    selected = dataset.select_representatives(duplicate_policy)
+    direct_only = all(r.source_format == 'vcf_bam' for r in reports)
+    effective_duplicate_policy = (
+        duplicate_policy
+        if duplicate_policy is not None
+        else ('best' if direct_only and 'duplicates' not in dataset.selection else None)
+    )
+    selected = dataset.select_representatives(effective_duplicate_policy)
+    passing_path = getattr(args, 'output_passing_variants_csv', None)
+    if passing_path and not (direct or dataset.direct_sources):
+        raise ValueError(
+            "--output-passing-variants-csv requires direct variant inputs or a "
+            "saved native dataset carrying direct_sources; the loaded report(s) "
+            "do not contain direct variant records."
+        )
     run_policy = write_run_policy(
         args, dataset.policy_evaluations, epitope_config, options.vaccine_config, state=state
     )
@@ -1554,8 +1608,7 @@ def load_unified_run(args, epitope_config, options, genome, *, state=None, direc
         options.vaccine_config.antigen_allocation if options.vaccine_config else None,
         getattr(args, 'max_sources', None),
         source_evidence=dataset.selection.get('source_evidence'), audit=dataset.selection)
-    passing_path = getattr(args, 'output_passing_variants_csv', None)
-    if (direct or dataset.direct_sources) and passing_path:
+    if passing_path:
         from varcode import Variant, StructuralVariant
         from .native_serialization import from_native_json
         from .vaxrank_results import selected_variant_properties
@@ -1564,7 +1617,15 @@ def load_unified_run(args, epitope_config, options, genome, *, state=None, direc
             [from_native_json(source['variant'], (Variant, StructuralVariant)) for source in dataset.direct_sources],
             ranked)
         Path(passing_path).parent.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame(rows).to_csv(passing_path, index=False, float_format='%.6g')
+        if rows:
+            pd.DataFrame(rows).to_csv(passing_path, index=False, float_format='%.6g')
+        else:
+            empty_cols = [
+                'gene_name', 'contig', 'start', 'ref', 'alt',
+                'is_coding_nonsynonymous', 'rna_support',
+                'dna_vaf', 'rna_vaf', 'has_vaccine_peptide',
+            ]
+            pd.DataFrame(columns=empty_cols).to_csv(passing_path, index=False)
     summary = ExternalInputSummary(
         num_somatic_variants=len(observations),
         num_coding_effect_variants=sum(any(e.resolved_protein_context for e in es)

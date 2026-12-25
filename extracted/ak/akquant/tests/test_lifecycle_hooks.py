@@ -177,7 +177,7 @@ def test_after_trading_sees_settled_state_and_orders_belong_to_next_day() -> Non
         symbols=["600000.SH"],
         initial_cash=1e5,
         show_progress=False,
-        t_plus_one=True,
+        default_sellable_after_days=1,
     )
     assert r.strategy is not None
     assert r.strategy.avail[0] == 100.0  # 01-02 结算后已解冻
@@ -333,7 +333,7 @@ def test_resume_mid_day_does_not_refire_pre_open_or_before(tmp_path: Any) -> Non
     assert kinds1 == ["pre_open", "before"]
     path = str(tmp_path / "mid.ckpt")
     assert r1.engine is not None
-    save_checkpoint(r1.engine, r1.strategy, path)
+    save_checkpoint(r1.engine, r1.strategy, path, config=r1)
 
     part2 = _minute(["2024-01-02 14:00", "2024-01-02 15:00", "2024-01-03 09:31"])
     r2 = run_from_checkpoint(
@@ -386,7 +386,7 @@ def test_resume_across_unsettled_day_matches_continuous_run(tmp_path: Any) -> No
         symbols=["600000.SH"],
         initial_cash=1e5,
         show_progress=False,
-        t_plus_one=True,
+        default_sellable_after_days=1,
     )
     assert full.strategy is not None
 
@@ -396,17 +396,17 @@ def test_resume_across_unsettled_day_matches_continuous_run(tmp_path: Any) -> No
         symbols=["600000.SH"],
         initial_cash=1e5,
         show_progress=False,
-        t_plus_one=True,
+        default_sellable_after_days=1,
     )
     assert r1.strategy is not None and r1.engine is not None
     path = str(tmp_path / "unsettled.ckpt")
-    save_checkpoint(r1.engine, r1.strategy, path)
+    save_checkpoint(r1.engine, r1.strategy, path, config=r1)
     r2 = run_from_checkpoint(
         path,
         data=_minute(part2),
         symbols=["600000.SH"],
         show_progress=False,
-        t_plus_one=True,
+        default_sellable_after_days=1,
     )
     assert r2.strategy is not None
     assert r2.strategy.records == full.strategy.records

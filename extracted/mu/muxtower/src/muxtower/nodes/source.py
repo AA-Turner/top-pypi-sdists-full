@@ -31,6 +31,7 @@ from muxtower.sessions.launch_prefs import remember_pick
 from muxtower.sessions.models import (
     Capabilities,
     Conversation,
+    ConversationNews,
     CreateSession,
     FreshStartMessage,
     InterruptResult,
@@ -39,6 +40,7 @@ from muxtower.sessions.models import (
 )
 from muxtower.sessions.names import NameSeen
 from muxtower.sessions.ports import PaneInputSource, SessionSource
+from muxtower.sessions.thoughts import Thinking
 from muxtower.terminal.models import ImageInput, Resize, Screen, Sender, SendInput
 from muxtower.tokens.models import SessionUsage
 
@@ -50,6 +52,8 @@ CREATE_SECONDS = 45.0
 FRAME_ROOM = 64 * 1024  # of a frame, for what goes around a request
 CARRIES_SECONDS = 30.0  # a node reads its transcripts' first lines (cached after the first time)
 OFFLINE = Capabilities(screen=False, conversation=False, keys=[], resize=False, terminate=False, rename=False)
+
+NO_SIDE_CHAT = {"side_chat": None, "side_chat_cost_note": None}
 
 
 def hub_id(node: str, session: Session) -> str:
@@ -120,7 +124,7 @@ class NodeSource(PaneInputSource):
             update["capabilities"] = session.capabilities.model_copy(update={"fresh_start": False})
         view = session.model_copy(update=update)
         if view.capabilities.side_chat and (node.link is None or not supports(node.link.protocol_version, "side_chat")):
-            return view.model_copy(update={"capabilities": view.capabilities.model_copy(update={"side_chat": None})})
+            return view.model_copy(update={"capabilities": view.capabilities.model_copy(update=NO_SIDE_CHAT)})
         return view
 
     def listed_as(self, name: str, session: Session) -> str | None:
@@ -220,11 +224,18 @@ class NodeSource(PaneInputSource):
         return [NameSeen(r["name"], r["source"], datetime.fromisoformat(r["last_seen"])) for r in result or []]
 
     def conversation(self, session_id: str, after: int, limit: int, around: int | None = None) -> Conversation:
-        params: dict[str, Any] = {"after": after, "limit": limit}
+        params: dict[str, Any] = {"after": after, "limit": limit, "thinking": True}  # an older node reads it not
         if around is not None:  # an older node reads it as `after`: from about there on
             params.update(around=around, after=around - 1)
-        result = self._call(session_id, "conversation", params)
-        return Conversation.model_validate(result).model_copy(update={"session_id": session_id})
+        said = Conversation.model_validate(self._call(session_id, "conversation", params))
+        news = ConversationNews(said.items)  # told among the items, set apart again
+        return said.model_copy(update={"session_id": session_id, "items": news.items, "thoughts": news.thoughts})
+
+    def thinking(self, session_id: str, seq: int, thought: str) -> Thinking:
+        node, _ = self._require(session_id)
+        if not supports(self.nodes.link_of(node.record.name).protocol_version, "thinking"):
+            raise Conflict(f"{node.record.name} cannot do this yet: update muxtower there")
+        return Thinking.model_validate(self._call(session_id, "thinking", {"seq": seq, "thought": thought}))
 
     def image(self, session_id: str, path: str) -> ImageFile:
         result = self._call(session_id, "image", {"path": path})
@@ -465,11 +476,16 @@ class NodeSource(PaneInputSource):
         link = self.nodes.link_of(name)
         if (request.model or request.effort) and not link.launch_prefs:
             raise NodeOutdated(name, "a model or effort picked here (or start it with the agent's default)")
+        if request.create_cwd and not link.create_cwd:
+            raise NodeOutdated(name, "creating a missing folder (or start it in a folder that is there)")
         excluded = {field for field in ("account_id", "resume", "model", "effort") if getattr(request, field) is None}
         if not link.launch_prefs:
             excluded.update({"model", "effort"})
         if not request.images:
             excluded.add("images")  # a node that does not know the field refuses the whole request
+        if not request.create_cwd:
+            excluded.add("create_cwd")  # as above
+        excluded.add("terminal_server")  # never a node's; as above
         body = request.model_copy(update={"node": None}).model_dump(mode="json", exclude=excluded)
         if request.images:
             self._check_images(name, request, body)

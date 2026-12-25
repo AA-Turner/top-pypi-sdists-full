@@ -536,6 +536,22 @@ def shows_signin(sid: str, conn=None):
     return None if f is None else login_step(f)
 
 
+def ready(store, tid, sid: str) -> str:
+    """The way through the sign-in the browser is on, as one state field of the browser tool's answer - '' on any other page, where the step is with
+    the owner already, or where its service is read another way. Whether a login is kept for exactly this address is said, never a user name or a
+    password. (His live routine, 2026-12-24: no answer said so, and its agent left the page and the job as the owner's.)"""
+    from .browserview import handing
+    try:
+        if not sid or not (f := fields_of(sid)) or not login_step(f) or not (site := site_of(f.get('href'))) or handing(store, tid): return ''
+        from .browsergate import card_first, connected_tools
+        if card_first(store, tid, f['href']): return ''
+        if fact := connected_tools(store, tid, f['href']): return fact
+        origin = origin_of(f['href'])
+        return ('sign_in: this page asks for a sign-in' + (f', and Taskuary keeps the login for {origin}' if usable(store, site, origin) else '')
+                + f'. Next, where the work needs it: hand_over with `site` "{site}" - Taskuary types what it keeps, else it is one card for the owner')
+    except Exception as e: logger.debug(f'signin: the sign-in the page of {sid} asks was not read - {e}'); return ''
+
+
 def set_aside(store, tid: int, sid: str) -> bool:
     """Did the owner's newest words to this agent overtake an open sign-in ask - he answered it in words, not on the page? Then a turn that
     ends with the page still on its sign-in does not put it back in front of him by itself (recorded on a real site, 2026-11-15: "leave

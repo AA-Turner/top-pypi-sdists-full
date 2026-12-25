@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import tempfile
 import time
 import threading
 import unittest
@@ -351,6 +352,48 @@ class BasicUsage(utils.YappiUnitTestCase):
         self.assertEqual(fsrec.ncall, 9)
         self.assertEqual(fsrec.nactualcall, 2)
 
+    def test_get_func_stats_tag_zero(self):
+
+        def a():
+            pass
+
+        def b():
+            pass
+
+        tag = 0
+        yappi.set_tag_callback(lambda: tag)
+        yappi.start()
+        a()
+        tag = 1
+        b()
+        yappi.stop()
+
+        stats = yappi.get_func_stats(tag=0)
+        self.assertEqual(utils.find_stat_by_name(stats, "a").ncall, 1)
+        self.assertIsNone(utils.find_stat_by_name(stats, "b"))
+        self.assertIsNotNone(utils.find_stat_by_name(yappi.get_func_stats(), "b"))
+
+    def test_get_func_stats_ctx_id_zero(self):
+
+        def a():
+            pass
+
+        def b():
+            pass
+
+        ctx_id = 0
+        yappi.set_context_id_callback(lambda: ctx_id)
+        yappi.start()
+        a()
+        ctx_id = 1
+        b()
+        yappi.stop()
+
+        stats = yappi.get_func_stats(ctx_id=0)
+        self.assertEqual(utils.find_stat_by_name(stats, "a").ncall, 1)
+        self.assertIsNone(utils.find_stat_by_name(stats, "b"))
+        self.assertIsNotNone(utils.find_stat_by_name(yappi.get_func_stats(), "b"))
+
     def test_strip_dirs(self):
 
         def a():
@@ -374,6 +417,21 @@ class BasicUsage(utils.YappiUnitTestCase):
             b'name\\s+id\\s+tid\\s+ttot\\s+scnt\\s*\n', out
         )
         self.assertTrue(b'FancyThread' in thread_stats)
+
+    def test_run_as_module_script_namespace(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            script = os.path.join(tmpdir, "script.py")
+            output = os.path.join(tmpdir, "stats.ys")
+            with open(script, "w") as f:
+                # "stop" must not replace yappi.stop()
+                f.write("stop = None\nprint(__file__)\n")
+            p = subprocess.run(
+                [sys.executable, "-m", "yappi", "-f", "ystat", "-o", output, script],
+                stdout=subprocess.PIPE
+            )
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(p.stdout.decode().strip(), script)
+            self.assertFalse(yappi.YFuncStats(output).empty())
 
     def test_yappi_overhead(self):
         LOOP_COUNT = 100000
@@ -420,6 +478,153 @@ class BasicUsage(utils.YappiUnitTestCase):
         stats = yappi.get_func_stats()
         fsa = utils.find_stat_by_name(stats, 'a')
         self.assertEqual(fsa.ncall, 1)
+
+    def test_profile_releases_frame_code(self):
+        import types
+        import weakref
+
+        def target():
+            pass
+
+        # A fresh code object has no owner in this test's constants.
+        fn = types.FunctionType(target.__code__.replace(), globals())
+        code_ref = weakref.ref(fn.__code__)
+        with yappi.run():
+            fn()  # Create the function stat, which owns one reference.
+            before = sys.getrefcount(fn.__code__)
+            for _ in range(100):
+                fn()
+            after = sys.getrefcount(fn.__code__)
+
+        del fn
+        self.assertIsNotNone(code_ref())
+        yappi.clear_stats()
+        self.assertEqual(after, before)
+        self.assertIsNone(code_ref())
+
+    def test_reading_stats_does_not_retain_code(self):
+        import types
+        import weakref
+
+        def target():
+            pass
+
+        fn = types.FunctionType(target.__code__.replace(co_name='temporary'), globals())
+        code_ref = weakref.ref(fn.__code__)
+        with yappi.run():
+            fn()
+        stat = utils.find_stat_by_name(yappi.get_func_stats(), 'temporary')
+        yappi.clear_stats()
+        self.assertTrue(yappi.func_matches(stat, [fn]))
+        self.assertTrue(yappi.module_matches(stat, [sys.modules[__name__]]))
+        del fn
+        self.assertIsNone(code_ref())
+        self.assertNotIn(stat.full_name, yappi._code_objects)
+        self.assertTrue(yappi.module_matches(stat, [sys.modules[__name__]]))
+        self.assertFalse(yappi.module_matches(stat, [yappi, sys]))
+
+    def test_module_matches_does_not_guess_stripped_paths(self):
+        import types
+        from unittest.mock import patch
+
+        def target():
+            pass
+
+        other = os.path.join(os.path.dirname(__file__), 'other', os.path.basename(__file__))
+        fn = types.FunctionType(target.__code__.replace(co_filename=other), globals())
+        with yappi.run():
+            fn()
+        stat = utils.find_stat_by_name(yappi.get_func_stats(), 'target')
+        stat.strip_dirs()
+        with patch('os.getcwd', return_value=os.path.dirname(__file__)):
+            self.assertFalse(yappi.module_matches(stat, [sys.modules[__name__]]))
+
+    def test_clear_stats_releases_argument_names(self):
+        def target(unique_argument):
+            pass
+
+        # 3.11 builds a fresh tuple. Later versions can reuse the same tuple.
+        # Check both the shared argument name and the tuple that contains it.
+        names = target.__code__.co_varnames
+
+        def cycle():
+            with yappi.run():
+                target(1)
+            yappi.clear_stats()
+            return sys.getrefcount(names), sys.getrefcount(names[0])
+
+        before = cycle()
+        for _ in range(10):
+            after = cycle()
+        self.assertEqual(after, before)
+
+    def test_clear_stats_does_not_leak_builtin_descriptor_refs(self):
+        # _ccode2pit() stores the new reference returned by PyObject_GetAttr().
+        # INCREF-ing it again leaks one reference per profile/clear cycle.
+        def cycle():
+            d = {}
+            with yappi.run(builtins=True):
+                d.get('x')
+            yappi.clear_stats()
+            return sys.getrefcount(dict.get)
+
+        before = cycle()
+        for _ in range(10):
+            after = cycle()
+        self.assertEqual(after, before)
+
+    def test_builtin_descriptor_hidden_by_metaclass(self):
+        class HidePopitem(type):
+            def __getattribute__(cls, name):
+                if name == 'popitem':
+                    raise AttributeError(name)
+                return super().__getattribute__(name)
+
+        class HiddenDict(dict, metaclass=HidePopitem):
+            pass
+
+        data = HiddenDict(x=1)
+        with yappi.run(builtins=True):
+            data.popitem()
+
+        stats = yappi.get_func_stats()
+        stat = utils.find_stat_by_name(stats, repr(dict.popitem))
+        self.assertIsNotNone(stat)
+        self.assertTrue(yappi.func_matches(stat, [dict.popitem]))
+        yappi.clear_stats()
+
+    def test_clear_stats_does_not_leak_pit_name_refs(self):
+        # https://github.com/sumerc/yappi/issues/220
+        # _del_pit() must release pit->name / pit->modname. We profile a code
+        # object carrying runtime-built (non-interned, mortal) name strings —
+        # compile-interned strings are immortal on 3.12+ and hide the leak —
+        # and assert their refcounts do not grow across profile/clear cycles.
+        import types
+
+        def target():
+            return 42
+
+        # built at runtime: identifier-like literals would be compile-interned
+        code = target.__code__.replace(
+            co_name='leaky_name_' + '2f8a1c' * 4,
+            co_filename='leaky_file_' + '2f8a1c' * 4 + '.py',
+        )
+        fn = types.FunctionType(code, target.__globals__)
+
+        def cycle(n):
+            for _ in range(n):
+                yappi.start()
+                fn()
+                yappi.stop()
+                yappi.clear_stats()
+
+        cycle(3)  # warmup any one-time caches
+        base_name = sys.getrefcount(code.co_name)
+        base_modname = sys.getrefcount(code.co_filename)
+        N = 10
+        cycle(N)
+        self.assertEqual(sys.getrefcount(code.co_name), base_name)
+        self.assertEqual(sys.getrefcount(code.co_filename), base_modname)
 
     def test_generator(self):
 
@@ -716,6 +921,25 @@ class BasicUsage(utils.YappiUnitTestCase):
 
 
 class StatSaveScenarios(utils.YappiUnitTestCase):
+
+    def test_pstats_recursive_call_counts(self):
+        import pstats
+        import tempfile
+
+        def fact(n):
+            return 1 if n == 0 else n * fact(n - 1)
+
+        stats = utils.run_and_get_func_stats(fact, 9)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "recursive.pstat")
+            stats.save(path, type="pstat")
+            exported = pstats.Stats(path)
+
+        key = (fact.__code__.co_filename, fact.__code__.co_firstlineno, "fact")
+        primitive, total, _, _, callers = exported.stats[key]
+        self.assertEqual((primitive, total), (1, 10))
+        # Caller entries store the total first, including all nine recursive calls.
+        self.assertEqual(callers[key][0], 9)
 
     def test_pstats_conversion(self):
 
@@ -1113,6 +1337,83 @@ class StatSaveScenarios(utils.YappiUnitTestCase):
         self.assertEqual(len(fn_ids), len(set(fn_ids)), "duplicate fn= definitions found")
 
         os.remove(path)
+
+    def test_child_stat_tavg(self):
+        _timings = {"a_1": 10, "b_1": 50, "c_1": 2}
+        _yappi._set_test_timings(_timings)
+
+        def c():
+            pass
+
+        def a():
+            c()
+
+        def b():
+            c()
+
+        yappi.start()
+        a()
+        _timings["c_1"] = 20
+        b()
+        yappi.stop()
+
+        stats = yappi.get_func_stats()
+        fsa = utils.find_stat_by_name(stats, "a")
+        fsb = utils.find_stat_by_name(stats, "b")
+        fsc = utils.find_stat_by_name(stats, "c")
+        self.assertEqual(fsc.tavg, 11)
+        self.assertEqual(fsa.children[fsc].tavg, 2)
+        self.assertEqual(fsb.children[fsc].tavg, 20)
+
+    def test_child_stat_index_multiple_contexts(self):
+
+        def b():
+            pass
+
+        def a():
+            b()
+
+        ctx_id = 0
+        yappi.set_context_id_callback(lambda: ctx_id)
+        # the merged stat takes the index of one of the two contexts
+        for ctx_a, ctx_b in ((1, 2), (2, 1)):
+            with self.subTest(ctx_a=ctx_a):
+                yappi.clear_stats()
+                ctx_id = ctx_a
+                yappi.start()
+                a()
+                ctx_id = ctx_b
+                b()
+                yappi.stop()
+
+                stats = yappi.get_func_stats()
+                fsa = utils.find_stat_by_name(stats, "a")
+                fsb = utils.find_stat_by_name(stats, "b")
+                self.assertEqual(fsb.ncall, 2)
+                self.assertIsNotNone(fsa.children[fsb])
+                self.assertIs(stats[fsa.children[fsb].index], fsb)
+
+    def test_child_stat_index_after_load(self):
+
+        def b():
+            pass
+
+        def a():
+            b()
+
+        yappi.start()
+        b()
+        a()
+        yappi.stop()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "stats.ys")
+            yappi.get_func_stats().save(path)
+            stats = yappi.YFuncStats(path)
+        fsa = utils.find_stat_by_name(stats, "a")
+        fsb = utils.find_stat_by_name(stats, "b")
+        self.assertIsNotNone(fsa.children[fsb])
+        self.assertEqual(fsa.children[fsb].ncall, 1)
 
 
 class MultithreadedScenarios(utils.YappiUnitTestCase):
@@ -1544,6 +1845,39 @@ class MultithreadedScenarios(utils.YappiUnitTestCase):
         clearer.join(timeout=2)
         yappi.stop()
 
+    def test_issue19_context_id_refleak(self):
+        import ctypes
+
+        # PyThreadState_GetDict returns a borrowed reference.
+        get_dict = ctypes.pythonapi['PyThreadState_GetDict']
+        get_dict.argtypes = []
+        get_dict.restype = ctypes.c_void_p
+        thread_ids = []
+
+        def worker():
+            ptr = get_dict()
+            if ptr:
+                state = ctypes.cast(ptr, ctypes.py_object).value
+                thread_ids.append(state.get('_yappi_tid'))
+
+        with yappi.run():
+            # Cached integers hide leaks. CPython 3.15 caches through 1024.
+            for _ in range(2048):
+                thread = threading.Thread(target=worker)
+                thread.start()
+                thread.join()
+                self.assertTrue(thread_ids, "Missing thread state dictionary")
+                tid = thread_ids.pop()
+                self.assertIsNotNone(tid, "Missing _yappi_tid in thread state")
+                control = int(str(tid))
+                if tid is not control:
+                    break
+            else:
+                self.fail("No uncached thread ID was observed")
+
+        # After thread exit, only our local reference should remain.
+        self.assertEqual(sys.getrefcount(tid), sys.getrefcount(control))
+
 
 class NonRecursiveFunctions(utils.YappiUnitTestCase):
 
@@ -1609,6 +1943,32 @@ class NonRecursiveFunctions(utils.YappiUnitTestCase):
         self.assertEqual(fsa.ttot, 0)  # no call_leave called
         self.assertEqual(fsa.tsub, 0)  # no call_leave called
         self.assertEqual(fsb.ttot, 4)
+
+    def test_get_func_stats_while_running(self):
+        _timings = {"outer_1": 10, "parent_1": 8, "child_1": 2, "get_func_stats_1": 0}
+        _yappi._set_test_timings(_timings)
+
+        def child():
+            pass
+
+        def parent():
+            child()
+            yappi.get_func_stats()
+
+        def outer():
+            parent()
+
+        yappi.start()
+        outer()
+        yappi.stop()
+
+        stats = yappi.get_func_stats()
+        fsouter = utils.find_stat_by_name(stats, "outer")
+        fsparent = utils.find_stat_by_name(stats, "parent")
+        self.assertEqual((fsouter.ncall, fsouter.nactualcall), (1, 1))
+        self.assertEqual((fsparent.ncall, fsparent.nactualcall, fsparent.tsub), (1, 1, 6))
+        cfsparent = fsouter.children[fsparent]
+        self.assertEqual((cfsparent.ncall, cfsparent.tsub), (1, 6))
 
 
 class RecursiveFunctions(utils.YappiUnitTestCase):

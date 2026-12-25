@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from muxtower.sessions.claude_processes import ClaudeProcess
     from muxtower.sessions.models import Conversation, Session
     from muxtower.sessions.naming import AgentName
+    from muxtower.sessions.thoughts import Thinking
     from muxtower.sessions.turn_end import TurnEnd
 
 
@@ -223,6 +224,16 @@ class ConversationLookup(TranscriptLookup, Protocol):
 
 
 @runtime_checkable
+class LiveConversations(Protocol):
+    """Which conversation a running process has, from what the process itself says now."""
+
+    def running_conversation(self, remote_id: str) -> str | None:
+        """The conversation of the live process that holds this Remote Control session. None: no live one does, or
+        two disagree. Never read from what an ended process left."""
+        ...
+
+
+@runtime_checkable
 class HeadlessStarter(Protocol):
     """A source that also starts sessions of one runtime without a terminal, where `headless` says so."""
 
@@ -336,6 +347,13 @@ class InlineMediaSource(Protocol):
     """A source that reads an image inside a tool's result again from its own log."""
 
     def inline(self, session_id: str, seq: int, index: int) -> str: ...
+
+
+@runtime_checkable
+class ThinkingSource(Protocol):
+    """A source that keeps what its agents thought (`sessions/thoughts.py`)."""
+
+    def thinking(self, session_id: str, seq: int, thought: str) -> Thinking | None: ...
 
 
 @runtime_checkable

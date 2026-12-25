@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import pickle  # ruff:ignore[suspicious-pickle-import]  # round-tripping this test's own options
 from ipaddress import IPv6Address
 from typing import TYPE_CHECKING, Final
 
@@ -293,6 +294,91 @@ def test_extract_links_rejects_a_parameter_name_that_is_not_a_str() -> None:
 
 
 @pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda options: clean_url("https://a.com/?x=1", options), id="clean_url"),
+        pytest.param(lambda options: normalize_url("https://a.com/?x=1", options), id="normalize_url"),
+        pytest.param(lambda options: extract_links("<a href=/b>b</a>", "https://a.com/", options), id="extract_links"),
+    ],
+)
+def test_query_deny_none_raises(call: Callable[[UrlCleaning], object]) -> None:
+    with pytest.raises(TypeError, match="query_deny must be a frozenset of str, not None"):
+        call(UrlCleaning(query_deny=None))  # ty: ignore[invalid-argument-type]  # passes a wrong type on purpose to check the runtime rejection
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda options: clean_url("http://x.example/de/a?lang=en", options), id="clean_url"),
+        pytest.param(
+            lambda options: extract_links('<a href="/a" hreflang="de">a</a>', "http://x.example/", options),
+            id="extract_links",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("language", "type_name"),
+    [
+        pytest.param(5, "int", id="int"),
+        pytest.param(b"de", "bytes", id="bytes"),
+        pytest.param(["de"], "list", id="list"),
+    ],
+)
+def test_unpickled_language_that_is_not_a_str_raises(
+    call: Callable[[UrlCleaning], object], language: int | bytes | list[str], type_name: str
+) -> None:
+    options = UrlCleaning()
+    object.__setattr__(options, "language", language)  # ruff:ignore[unnecessary-dunder-call]  # skips __post_init__
+    with pytest.raises(TypeError, match=f"language must be a str or None, not {type_name}"):
+        call(pickle.loads(pickle.dumps(options)))  # ruff:ignore[suspicious-pickle-usage]  # this test's own bytes
+
+
+@pytest.mark.parametrize("value", [pytest.param("id", id="str"), pytest.param(b"id", id="bytes")])
+@pytest.mark.parametrize("field", ["query_allow", "query_deny"])
+def test_query_names_as_a_bare_str_raise(field: str, value: str | bytes) -> None:
+    with pytest.raises(TypeError, match=rf"^{field} must be a collection of str, not {type(value).__name__}$"):
+        UrlCleaning(**{field: value})  # ty: ignore[invalid-argument-type]  # the check is the point
+
+
+@pytest.mark.parametrize(
+    "value",
+    [pytest.param("id", id="str"), pytest.param(b"id", id="bytes"), pytest.param(bytearray(b"id"), id="bytearray")],
+)
+@pytest.mark.parametrize("field", ["query_allow", "query_deny"])
+def test_unpickled_query_names_as_a_bare_str_raise(field: str, value: str | bytes | bytearray) -> None:
+    options = UrlCleaning()
+    object.__setattr__(options, field, value)  # ruff:ignore[unnecessary-dunder-call]  # skips __post_init__
+    with pytest.raises(TypeError, match=rf"^{field} must be a collection of str, not {type(value).__name__}$"):
+        clean_url("https://a.com/?id=1&i=2", options)
+
+
+def test_query_names_fold_with_str_lower() -> None:
+    assert _LowerOverride("ID").lower() == "ID"
+    url = "https://a.com/?id=1&b=2"
+    assert clean_url(url, UrlCleaning(query_deny=frozenset({_LowerOverride("ID")}))) == "https://a.com/?b=2"
+
+
+class _LowerOverride(str):  # ruff:ignore[subclass-builtin]  # the native fold must not dispatch to the subclass
+    __slots__ = ()
+
+    def lower(self) -> str:
+        return self.upper()
+
+
+@pytest.mark.parametrize(
+    ("base_url", "type_name"),
+    [
+        pytest.param(5, "int", id="int"),
+        pytest.param(b"https://a.com/", "bytes", id="bytes"),
+        pytest.param(["https://a.com/"], "list", id="list"),
+    ],
+)
+def test_extract_links_rejects_a_base_url_that_is_not_a_str(base_url: int | bytes | list[str], type_name: str) -> None:
+    with pytest.raises(TypeError, match=f"base_url must be a str or None, not {type_name}"):
+        extract_links("<a href=/b>b</a>", base_url)  # ty: ignore[invalid-argument-type]  # passes a wrong type on purpose to check the runtime rejection
+
+
+@pytest.mark.parametrize(
     ("url", "expected"),
     [
         pytest.param("http://x.com:443/", "http://x.com:443/", id="another-scheme-default-is-kept"),
@@ -305,6 +391,9 @@ def test_extract_links_rejects_a_parameter_name_that_is_not_a_str() -> None:
         pytest.param("http:/x", "http://x/", id="a-netloc-scheme-with-one-slash"),
         pytest.param("http:x", "http://x/", id="a-netloc-scheme-without-slashes"),
         pytest.param("http:///x", "http://x/", id="a-netloc-scheme-with-three-slashes"),
+        pytest.param("///host/login", "//host/login", id="network-extra-slash"),
+        pytest.param(r"/\host/login", "//host/login", id="network-mixed-slashes"),
+        pytest.param(r"\\host\login", "//host/login", id="network-backslashes"),
         pytest.param("http:////x", "http://x/", id="a-netloc-scheme-with-four-slashes"),
         pytest.param("http:example.com/path?x=1", "http://example.com/path?x=1", id="host-after-scheme"),
         pytest.param("http:", "http://", id="a-netloc-scheme-alone-gets-the-marker"),
@@ -324,7 +413,7 @@ def test_extract_links_rejects_a_parameter_name_that_is_not_a_str() -> None:
         pytest.param("data:////", "data:////", id="explicit-empty-authority-keeps-double-slash-path"),
         pytest.param("mailto:x@y.com", "mailto:x@y.com", id="an-opaque-scheme"),
         pytest.param("/a/b?utm_source=x#top", "/a/b#top", id="a-relative-reference"),
-        pytest.param("////x", "////x", id="an-empty-authority-before-a-double-slash-path"),
+        pytest.param("////x", "//x", id="network-four-slashes"),
     ],
 )
 def test_normalize_reassembles_every_shape(url: str, expected: str) -> None:

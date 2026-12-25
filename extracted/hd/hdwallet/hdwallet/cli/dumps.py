@@ -27,6 +27,7 @@ from ..cryptocurrencies import (
     ICryptocurrency, Tezos, TheOpenNetwork, get_cryptocurrency
 )
 from ..hdwallet import HDWallet
+from ..wif import private_key_to_wif
 from . import BIP38_CRYPTOCURRENCIES
 
 
@@ -39,18 +40,18 @@ def dumps(**kwargs) -> None:
             click.echo(click.style(
                 f"Wrong HD name, (expected={HDS.names()}, got='{kwargs.get('hd')}')"
             ), err=True)
-            sys.exit()
+            sys.exit(1)
         if not DERIVATIONS.is_derivation(name=kwargs.get("derivation")):
             click.echo(click.style(
                 f"Wrong from derivation name, (expected={DERIVATIONS.names()}, got='{kwargs.get('derivation')}')"
             ), err=True)
-            sys.exit()
+            sys.exit(1)
         if not cryptocurrency.NETWORKS.is_network(network=kwargs.get("network")):
             click.echo(click.style(
                 f"Invalid {cryptocurrency.NAME} cryptocurrency network, "
                 f"(expected={cryptocurrency.NETWORKS.get_networks()}, got='{kwargs.get('network')}')"
             ), err=True)
-            sys.exit()
+            sys.exit(1)
 
         semantic = kwargs.get("semantic")
         if semantic is None:
@@ -86,7 +87,7 @@ def dumps(**kwargs) -> None:
                 click.echo(click.style(
                     f"Wrong entropy client, (expected={ENTROPIES.names()}, got='{kwargs.get('entropy_client')}')"
                 ), err=True)
-                sys.exit()
+                sys.exit(1)
             hdwallet.from_entropy(
                 entropy=ENTROPIES.entropy(name=kwargs.get("entropy_client")).__call__(
                     entropy=kwargs.get("entropy")
@@ -97,7 +98,7 @@ def dumps(**kwargs) -> None:
                 click.echo(click.style(
                     f"Wrong mnemonic client, (expected={MNEMONICS.names()}, got='{kwargs.get('mnemonic_client')}')"
                 ), err=True)
-                sys.exit()
+                sys.exit(1)
             if kwargs.get("mnemonic_client") == "Electrum-V2":
                 hdwallet.from_mnemonic(
                     mnemonic=MNEMONICS.mnemonic(name=kwargs.get("mnemonic_client")).__call__(
@@ -117,7 +118,7 @@ def dumps(**kwargs) -> None:
                 click.echo(click.style(
                     f"Wrong seed client, (expected={SEEDS.names()}, got='{kwargs.get('seed_client')}')"
                 ), err=True)
-                sys.exit()
+                sys.exit(1)
             hdwallet.from_seed(
                 seed=SEEDS.seed(name=kwargs.get("seed_client")).__call__(
                     seed=kwargs.get("seed")
@@ -147,7 +148,15 @@ def dumps(**kwargs) -> None:
                 bip38: BIP38 = BIP38(
                   cryptocurrency=BIP38_CRYPTOCURRENCIES[cryptocurrency.NAME], network=kwargs.get("network")
                 )
-                _wif = bip38.decrypt(encrypted_wif=_wif, passphrase=kwargs.get("passphrase"))
+                decrypted: dict = bip38.decrypt(
+                    encrypted_wif=_wif, passphrase=kwargs.get("passphrase"), detail=True
+                )
+                # The bip38 package has its own WIF prefixes, which can differ from the ones used here
+                _wif = private_key_to_wif(
+                    private_key=decrypted["private_key"],
+                    wif_type=decrypted["wif_type"],
+                    wif_prefix=cryptocurrency.NETWORKS.get_network(kwargs.get("network")).WIF_PREFIX
+                )
 
             hdwallet.from_wif(
                 wif=_wif
@@ -393,10 +402,10 @@ def dumps(**kwargs) -> None:
             click.echo(click.style(
                 f"Wrong format, (expected= json | csv, got='{kwargs.get('format')}')"
             ), err=True)
-            sys.exit()
+            sys.exit(1)
 
     except Exception as exception:
         click.echo(click.style(
             f"Error: {str(exception)}"
         ), err=True)
-        sys.exit()
+        sys.exit(1)

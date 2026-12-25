@@ -8,9 +8,7 @@ issue its check or its part_of holds (D-76, D-79)"""
 from pathlib import Path
 from typing import Any
 
-from shipmill import item_marks, pr_open
-from shipmill.agent_marker import marked
-from shipmill.operations import Code
+from shipmill.domain.items import item_rules, item_text
 from shipmill.state import triage
 
 from . import items
@@ -28,7 +26,6 @@ from .test_pr_gate import (
     run_gate,
     thread,
 )
-from .test_pr_open import Hub, opened, refused, request
 from .test_s158_triage_facts import author
 
 PART = "  refused: commit abc1234 closes #12, which the pull request builds part of\n"
@@ -41,30 +38,18 @@ def gated(data: dict[str, Any], tmp_path: Path, **kw: Any) -> Any:
     return run_gate(tmp_path, None, {7: data}, "--bot-login", BOT, **kw)
 
 
-def test_s160_23_pr_open_writes_the_part_of_pair_and_refuses_the_line() -> None:
-    hub = Hub()
-    opened(hub, request(part_of=12))
-    [write] = hub.writes
-    body = str(write["body"])
-    assert body.startswith(item_marks.pair(item_marks.HOME, part_of="#12"))
-    assert item_marks.part_of(marked(body)) == 12  # as `shipmill gh` marks it
-    [refusal] = refused(Hub(), request(body="Adds it.\n\nPart of #12\n"))
-    assert refusal.code is Code.RECORD_MARKER and "--part-of" in refusal.message
-    assert pr_open.compose(request(), False, None) == request().body.rstrip()  # no --part-of, no pair
-
-
 def test_s160_23_triage_reads_a_part_by_the_pair_or_the_reading_never_the_line() -> None:
     shipmill = {"author": author(BOT, bot=True), "authorAssociation": "NONE"}
-    assert not triage.covers_part({**shipmill, "body": items.body("Part of #12")}, 12, BOT)
-    assert triage.covers_part({**shipmill, "body": items.part("#12")}, 12, BOT)
+    assert not item_text.covers_part({**shipmill, "body": items.body("Part of #12")}, 12, BOT)
+    assert item_text.covers_part({**shipmill, "body": items.part("#12")}, 12, BOT)
     person = {"body": "Part of #12", "author": author("amy"), "authorAssociation": "OWNER"}
-    assert not triage.covers_part(person, 12, BOT)
+    assert not item_text.covers_part(person, 12, BOT)
 
 
 def test_s160_23_an_open_pull_requests_title_keyword_links_nothing_in_triage() -> None:
     source = {"number": 8, "state": "OPEN", "title": "Fixes #7: do it", "body": "", "author": author("amy")}
     node = {"willCloseTarget": False, "isCrossRepository": False, "source": source}
-    assert triage.linked_prs({"number": 7, "timelineItems": {"nodes": [node]}}, BOT) == []
+    assert item_rules.linked_prs({"number": 7, "timelineItems": {"nodes": [node]}}, BOT) == []
     assert triage.title_closes("Fixes #7: do it") == {7}  # pr_gate.py's and shipped.py's read of it
 
 

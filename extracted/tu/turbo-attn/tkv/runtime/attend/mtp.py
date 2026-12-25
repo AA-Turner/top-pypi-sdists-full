@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Attend impl: MTP fused decode (multi-token verification).
+"""Run split-K verification for two through mtp_block_m_ceiling() tokens per sequence.
 
-Split-K MTP is the only production path for tokens_per_seq in
-[2, mtp_block_m_ceiling()] (the kernel's ceiling, 12).
-A failed split-K import or an unsupported tokens_per_seq raises
-RuntimeError so misconfigurations surface at deploy time, not as a
-quietly-slow inference run. There is no fallback path of any kind.
+Split-K is the sole production path for these widths. There is no fallback.
+An unsupported width or a missing split-K implementation raises RuntimeError.
 """
 
 from __future__ import annotations

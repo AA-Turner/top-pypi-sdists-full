@@ -21,6 +21,15 @@ from bitfab.rest_calls import (
     register,
 )
 from bitfab.sandbox import Sandbox, SandboxStartCtx, sandbox_now
+from bitfab.when_no_recording import (
+    FAIL,
+    checked_when_no_recording,
+    fails_unrecorded,
+    keep_mark,
+    mark_start,
+    no_recording_message,
+    started_empty,
+)
 from bitfab.whole_objects import is_whole, mark_whole
 
 NOTION_SANDBOX_NAME = "Notion"
@@ -377,6 +386,45 @@ def _not_recorded(call: RestCall) -> NotionNotRecordedError:
     )
 
 
+def _answer_when_empty(call: RestCall) -> dict[str, Any]:
+    if call.operation in QUERIES:
+        return {
+            "status": 200,
+            "body": {
+                "object": "list",
+                "results": [],
+                "next_cursor": None,
+                "has_more": False,
+            },
+        }
+    return _notion_error(
+        404,
+        "object_not_found",
+        f"Could not find what {call.method} {call.path} asks for: the original "
+        "trace has no Notion recording, and this replay starts from an empty "
+        "one.",
+    )
+
+
+def _unanswered(state: dict[str, Any], call: RestCall, mode: str) -> dict[str, Any]:
+    if fails_unrecorded(state):
+        refuse(
+            NotionNotRecordedError(
+                no_recording_message(
+                    NOTION_SANDBOX_NAME,
+                    NOTION_INTEGRATION,
+                    mode,
+                    f"{call.method} {call.path}",
+                )
+            )
+        )
+    if started_empty(state):
+        return _answer_when_empty(call)
+    if mode == RECORDED:
+        refuse(_not_recorded(call))
+    return _not_in_store(call)
+
+
 def _now() -> str:
     moment = sandbox_now() or datetime.datetime.now(datetime.timezone.utc)
     return (
@@ -427,9 +475,7 @@ def _write(state: dict[str, Any], call: RestCall, mode: str) -> dict[str, Any]:
     target = _target(call) or same_id(body.get("discussion_id") or "")
     holder = _page_holding(state, target) if target else None
     if holder is None:
-        if mode == RECORDED:
-            refuse(_not_recorded(call))
-        return _not_in_store(call)
+        return _unanswered(state, call, mode)
     state["writes"].append(
         {
             "operation": call.operation,
@@ -516,9 +562,7 @@ def answer_notion_call(
     )
     if found is not None:
         return copy.deepcopy(found)
-    if mode == RECORDED:
-        refuse(_not_recorded(call))
-    return _not_in_store(call)
+    return _unanswered(state, call, mode)
 
 
 def _seed_blocks(parent: str, given: Any, blocks: dict[str, list[Any]]) -> None:
@@ -593,7 +637,10 @@ def notion_accessed_object(call: MockOverrideCtx) -> str | None:
 def build_notion_sandbox(
     start: Callable[[SandboxStartCtx], Any] | None = None,
     mode: str = READ_WHOLE_OBJECT,
+    when_no_recording: str = FAIL,
 ) -> Sandbox:
+    when = checked_when_no_recording(NOTION_SANDBOX_NAME, when_no_recording)
+
     def handle(state: dict[str, Any], call: MockOverrideCtx) -> dict[str, Any]:
         return answer_notion_call(state, dict(call.kwargs), mode)
 
@@ -602,13 +649,13 @@ def build_notion_sandbox(
         match=is_notion_call,
         handle=handle,
         start=(
-            (lambda _ctx: _empty_state(mode))
+            (lambda ctx: mark_start(_empty_state(mode), ctx, when))
             if start is None
             else lambda ctx: _loaded_state(start(ctx), mode)
         ),
         integration=NOTION_INTEGRATION,
         mode=mode,
-        load=lambda _ctx, value: _loaded_state(value, mode),
+        load=lambda _ctx, value: keep_mark(_loaded_state(value, mode), value, when),
         is_write=is_notion_write,
         accessed_object=notion_accessed_object,
     )

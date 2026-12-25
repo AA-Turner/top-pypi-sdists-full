@@ -1,6 +1,6 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import type { SavedEvent, Usage } from "./chat";
-import type { ActionKind, CompiledBundle, RequestSeen, StepResult, ViewStep } from "./views/protocol";
+import type { CompiledBundle, RequestSeen, StepResult, ViewActionEntry, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
@@ -39,6 +39,8 @@ export interface RunProgressSnapshot {
 export interface RunRow {
   id: string;
   node: string;
+  /** Where its last attempt ran: `server`, `executor`, `pool:<name>`, `runner:<label>`, `database` (exuvia/workspace.py). */
+  boundary?: string | null;
   batch_id?: string;
   trigger: string;
   status: string;
@@ -574,8 +576,8 @@ export interface ProjectView {
   reads: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
-  /** What it may ask the page to do (`copyLink`, `share`, `run`): `actions` in its view.json. */
-  actions?: ActionKind[];
+  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, or `action:<name>`): `actions` in its view.json. */
+  actions?: ViewActionEntry[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
   files: string[];
@@ -588,6 +590,26 @@ export interface ProjectView {
   live: string[];
   /** What a browser saw rendering this version (`api.reportView`); null: no page has rendered it yet. */
   browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; line?: number | null; at: number } | null;
+}
+
+export interface ProjectActionParam {
+  name: string;
+  type: string;
+  required: boolean;
+  default: unknown;
+}
+
+export interface ProjectAction {
+  name: string;
+  path: string;
+  description: string;
+  params: ProjectActionParam[];
+  confirm: string | null;
+  human_only: boolean;
+  refreshes: string[];
+  timeout: number;
+  parse_error: string | null;
+  line: number;
 }
 
 /** A replay of the graph over one parameter's values (`GET /api/backfill`, `backfill` events). */
@@ -689,6 +711,7 @@ export interface Project {
   params: ProjectParam[];
   nodes: GraphNode[];
   views: ProjectView[];
+  actions?: ProjectAction[];
   stages?: NodeStage[];
 }
 
@@ -744,7 +767,7 @@ export interface ViewBundleResponse extends CompiledBundle {
   entry: string;
   reads: string[];
   docs?: string[];
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   hash: string;
 }
 
@@ -757,7 +780,7 @@ export interface PostView {
   entry: string;
   reads: string[];
   docs?: string[];
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   hash: string;
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
@@ -1290,6 +1313,13 @@ export const api = {
       ...(opts?.forceUpstream ? { force_upstream: true } : {}),
       params: Object.keys(params).length ? params : null,
     }),
+  /** Run a declared project action (`POST /api/actions/{name}`). */
+  runAction: (name: string, args: Record<string, unknown> = {}) =>
+    req<{ ok: boolean; action: string; result: unknown; refreshed: string[] }>(
+      "POST",
+      `/api/actions/${encodeURIComponent(name)}`,
+      { args },
+    ),
   /** Run every stale, new or failed node, at the graph's parameters. */
   runStale: () => runReq<RunBatchResponse>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
@@ -1430,6 +1460,13 @@ export interface CatalogBrowseResult {
   needs_config?: boolean;
   missing_env?: string[];
   schemas?: { name: string; table_count?: number; description?: string }[];
+  /** What to call the schema, where its name is an ID. */
+  schema_title?: string;
+  /** A catalog that can't list what it holds: the label and hint of the box a person names a schema in. */
+  open_label?: string;
+  open_hint?: string;
+  /** Every read asks the provider's API again, so a node stores its rows unless told otherwise. */
+  stored?: boolean;
   tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
   columns?: { name: string; type: string }[];
   rows?: unknown[][];
@@ -1455,9 +1492,9 @@ export interface DataCatalog {
   setup_notes?: string;
   integration_id?: string;
   integration_connected?: boolean;
-  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
-  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
-  sample_tables?: { name: string; description?: string }[];
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string; topic?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string; topic?: string }[];
+  sample_tables?: { name: string; description?: string; topic?: string; schema?: string; table?: string }[];
   env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
 }
 
@@ -1498,11 +1535,39 @@ export interface HostLink {
   };
 }
 
-/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
+export interface HostBrand {
+  name?: string | null;
+  mark_url?: string | null;
+  footer_notice?: string | null;
+}
+
+export interface HostNavItem {
+  id: string;
+  label: string;
+  href: string;
+  icon?: string | null;
+  description?: string | null;
+  admin_only?: boolean;
+  match_prefix?: string | null;
+}
+
+export interface HostAdminLink {
+  id: string;
+  label: string;
+  href: string;
+  icon?: string | null;
+  description?: string | null;
+  group?: string | null;
+}
+
+/** `GET /api/me`'s `host`: set by EXUVIA_HOST_CONFIG, EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
 export interface HostInfo {
   home: HostLink | null;
   actions: HostLink[];
   account_links?: HostLink[];
+  brand?: HostBrand | null;
+  nav?: HostNavItem[];
+  admin_links?: HostAdminLink[];
   /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
   project_ids: "chosen" | "generated";
 }
@@ -2140,11 +2205,17 @@ export const groupApi = {
     json<{ project: string; group: GroupRef | null }>(sendTo("PUT", `/api/projects/${encodeURIComponent(project)}/group`, { group })),
 };
 
-export type ResourceKind = "secret" | "postgres" | "oracle";
+export type ResourceKind = "secret" | "postgres" | "oracle" | "clickhouse";
 type Resource = { id: string; name: string; kind: ResourceKind };
 type ResourceStatus = "pending" | "granted";
 export type ProjectResource = Resource & { status: ResourceStatus | null };
-export type AdminResource = Resource & { access: { project: string; status: ResourceStatus }[] };
+/** `file`: the credential file it reads its login from, by the operator's name for it, and what is wrong with it now.
+ *  `max_queries`: how many queries a database runs at once over all projects (null: any number). `running` and
+ *  `waiting` count them now, for a database with a limit. */
+export type AdminResource = Resource & {
+  file: string | null; problem: string | null; access: { project: string; status: ResourceStatus }[];
+  max_queries: number | null; running: number; waiting: number;
+};
 const adminResources = "/api/admin/resources";
 const projectResources = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/resources`;
 export const resourceApi = {
@@ -2152,12 +2223,30 @@ export const resourceApi = {
   request: (id: string, withdraw: boolean) =>
     json<ProjectResource[]>(sendTo(withdraw ? "DELETE" : "PUT", `${projectResources}/${id}/request`)),
   admin: () => json<AdminResource[]>(sendTo("GET", adminResources)),
-  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string }) =>
+  /** The credential files the operator approved (EXUVIA_CONNECTION_FILES), by name. */
+  files: () => json<string[]>(sendTo("GET", "/api/admin/connection-files")),
+  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string; file: string; max_queries?: number | null }) =>
     json<AdminResource[]>(sendTo(id ? "PUT" : "POST", id ? `${adminResources}/${id}` : adminResources, body)),
+  limit: (id: string, max_queries: number | null) =>
+    json<AdminResource[]>(sendTo("PUT", `${adminResources}/${id}/limit`, { max_queries })),
   remove: (id: string) => json<AdminResource[]>(sendTo("DELETE", `${adminResources}/${id}`)),
   access: (id: string, project: string, action: "grant" | "revoke" | "dismiss") =>
     json<AdminResource[]>(sendTo(action === "grant" ? "PUT" : "DELETE",
       `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
+};
+
+/** The isolated worker pools, what is wrong with each now, and which project must run in which (exuvia/isolation.py). */
+export interface HubIsolation {
+  pools: { name: string; url: string; problem: string | null }[];
+  projects: Record<string, string>;
+  /** Where the projects without a pool run. */
+  others: "executor" | "nowhere" | "server";
+}
+const isolationUrl = (project: string) => `/api/admin/isolation/${encodeURIComponent(project)}`;
+export const isolationApi = {
+  get: () => json<HubIsolation>(sendTo("GET", "/api/admin/isolation")),
+  require: (project: string, pool: string) => json<Pick<HubIsolation, "projects">>(sendTo("PUT", isolationUrl(project), { pool })),
+  release: (project: string) => json<Pick<HubIsolation, "projects">>(sendTo("DELETE", isolationUrl(project))),
 };
 
 export type IntegrationMode = "oauth";
@@ -2209,6 +2298,17 @@ export interface ProjectIntegration {
   connected_at: number | null;
   connected_by: string | null;
 }
+/** A provider the hub could install and has not. */
+export interface IntegrationOffer {
+  id: string;
+  name: string;
+  description: string;
+}
+/** `GET /api/projects/<id>/integrations/available`. */
+export interface IntegrationOffers {
+  can_install: boolean;
+  plugins: IntegrationOffer[];
+}
 interface IntegrationSaveBody {
   id?: string;
   name: string;
@@ -2226,6 +2326,8 @@ interface IntegrationPreviewBody {
 }
 interface IntegrationInstallBody extends IntegrationPreviewBody {
   id?: string;
+  name?: string;
+  env_var?: string;
   scopes?: string;
   client_id?: string;
   client_secret?: string;
@@ -2253,6 +2355,7 @@ export const integrationApi = {
     json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
   remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),
   project: () => json<ProjectIntegration[]>(sendTo("GET", projectIntegrations)),
+  available: () => json<IntegrationOffers>(sendTo("GET", `${projectIntegrations}/available`)),
   start: (id: string) => json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, {})),
   disconnect: (id: string) => json<ProjectIntegration[]>(sendTo("DELETE", `${projectIntegrations}/${encodeURIComponent(id)}`)),
 };
@@ -2416,8 +2519,41 @@ export const mirrorApi = {
   bundleUrl: "/api/mirror/bundle",
 };
 
+/** An entry of the hub's audit log (exuvia/audit.py). */
+export type AuditEntry = {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  actor_id: string | null;
+  actor: string;
+  /** How the request was signed in: `oidc`, `headers`, `token` (an agent's), `operator`, … */
+  via: string;
+  /** Done on a project with an admin's access. */
+  admin: boolean;
+  action: string;
+  project: string | null;
+  target: string | null;
+  target_name: string | null;
+  outcome: "ok" | "denied";
+  detail: Record<string, string | number | boolean | string[]>;
+};
+
+/** Which entries of the audit log: every word of `q` is in them, and only those refused with `denied`. */
+export type AuditFilter = { q?: string; outcome?: "ok" | "denied" };
+
+const auditQuery = (f: AuditFilter & { before?: string; limit?: number }) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v) q.set(k, String(v));
+  return q.size ? `?${q}` : "";
+};
+
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */
 export const adminApi = {
+  /** The audit log, newest first; `next` is the `before` of the entries after these, `days` how long entries are kept (0: for good). */
+  audit: (f: AuditFilter & { before?: string; limit?: number }) =>
+    json<{ entries: AuditEntry[]; next: string | null; days: number }>(sendTo("GET", `/api/admin/audit${auditQuery(f)}`)),
+  /** Where the browser downloads every entry that matches, as CSV. */
+  auditExportUrl: (f: AuditFilter) => `/api/admin/audit/export${auditQuery(f)}`,
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
   /** What the hub keeps on disk: every project by kind, the shared folders, the disk. */
   storage: () => json<HubStorage>(sendTo("GET", "/api/admin/storage")),

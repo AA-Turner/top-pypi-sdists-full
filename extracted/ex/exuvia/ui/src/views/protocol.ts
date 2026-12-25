@@ -78,7 +78,7 @@ export interface ViewBundle {
   /** The project documents it may read (`useDoc`), by short name; absent: none. */
   docs?: string[];
   /** What it may ask the page to do (`actions` in view.json); absent: nothing. */
-  actions?: ActionKind[];
+  actions?: ViewActionEntry[];
   /** Pre-compiled CJS bundle, CSS, line map and Tier-1 npm modules. */
   bundle: CompiledBundle;
 }
@@ -96,6 +96,8 @@ export type Method =
   | "filePreview"
   | "fileBytes"
   | "fileDownload"
+  | "integrations"
+  | "action"
   | ActionKind;
 
 /**
@@ -104,8 +106,41 @@ export type Method =
  * confirms, the clipboard), only after a click in the view, and only for
  * someone allowed to: the view itself changes nothing.
  */
-export type ActionKind = "copyLink" | "share" | "run" | "openExternal";
-export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal"];
+export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect";
+export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect"];
+/** An entry in `view.json`'s `actions` list: a built-in page action or `"action:<name>"` for a declared project action. */
+export type ViewActionEntry = ActionKind | `action:${string}`;
+
+/** Outcome of invoking a declared project action (`@exuvia.action`) from a view. */
+export type ActionOutcome = "ran" | "declined";
+
+/** Result of `action(name, args)` once the person confirms (or declines) in trusted host UI. */
+export interface ActionResult<T = unknown> {
+  outcome: ActionOutcome;
+  action: string;
+  result?: T;
+  refreshed?: string[];
+}
+
+/** Safe hub OAuth integration status exposed to views that declare the `connect` action (never tokens or emails). */
+export interface ViewIntegration {
+  id: string;
+  name: string;
+  description: string;
+  connected: boolean;
+  expired: boolean;
+  needsReconnect: boolean;
+}
+
+/** Outcome of a view-initiated `connect(id)` OAuth flow. */
+export type ConnectOutcome = "connected" | "declined";
+
+/** Result of `connect(id)` once the person confirms and completes (or declines) OAuth sign-in. */
+export interface ConnectResult {
+  outcome: ConnectOutcome;
+  id: string;
+  integration?: ViewIntegration;
+}
 
 /** Where a view is shown: Views mode, as an app (`?app=`), pinned on the canvas or in the notebook, or in a timeline post. */
 export type Surface = "workbench" | "app" | "canvas" | "timeline";
@@ -133,7 +168,13 @@ export interface ViewSession {
   actions: Record<ActionKind, boolean>;
 }
 
-export const NO_ACTIONS: Record<ActionKind, boolean> = { copyLink: false, share: false, run: false, openExternal: false };
+export const NO_ACTIONS: Record<ActionKind, boolean> = {
+  copyLink: false,
+  share: false,
+  run: false,
+  openExternal: false,
+  connect: false,
+};
 
 /** What a view can link to: what `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` name in a document. */
 export type OpenKind = "node" | "view" | "doc";
@@ -344,6 +385,12 @@ export interface RequestArgs {
   run: { nodes?: string[]; refresh?: boolean };
   /** Ask the host to open an approved external HTTPS citation in a new tab after trusted confirmation (#738). */
   openExternal: ExternalLinkRef;
+  /** Safe status of hub OAuth integrations installed on this hub (requires `"connect"` in `actions`). */
+  integrations: Record<string, never>;
+  /** Start an OAuth integration connect/reconnect flow in trusted host UI after a click (requires `"connect"` in `actions`). */
+  connect: { id: string };
+  /** Invoke a declared project action (`actions/<name>.py`) after trusted host confirmation (requires `"action:<name>"` in `actions`). */
+  action: { name: string; args?: Record<string, unknown> };
 }
 
 export interface ParamsState {
@@ -373,6 +420,9 @@ export interface ResultOf {
   /** What became of the run request: distinct outcome, started nodes (kept for compatibility), requestId when work started, and bound params. */
   run: RunResult;
   openExternal: ExternalLinkResult;
+  integrations: ViewIntegration[];
+  connect: ConnectResult;
+  action: ActionResult;
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -475,6 +525,8 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "filePreview",
   "fileBytes",
   "fileDownload",
+  "integrations",
+  "action",
   ...ACTION_KINDS,
 ]);
 
@@ -512,6 +564,7 @@ export function isToHost(data: unknown): data is ToHost {
           (a.node === undefined || typeof a.node === "string") &&
           (a.column === undefined || typeof a.column === "string")
         );
+      if (d.method === "connect") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "fileMeta") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "filePreview" || d.method === "fileBytes" || d.method === "fileDownload")
         return typeof a.id === "string" && a.id.trim().length > 0 && (a.attachment === undefined || typeof a.attachment === "string");

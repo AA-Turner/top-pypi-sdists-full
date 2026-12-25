@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from probe.foundation.compat.compat import fromisoformat
+from probe.foundation.credential_refusal import is_credential_refused
 
 
 # Outbox: the drainer reports what delivery did; a stuck queue has no drainer, so the banner does.
@@ -126,17 +127,37 @@ def stuck_report_due(spool_dir: str | None, *, interval_s: float = STUCK_REPORT_
     return report_due(spool_dir, "stuck", interval_s=interval_s)
 
 
+def _is_only_scope_refused(status: dict) -> bool:
+    """Whether every refusal on ``status`` is a scope/project 403 (e.g. a project-bound key writing
+    outside its project, or a read-only token) rather than a dead credential (401 or revoked/expired/team-gone 403)."""
+    has_queue_block = bool(status.get("auth_blocked_since"))
+    refused = status.get("refused_fingerprints")
+    has_fp_block = isinstance(refused, dict) and bool(refused)
+    if not has_queue_block and not has_fp_block:
+        return False
+    if has_queue_block:
+        kind, _, message = str(status.get("last_error") or "").partition(": ")
+        if not (kind == "ScopeError" and not is_credential_refused(403, message)):
+            return False
+    if has_fp_block:
+        scope_refused = status.get("scope_refused_fingerprints")
+        if not isinstance(scope_refused, dict) or not set(refused).issubset(set(scope_refused)):
+            return False
+    return True
+
+
 def stuck_status(status: dict, *, auth_blocked_since: str | None) -> bool:
     """Whether this queue is STUCK, as opposed to merely carrying old scars.
 
     Not the banner's condition: dead letters are permanent, so counting them made a
     drained queue report every 6 h forever (DESIGN.md (stuck_status)); their count only
-    rides the event. Stuck is: blocked on credentials, paused with work pending, or one
-    queue's oldest held write STUCK_HELD_S old (`blocked_oldest_pending`, judged per
-    queue by `Journal.read_status`, a run close waiting on its data left out).
+    rides the event. Stuck is: blocked on credentials (not a scope/project 403 alone),
+    paused with work pending, or one queue's oldest held write STUCK_HELD_S old
+    (`blocked_oldest_pending`, judged per queue by `Journal.read_status`, a run close
+    waiting on its data or a scope/project 403 left out).
     ``auth_blocked_since`` is the caller's `journal.auth_blocked_since(status)`.
     """
-    if auth_blocked_since:
+    if auth_blocked_since and not _is_only_scope_refused(status):
         return True
     if bool(status.get("pending")) and bool(status.get("paused")):
         return True

@@ -49,6 +49,16 @@ else:
     SLOTS = {"slots": True}
 
 
+def reject_number(type_name: str, input_value: typing.Any) -> None:
+    """Reject a number given for a FHIR date, dateTime, instant or time value.
+
+    These values are strings in FHIR. Pydantic reads a number as a Unix
+    timestamp, so ``20251001`` would silently become ``1970-08-23T09:16:41Z``.
+    """
+    if isinstance(input_value, (int, float, decimal.Decimal)):
+        raise ValueError(f"{type_name} value must be a string, not a number.")
+
+
 def validate_leap_second(
     input_value: str, validator: typing.Callable[[typing.Any], typing.Any]
 ) -> typing.Optional[str]:
@@ -542,11 +552,12 @@ class Integer(GroupedMetadata):
 class Integer64(GroupedMetadata):
     """A signed integer in the range
     -9,223,372,036,854,775,808 to +9,223,372,036,854,775,807 (64-bit).
-    This type is defined to allow for record/time counters that can get very large"""
+    This type is defined to allow for record/time counters that can get very large.
+    In JSON, an integer64 value is represented as a string."""
 
     pattern = re.compile(r"^[0]|[-+]?[1-9][0-9]*$")
 
-    min_length: int = -9223372036854775807
+    min_length: int = -9223372036854775808
     max_length: int = 9223372036854775807
     __visit_name__ = "integer64"
 
@@ -672,6 +683,9 @@ class Url:
             # Extensions may contain a valueUrl for a primitive FHIR type
             # no further validation
             return input_value
+
+        if not Uri.pattern.fullmatch(input_value):
+            raise ValueError("Url value string does not match spec regex.")
 
         try:
             return validator(input_value)
@@ -816,6 +830,7 @@ class Date:
         Returns:
             Date or str.
         """
+        reject_number(cls.__name__, input_value)
         if not isinstance(input_value, str):
             # default handler
             return validator(input_value)
@@ -951,6 +966,7 @@ class Instant(DateTime):
         Returns:
             Datetime or str (only for a leap second, e.g. ``2016-12-31T23:59:60Z``).
         """
+        reject_number(cls.__name__, input_value)
         if isinstance(input_value, str):
             if not cls.pattern.fullmatch(input_value):
                 raise ValueError("Instant value string does not match spec regex.")
@@ -1040,6 +1056,7 @@ class Time:
     @classmethod
     def _validate_time(cls, input_value, validator):
         """ """
+        reject_number(cls.__name__, input_value)
         if isinstance(input_value, str):
             if not cls.pattern.fullmatch(input_value):
                 raise ValueError("Time value string does not match spec regex.")

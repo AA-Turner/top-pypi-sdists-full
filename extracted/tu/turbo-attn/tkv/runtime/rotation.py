@@ -11,7 +11,7 @@ import torch
 
 from tkv.config import tkv_flags
 from tkv.core import is_exact_head
-from tkv.runtime.memory_plan import device_cast_into, persistent_cast
+from tkv.runtime.memory_plan import device_cast_into, persistent_cast, persistent_pool
 
 
 def _rotation_accum_dtype(activation_dtype: torch.dtype) -> torch.dtype:
@@ -131,7 +131,8 @@ def oscar_matmul_captured(
         or buf.dtype != x.dtype
         or buf.device != x.device
     ):
-        buf = torch.empty(max(n, 64), h, d, dtype=x.dtype, device=x.device)
+        with persistent_pool():
+            buf = torch.empty(max(n, 64), h, d, dtype=x.dtype, device=x.device)
         bufs[slot] = buf
     return _oscar_matmul(x, mats, out=buf[:n], rows_kernel=rows_kernel)
 

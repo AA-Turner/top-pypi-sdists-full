@@ -1,25 +1,30 @@
-"""Spec 166 build 2 (#3268): `domain.codec` and `domain.grammar`. The marker registry and its codec
+"""Spec 166 build 2 (#3268): `domain.marks.codec` and `domain.grammar`. The marker registry and its codec
 are one `domain` module (M-3), the patterns of `model.py` and `RepoName` are `domain.grammar`'s
 (M-2, R-7), `config_marks`' kinds sit beside the codec (R-8), the claim message's grammar is
-`domain.claim`'s (C-8), and the codec's private parse signal is `_Broken` (O-13). The old modules
+`domain.gate.claim`'s (C-8), and the codec's private parse signal is `_Broken` (O-13). The old modules
 import each moved name back, as the same object"""
 
 import ast
+import dataclasses
 import datetime as dt
 
 import pytest
 
 from shipmill import (
     claim_lease,
-    claims,
     config_marks,
     deprecations_report,
+    history,
     marker_text,
     model,
+    walk,
 )
-from shipmill.domain import claim, codec, grammar
-from shipmill.domain import config_marks as domain_config_marks
+from shipmill.domain import grammar
+from shipmill.domain.gate import claim
+from shipmill.domain.marks import codec
+from shipmill.domain.marks import config_marks as domain_config_marks
 from shipmill.errors import ReleaseError
+from shipmill.findings import Finding
 
 from .test_v2_imports import SRC, imports, under, v2_files
 
@@ -40,17 +45,28 @@ def re_users() -> set[str]:
 
 def test_s166_9_only_the_grammar_the_codec_and_the_claim_read_text_in_domain() -> None:
     """S-166-9 (M-2, M-3): `re` is imported in `domain` only by `domain.grammar` (refs, ids,
-    logins, SHAs, stamps, dates, owner/name), `domain.codec` (the keys' value shapes and the
-    visible lines' templates), `domain.claim` (the claim message, C-8), since build 4
-    `domain.version` (version strings, spec 166 section 3) and, since spec 169 (D-224),
-    `domain.closing` (closing keywords) and `domain.plan_section` (a body's `## Plan`)"""
+    logins, SHAs, stamps, dates, owner/name), `domain.marks.codec` (the keys' value shapes and the
+    visible lines' templates), `domain.gate.claim` (the claim message, C-8), since build 4
+    `domain.release.version` (version strings, spec 166 section 3) and, since spec 169 (D-224),
+    `domain.items.closing` (closing keywords) and `domain.items.plan_section` (a body's `## Plan`),
+    and since spec 171 `domain.gate.decision_log` (the decisions log's lines, a repo file),
+    `domain.items.pool_text` (an item's prose, compared and never read for a state),
+    `domain.items.pool_record` (the pool review's own record), `domain.gate.patch` (a git patch's
+    lines), `domain.gate.same_spec` (a spec file's) and `domain.gate.spec_text`
+    (a spec's lines and the tests that prove it, repo files)"""
     assert re_users() == {
         "shipmill.domain.grammar",
-        "shipmill.domain.codec",
-        "shipmill.domain.claim",
-        "shipmill.domain.version",
-        "shipmill.domain.closing",
-        "shipmill.domain.plan_section",
+        "shipmill.domain.marks.codec",
+        "shipmill.domain.gate.claim",
+        "shipmill.domain.gate.decision_log",
+        "shipmill.domain.gate.spec_text",
+        "shipmill.domain.gate.patch",
+        "shipmill.domain.gate.same_spec",
+        "shipmill.domain.release.version",
+        "shipmill.domain.items.closing",
+        "shipmill.domain.items.plan_section",
+        "shipmill.domain.items.pool_record",
+        "shipmill.domain.items.pool_text",
     }
 
 
@@ -93,7 +109,7 @@ def test_s166_9_repo_name_is_the_grammars() -> None:
 
 def test_s166_9_the_codec_holds_the_registry_its_shapes_and_templates() -> None:
     """S-166-9 (M-3): `MARKS`, the keys' value shapes and the templates' grammar are
-    `domain.codec`'s, with `parse` and `render`; `model` and `marker_text` import them back"""
+    `domain.marks.codec`'s, with `parse` and `render`; `model` and `marker_text` import them back"""
     assert {"MARKS", "_TOKEN_SHAPES", "_TEMPLATE_PART", "_TEMPLATE_KEY", "parse", "render"} <= set(vars(codec))
     for name in ("MARKS", "Marker", "Malformed", "MarkSpot", "MarkKey", "MarkKind", "Token", "KeyType"):
         assert getattr(model, name) is getattr(codec, name), name
@@ -137,7 +153,7 @@ def test_s166_9_a_key_refuses_a_value_off_the_grammar(type: codec.KeyType, text:
 
 def test_s166_11_config_marks_kinds_are_domains() -> None:
     """S-166-11 (R-8): the `upgrade`, `direction` and `permission` kinds' readers and writers are
-    `domain.config_marks`', beside the codec, and `config_marks` imports each back"""
+    `domain.marks.config_marks`', beside the codec, and `config_marks` imports each back"""
     for name in ("KINDS", "UpgradeMark", "PermissionMark", "upgrade", "upgrade_pair", "direction", "permission"):
         assert getattr(config_marks, name) is getattr(domain_config_marks, name), name
     assert set(domain_config_marks.KINDS) <= set(codec.MARKS)
@@ -147,11 +163,10 @@ def test_s166_11_config_marks_kinds_are_domains() -> None:
 
 
 def test_s166_11_the_claim_messages_grammar_is_domains() -> None:
-    """S-166-11 (C-8): the claim message's grammar and the claim's types are `domain.claim`'s;
-    `claim_lease` and `claims` import them back, and a message reads as before"""
+    """S-166-11 (C-8): the claim message's grammar and the claim's types are `domain.gate.claim`'s;
+    `claim_lease` imports them back, and a message reads as before"""
     for name in ("Claim", "ClaimNumber", "Holder", "Until", "PREFIX", "CLAIM_MINUTES", "MINUTES_MIN", "MINUTES_MAX"):
         assert getattr(claim_lease, name) is getattr(claim, name), name
-        assert getattr(claims, name) is getattr(claim, name), name
     assert "_MESSAGE" in vars(claim) and "_MESSAGE" not in vars(claim_lease)
     message = "shipmill claim #3268\nholder: gate 8d92\nuntil: 2026-12-21T02:27Z"
     found = claim.Claim.parse(message)
@@ -163,7 +178,7 @@ def test_s166_11_the_codecs_parse_signal_is_not_named_refused() -> None:
     """S-166-11 (O-13): the codec's private parse signal is `_Broken`, and a broken line still
     reads as a `Malformed` naming why"""
     assert "_Refused" not in vars(codec) and "_Broken" in vars(codec)
-    for path in (SRC / "domain" / "codec.py", SRC / "marker_text.py"):
+    for path in (SRC / "domain" / "marks" / "codec.py", SRC / "marker_text.py"):
         classes = {n.name for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.ClassDef)}
         assert "_Refused" not in classes, path
     text = "Waits on #12.\n<!-- shipmill:waits-on  item=#12 -->\n\nWritten by shipmill.\n<!-- shipmill:agent -->"
@@ -201,3 +216,41 @@ def test_a_marker_with_a_number_past_the_grammars_length_is_malformed() -> None:
     found = codec.parse(text, SHIPMILL, AT, HOME, app="shipmill[bot]")
     assert isinstance(found[0], codec.Malformed)
     assert isinstance(codec.opening(text, HOME)[0], codec.Malformed)
+
+
+@pytest.mark.parametrize(
+    ("url", "repo"),
+    [
+        ("git@github.com:acme/app.git", "acme/app"),
+        ("https://github.com/acme/app", "acme/app"),
+        ("https://user@github.com/acme/app.git", "acme/app"),
+        ("ssh://git@github.com/acme/app.git", "acme/app"),
+        ("github.com:acme/app", "acme/app"),
+        ("https://notgithub.com/acme/app", None),
+        ("git@my-github.com:acme/app.git", None),
+    ],
+)
+def test_3492_an_origin_on_another_host_is_no_github_one(url: str, repo: str | None) -> None:
+    found = grammar.GITHUB_ORIGIN.search(url)
+    assert (None if found is None else found[1]) == repo
+
+
+def test_3354_a_number_the_grammar_wont_read_back_is_refused_when_it_is_written() -> None:
+    """#3354: 18 digits is the most a reader takes, so a writer refuses the 19th"""
+    key = codec.MarkKey("runs", codec.KeyType.INT)
+    key.check(grammar.LARGEST)
+    assert model.ItemRef.parse(f"{HOME}#{grammar.LARGEST}") == model.ItemRef(HOME, grammar.LARGEST)
+    assert codec.CommentRef.parse(str(codec.CommentRef(grammar.LARGEST))).id == grammar.LARGEST
+    for write in (key.check, codec.CommentRef, lambda number: model.ItemRef(HOME, number)):
+        with pytest.raises(ReleaseError):
+            write(grammar.LARGEST + 1)
+
+
+def test_3354_the_gates_own_rows_name_no_number_over_the_bound() -> None:
+    """#3354: the journal's numbers and a walk's subjects, neither of which takes an overlong one's head"""
+    long = grammar.LARGEST + 1
+    row = Finding("PRS_OPEN", "pulls", f"#7 #{grammar.LARGEST}", True, ())
+    over = dataclasses.replace(row, detail=f"#7 #{long}")
+    assert history.numbers(row) == [7, grammar.LARGEST] == list(walk.subjects(row) or ())
+    assert history.numbers(over) == [] and walk.subjects(over) is None
+    assert history.numbers(dataclasses.replace(row, state="ISSUES", detail=f"NEW #{long} #8")) == [8]

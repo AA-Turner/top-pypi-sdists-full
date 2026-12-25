@@ -13,12 +13,12 @@ from concurrent.futures import Executor, Future
 from dataclasses import dataclass
 from typing import Any
 
-from shipmill.domain import verdicts
-from shipmill.domain.closed_rules import closed_comments_due
-from shipmill.domain.item_rules import DIRECTION_PATHS
-from shipmill.domain.item_text import by_trusted, dig, loose_labels
-from shipmill.domain.triage_context import stable_in_hand, tag_moment
-from shipmill.domain.triage_text import moment_or_none
+from shipmill.domain.items.closed_rules import closed_comments_due
+from shipmill.domain.items.item_rules import DIRECTION_PATHS
+from shipmill.domain.items.item_text import by_trusted, dig, loose_labels
+from shipmill.domain.items.triage_context import stable_in_hand, tag_moment
+from shipmill.domain.items.triage_text import moment_or_none
+from shipmill.domain.marks import verdicts
 from shipmill.forge.graphql_pages import Sizes, Variables
 from shipmill.forge.item_facts import COMMENTS_CAP
 from shipmill.forge.repo_reads import (
@@ -157,7 +157,7 @@ class RevisitsAhead:
 
     def start(self, issues: list[dict[str, Any]], postponed: str, bot_login: str | None, history_read: bool) -> None:
         """Start the compares the rules are likely to read: each postponed issue's whose newest
-        triage comment has a readable ``Revisit on:`` line and is older than the newest stable
+        trusted triage comment has a readable ``Revisit on:`` line and is older than the newest stable
         tag, from the newest stable tag in hand before it. An issue whose base tag needs older
         tags paged starts their first page, and its compare once that page is in hand; and in a
         checkout holding the direction (steered), a newest trusted triage comment whose line names
@@ -179,7 +179,10 @@ class RevisitsAhead:
             triaged = [
                 c
                 for c in (comments if isinstance(comments, list) else [])
-                if isinstance(dig(c, "body"), str) and verdicts.is_verdict(c["body"])
+                if isinstance(dig(c, "body"), str)
+                and verdicts.is_verdict(c["body"])
+                and isinstance(c.get("author"), (dict, type(None)))
+                and by_trusted(c, bot_login)
             ]
             newest = verdicts.read(triaged[-1]["body"], verdicts.REPO) if triaged else None
             when = moment_or_none(dig(triaged[-1], "createdAt")) if triaged else None

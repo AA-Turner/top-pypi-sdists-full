@@ -312,44 +312,6 @@ __host__ __device__ constexpr int tq_decode_mma_wide_kv_bytes()
 
 namespace tq_mma {
 
-// P^T's B fragments in three terms of T for this lane's tokens
-// 2qd, +1 (0) and 2qd + 8, +9 (1), and the O rescale of heads 2qd, 2qd + 1.
-struct PFrag3 {
-    uint32_t h0, m0, l0, h1, m1, l1;
-    float sc_a, sc_b;
-};
-
-// softmax_tile with P weighted by `pw` (this lane's four tokens) and split
-// into three terms of T.
-template <typename T>
-__device__ __forceinline__ PFrag3 softmax_tile3(const float (&s)[4], unsigned live,
-                                                float& m_run, float& d_run, const float (&pw)[4])
-{
-    const int lane = threadIdx.x & 31, qd = lane & 3;
-    bool in[4];
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) in[i] = (live >> (2 * qd + (i & 1) + (i >> 1) * 8)) & 1u;
-    float mt = -1e30f;
-    #pragma unroll
-    for (int i = 0; i < 4; ++i)
-        if (in[i]) mt = fmaxf(mt, s[i]);
-    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 1));
-    mt = fmaxf(mt, __shfl_xor_sync(kFull, mt, 2));
-    const float m_new = fmaxf(m_run, mt);
-    const float sc = __expf(m_run - m_new);
-    m_run = m_new;
-    float p[4];
-    #pragma unroll
-    for (int i = 0; i < 4; ++i) p[i] = in[i] ? __expf(s[i] - m_new) : 0.0f;
-    d_run = __fmaf_rn(d_run, sc, (p[0] + p[1]) + (p[2] + p[3]));
-    PFrag3 f;
-    split3<T>(p[0] * pw[0] * kPScale, p[1] * pw[1] * kPScale, f.h0, f.m0, f.l0);
-    split3<T>(p[2] * pw[2] * kPScale, p[3] * pw[3] * kPScale, f.h1, f.m1, f.l1);
-    f.sc_a = __shfl_sync(kFull, sc, 8 * qd);
-    f.sc_b = __shfl_sync(kFull, sc, 8 * qd + 4);
-    return f;
-}
-
 // O = O * rescale + up * V^T P^T over one 16-token V tile of T (hi = the
 // tile's leading term) and optionally a second (mid) tile, each P term
 // against each tile term down to the 2^-22 (bf16: 2^-16) products; `first`
@@ -734,12 +696,6 @@ __device__ __forceinline__ void tq_mma_wide_cta(
         #pragma unroll
         for (int mb = 0; mb < kS / 16; ++mb) o[j][mb][0] = o[j][mb][1] = o[j][mb][2] = o[j][mb][3] = 0.0f;
     }
-    // Bit t: token t0 + t of the sub-tile lies in [lo, hi).
-    auto range_bits = [](int t0, int lo, int hi) -> unsigned {
-        const int a = min(max(lo - t0, 0), kSub);
-        const int b = min(max(hi - t0, 0), kSub);
-        return b > a ? (((1u << b) - 1u) & ~((1u << a) - 1u)) : 0u;
-    };
     // The CTA's rows together (group-uniform): which sub-tiles anyone needs.
     int cta_lo = 1 << 30, cta_hi = -(1 << 30);
     #pragma unroll 1
@@ -755,10 +711,7 @@ __device__ __forceinline__ void tq_mma_wide_cta(
 
     constexpr int kStep = kG * kSub;
     // Group grp owns the sub-tiles whose absolute index is grp mod kG.
-    const int first = [&] {
-        const int s0 = (walk_lo / kSub) * kSub;
-        return s0 + ((grp - (s0 / kSub) % kG + kG) % kG) * kSub;
-    }();
+    const int first = first_subtile<kG>(walk_lo, grp);
 
     // The slice's row-group warps split a row's copies: 2 kRG lanes per row.
     // Rows outside the walk are not copied; the codec stage zeroes them, a
@@ -1226,14 +1179,9 @@ __device__ __forceinline__ void tq_mma_wide_cta(
         for (int j = 0; j < kRpw; ++j) {
             const int r = rg * kRpw + j;
             if (r < r0 || r >= r0 + nr) continue;
-            float ma = -1e30f, mbx = -1e30f;
-            #pragma unroll
-            for (int k = 0; k < kG; ++k) {
-                ma = fmaxf(ma, s_m[k][r][2 * qd]);
-                mbx = fmaxf(mbx, s_m[k][r][2 * qd + 1]);
-            }
-            store_o<kS>(o[j], __expf(s_m[grp][r][2 * qd] - ma), __expf(s_m[grp][r][2 * qd + 1] - mbx),
-                        s_o + ((r - r0) * kG + grp) * kHeads * kOStride + sl * kS, kOStride);
+            store_o_merge<kS, kG>(
+                o[j], grp, [&](int k, int lh) { return s_m[k][r][lh]; },
+                s_o + ((r - r0) * kG + grp) * kHeads * kOStride + sl * kS, kOStride);
         }
         __syncthreads();
         // partial_o's lane-strided row: position i * 32 + lane holds dim
@@ -1253,14 +1201,9 @@ __device__ __forceinline__ void tq_mma_wide_cta(
     for (int i = tid; i < kRows * BDY; i += kWarps * BDX) {
         const int r = i / BDY, h = i % BDY;
         const int u = r * kHG + h / kHeads, hh = h % kHeads;
-        float m = -1e30f;
-        #pragma unroll
-        for (int k = 0; k < kG; ++k) m = fmaxf(m, s_m[k][u][hh]);
-        float d = 0.0f;
-        #pragma unroll
-        for (int k = 0; k < kG; ++k) d = __fmaf_rn(s_d[k][u][hh], __expf(s_m[k][u][hh] - m), d);
-        partial_lse[lse_at(r, h) + 0] = m;
-        partial_lse[lse_at(r, h) + 1] = d;
+        merge_lse<kG>([&](int k) { return s_m[k][u][hh]; },
+                      [&](int k) { return s_d[k][u][hh]; },
+                      partial_lse + lse_at(r, h));
     }
 }
 

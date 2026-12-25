@@ -271,7 +271,30 @@ _PLAN: BootPlan | None = None
 
 
 def _bind_cache_dtype(name: str, torch_dtype: Any) -> None:
-    "Bind a cache dtype name to a torch dtype."
+    "Bind a cache dtype name to a torch dtype via upstream register_kv_cache_dtype."
+    try:
+        from vllm.config.cache import register_kv_cache_dtype
+        from vllm.v1.kv_cache_interface import KVQuantMode
+
+        _dtype_name = name
+        _storage_dtype = torch_dtype
+
+        @register_kv_cache_dtype(_dtype_name)
+        class _TkvKVCacheDTypeHandler:
+            name = _dtype_name
+
+            def torch_dtype(self):
+                return _storage_dtype
+
+            def quant_mode(self):
+                # TKV manages its own packed storage and kernels; NONE avoids
+                # triggering vLLM's generic FP8 attention/scale code paths
+                # while keeping the handler registered for plugin detection.
+                return KVQuantMode.NONE
+
+        return
+    except ImportError:
+        pass
     try:
         from vllm.config.cache import register_cache_dtype
 

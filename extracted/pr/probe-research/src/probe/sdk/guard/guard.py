@@ -367,10 +367,10 @@ def guard_function(
             outer = _is_inside.get()
             if keywords is not None and kwargs:
                 # Decided before the call, which then runs once: never retried after a partial write (Revision 5).
-                from .arguments import drop_unknown_arguments
-
                 known = keywords(*args, **kwargs) if callable(keywords) else keywords
-                if known is not None:
+                if known is not None and not kwargs.keys() <= known:
+                    from .arguments import drop_unknown_arguments
+
                     drop_unknown_arguments(outer or what, kwargs, known)
             if outer:
                 return _call_nested(function, args, kwargs, is_creating=is_creating)

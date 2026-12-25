@@ -94,7 +94,13 @@ static int selector_use_index(HandleObject *handle, th_node *origin, sel_compile
             compiled->left_atom = selector_left_atom(compiled);
         }
     }
-    return handle_use_index(handle, origin, compiled->subject_atom != UINT16_MAX);
+    if (compiled->subject_atom == UINT16_MAX) {
+        return 0;
+    }
+    if (handle->index_built) {
+        return 1;
+    }
+    return handle_build_index(handle) == 0;
 }
 
 static Py_ssize_t indexed_candidates_end(const HandleObject *handle, const sel_compiled *compiled) {
@@ -197,13 +203,23 @@ PyObject *turbohtml_register_xpath_depth_error(PyObject *module, PyObject *type)
     Py_RETURN_NONE;
 }
 
+/* Whether a memo of the query failed. The query then raises, or select_many() runs the root again with a memo of its
+   own, so the candidates left would only repeat, without a memo, the walks that filled it: past the limit a sibling
+   walk goes the whole run, so finishing a long run costs its length squared. */
+static int memo_stopped(const sel_sibling_memo *own, const sel_sibling_memo *siblings) {
+    return own->table.failed != 0 || (siblings != NULL && siblings->table.failed != 0);
+}
+
+/* siblings, when not NULL, is the caller's sibling memo, which outlives this root; NULL keeps one for the root.
+   scope_roots, when not NULL, is sel_ctx.scope_roots. */
 static int append_selected(PyObject *out, module_state *state, PyObject *handle, th_node *origin,
-                           sel_compiled *compiled, Py_ssize_t limit, const sel_simple *single) {
+                           sel_compiled *compiled, Py_ssize_t limit, const sel_simple *single,
+                           sel_position_memo *positions, sel_sibling_memo *siblings, const th_node_map *scope_roots) {
     int error = 0;
     sel_nth_memo nth_memo = {0};
     sel_default_memo default_memo = {0};
-    sel_sibling_memo memo = {0};
-    sel_position_memo position_memo = {0};
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(compiled->tree), .work_limited = 1}};
     HandleObject *handle_obj = (HandleObject *)handle;
     sel_ctx ctx = {compiled->tree,
                    origin,
@@ -211,11 +227,12 @@ static int append_selected(PyObject *out, module_state *state, PyObject *handle,
                    selector_uses_has_memo(compiled) ? &memo.table : NULL,
                    &nth_memo,
                    &default_memo,
-                   &memo,
+                   siblings != NULL ? siblings : &memo,
                    &memo.table,
-                   &position_memo,
-                   &memo.table};
-    if (selector_use_index(handle_obj, origin, compiled)) {
+                   positions,
+                   &memo.table,
+                   scope_roots};
+    if ((limit == 0 || handle_obj->index_built) && selector_use_index(handle_obj, origin, compiled)) {
         Py_ssize_t end = indexed_candidates_end(handle_obj, compiled);
         for (Py_ssize_t pos = handle_obj->index_offsets[compiled->subject_atom]; pos < end; pos++) {
             th_node *node = handle_obj->index_nodes[pos];
@@ -224,12 +241,15 @@ static int append_selected(PyObject *out, module_state *state, PyObject *handle,
                 error = 1;                                                 /* GCOVR_EXCL_LINE */
                 break;                                                     /* GCOVR_EXCL_LINE */
             }
-            if (limit > 0 && PyList_GET_SIZE(out) == limit) {
+            if ((limit > 0 && PyList_GET_SIZE(out) == limit) || memo_stopped(&memo, siblings)) {
                 break;
             }
         }
     } else {
+        Py_ssize_t walked = 0;
         for (th_node *node = origin->first_child; node != NULL; node = preorder_next(node, origin)) {
+            TH_WORK_STEP();
+            walked++;
             if (node->type != TH_NODE_ELEMENT) {
                 continue;
             }
@@ -239,15 +259,17 @@ static int append_selected(PyObject *out, module_state *state, PyObject *handle,
                 error = 1;                                                 /* GCOVR_EXCL_LINE */
                 break;                                                     /* GCOVR_EXCL_LINE */
             }
-            if (limit > 0 && PyList_GET_SIZE(out) == limit) {
+            if ((limit > 0 && PyList_GET_SIZE(out) == limit) || memo_stopped(&memo, siblings)) {
                 break;
             }
         }
+        handle_note_walk(handle_obj, origin, walked);
     }
-    if (memo.table.slots != NULL) {
-        sel_memo_free(&memo.table);
+    sel_memo_free(&memo.table);
+    if (memo.table.failed) {
+        PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+        error = 1;
     }
-    sel_position_memo_free(&position_memo);
     if (error) { /* GCOVR_EXCL_START: append_wrapped failed to allocate */
         return -1;
     } /* GCOVR_EXCL_STOP */
@@ -281,13 +303,17 @@ retry:;
         compiled = sel_deep_enter(compiled, &deep);
         const sel_simple *single = sel_single_simple(compiled);
         if (single != NULL && single->kind == 'e' && single->tag_atom != TH_TAG_UNKNOWN &&
-            !th_tree_is_xml(compiled->tree) && handle_use_index(handle_obj, origin, 1)) {
+            !th_tree_is_xml(compiled->tree) && handle_obj->index_built && handle_index_usable(handle_obj, origin)) {
             Py_SETREF(out, node_wrap_indexed(state, handle, single->tag_atom, limit > 0 ? limit : -1));
             error = out == NULL;
         } else {
-            error = append_selected(out, state, handle, origin, compiled, limit, single);
+            sel_position_memo positions = {0};
+            error = append_selected(out, state, handle, origin, compiled, limit, single, &positions, NULL, NULL);
+            sel_position_memo_free(&positions);
         }
-        sel_deep_leave(&deep);
+        if (sel_deep_leave(&deep)) {
+            error = 1;
+        }
     }
     Py_END_CRITICAL_SECTION();
     Py_DECREF(handle);
@@ -306,7 +332,7 @@ retry:;
    MemoryError when the build fails, where the query itself would fall back to a walk. A
    failure branch inside select_limited lowered GCC's estimated loop frequency enough that
    LTO stopped inlining the matcher, costing select 3,000 instructions a call. */
-static int index_prebuild(PyObject *self, PyObject *arg) {
+static int index_prebuild(PyObject *self, PyObject *arg, int limited) {
     if (!PyUnicode_Check(arg)) {
         return 0; /* the query raises the TypeError */
     }
@@ -315,7 +341,7 @@ static int index_prebuild(PyObject *self, PyObject *arg) {
     Py_BEGIN_CRITICAL_SECTION(handle);
     HandleObject *handle_obj = (HandleObject *)handle;
     th_node *origin = ((NodeObject *)self)->node;
-    if (!handle_obj->index_built && handle_index_usable(handle_obj, origin)) {
+    if ((!limited || handle_obj->index_wanted) && !handle_obj->index_built && handle_index_usable(handle_obj, origin)) {
         sel_compiled *compiled = cached_compile(state_of(self)->selector_error, handle_obj, arg);
         /* GCOVR_EXCL_BR_START: an eligible query reads the index unless its build failed to allocate */
         if (compiled == NULL) {
@@ -333,7 +359,7 @@ static int index_prebuild(PyObject *self, PyObject *arg) {
 
 TH_NODE_API(, PyObject *, node_select, (PyObject * self, PyObject *arg), (self, arg), (PyObject * self, PyObject *arg),
             (NodeObject *)self, arg != NULL && is_node(arg, state_of(self)) ? (NodeObject *)arg : NULL) {
-    if (index_prebuild(self, arg) < 0) {
+    if (index_prebuild(self, arg, 0) < 0) {
         return NULL;
     }
     return select_limited(self, arg, 0);
@@ -355,8 +381,8 @@ TH_NODE_API(, PyObject *, turbohtml_select_limited, (PyObject * module, PyObject
         return NULL;
     }
     /* Matcher validated the selector on construction, so only an allocation fails here */
-    if (index_prebuild(node, selector) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-        return NULL;                          /* GCOVR_EXCL_LINE: allocation-failure path */
+    if (index_prebuild(node, selector, limit > 0) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        return NULL;                                     /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     return select_limited(node, selector, limit > 0 ? limit : 0);
 }
@@ -375,10 +401,32 @@ typedef struct {
     Py_ssize_t size;
 } multi_batch;
 
+/* A candidate, keyed by the handle of its tree when the set was grouped. */
+typedef struct {
+    uintptr_t owner;
+    Py_ssize_t index;
+} query_entry;
+
+/* Groups the entries by tree, each group in set order. Branch-free, as which pairs qsort compares depends on the
+   libc. */
+static int query_entry_order(const void *first, const void *second) {
+    const query_entry *left = first;
+    const query_entry *right = second;
+    return 2 * ((left->owner > right->owner) - (left->owner < right->owner)) +
+           ((left->index > right->index) - (left->index < right->index));
+}
+
+static uintptr_t query_owner_key(PyObject *item) {
+    PyObject *handle = node_owner_ref((NodeObject *)item);
+    Py_DECREF(handle);
+    return (uintptr_t)handle;
+}
+
 PyObject *turbohtml_matches_many(PyObject *module, PyObject *args) {
     PyObject *nodes;
     PyObject *selector;
-    if (!PyArg_ParseTuple(args, "O!U:_matches_many", &PyList_Type, &nodes, &selector)) {
+    if (!PyArg_ParseTuple(args, "O!O:_matches_many", &PyList_Type, &nodes, &selector) ||
+        check_selector_arg(selector) < 0) {
         return NULL;
     }
     Py_ssize_t count = PyList_GET_SIZE(nodes);
@@ -392,8 +440,9 @@ PyObject *turbohtml_matches_many(PyObject *module, PyObject *args) {
     module_state *state = PyModule_GetState(module);
     Py_ssize_t matched_count = 0;
     int error = 0;
+    query_entry *order = NULL;
     for (Py_ssize_t first = 0; first < count;) {
-        PyObject *item = PyList_GET_ITEM(nodes, first);
+        PyObject *item = PyList_GET_ITEM(nodes, order == NULL ? first : order[first].index);
         if (!Py_IS_TYPE(item, (PyTypeObject *)state->element_type)) {
             PyErr_SetString(PyExc_TypeError, "filter candidates must be Element instances");
             error = 1;
@@ -411,13 +460,15 @@ PyObject *turbohtml_matches_many(PyObject *module, PyObject *args) {
             moved = 1;
         } else {
             /* each candidate is its own :scope, so the sibling memo serves only a selector without one */
-            sel_sibling_memo sibling_memo = {0};
+            sel_sibling_memo sibling_memo = {.table = {.limit = QUERY_MEMO_LIMIT,
+                                                       .work_left = QUERY_WORK_ALLOWANCE(compiled->tree),
+                                                       .work_limited = 1}};
             sel_sibling_memo *memo = selector_uses_scope(compiled) ? NULL : &sibling_memo;
             sel_position_memo positions = {0}; /* a sibling position does not depend on the scope */
             sel_deep_query deep;
             compiled = sel_deep_enter(compiled, &deep);
-            for (; index < count; index++) {
-                item = PyList_GET_ITEM(nodes, index);
+            for (; index < count && !memo_stopped(&sibling_memo, NULL); index++) {
+                item = PyList_GET_ITEM(nodes, order == NULL ? index : order[index].index);
                 if (!Py_IS_TYPE(item, (PyTypeObject *)state->element_type)) {
                     PyErr_SetString(PyExc_TypeError, "filter candidates must be Element instances");
                     error = 1;
@@ -427,15 +478,30 @@ PyObject *turbohtml_matches_many(PyObject *module, PyObject *args) {
                 if (!node_owned_by(candidate, handle)) {
                     break;
                 }
-                sel_ctx ctx = {compiled->tree,      candidate->node, compiled->quirks,   NULL, NULL, NULL, memo,
-                               &sibling_memo.table, &positions,      &sibling_memo.table};
+                sel_ctx ctx = {compiled->tree,
+                               candidate->node,
+                               compiled->quirks,
+                               selector_uses_has_memo(compiled) ? &sibling_memo.table : NULL,
+                               NULL,
+                               NULL,
+                               memo,
+                               &sibling_memo.table,
+                               &positions,
+                               &sibling_memo.table,
+                               NULL};
                 int matched = selector_matches_c(candidate->node, compiled, &ctx);
-                results[index] = (unsigned char)matched;
+                results[order == NULL ? index : order[index].index] = (unsigned char)matched;
                 matched_count += matched;
             }
             sel_memo_free(&sibling_memo.table);
+            if (sibling_memo.table.failed) {
+                PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+                error = 1;
+            }
             sel_position_memo_free(&positions);
-            sel_deep_leave(&deep);
+            if (sel_deep_leave(&deep)) {
+                error = 1;
+            }
         }
         Py_END_CRITICAL_SECTION();
         Py_DECREF(handle);
@@ -446,7 +512,26 @@ PyObject *turbohtml_matches_many(PyObject *module, PyObject *args) {
             break;
         }
         first = index;
+        if (first < count && order == NULL) {
+            order = PyMem_Malloc((size_t)count * sizeof(query_entry));
+            if (order == NULL) {         /* GCOVR_EXCL_BR_LINE: allocation failure */
+                PyMem_Free(results);     /* GCOVR_EXCL_LINE */
+                return PyErr_NoMemory(); /* GCOVR_EXCL_LINE */
+            }
+            for (Py_ssize_t at = first; at < count; at++) {
+                item = PyList_GET_ITEM(nodes, at);
+                if (!Py_IS_TYPE(item, (PyTypeObject *)state->element_type)) {
+                    PyErr_SetString(PyExc_TypeError, "filter candidates must be Element instances");
+                    PyMem_Free(order);
+                    PyMem_Free(results);
+                    return NULL;
+                }
+                order[at] = (query_entry){query_owner_key(item), at};
+            }
+            qsort(order + first, (size_t)(count - first), sizeof(query_entry), query_entry_order);
+        }
     }
+    PyMem_Free(order);
     PyObject *out = NULL;
     if (!error && (out = PyList_New(matched_count)) != NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
         Py_ssize_t position = 0;
@@ -489,6 +574,7 @@ static int sort_sibling_roots(th_node **group, Py_ssize_t group_count) {
     }
     Py_ssize_t position = 0;
     for (th_node *node = parent->first_child; position < group_count; node = node->next_sibling) {
+        TH_WORK_STEP();
         if (th_node_map_find(&selected, node) != 0) {
             group[position++] = node;
         }
@@ -572,15 +658,19 @@ static Py_ssize_t sort_tree_roots(th_node **group, Py_ssize_t group_count) {
     return kept;
 }
 
+static Py_ssize_t order_marked_roots(th_node **group, Py_ssize_t group_count) {
+    int sorted = sort_sibling_roots(group, group_count);
+    if (sorted != 0) {
+        return sorted < 0 ? -1 : group_count; /* GCOVR_EXCL_BR_LINE: allocation failure */
+    }
+    return sort_tree_roots(group, group_count);
+}
+
 /* Put the roots of one tree in document order and drop those inside another root, whose matches that root already
    reports. Returns how many are left, or -1 on allocation failure. */
 static Py_ssize_t sort_roots(th_node **group, Py_ssize_t group_count) {
     if (group_count >= 32) {
-        int sorted = sort_sibling_roots(group, group_count);
-        if (sorted != 0) {
-            return sorted < 0 ? -1 : group_count; /* GCOVR_EXCL_BR_LINE: allocation failure */
-        }
-        return sort_tree_roots(group, group_count);
+        return order_marked_roots(group, group_count);
     }
     if (group_count == 1) {
         return 1;
@@ -597,7 +687,15 @@ static Py_ssize_t sort_roots(th_node **group, Py_ssize_t group_count) {
         th_node *node = group[index];
         Py_ssize_t depth = depths[index];
         Py_ssize_t position = index;
-        while (position > 0 && node_order_at(node, depth, group[position - 1], depths[position - 1]) < 0) {
+        while (position > 0) {
+            int order = node_order_at(node, depth, group[position - 1], depths[position - 1]);
+            if (order == 0) {
+                group[position] = node;
+                return order_marked_roots(group, group_count);
+            }
+            if (order > 0) {
+                break;
+            }
             group[position] = group[position - 1];
             depths[position] = depths[position - 1];
             position--;
@@ -718,13 +816,153 @@ static th_node *climb_deep_root(th_node_map *tops, th_node *node, th_node **root
     return root_tops[position - 1];
 }
 
+/* Whether the walks of every member root of the group, one per member as select() runs them, fit the query's work
+   allowance: their cost is the subtree sizes of the members summed, which for roots nested in each other grows with the
+   square of how deep they nest. One walk of the outermost roots counts, at each node, the members above it. */
+static int nested_walks_fit(const th_node_map *members, th_node **tops, Py_ssize_t top_count, size_t allowance) {
+    size_t cost = 0;
+    for (Py_ssize_t top = 0; top < top_count; top++) {
+        size_t above = 1;
+        for (th_node *node = tops[top]->first_child; node != NULL;) {
+            TH_WORK_STEP();
+            cost += above;
+            if (cost > allowance) {
+                PyErr_SetString(PyExc_ValueError, "selector query exceeds walk allowance");
+                return 0;
+            }
+            if (node->first_child != NULL) {
+                above += th_node_map_find(members, node) != 0;
+                node = node->first_child;
+                continue;
+            }
+            while (node != tops[top] && node->next_sibling == NULL) {
+                node = node->parent;
+                above -= th_node_map_find(members, node) != 0;
+            }
+            node = node == tops[top] ? NULL : node->next_sibling;
+        }
+    }
+    return 1;
+}
+
+/* A selector that writes :scope matches against each root on its own, so a root inside another root reports matches
+   the outer one does not, as `:scope > b` does from a section inside a div. When every such :scope sits above the
+   subject (selector_scope_above_subject), the element it matches is a member root above the match, so one walk of the
+   outermost roots, which sort_roots left in tops, with every member as a scope element finds each match once in
+   document order. Otherwise every member runs on its own, while their walks fit the work allowance, and the walk of
+   the outermost roots sends each match out once in document order. */
+static int append_nested_scoped(PyObject *out, module_state *state, PyObject *handle, const multi_root *roots,
+                                Py_ssize_t head, th_node **tops, Py_ssize_t top_count, sel_compiled *compiled,
+                                sel_position_memo *positions) {
+    th_node_map members = {0};
+    int elements = 1;
+    for (Py_ssize_t member = head; member != 0; member = roots[member - 1].next) {
+        const th_node *node = roots[member - 1].node->node;
+        elements &= node->type == TH_NODE_ELEMENT;
+        if (th_node_map_find(&members, node) != 0) {
+            continue;
+        }
+        if (th_node_map_insert(&members, node, 1) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+            PyMem_Free(members.entries);                 /* GCOVR_EXCL_LINE */
+            PyErr_NoMemory();                            /* GCOVR_EXCL_LINE */
+            return -1;                                   /* GCOVR_EXCL_LINE */
+        }
+    }
+    int error = 0;
+    if (elements && selector_scope_above_subject(compiled)) {
+        for (Py_ssize_t top = 0; !error && top < top_count; top++) {
+            sel_deep_query deep;
+            sel_compiled *matcher = sel_deep_enter(compiled, &deep);
+            const int append_error = append_selected(out, state, handle, tops[top], matcher, 0,
+                                                     sel_single_simple(matcher), positions, NULL, &members);
+            error = sel_deep_leave(&deep) || append_error < 0;
+        }
+        PyMem_Free(members.entries);
+        return error ? -1 : 0;
+    }
+    if (!nested_walks_fit(&members, tops, top_count, QUERY_WORK_ALLOWANCE(compiled->tree))) {
+        PyMem_Free(members.entries);
+        return -1;
+    }
+    PyObject *found = PyList_New(0);
+    if (found == NULL) {             /* GCOVR_EXCL_BR_LINE: allocation failure */
+        PyMem_Free(members.entries); /* GCOVR_EXCL_LINE */
+        return -1;                   /* GCOVR_EXCL_LINE */
+    }
+    /* seen takes each match to its 1-based place in found, which keeps the first wrapper of each node alone */
+    th_node_map seen = {0};
+    for (Py_ssize_t member = head; member != 0 && !error; member = roots[member - 1].next) {
+        th_node *origin = roots[member - 1].node->node;
+        /* a root listed twice walks once, as nested_walks_fit counted it */
+        th_node_map_entry *walked = &members.entries[th_node_map_slot(&members, origin)];
+        if (walked->value != 1) {
+            continue;
+        }
+        walked->value = 2;
+        const Py_ssize_t start = PyList_GET_SIZE(found);
+        sel_deep_query deep;
+        sel_compiled *matcher = sel_deep_enter(compiled, &deep);
+        const int append_error = append_selected(found, state, handle, origin, matcher, 0, sel_single_simple(matcher),
+                                                 positions, NULL, NULL);
+        error = sel_deep_leave(&deep) || append_error < 0;
+        Py_ssize_t kept = start;
+        for (Py_ssize_t index = start; !error && index < PyList_GET_SIZE(found); index++) {
+            PyObject *match = PyList_GET_ITEM(found, index);
+            const th_node *node = ((NodeObject *)match)->node;
+            if (th_node_map_find(&seen, node) != 0) {
+                continue;
+            }
+            if (th_node_map_insert(&seen, node, kept + 1) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                PyErr_NoMemory();                                /* GCOVR_EXCL_LINE */
+                error = 1;                                       /* GCOVR_EXCL_LINE */
+                break;                                           /* GCOVR_EXCL_LINE */
+            }
+            PyList_SET_ITEM(found, index, PyList_GET_ITEM(found, kept));
+            PyList_SET_ITEM(found, kept++, match);
+        }
+        if (!error && PyList_SetSlice(found, kept, PyList_GET_SIZE(found), NULL) < 0) { /* GCOVR_EXCL_BR_LINE */
+            error = 1; /* GCOVR_EXCL_LINE: allocation failure */
+        }
+    }
+    for (Py_ssize_t top = 0; !error && top < top_count; top++) {
+        for (th_node *node = tops[top]->first_child; node != NULL; node = preorder_next(node, tops[top])) {
+            TH_WORK_STEP();
+            const Py_ssize_t index = th_node_map_find(&seen, node);
+            if (index == 0) {
+                continue;
+            }
+            if (PyList_Append(out, PyList_GET_ITEM(found, index - 1)) < 0) { /* GCOVR_EXCL_BR_LINE: allocation */
+                error = 1;                                                   /* GCOVR_EXCL_LINE */
+                break;                                                       /* GCOVR_EXCL_LINE */
+            }
+        }
+    }
+    PyMem_Free(members.entries);
+    PyMem_Free(seen.entries);
+    Py_DECREF(found);
+    return error ? -1 : 0;
+}
+
 PyObject *turbohtml_select_many(PyObject *module, PyObject *args) {
     PyObject *roots_obj;
     PyObject *selector;
-    if (!PyArg_ParseTuple(args, "O!U:_select_many", &PyList_Type, &roots_obj, &selector)) {
+    if (!PyArg_ParseTuple(args, "O!O:_select_many", &PyList_Type, &roots_obj, &selector) ||
+        check_selector_arg(selector) < 0) {
         return NULL;
     }
     Py_ssize_t count = PyList_GET_SIZE(roots_obj);
+    module_state *state = PyModule_GetState(module);
+    for (Py_ssize_t index = 0; index < count; index++) {
+        PyObject *root = PyList_GET_ITEM(roots_obj, index);
+        if (!is_node(root, state)) {
+            PyObject *name = PyType_GetName(Py_TYPE(root));
+            if (name != NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
+                PyErr_Format(PyExc_TypeError, "select_many() roots must be nodes, not %U", name);
+                Py_DECREF(name);
+            }
+            return NULL;
+        }
+    }
     PyObject *out = PyList_New(0);
     if (out == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
         return NULL;   /* GCOVR_EXCL_LINE */
@@ -745,7 +983,6 @@ PyObject *turbohtml_select_many(PyObject *module, PyObject *args) {
     for (Py_ssize_t index = 0; index < count; index++) {
         roots[index].node = (NodeObject *)PyList_GET_ITEM(roots_obj, index);
     }
-    module_state *state = PyModule_GetState(module);
     int error = 0;
     PyObject *handles = NULL;
 #ifndef Py_GIL_DISABLED
@@ -828,30 +1065,57 @@ PyObject *turbohtml_select_many(PyObject *module, PyObject *args) {
                 Py_ssize_t tree_first = head - 1;
                 ordered = ordered && tree_first >= previous_group;
                 previous_group = tree_first;
-                Py_ssize_t group_count = 0;
+                Py_ssize_t member_count = 0;
                 for (Py_ssize_t member = head; member != 0; member = roots[member - 1].next) {
-                    group[group_count++] = roots[member - 1].node->node;
+                    group[member_count++] = roots[member - 1].node->node;
                 }
-                group_count = sort_roots(group, group_count);
+                const Py_ssize_t group_count = sort_roots(group, member_count);
                 if (group_count < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
                     PyErr_NoMemory();  /* GCOVR_EXCL_LINE */
                     error = 1;         /* GCOVR_EXCL_LINE */
                     break;             /* GCOVR_EXCL_LINE */
                 }
                 batches[tree_first].offset = PyList_GET_SIZE(out);
-                for (Py_ssize_t index = 0; index < group_count; index++) {
-                    th_node *origin = group[index];
-                    /* each root is its own :scope, so each takes a stand-in of its own */
-                    sel_deep_query deep;
-                    sel_compiled *matcher = sel_deep_enter(compiled, &deep);
-                    int append_error =
-                        append_selected(out, state, anchor->handle, origin, matcher, 0, sel_single_simple(matcher));
-                    sel_deep_leave(&deep);
-                    if (append_error < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-                        error = 1;          /* GCOVR_EXCL_LINE */
-                        break;              /* GCOVR_EXCL_LINE */
+                sel_position_memo positions = {0};
+                /* Without :scope a sibling walk's answer holds for every root, so the roots share them: each root
+                   repeating the walk up a long run of siblings above it made the search quadratic. */
+                sel_sibling_memo siblings = {.table = {.limit = QUERY_MEMO_LIMIT}};
+                if (group_count < member_count && selector_uses_scope(compiled)) {
+                    error = append_nested_scoped(out, state, anchor->handle, roots, head, group, group_count, compiled,
+                                                 &positions) < 0;
+                } else {
+                    sel_sibling_memo *shared = selector_uses_scope(compiled) ? NULL : &siblings;
+                    for (Py_ssize_t index = 0; index < group_count; index++) {
+                        th_node *origin = group[index];
+                        const Py_ssize_t before = PyList_GET_SIZE(out);
+                        /* each root is its own :scope, so each takes a stand-in of its own */
+                        sel_deep_query deep;
+                        sel_compiled *matcher = sel_deep_enter(compiled, &deep);
+                        int append_error = append_selected(out, state, anchor->handle, origin, matcher, 0,
+                                                           sel_single_simple(matcher), &positions, shared, NULL);
+                        if (sel_deep_leave(&deep)) {
+                            error = 1;
+                            break;
+                        }
+                        if (append_error < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                            error = 1;          /* GCOVR_EXCL_LINE */
+                            break;              /* GCOVR_EXCL_LINE */
+                        }
+                        /* The roots together outgrew the memo they share. This root runs again, and the rest follow,
+                           with a memo of its own each, as select() runs them: find() raises only where a root's own
+                           select() does, and stops at the first such root. */
+                        if (shared != NULL && shared->table.failed) {
+                            if (PyList_SetSlice(out, before, PyList_GET_SIZE(out), NULL) < 0) { /* GCOVR_EXCL_BR_LINE */
+                                error = 1; /* GCOVR_EXCL_LINE: allocation failure */
+                                break;     /* GCOVR_EXCL_LINE: allocation failure */
+                            }
+                            shared = NULL;
+                            index--;
+                        }
                     }
                 }
+                sel_memo_free(&siblings.table);
+                sel_position_memo_free(&positions);
                 batches[tree_first].size = PyList_GET_SIZE(out) - batches[tree_first].offset;
             }
         }
@@ -893,7 +1157,7 @@ PyObject *turbohtml_select_many(PyObject *module, PyObject *args) {
 TH_NODE_API(, PyObject *, node_select_one, (PyObject * self, PyObject *arg), (self, arg),
             (PyObject * self, PyObject *arg), (NodeObject *)self,
             arg != NULL && is_node(arg, state_of(self)) ? (NodeObject *)arg : NULL) {
-    if (index_prebuild(self, arg) < 0 || check_selector_arg(arg) < 0) {
+    if (index_prebuild(self, arg, 1) < 0 || check_selector_arg(arg) < 0) {
         return NULL;
     }
 retry:;
@@ -904,7 +1168,8 @@ retry:;
     sel_nth_memo nth_memo = {0};
     sel_default_memo default_memo = {0};
     sel_position_memo position_memo = {0};
-    sel_sibling_memo memo = {0};       /* shared across the walk so :has() and ~ memoize their scans */
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(tree_of(self)), .work_limited = 1}};
     Py_BEGIN_CRITICAL_SECTION(handle); /* per-tree lock around the walk */
     HandleObject *handle_obj = (HandleObject *)handle;
     sel_compiled *compiled = cached_compile(state_of(self)->selector_error, handle_obj, arg);
@@ -926,8 +1191,9 @@ retry:;
                        &memo,
                        &memo.table,
                        &position_memo,
-                       &memo.table};
-        if (selector_use_index(handle_obj, origin, compiled)) {
+                       &memo.table,
+                       NULL};
+        if (handle_obj->index_built && selector_use_index(handle_obj, origin, compiled)) {
             Py_ssize_t end = indexed_candidates_end(handle_obj, compiled);
             for (Py_ssize_t pos = handle_obj->index_offsets[compiled->subject_atom]; pos < end; pos++) {
                 th_node *node = handle_obj->index_nodes[pos];
@@ -935,9 +1201,15 @@ retry:;
                     found = node;
                     break;
                 }
+                if (memo_stopped(&memo, NULL)) {
+                    break;
+                }
             }
         } else {
+            Py_ssize_t walked = 0;
             for (th_node *node = origin->first_child; node != NULL; node = preorder_next(node, origin)) {
+                TH_WORK_STEP();
+                walked++;
                 if (node->type != TH_NODE_ELEMENT) {
                     continue;
                 }
@@ -945,9 +1217,15 @@ retry:;
                     found = node;
                     break;
                 }
+                if (memo_stopped(&memo, NULL)) {
+                    break;
+                }
             }
+            handle_note_walk(handle_obj, origin, walked);
         }
-        sel_deep_leave(&deep);
+        if (sel_deep_leave(&deep)) {
+            error = 1;
+        }
     }
     Py_END_CRITICAL_SECTION();
     Py_DECREF(handle);
@@ -956,6 +1234,10 @@ retry:;
     }
     sel_memo_free(&memo.table);
     sel_position_memo_free(&position_memo);
+    if (memo.table.failed) {
+        PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+        error = 1;
+    }
     if (error) {
         return NULL;
     }
@@ -1216,7 +1498,7 @@ static xp_program *cached_xpath_compile(HandleObject *handle, PyObject *arg, PyO
     return prog;
 }
 
-/* Marshal one evaluated node-set item: a namespace node (attr == -2) and an attribute
+/* Marshal one evaluated node-set item: a namespace node and an attribute
    to their string value as str, a text node to its data as str, any other node to its
    element/comment/... wrapper. */
 PyObject *turbohtml_register_xpath_string(PyObject *module, PyObject *type) {
@@ -1274,8 +1556,15 @@ static PyObject *xpath_item_to_py(module_state *state, PyObject *handle, th_tree
     if (item.attr == -1 && item.node->type == TH_NODE_ELEMENT) {
         return element_wrap(state, handle, item.node);
     }
-    if (item.attr == -2) {
-        return PyUnicode_FromString("http://www.w3.org/XML/1998/namespace");
+    if (xp_is_namespace(item.attr)) {
+        const char *prefix;
+        Py_ssize_t prefix_len;
+        const char *uri = "";
+        Py_ssize_t uri_len = 0;
+        if (xp_namespace_parts(tree, item, &prefix, &prefix_len, &uri, &uri_len) < 0) { /* GCOVR_EXCL_BR_LINE */
+            return PyErr_NoMemory();                                                    /* GCOVR_EXCL_LINE */
+        }
+        return PyUnicode_DecodeUTF8(uri, uri_len, "strict");
     }
     if (xp_is_attribute(item.attr)) {
         const th_node_attr *attr = xp_item_attribute(tree, item);
@@ -1474,6 +1763,9 @@ static PyObject *xpath_text_parent(xpath_ext_ctx *ec, th_node *node) {
 }
 
 static PyObject *xpath_owned_node(xpath_ext_ctx *ec, th_node *node) {
+    if (node == NULL) {
+        return Py_NewRef(Py_None);
+    }
     PyObject *owner = xpath_retained_node(ec, node, 0);
     return owner != NULL ? Py_NewRef(owner) : node_wrap(ec->state, ec->handle, node);
 }
@@ -2065,12 +2357,12 @@ static PyObject *xpath_eval_object(PyObject *self, PyObject *arg, const xp_bindi
     xp_program *prog = cached_xpath_compile(handle_obj, arg, state->xpath_depth_error);
     if (prog != NULL) {
         compiled = 1;
-        int callbacks = extensions != NULL || xp_calls_python(prog);
+        int callbacks = xp_calls_python(prog, extensions != NULL);
         if (callbacks) {
             xp_retain(prog);
         }
         xp_result result;
-        status = callbacks ? xp_eval_snapshot(prog, tree, origin, vars, namespaces,
+        status = callbacks ? xp_eval_snapshot(prog, tree, origin, vars, namespaces, /* GCOVR_EXCL_BR_LINE: 3.14 */
                                               extensions != NULL ? xpath_call_extension : NULL, &ext_ctx,
                                               xpath_before_python, &result, &feature)
                            : xp_eval_object(prog, tree, origin, vars, namespaces, &result, &feature);
@@ -2111,12 +2403,12 @@ static PyObject *xpath_run_program(module_state *state, PyObject *handle, th_nod
     HandleObject *handle_obj = (HandleObject *)handle;
     th_tree *tree = handle_obj->tree;
     xpath_ext_ctx ext_ctx = {.extensions = extensions, .handle = handle, .state = state, .tree = tree};
-    int callbacks = extensions != NULL || xp_calls_python(prog);
+    int callbacks = xp_calls_python(prog, extensions != NULL);
     xp_result result;
-    status = callbacks
-                 ? xp_eval_snapshot(prog, tree, origin, vars, NULL, extensions != NULL ? xpath_call_extension : NULL,
-                                    &ext_ctx, xpath_before_python, &result, &feature)
-                 : xp_eval_object(prog, tree, origin, vars, NULL, &result, &feature);
+    status = callbacks ? xp_eval_snapshot(prog, tree, origin, vars, NULL, /* GCOVR_EXCL_BR_LINE: 3.14 */
+                                          extensions != NULL ? xpath_call_extension : NULL, &ext_ctx,
+                                          xpath_before_python, &result, &feature)
+                       : xp_eval_object(prog, tree, origin, vars, NULL, &result, &feature);
     if (status == 0) {
         out = xpath_result_to_py(state, handle, tree, smart_strings, &result, callbacks ? &ext_ctx : NULL);
     }
@@ -2344,6 +2636,7 @@ static int build_xpath_vars(PyObject *self, PyObject *kwds, int reserve_options,
         }
         items[count].name = name;
         items[count].name_len = PyUnicode_GET_LENGTH(key);
+        items[count].previous = count;
         count++;
     }
     int moved = !node_owned_by((NodeObject *)self, reference_handle);
@@ -2398,7 +2691,7 @@ static PyObject *xpath_eval_with_vars(PyObject *self, PyObject *args, PyObject *
         free_xpath_namespaces(ns_items, ns_len);
         return NULL;
     }
-    xp_bindings vars = {items, len};
+    xp_bindings vars = {.items = items, .len = len};
     xp_namespaces namespaces = {.items = ns_items, .len = ns_len};
     PyObject *result = xpath_eval_object(self, expr_obj, len == 0 ? NULL : &vars, ns_len == 0 ? NULL : &namespaces,
                                          smart_strings, extensions);
@@ -2545,7 +2838,7 @@ TH_NODE_API(static, PyObject *, xpath_compiled_call, (PyObject * self, PyObject 
     if (build_xpath_vars(node_obj, kwds, 0, &items, &len) < 0) {
         return NULL;
     }
-    xp_bindings vars = {items, len};
+    xp_bindings vars = {.items = items, .len = len};
     PyObject *handle = ((NodeObject *)node_obj)->handle;
     th_node *origin = ((NodeObject *)node_obj)->node;
     PyObject *result = xpath_run_program(state, handle, origin, compiled->prog, len == 0 ? NULL : &vars,
@@ -2619,9 +2912,11 @@ retry:;
     } else {
         th_node *node = ((NodeObject *)self)->node;
         /* matches() scopes :scope to the node being tested */
-        matched =
-            node->type == TH_NODE_ELEMENT && (sel_climbs_deep(compiled) ? selector_matches_deep(node, compiled, node)
-                                                                        : selector_matches(node, compiled, node, NULL));
+        if (node->type == TH_NODE_ELEMENT) {
+            matched = sel_climbs_deep(compiled) ? selector_matches_deep(node, compiled, node)
+                                                : selector_matches(node, compiled, node, NULL);
+        }
+        error = matched < 0;
     }
     Py_END_CRITICAL_SECTION();
     Py_DECREF(handle);
@@ -2657,20 +2952,11 @@ TH_NODE_API(, PyObject *, node_css_closest, (PyObject * self, PyObject *arg), (s
 }
 
 /* The nearest inclusive ancestor of scope that matches a :dir() selector, under one context for the whole walk so
-   the ancestors below a dir=auto element share its answers. The context binds a legend table on its first dir=auto
-   read, unless a :disabled-family pseudo-class reads one from the start. */
+   the ancestors below a dir=auto element share its answers. */
 static TH_NOINLINE th_node *closest_sharing_dir(th_node *scope, const sel_compiled *compiled) {
     sel_memo legend_memo = {0};
-    sel_ctx ctx = {compiled->tree,
-                   scope,
-                   compiled->quirks,
-                   NULL,
-                   NULL,
-                   NULL,
-                   NULL,
-                   compiled->reads_legend ? &legend_memo : NULL,
-                   NULL,
-                   &legend_memo};
+    sel_ctx ctx = {compiled->tree, scope, compiled->quirks, NULL, NULL, NULL, NULL,
+                   &legend_memo,   NULL,  &legend_memo,     NULL};
     th_node *found = NULL;
     for (th_node *node = scope; node != NULL; node = node->parent) {
         if (node->type == TH_NODE_ELEMENT && selector_matches_c(node, compiled, &ctx)) {
@@ -2706,18 +2992,40 @@ retry:;
             *found = closest_sharing_dir(scope, compiled);
         } else {
             /* each ancestor's test reads the long values above it again */
-            sel_memo values = {0};
+            sel_sibling_memo memo = {.table = {.limit = QUERY_MEMO_LIMIT,
+                                               .work_left = QUERY_WORK_ALLOWANCE(compiled->tree),
+                                               .work_limited = 1}};
+            sel_ctx ctx = {compiled->tree,
+                           scope,
+                           compiled->quirks,
+                           selector_uses_has_memo(compiled) ? &memo.table : NULL,
+                           NULL,
+                           NULL,
+                           &memo,
+                           &memo.table,
+                           NULL,
+                           &memo.table,
+                           NULL};
             for (th_node *node = scope; node != NULL; node = node->parent) {
-                if (node->type == TH_NODE_ELEMENT && selector_matches(node, compiled, scope, &values)) {
+                if (node->type != TH_NODE_ELEMENT) {
+                    continue;
+                }
+                const int matched = selector_matches_c(node, compiled, &ctx);
+                if (memo.table.failed) {
+                    PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+                    error = 1;
+                    break;
+                }
+                if (matched) {
                     *found = node;
                     break;
                 }
             }
-            if (values.slots != NULL) {
-                sel_memo_free(&values);
-            }
+            sel_memo_free(&memo.table);
         }
-        sel_deep_leave(&deep);
+        if (sel_deep_leave(&deep)) {
+            error = 1;
+        }
     }
     Py_END_CRITICAL_SECTION();
     Py_DECREF(handle);
@@ -2737,6 +3045,7 @@ enum { CLOSEST_FOUND = 1, CLOSEST_NONE = 2 };
 /* Until a climb gets this far, a run keeps no answers: ordinary markup nests far less deep, so it never pays for
    storing or looking one up (the threshold of the selector matcher's SEL_SIBLING_MEMO_MIN_RUN). */
 #define CLOSEST_MEMO_MIN_RUN 32
+#define CLOSEST_CHEAP_MEMO_MIN_RUN 8
 
 /* closest() binds :scope to the node it starts from. A selector compares the scope only with the node it tests, the
    ancestors of that node and the siblings before them, apart from :has() arguments, which rebind the scope to their
@@ -2746,35 +3055,14 @@ enum { CLOSEST_FOUND = 1, CLOSEST_NONE = 2 };
 static th_node closest_above_element = {.type = TH_NODE_ELEMENT};
 static th_node closest_above_other = {.type = TH_NODE_TEXT};
 
-/* A node of the set to climb from, keyed by the handle of its tree when the set was grouped. */
-typedef struct {
-    uintptr_t owner;
-    Py_ssize_t index;
-} closest_entry;
-
-/* Groups the entries by tree, each group in set order. Branch-free, as which pairs qsort compares depends on the
-   libc. */
-static int closest_entry_order(const void *first, const void *second) {
-    const closest_entry *left = first;
-    const closest_entry *right = second;
-    return 2 * ((left->owner > right->owner) - (left->owner < right->owner)) +
-           ((left->index > right->index) - (left->index < right->index));
-}
-
-static uintptr_t closest_owner_key(PyObject *item) {
-    PyObject *handle = node_owner_ref((NodeObject *)item);
-    Py_DECREF(handle);
-    return (uintptr_t)handle;
-}
-
 typedef struct {
     module_state *state;
     PyObject *nodes;
     PyObject *selector;
-    PyObject *out;        /* the matches of the first run, appended as found */
-    PyObject **found;     /* grouped runs: the match each node is the first of its run to reach, by index - first */
-    Py_ssize_t first;     /* where the grouped runs start */
-    closest_entry *retry; /* grouped runs: the nodes that moved to another tree before their run took them */
+    PyObject *out;      /* the matches of the first run, appended as found */
+    PyObject **found;   /* grouped runs: the match each node is the first of its run to reach, by index - first */
+    Py_ssize_t first;   /* where the grouped runs start */
+    query_entry *retry; /* grouped runs: the nodes that moved to another tree before their run took them */
     Py_ssize_t retries;
 } closest_call;
 
@@ -2783,7 +3071,7 @@ typedef struct {
    first node of another tree, or at one that is not a node). */
 enum { CLOSEST_CLIMB, CLOSEST_SKIP, CLOSEST_END };
 
-static CLOSEST_INLINE int closest_take(closest_call *call, PyObject *handle, const closest_entry *group,
+static CLOSEST_INLINE int closest_take(closest_call *call, PyObject *handle, const query_entry *group,
                                        Py_ssize_t position, Py_ssize_t *index, th_node **start) {
     *index = group != NULL ? group[position].index : position;
     PyObject *item = PyList_GET_ITEM(call->nodes, *index);
@@ -2804,8 +3092,8 @@ static CLOSEST_INLINE int closest_take(closest_call *call, PyObject *handle, con
 }
 
 /* Output node, the first match of its run, for the set node at index. Returns 0, or -1 with an exception set. */
-static CLOSEST_INLINE int closest_emit(closest_call *call, PyObject *handle, const closest_entry *group,
-                                       Py_ssize_t index, th_node *node) {
+static CLOSEST_INLINE int closest_emit(closest_call *call, PyObject *handle, const query_entry *group, Py_ssize_t index,
+                                       th_node *node) {
     /* GCOVR_EXCL_BR_START: the wrapper and the append only fail on allocation failure */
     if (group == NULL) {
         return append_wrapped(call->out, call->state, handle, node);
@@ -2822,11 +3110,10 @@ static CLOSEST_INLINE int closest_emit(closest_call *call, PyObject *handle, con
    climbing from every node to its match is quadratic for nodes nested in each other or below one long chain of
    ancestors. A node that does not match answers as its parent does, so past the first CLOSEST_MEMO_MIN_RUN ancestors
    a climb stops at the first one whose answer the node map holds, and it stores its answer under each ancestor it
-   passed from there. Once one climb has gone that far the tree is a deep one, and the climbs after it ask and fill the
-   map from their first node: from then on the run tests each node once, while a tree that nests no deeper than
-   ordinary markup never touches the map on the way up. A match is in the map once it is output, so the same map
-   tells which matches are new. */
-static int closest_plain(closest_call *call, PyObject *handle, sel_compiled *compiled, const closest_entry *group,
+   passed from there. Cheap compounds wait eight steps before using the map, so flat trees do not allocate one; other
+   selectors use it from their first step. Once a climb crosses the threshold, later climbs use the map from their
+   first node. A match is in the map once it is output, so the same map tells which matches are new. */
+static int closest_plain(closest_call *call, PyObject *handle, sel_compiled *compiled, const query_entry *group,
                          Py_ssize_t from, Py_ssize_t to, Py_ssize_t *stop) {
     const sel_simple *single = sel_single_simple(compiled);
     /* a builtin tag name on an HTML tree compares atoms, as select() does through the element index */
@@ -2835,15 +3122,37 @@ static int closest_plain(closest_call *call, PyObject *handle, sel_compiled *com
         tag = single->tag_atom;
     }
     th_node_map known = {0};
-    sel_sibling_memo memo = {0};
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(compiled->tree), .work_limited = 1}};
+    sel_nth_memo nth_memo = {0};
+    sel_position_memo position_memo = {0};
     /* the selector compares no node with the scope */
-    sel_ctx ctx = {compiled->tree, &closest_above_element, compiled->quirks, NULL, NULL, NULL, &memo, NULL, NULL,
-                   &memo.table};
-    int memo_after = CLOSEST_MEMO_MIN_RUN; /* steps a climb takes before it asks the map */
-    th_node *last = NULL;                  /* the previous climb's answer, already in the map */
+    sel_ctx ctx = {compiled->tree,
+                   &closest_above_element,
+                   compiled->quirks,
+                   selector_uses_has_memo(compiled) ? &memo.table : NULL,
+                   &nth_memo,
+                   NULL,
+                   &memo,
+                   &memo.table,
+                   &position_memo,
+                   &memo.table,
+                   NULL};
+    int cheap = compiled->count == 1 && compiled->alts[0].count == 1;
+    if (cheap) {
+        const sel_compound *compound = &compiled->alts[0].compounds[0];
+        for (int index = 0; index < compound->count; index++) {
+            if (compound->simples[index].kind == ':') {
+                cheap = 0;
+                break;
+            }
+        }
+    }
+    int memo_after = cheap ? CLOSEST_CHEAP_MEMO_MIN_RUN : 0;
+    th_node *last = NULL; /* the previous climb's answer, already in the map */
     int error = 0;
     Py_ssize_t position = from;
-    for (; position < to; position++) {
+    for (; position < to && !memo_stopped(&memo, NULL); position++) {
         Py_ssize_t index;
         th_node *node;
         const int take = closest_take(call, handle, group, position, &index, &node);
@@ -2911,7 +3220,12 @@ static int closest_plain(closest_call *call, PyObject *handle, sel_compiled *com
     }
     *stop = position;
     sel_memo_free(&memo.table);
+    sel_position_memo_free(&position_memo);
     PyMem_Free(known.entries);
+    if (memo.table.failed) {
+        PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+        error = 1;
+    }
     return -error;
 }
 
@@ -2920,7 +3234,7 @@ static int closest_plain(closest_call *call, PyObject *handle, sel_compiled *com
    and a sibling memo of that kind. The matches output go to a map of their own: a start that matched against its own
    scope answers for no climb. */
 static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *compiled, sel_compiled *source,
-                          const closest_entry *group, Py_ssize_t from, Py_ssize_t to, Py_ssize_t *stop) {
+                          const query_entry *group, Py_ssize_t from, Py_ssize_t to, Py_ssize_t *stop) {
     const sel_simple *single = sel_single_simple(compiled);
     /* the stand-in of compiled keeps answers for one scope, so the climbs above a start that is not an element run on
        one of their own */
@@ -2928,21 +3242,52 @@ static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *co
     sel_compiled *const compiled_other = sel_deep_enter(source, &deep_other);
     const sel_simple *single_other = sel_single_simple(compiled_other);
     th_node_map known = {0};
-    sel_sibling_memo memo = {0};
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(compiled->tree), .work_limited = 1}};
+    sel_nth_memo nth_memo = {0};
+    sel_position_memo position_memo = {0};
     /* the climbs of both kinds and the starts read the same values, whose answers hold under any scope */
-    sel_ctx above = {compiled->tree, &closest_above_element, compiled->quirks, NULL, NULL, NULL, &memo, NULL, NULL,
-                     &memo.table};
+    sel_ctx above = {compiled->tree,
+                     &closest_above_element,
+                     compiled->quirks,
+                     selector_uses_has_memo(compiled) ? &memo.table : NULL,
+                     &nth_memo,
+                     NULL,
+                     &memo,
+                     &memo.table,
+                     &position_memo,
+                     &memo.table,
+                     NULL};
     th_node_map known_other = {0};
-    sel_sibling_memo memo_other = {0};
-    sel_ctx above_other = {compiled->tree, &closest_above_other, compiled->quirks, NULL, NULL, NULL, &memo_other, NULL,
-                           NULL,           &memo.table};
-    sel_ctx own = {compiled->tree, NULL, compiled->quirks, NULL, NULL, NULL, NULL, NULL, NULL, &memo.table};
+    sel_sibling_memo memo_other = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(compiled->tree), .work_limited = 1}};
+    sel_ctx above_other = {compiled->tree,
+                           &closest_above_other,
+                           compiled->quirks,
+                           selector_uses_has_memo(compiled_other) ? &memo.table : NULL,
+                           &nth_memo,
+                           NULL,
+                           &memo_other,
+                           &memo.table,
+                           &position_memo,
+                           &memo.table,
+                           NULL};
+    sel_ctx own = {compiled->tree,
+                   NULL,
+                   compiled->quirks,
+                   selector_uses_has_memo(compiled) ? &memo.table : NULL,
+                   &nth_memo,
+                   NULL,
+                   NULL,
+                   &memo.table,
+                   &position_memo,
+                   &memo.table,
+                   NULL};
     th_node_map emitted = {0};
-    int memo_after = CLOSEST_MEMO_MIN_RUN;
     th_node *last = NULL; /* the previous climb's answer, already output */
     int error = 0;
     Py_ssize_t position = from;
-    for (; position < to; position++) {
+    for (; position < to && !memo_stopped(&memo, &memo_other); position++) {
         Py_ssize_t index;
         th_node *start;
         const int take = closest_take(call, handle, group, position, &index, &start);
@@ -2959,7 +3304,6 @@ static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *co
         const sel_simple *test = single;
         th_node *memo_from = NULL;
         Py_ssize_t answer = 0;
-        int walked = 0;
         if (start->type != TH_NODE_ELEMENT) {
             map = &known_other;
             ctx = &above_other;
@@ -2971,25 +3315,19 @@ static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *co
                 goto settle;
             }
             node = start->parent;
-            walked = 1;
         }
-        for (; node != NULL; node = node->parent, walked++) {
+        for (; node != NULL; node = node->parent) {
             TH_WORK_STEP();
-            if (walked >= memo_after) {
-                if (memo_from == NULL) {
-                    memo_from = node;
-                }
-                if ((answer = th_node_map_find(map, node)) != 0) {
-                    break;
-                }
+            if (memo_from == NULL) {
+                memo_from = node;
+            }
+            if ((answer = th_node_map_find(map, node)) != 0) {
+                break;
             }
             if (node->type == TH_NODE_ELEMENT &&
                 (test != NULL ? sel_match_simple(node, test, ctx) : selector_matches_c(node, matcher, ctx))) {
                 break;
             }
-        }
-        if (memo_from != NULL) {
-            memo_after = 0;
         }
     settle:;
         int fresh = 0;
@@ -3020,7 +3358,14 @@ static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *co
     *stop = position;
     sel_memo_free(&memo.table);
     sel_memo_free(&memo_other.table);
-    sel_deep_leave(&deep_other);
+    sel_position_memo_free(&position_memo);
+    if (memo.table.failed || memo_other.table.failed) {
+        PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+        error = 1;
+    }
+    if (sel_deep_leave(&deep_other)) {
+        error = 1;
+    }
     PyMem_Free(known.entries);
     PyMem_Free(known_other.entries);
     PyMem_Free(emitted.entries);
@@ -3030,7 +3375,7 @@ static int closest_scoped(closest_call *call, PyObject *handle, sel_compiled *co
 /* One run over the tree of leader, under its critical section with one compiled selector. Without a group its matches
    go to out; a group sets aside its nodes that moved to another tree and leaves its matches in found. Returns 0, or
    -1 with an exception set. */
-static int closest_run(closest_call *call, PyObject *leader, const closest_entry *group, Py_ssize_t from, Py_ssize_t to,
+static int closest_run(closest_call *call, PyObject *leader, const query_entry *group, Py_ssize_t from, Py_ssize_t to,
                        Py_ssize_t *stop) {
     PyObject *handle = node_owner_ref((NodeObject *)leader);
     int status = -1;
@@ -3041,7 +3386,9 @@ static int closest_run(closest_call *call, PyObject *leader, const closest_entry
         sel_compiled *matcher = sel_deep_enter(compiled, &deep);
         status = selector_uses_scope(compiled) ? closest_scoped(call, handle, matcher, compiled, group, from, to, stop)
                                                : closest_plain(call, handle, matcher, group, from, to, stop);
-        sel_deep_leave(&deep);
+        if (sel_deep_leave(&deep)) {
+            status = -1;
+        }
     }
     Py_END_CRITICAL_SECTION();
     Py_DECREF(handle);
@@ -3062,7 +3409,7 @@ static int closest_grouped(closest_call *call) {
         }
     }
     Py_ssize_t pending = limit - call->first;
-    closest_entry *order = PyMem_Malloc(2 * (size_t)pending * sizeof(closest_entry));
+    query_entry *order = PyMem_Malloc(2 * (size_t)pending * sizeof(query_entry));
     call->found = PyMem_Calloc((size_t)pending, sizeof(PyObject *));
     /* GCOVR_EXCL_BR_START: allocation failure cannot be forced from a test */
     if (order == NULL || call->found == NULL) {
@@ -3080,9 +3427,9 @@ static int closest_grouped(closest_call *call) {
     PyObject *seen = NULL;
     while (pending > 0) {
         for (Py_ssize_t entry = 0; entry < pending; entry++) {
-            order[entry].owner = closest_owner_key(PyList_GET_ITEM(call->nodes, order[entry].index));
+            order[entry].owner = query_owner_key(PyList_GET_ITEM(call->nodes, order[entry].index));
         }
-        qsort(order, (size_t)pending, sizeof(closest_entry), closest_entry_order);
+        qsort(order, (size_t)pending, sizeof(query_entry), query_entry_order);
         call->retries = 0;
         for (Py_ssize_t start = 0, end; start < pending; start = end) {
             end = start + 1;
@@ -3096,7 +3443,7 @@ static int closest_grouped(closest_call *call) {
             }
             /* GCOVR_EXCL_BR_STOP */
         }
-        memcpy(order, call->retry, (size_t)call->retries * sizeof(closest_entry));
+        memcpy(order, call->retry, (size_t)call->retries * sizeof(query_entry));
         pending = call->retries;
     }
     /* the first run can have output a match that a later node of its tree reaches again */
@@ -3176,26 +3523,30 @@ static int prune_keep_match(th_node_map *keep, th_node *node, th_node *origin) {
     return 0;
 }
 
-/* The query edits unlink under the tree lock with no Python call in between, so the iterator count holds for a whole
-   pass; the callers pass it as a literal, so the compiler clones each pass and a tree with no live iterator unlinks
-   without testing for one. */
-static inline void query_unlink(th_tree *tree, th_node *node, int iterators) {
-    if (iterators || th_tree_has_live_ranges(tree)) {
-        th_node_remove_silent(tree, node);
+/* The query edits unlink under the tree lock with no Python call in between, so whether the tree holds a live
+   iterator, a live Range or an observer holds for a whole pass; the callers pass it as a literal, so the compiler
+   clones each pass and a tree with none of them unlinks without testing for one. */
+static inline void query_unlink(th_tree *tree, th_node *node, int tracked) {
+    if (tracked) {
+        th_node_remove_observed(tree, node);
     } else {
         th_node_remove(node);
     }
 }
 
+static int tree_tracks_edits(const th_tree *tree) {
+    return th_tree_has_iterators(tree) || th_tree_has_live_ranges(tree) || th_tree_has_observers(tree);
+}
+
 /* Remove every node under origin that keep does not hold. Removing one node rewires only links outside the nodes
    still to visit, and subtree_after reads them before the remove, so no snapshot pointer goes stale. */
-static void prune_unkept(th_tree *tree, th_node *origin, const th_node_map *keep, int iterators) {
+static void prune_unkept(th_tree *tree, th_node *origin, const th_node_map *keep, int tracked) {
     th_node *node = origin->first_child;
     while (node != NULL) {
         Py_ssize_t mark = th_node_map_find(keep, node);
         if (mark == 0) {
             th_node *after = subtree_after(node, origin);
-            query_unlink(tree, node, iterators);
+            query_unlink(tree, node, tracked);
             node = after;
         } else if (mark == PRUNE_MATCH) {
             node = subtree_after(node, origin); /* a match: keep its whole subtree, skip it */
@@ -3218,7 +3569,8 @@ retry:;
     sel_nth_memo nth_memo = {0};
     sel_default_memo default_memo = {0};
     sel_position_memo position_memo = {0};
-    sel_sibling_memo memo = {0};       /* shared across the walk so :has() and ~ memoize their scans */
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(tree_of(self)), .work_limited = 1}};
     Py_BEGIN_CRITICAL_SECTION(handle); /* per-tree lock: match and edit must see one stable tree */
     sel_compiled *compiled = cached_compile(state_of(self)->selector_error, (HandleObject *)handle, arg);
     if (compiled == NULL) {
@@ -3243,8 +3595,10 @@ retry:;
                        &memo,
                        &memo.table,
                        &position_memo,
-                       &memo.table};
-        for (th_node *node = origin->first_child; node != NULL; node = preorder_next(node, origin)) {
+                       &memo.table,
+                       NULL};
+        for (th_node *node = origin->first_child; node != NULL && !memo_stopped(&memo, NULL);
+             node = preorder_next(node, origin)) {
             if (node->type != TH_NODE_ELEMENT) {
                 continue;
             }
@@ -3258,11 +3612,17 @@ retry:;
                 break;     /* GCOVR_EXCL_LINE: allocation path */
             }
         }
-        sel_deep_leave(&deep);
-        if (!error) { /* GCOVR_EXCL_BR_LINE: the false arm is the pass-1 allocation-failure bail, unforceable */
+        if (sel_deep_leave(&deep)) {
+            error = 1;
+        }
+        if (memo.table.failed) {
+            PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+            error = 1;
+        }
+        if (!error) {
             /* Pass 2: pure-C edit (see prune_unkept). */
             handle_drop_index(handle);
-            if (th_tree_has_iterators(tree_of(self))) {
+            if (tree_tracks_edits(tree_of(self))) {
                 prune_unkept(tree_of(self), origin, &keep, 1);
             } else {
                 prune_unkept(tree_of(self), origin, &keep, 0);
@@ -3314,25 +3674,9 @@ static int snapshot_push(node_snapshot *snapshot, th_node *node) {
 
 /* Detach each matched node (see query_unlink). A node never frees on remove, only unlinks, and re-detaching an
    already-detached node is a no-op, so a nested match whose ancestor already left the tree drops harmlessly. */
-static void remove_matches(th_tree *tree, const node_snapshot *snapshot, int iterators) {
+static void remove_matches(th_tree *tree, const node_snapshot *snapshot, int tracked) {
     for (Py_ssize_t at = 0; at < snapshot->count; at++) {
-        query_unlink(tree, snapshot->items[at], iterators);
-    }
-}
-
-/* Unwrap each matched node, splicing its children into its parent in its place, then detach it. Unwrapping only
-   relinks, so a nested match stays live, reparented to the surviving ancestor, until its own turn; its parent is
-   re-read here and is always set (a match is a strict descendant of the origin). */
-static void unwrap_matches(th_tree *tree, const node_snapshot *snapshot, int iterators) {
-    for (Py_ssize_t at = 0; at < snapshot->count; at++) {
-        th_node *node = snapshot->items[at];
-        th_node *parent = node->parent;
-        while (node->first_child != NULL) {
-            th_node *child = node->first_child;
-            query_unlink(tree, child, iterators);
-            th_node_insert_before_live(tree, parent, child, node);
-        }
-        query_unlink(tree, node, iterators);
+        query_unlink(tree, snapshot->items[at], tracked);
     }
 }
 
@@ -3347,7 +3691,8 @@ static int snapshot_matches(sel_compiled *compiled, th_node *origin, node_snapsh
     const sel_simple *single = sel_single_simple(compiled);
     sel_nth_memo nth_memo = {0};
     sel_default_memo default_memo = {0};
-    sel_sibling_memo memo = {0}; /* shared across the walk so :has() and ~ memoize their scans */
+    sel_sibling_memo memo = {
+        .table = {.limit = QUERY_MEMO_LIMIT, .work_left = QUERY_WORK_ALLOWANCE(compiled->tree), .work_limited = 1}};
     sel_position_memo position_memo = {0};
     sel_ctx ctx = {compiled->tree,
                    origin,
@@ -3358,9 +3703,11 @@ static int snapshot_matches(sel_compiled *compiled, th_node *origin, node_snapsh
                    &memo,
                    &memo.table,
                    &position_memo,
-                   &memo.table};
+                   &memo.table,
+                   NULL};
     int result = 0;
-    for (th_node *node = origin->first_child; node != NULL; node = preorder_next(node, origin)) {
+    for (th_node *node = origin->first_child; node != NULL && !memo_stopped(&memo, NULL);
+         node = preorder_next(node, origin)) {
         if (node->type != TH_NODE_ELEMENT) {
             continue;
         }
@@ -3374,7 +3721,13 @@ static int snapshot_matches(sel_compiled *compiled, th_node *origin, node_snapsh
     }
     sel_memo_free(&memo.table);
     sel_position_memo_free(&position_memo);
-    sel_deep_leave(&deep);
+    if (sel_deep_leave(&deep)) {
+        result = -1;
+    }
+    if (memo.table.failed) {
+        PyErr_SetString(PyExc_ValueError, "selector query exceeds memo allowance");
+        result = -1;
+    }
     return result;
 }
 
@@ -3400,7 +3753,7 @@ retry:;
             error = 1;                                           /* GCOVR_EXCL_LINE: allocation-failure path */
         } else if (snapshot.count > 0) {
             handle_drop_index(handle);
-            if (th_tree_has_iterators(tree_of(self))) {
+            if (tree_tracks_edits(tree_of(self))) {
                 remove_matches(tree_of(self), &snapshot, 1);
             } else {
                 remove_matches(tree_of(self), &snapshot, 0);
@@ -3442,10 +3795,11 @@ retry:;
             error = 1;                                           /* GCOVR_EXCL_LINE: allocation-failure path */
         } else if (snapshot.count > 0) {
             handle_drop_index(handle);
-            if (th_tree_has_iterators(tree_of(self))) {
-                unwrap_matches(tree_of(self), &snapshot, 1);
-            } else {
-                unwrap_matches(tree_of(self), &snapshot, 0);
+            /* GCOVR_EXCL_BR_START: allocation failure */
+            if (th_node_unwrap_all(tree_of(self), origin, snapshot.items, snapshot.count) < 0) {
+                /* GCOVR_EXCL_BR_STOP */
+                PyErr_NoMemory(); /* GCOVR_EXCL_LINE: allocation failure */
+                error = 1;        /* GCOVR_EXCL_LINE: allocation failure */
             }
         }
     }

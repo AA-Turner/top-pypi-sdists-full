@@ -125,6 +125,7 @@ from bitfab.replay import replay as _run_replay
 from bitfab.replay_branch import DbBranchOptions, ReplayBranch
 from bitfab.replay_failures import MissingRecordingError
 from bitfab.replay_interrupt import ReplayInterrupt
+from bitfab.running_trace import while_function_runs
 from bitfab.sandbox import (
     POSTGRES_SANDBOX_NAME,
     SANDBOX_FIXTURE_PREFIX,
@@ -134,6 +135,7 @@ from bitfab.sandbox import (
     SandboxStartCtx,
     is_live_sandbox,
     is_sandbox_off,
+    leaves_calls_to_the_service,
     seeding_session,
 )
 from bitfab.sandbox_modes import (
@@ -363,7 +365,7 @@ _REGISTER_VALUE_UNSET: Any = object()
 SpanType = Literal["llm", "agent", "function", "guardrail", "handoff", "custom"]
 SPAN_TYPES: tuple[SpanType, ...] = get_args(SpanType)
 CaptureWhen = Literal["always", "nested"]
-CaptureSurface = Literal["opt-in", "opt-out"]
+CaptureSurface = Literal["opt-in", "opt-out", "either"]
 
 
 # Context entry - each entry is a dict with multiple key-value pairs
@@ -748,6 +750,7 @@ class SpanContext(TypedDict, total=False):
     sandboxAccess: dict[str, Any]
     ownsTraceFunctionKey: bool
     sharedContent: SharedSpanContent
+    returned: bool
 
 
 class MixedTracingError(RuntimeError):
@@ -1058,9 +1061,9 @@ class CurrentSpan:
         Use it to label what the span did, for example
         ``{"delivery": "blocked"}`` on a message that was drafted but never
         sent. Values must be strings, numbers, or booleans; keys are 1 to 40 of
-        ``A-Z a-z 0-9 _ . : -``. Bitfab stores keys and values lowercased,
-        returns them on ``client.spans.list``, and narrows that list with its
-        ``metadata`` filter. Sent even when content capture is off, like trace
+        ``A-Z a-z 0-9 _ . : -``. Bitfab returns keys and values in the
+        case they were sent on ``client.spans.list``, and narrows that list
+        with its ``metadata`` filter, matched case-insensitively. Sent even when content capture is off, like trace
         metadata.
 
         Args:
@@ -2350,17 +2353,19 @@ class Bitfab:
         *,
         retell_client: Any = None,
         mock_tools_on_replay: MockToolsOnReplay = False,
+        trace_each_turn: bool = False,
     ):
         """Get experimental recording and per-turn replay for Retell.ai voice agents.
 
         Retell runs a Retell LLM or conversation flow agent on its own
         servers, so a call is recorded once it ends:
-        ``integration.record_call(call)`` records each agent turn as one
-        replayable trace under this key, with the conversation before the
-        turn kept on its root. ``integration.run_turn(agent_version=...)``
-        returns the function to replay, which produces one recorded turn again
-        through Retell's playground completion. This API may change before it
-        is stable.
+        ``integration.record_call(call)`` records the call as one trace under
+        this key with ``.call`` added, holding a span for each agent turn, and
+        ``integration.run_call()`` returns the function that replays it. With
+        ``trace_each_turn=True`` each turn is also a trace of its own under this
+        key, and ``integration.run_turn(agent_version=...)`` returns the
+        function that produces one recorded turn again through Retell's
+        playground completion. This API may change before it is stable.
 
         Example::
 
@@ -2368,7 +2373,7 @@ class Bitfab:
 
             retell = Retell(api_key=os.environ["RETELL_API_KEY"])
             integration = client.get_retell_integration(
-                "retell-turn", retell_client=retell
+                "retell-turn", retell_client=retell, trace_each_turn=True
             )
             integration.record_call(retell.call.retrieve(call_id))
 
@@ -2395,6 +2400,11 @@ class Bitfab:
                 naming it in the replay trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
+            trace_each_turn: Whether each turn of a recorded call is also a trace
+                of its own. ``False`` (the default) records one trace for the
+                call, with its turns as spans in it, so a turn cannot be
+                replayed on its own: replay the call with ``run_call``.
+                ``True`` records both, which ``run_turn`` needs.
         """
         from bitfab.retell import BitfabRetellIntegration
 
@@ -2404,6 +2414,7 @@ class Bitfab:
             trace_function_key=trace_function_key,
             retell_client=retell_client,
             mock_tools_on_replay=mock_tools_on_replay,
+            trace_each_turn=trace_each_turn,
         )
 
     def get_browserbase_integration(
@@ -2412,6 +2423,7 @@ class Bitfab:
         *,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = False,
+        trace_each_step: bool = False,
         redact: Callable[..., str] | None = None,
         metadata: Any = None,
         should_record: Callable[[Any], bool] | None = None,
@@ -2469,6 +2481,12 @@ class Bitfab:
                 steps is itself replayed, such as your agent. ``True`` gives
                 each step its recorded result without running it. Replaying
                 one step with ``run_step`` always runs it.
+            trace_each_step: Also saves each step as its own trace, so
+                ``run_step`` can replay it alone. A step that runs inside
+                another trace, such as your agent's, is always recorded as a
+                span there; with ``False`` (the default) that is its only
+                record. Outside any trace, a step always creates one. Needs Python 3.12 or later; earlier
+                versions always record it in the trace around it.
             redact: Called with each text a step records before it is sent: its
                 arguments, result, and error, the page, and the site's
                 responses and addresses. Returns the text to record. A replay
@@ -2555,6 +2573,7 @@ class Bitfab:
             trace_function_key=trace_function_key,
             browserbase_client=browserbase_client,
             mock_steps_on_replay=mock_steps_on_replay,
+            trace_each_step=trace_each_step,
             redact=redact,
             metadata=metadata,
             should_record=should_record,
@@ -2688,6 +2707,7 @@ class Bitfab:
         *,
         mock_tools_on_replay: MockToolsOnReplay = False,
         call_trace_function_key: str | None = None,
+        trace_each_turn: bool = False,
         redact: Callable[..., str] | None = None,
     ) -> BitfabLiveKitIntegration:
         """Get experimental tracing and per-turn replay for LiveKit Agents.
@@ -2720,9 +2740,17 @@ class Bitfab:
                 metadata.
             call_trace_function_key: Also records each whole call as one trace
                 under this key, from ``session.start`` until the session
-                closes, holding each turn, while each turn stays a trace of its
-                own.
+                closes, holding each turn. Each turn is then a span of the
+                call's trace, and also a trace of its own with ``trace_each_turn``.
                 ``run_call`` records under this key when it is set
+            trace_each_turn: Also saves each turn as its own trace, so
+                ``run_turn`` can replay it alone. A turn that runs inside
+                another trace, yours or its whole call's, is always recorded
+                as a span there; with ``False`` (the default) that is its only
+                record. Outside any trace, a turn always creates one. A whole
+                call is not affected: inside another trace it only adds spans.
+                Needs Python 3.12 or later; earlier versions always record a
+                turn only in the trace around it
             redact: Called with each piece of text before it is recorded,
                 returning the text to record: what the caller and the agent
                 say, the conversation sent to the LLM and its replies, tool
@@ -2757,6 +2785,7 @@ class Bitfab:
             trace_function_key=trace_function_key,
             mock_tools_on_replay=mock_tools_on_replay,
             call_trace_function_key=call_trace_function_key,
+            trace_each_turn=trace_each_turn,
             redact=redact,
         )
 
@@ -2969,6 +2998,7 @@ class Bitfab:
             seed_ctx[SANDBOX_SESSION_KEY] = sandbox_session
         token = _seed_context.set(seed_ctx)
         seeding = contextlib.ExitStack()
+        seeding.enter_context(while_function_runs(seed_ctx))
         if sandbox_session is not None:
             seeding.enter_context(
                 replay_item_running(sandbox_session.sandboxes, self, seed=True)
@@ -3115,6 +3145,21 @@ class Bitfab:
             category_ids=category_ids,
             external_id=external_id,
         )["id"]
+
+    def update_scenario(self, scenario_id: str, *, archived: bool) -> dict[str, Any]:
+        """Archive or unarchive a scenario by id, and return its ``id``,
+        ``name``, and ``archivedAt``.
+
+        ``archived=True`` keeps the scenario's traces and results but leaves it
+        out of scenario lists and the review queue. ``archived=False``
+        unarchives it. A scenario outside this organization raises
+        ``requests.HTTPError`` with a 404.
+        """
+        return self.http_client.request(
+            f"/api/sdk/scenarios/{urllib.parse.quote(scenario_id, safe='')}",
+            {"archived": archived},
+            method="PATCH",
+        )["scenario"]
 
     def _seed_scenario(
         self,
@@ -4030,6 +4075,7 @@ class Bitfab:
                         f"span '{span_name}' was not sent ({_safe_type_name(error)}: {error}); its child spans will appear without a parent",
                     )
                 finally:
+                    span_context["returned"] = True
                     self.http_client.trace_completion.end(
                         span_context["traceId"], span_context["spanId"]
                     )
@@ -4115,6 +4161,10 @@ class Bitfab:
                 )
                 sandbox = session.find(node)
                 if sandbox is None or is_live_sandbox(sandbox) != live:
+                    return None
+                if service_calls.current_call() is None and leaves_calls_to_the_service(
+                    sandbox
+                ):
                     return None
                 return ("sandbox", session, sandbox, node)
 
@@ -5487,13 +5537,14 @@ class Bitfab:
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
         match_arguments: bool = False,
         nests_as_own_trace: bool = False,
+        own_trace: bool = True,
         waits_for_simulation_plan: bool = True,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
 
         def decorator(fn: Callable[P, T]) -> Callable[P, T]:
             def spanned_as(
-                key: str, surface: str, span_name: str | None
+                key: str, surface: CaptureSurface | None, span_name: str | None
             ) -> Callable[P, T]:
                 return self._span_impl(
                     key,
@@ -5512,12 +5563,16 @@ class Bitfab:
 
             spanned_by_surface = {
                 surface: spanned_as(trace_function_key, surface, name)
-                for surface in ("opt-in", "opt-out")
+                for surface in ("opt-in", "opt-out", "either", None)
             }
             spanned = spanned_by_surface["opt-in"]
-            under_enclosing_key: dict[str, Callable[P, T]] = {}
+            under_enclosing_key: dict[
+                tuple[str, CaptureSurface | None], Callable[P, T]
+            ] = {}
 
-            def as_recorded_in_enclosing_trace() -> Callable[P, T] | None:
+            def as_recorded_in_enclosing_trace(
+                surface: CaptureSurface | None,
+            ) -> Callable[P, T] | None:
                 stack = _get_span_stack()
                 if not nests_as_own_trace or not subtree.SUPPORTED or not stack:
                     return None
@@ -5526,16 +5581,20 @@ class Bitfab:
                 )
                 if not enclosing or enclosing == trace_function_key:
                     return None
-                if enclosing not in under_enclosing_key:
-                    under_enclosing_key[enclosing] = spanned_as(
-                        enclosing, "opt-in", name or trace_function_key
+                if (enclosing, surface) not in under_enclosing_key:
+                    under_enclosing_key[enclosing, surface] = spanned_as(
+                        enclosing, surface, name or trace_function_key
                     )
-                return under_enclosing_key[enclosing]
+                return under_enclosing_key[enclosing, surface]
 
             def spanned_under_enclosing_surface(*args: P.args, **kwargs: P.kwargs) -> T:
-                surface = _enclosing_surface() or "opt-in"
-                if surface == "opt-in":
-                    recorded_as = as_recorded_in_enclosing_trace()
+                surface = (
+                    _enclosing_surface()
+                    if _get_span_stack()
+                    else ("either" if nests_as_own_trace else "opt-in")
+                )
+                if surface != "opt-out":
+                    recorded_as = as_recorded_in_enclosing_trace(surface)
                     if recorded_as is not None:
                         return recorded_as(*args, **kwargs)
                 return spanned_by_surface[surface](*args, **kwargs)
@@ -5558,7 +5617,7 @@ class Bitfab:
             configured._bitfab_wrapped = True  # type: ignore[attr-defined]
             configured._bitfab_options = spanned._bitfab_options  # type: ignore[attr-defined]
             configured._bitfab_trace_function_key = trace_function_key  # type: ignore[attr-defined]
-            if not nests_as_own_trace:
+            if not nests_as_own_trace or not own_trace:
                 return configured
             nested = self._nested_integration_root(
                 trace_function_key,
@@ -6223,17 +6282,33 @@ class Bitfab:
                 enclosing = stack[-1].get("surface") if stack else None
                 if enclosing == "opt-in":
                     raise _mixed_tracing_error("trace", "span")
-                if enclosing != "opt-out":
+                if enclosing is None:
                     return stack, _enclosing_trace_function_keys.get()
                 if _in_replay_item() or _in_seed_scope():
                     return None
                 return [], tuple(_running_trace_function_keys(stack))
+
+            def enclosing_session() -> subtree.Session | None:
+                if _enclosing_surface() != "either":
+                    return None
+                return self._enclosing_trace_session()
+
+            def root_scope(
+                root_stack: tuple[list[SpanContext], tuple[str, ...]],
+                session: subtree.Session | None,
+            ) -> Any:
+                scope = contextlib.ExitStack()
+                if not root_stack[0]:
+                    scope.enter_context(subtree.begin(session, finish_on_exit=False))
+                scope.enter_context(_trace_root_scope(root_stack))
+                return scope
 
             if inspect.isasyncgenfunction(fn):
 
                 @functools.wraps(spanned)
                 async def detached(*args: P.args, **kwargs: P.kwargs) -> Any:
                     root_stack = root_span_stack()
+                    session = enclosing_session()
                     if root_stack is None:
                         absorbed = body(*args, **kwargs)
                         try:
@@ -6245,14 +6320,14 @@ class Bitfab:
                     iterator = spanned(*args, **kwargs)
                     try:
                         while True:
-                            with _trace_root_scope(root_stack):
+                            with root_scope(root_stack, session):
                                 try:
                                     item = await iterator.__anext__()
                                 except StopAsyncIteration:
                                     return
                             yield item
                     finally:
-                        with _trace_root_scope(root_stack):
+                        with root_scope(root_stack, session):
                             await iterator.aclose()
 
             elif inspect.iscoroutinefunction(fn):
@@ -6260,9 +6335,10 @@ class Bitfab:
                 @functools.wraps(spanned)
                 async def detached(*args: P.args, **kwargs: P.kwargs) -> Any:  # type: ignore[misc]
                     root_stack = root_span_stack()
+                    session = enclosing_session()
                     if root_stack is None:
                         return await body(*args, **kwargs)
-                    with _trace_root_scope(root_stack):
+                    with root_scope(root_stack, session):
                         return await spanned(*args, **kwargs)
 
             else:
@@ -6270,9 +6346,10 @@ class Bitfab:
                 @functools.wraps(spanned)
                 def detached(*args: P.args, **kwargs: P.kwargs) -> Any:  # type: ignore[misc]
                     root_stack = root_span_stack()
+                    session = enclosing_session()
                     if root_stack is None:
                         return body(*args, **kwargs)
-                    with _trace_root_scope(root_stack):
+                    with root_scope(root_stack, session):
                         return spanned(*args, **kwargs)
 
             _trace_root_wrappers.add(detached)
@@ -8005,6 +8082,7 @@ class BitfabFunction:
         *,
         mock_tools_on_replay: MockToolsOnReplay = False,
         call_trace_function_key: str | None = None,
+        trace_each_turn: bool = False,
         redact: Callable[..., str] | None = None,
     ) -> BitfabLiveKitIntegration:
         """Get the experimental LiveKit Agents integration bound to this key.
@@ -8023,6 +8101,9 @@ class BitfabFunction:
                 failing the replay item.
             call_trace_function_key: Also records each whole call as one trace
                 under this key.
+            trace_each_turn: Also saves each turn as its own trace, so
+                ``run_turn`` can replay it alone, when it runs inside another
+                trace, such as its whole call's. Defaults to ``False``.
             redact: Called with each piece of text before it is recorded,
                 returning the text to record.
         """
@@ -8030,6 +8111,7 @@ class BitfabFunction:
             self._trace_function_key,
             mock_tools_on_replay=mock_tools_on_replay,
             call_trace_function_key=call_trace_function_key,
+            trace_each_turn=trace_each_turn,
             redact=redact,
         )
 
@@ -8038,6 +8120,7 @@ class BitfabFunction:
         *,
         retell_client: Any = None,
         mock_tools_on_replay: MockToolsOnReplay = False,
+        trace_each_turn: bool = False,
     ):
         """Get the experimental Retell.ai integration bound to this key.
 
@@ -8053,11 +8136,15 @@ class BitfabFunction:
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
                 failing the replay item.
+            trace_each_turn: ``True`` also records each turn of a call as a trace of
+                its own, which ``run_turn`` needs. ``False`` (the default)
+                records one trace for the call, with its turns as spans in it.
         """
         return self._client.get_retell_integration(
             self._trace_function_key,
             retell_client=retell_client,
             mock_tools_on_replay=mock_tools_on_replay,
+            trace_each_turn=trace_each_turn,
         )
 
     def get_browserbase_integration(
@@ -8065,6 +8152,7 @@ class BitfabFunction:
         *,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = False,
+        trace_each_step: bool = False,
         redact: Callable[..., str] | None = None,
         metadata: Any = None,
         should_record: Callable[[Any], bool] | None = None,
@@ -8083,6 +8171,7 @@ class BitfabFunction:
             self._trace_function_key,
             browserbase_client=browserbase_client,
             mock_steps_on_replay=mock_steps_on_replay,
+            trace_each_step=trace_each_step,
             redact=redact,
             metadata=metadata,
             should_record=should_record,

@@ -61,7 +61,7 @@ ATTEMPT_KIND_FIELDS = {AttemptKind.START: "start", AttemptKind.PROGRESS: "progre
 _GENERATOR, _TRAINER, _SCORER, _HARBOR, _ATTEMPT, _REREAD = (PartRole.GENERATOR, PartRole.TRAINER, PartRole.SCORER,
                                                              PartRole.HARBOR, PartRole.ATTEMPT, PartRole.REREAD)
 _TASK = ("task_key", "scenario")
-_CONTENT = ("group_key", "segment", "segment_count", "scheduled_step", "generated_by", "response",
+_CONTENT = ("group_key", "segment", "segment_count", "scheduled_step", "generated_by", "content", "response",
             "response_blob", "finish_reason", "prompt_tokens", "response_tokens", "timing", "engine_stats", "sampling",
             "tokens", "events", "evidence_ref")
 #: The turns: the generator's, else a Harbor trial's read from its folder after Harbor's secret scrub (T27), else a
@@ -186,6 +186,32 @@ def find_foreign_fields(role: PartRole, fields: dict) -> list[str]:
                   if value not in (None, [], {}) and role not in FIELD_OWNERS.get(name, (role,)))
 
 
+def _get_fields(value: Any) -> Mapping[str, Any]:
+    """A checked record or the unchecked fields of a dropped part."""
+    return value if isinstance(value, Mapping) else getattr(value, "__dict__", None) or {}
+
+
+def _has_output_files(content: Mapping, environment: Mapping, pending: list) -> bool:
+    """An explicit output list wins. Otherwise ignore attached inputs and targets when counting legacy files."""
+    if content.get("outputs") is not None:
+        return bool(content["outputs"])
+    files = environment.get("outputs") or []
+    ids = environment.get("artifact_ids") or []
+    if not content:
+        return bool(pending or files or ids)
+    claimed = {_get_fields(item).get("role") for name in ("inputs", "references")
+               for item in content.get(name) or [] if _get_fields(item).get("kind") == "file"}
+    if any(_get_fields(file).get("role") not in claimed for file in pending):
+        return True
+    sources = set()
+    for file in files:
+        link = _get_fields(file)
+        if link.get("role") not in claimed:
+            return True
+        sources.add(str(link.get("artifact_id")))
+    return any(str(file_id) not in sources for file_id in ids)
+
+
 class SamplePartIn(_SAMPLE_PART):
     """One part on the wire. The server derives the sample id from `key` and the batch's write epoch."""
 
@@ -248,7 +274,10 @@ class SamplePartIn(_SAMPLE_PART):
         sample. Attempt beats, scorer, harbor and reread parts never do."""
         has_drop = self.drop_reason is not None
         if self.role is PartRole.GENERATOR:
-            has_content = bool(self.response or self.response_blob or self.turns or self.turns_blob)
+            outputs = _get_fields(self.content).get("outputs")
+            has_content = bool(outputs) if outputs is not None else bool(
+                self.response or self.response_blob or self.turns or self.turns_blob
+            )
             has_grade = self.reward is not None or self.passed is not None
             return has_content or has_grade or self.error_reason is not None or has_drop or self.has_eval_results
         return self.role is PartRole.TRAINER and (self.consumed_step is not None or has_drop)
@@ -262,8 +291,6 @@ class SamplePartIn(_SAMPLE_PART):
         stays in flight. Reads unchecked fields too (a dropped part's, `model_construct`), as `is_final` does."""
         if self.split not in (SampleSplit.EVAL, SampleSplit.SFT):  # an unchecked part's junk split names neither
             return False
-        if self.metrics or self.extras or getattr(self, "files_to_link", None):
+        if self.metrics or self.extras:
             return True
-        environment = self.environment  # a model, or an unchecked part's map (anything else holds no files)
-        found = environment if isinstance(environment, Mapping) else getattr(environment, "__dict__", None) or {}
-        return bool(found.get("outputs") or found.get("artifact_ids"))
+        return _has_output_files(_get_fields(self.content), _get_fields(self.environment), self.files_to_link or [])

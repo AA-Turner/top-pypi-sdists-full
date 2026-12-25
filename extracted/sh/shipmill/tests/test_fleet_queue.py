@@ -1,11 +1,9 @@
 """github-ship-watch's maintainer queue (spec S-069): fleet.py queue, from a fake gh"""
 
 import datetime as dt
-import importlib.util
 import json
 import re
 import subprocess
-import sys
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -15,10 +13,8 @@ from typing import Any
 
 import pytest
 
-from shipmill.scripts import chains
-from shipmill.scripts import fleet as package_fleet
-
-from . import items, plans, questions, threads
+from . import chains_out, fleet_out, intake_out, items, plans, questions, threads, watch_out
+from .triage_out import answering
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "github-ship-watch" / "scripts"
 NOW = dt.datetime(2026, 11, 19, 12, 0, tzinfo=dt.timezone.utc)  # noqa: UP017 (runs under 3.10 too)
@@ -28,11 +24,11 @@ BOT = "shipmill-app[bot]"
 # each script a fleet read ran as a child, by its file's name, and the shipmill command it runs as
 # in a child since spec 148 (S-148-9): the package's own commands, no path to a script
 CHILDREN = {
-    "watch_state.py": package_fleet.WATCH_STATE,
-    "metrics.py": package_fleet.METRICS,
-    "triage_state.py": package_fleet.TRIAGE_STATE,
-    "intake_state.py": package_fleet.INTAKE_STATE,
-    "chains.py": package_fleet.CHAINS,
+    "watch_state.py": fleet_out.WATCH_STATE,
+    "metrics.py": fleet_out.METRICS,
+    "triage_state.py": fleet_out.TRIAGE_STATE,
+    "intake_state.py": fleet_out.INTAKE_STATE,
+    "chains.py": fleet_out.CHAINS,
 }
 
 
@@ -51,18 +47,9 @@ def runs(cmd: Sequence[str], name: str, *first: str) -> bool:
     return step == name and args[: len(first)] == list(first)
 
 
-def load_script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(f"queue_{name}", SCRIPTS / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture(scope="module")
 def fl() -> ModuleType:
-    return load_script("fleet")
+    return fleet_out
 
 
 def proc(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
@@ -124,6 +111,13 @@ def asked(number: int, title: str, at: str, **kw: Any) -> dict[str, Any]:
     return item(number, title, labels=["needs-decision"], comments=[question], **kw)
 
 
+ANSWERING = {
+    "watch_state.py": watch_out.answering,
+    "triage_state.py": answering,
+    "intake_state.py": intake_out.answering,
+}
+
+
 @dataclass
 class FakeGh:
     """Answers the clone, watch_state.py, triage_state.py, intake_state.py, gh api user, and gh
@@ -174,7 +168,8 @@ class FakeGh:
             step, (repo, *_) = child(cmd)
         failing = self.failing.get(repo)
         if failing is not None and failing[0] == step:
-            return proc(2 if step != "graphql" else 1, err=failing[1])
+            failed = proc(2 if step != "graphql" else 1, err=failing[1])
+            return ANSWERING.get(step, lambda ran: ran)(failed)
         if step == "clone":
             if repo not in self.undirected:
                 (Path(cmd[4]) / "docs").mkdir(parents=True)
@@ -184,7 +179,7 @@ class FakeGh:
                 (Path(cmd[4]) / ".github" / "shipmill.toml").write_text(self.configs[repo], encoding="utf-8")
             return proc(0)
         if step == "intake_state.py" and "--plans" in cmd and not (cwd and (cwd / "docs" / "product.md").is_file()):
-            return proc(2, err="error: shipmill product show failed with exit 2: docs/product.md:1: no such file")
+            return intake_out.answering(proc(2, err="docs/product.md: no such file"))
         scripted = {"watch_state.py": self.watch, "triage_state.py": self.triage, "intake_state.py": self.intake}
         if step in scripted:
             rows = scripted[step].get(repo, [])
@@ -192,7 +187,8 @@ class FakeGh:
                 # D-68: a relayed answer counts only when the --role flags name the maintainer
                 accepted = self.relayed.get(repo, set())
                 rows = [{**r, "state": "PLAN_ACCEPTED"} if r.get("number") in accepted else r for r in rows]
-            return proc(0, "".join(json.dumps(r) + "\n" for r in rows))
+            said = proc(0, "".join(json.dumps(r) + "\n" for r in rows))
+            return ANSWERING[step](said)
         if "pullRequests(" in fields["query"]:
             pulls = self.pulls.get(repo, [])
             start = int(fields.get("cursor", "0"))
@@ -657,6 +653,7 @@ def test_s069_8_json_is_one_object_in_the_tables_order(
         "title": "Old",
         "since": ago(hours=2),
         "waited_minutes": 120,
+        "holds": None,
     }
     assert found["errors"] == [
         {"repo": "o/s", "step": "gh repo clone", "error": "GraphQL: Could not resolve to a Repository"}
@@ -668,7 +665,16 @@ def test_s069_8_login_comes_from_the_flag_before_gh(
 ) -> None:
     fake = FakeGh()
     code, out = run_queue(fl, tmp_path, capsys, fake, "--json", "--login", "amy")
-    assert code == 0 and json.loads(out) == {"login": "amy", "items": [], "errors": []}
+    assert code == 0 and json.loads(out) == {
+        "ok": True,
+        "command": "script fleet queue",
+        "outcome": "clear",
+        "login": "amy",
+        "order": "age",
+        "items": [],
+        "errors": [],
+        "impact_error": None,
+    }
     assert ["gh", "api", "user", "--jq", ".login"] not in fake.calls
 
 
@@ -755,7 +761,9 @@ def test_s069_11_exit_0_on_an_empty_queue_and_1_with_a_row(
 
 
 @pytest.mark.parametrize("text", ["# nothing yet\n", '[[repos]]\nrepo = "o/r"\n\n[[repos]]\nrepo = "O/R"\n'])
-def test_s069_11_a_fleet_file_report_refuses_queue_refuses_alike(fl: ModuleType, tmp_path: Path, text: str) -> None:
+def test_s069_11_a_fleet_file_report_refuses_queue_refuses_alike(
+    fl: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
     path = tmp_path / "fleet.toml"
     path.write_text(text, encoding="utf-8")
     messages = []
@@ -764,8 +772,8 @@ def test_s069_11_a_fleet_file_report_refuses_queue_refuses_alike(fl: ModuleType,
         with pytest.raises(SystemExit) as refused:
             fl.main([command, "--fleet", str(path)], runner=fake, clock=lambda: NOW)
         assert refused.value.code == 2 and fake.calls == []
-        messages.append(str(refused.value))
-    assert messages[0] == messages[1]
+        messages.append(capsys.readouterr().err)
+    assert messages[0] == messages[1] and messages[0].startswith(f"error: {path}: ")
 
 
 def test_s069_12_queue_makes_only_reads_on_github(
@@ -802,7 +810,7 @@ def test_1409_both_state_scripts_carry_the_clones_roles(
     clone = next(c for c in fake.calls if c[:3] == ["gh", "repo", "clone"] and c[3] == "o/r")
     cli = [c for c in fake.calls if c[0] == "uvx"]
     assert len(cli) == 2  # one roles read per repo
-    assert cli[0] == [*fl.WS.shipmill_cli(), "--repo", clone[4], "roles", "--flags"]  # the pinned CLI, as the watch's
+    assert cli[0] == [*fl.shipmill_cli(), "--repo", clone[4], "roles", "--flags"]  # the pinned CLI, as the watch's
     assert fake.folders["roles", "o/r"] == Path(clone[4])  # in the clone, whose [agents.roles] it reads
 
     def script(name: str, repo: str) -> list[str]:
@@ -919,13 +927,14 @@ def test_1487_an_unowned_report_whose_label_came_off_is_no_row(fl: ModuleType) -
 def test_1487_in_a_component_triage_reads_with_the_clones_home(
     fl: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake = FakeGh(configs={"o/r": '[product]\nhome = "acme/product"\n'})
+    fake = FakeGh(configs={"o/r": watch_out.whole('[product]\nhome = "acme/product"\n')})
     run_queue(fl, tmp_path, capsys, fake, "--bot-login", BOT)
 
     def triage(repo: str) -> list[str]:
         return next(c for c in fake.calls if runs(c, "triage_state.py", repo))
 
-    assert triage("o/r")[-2:] == ["--home", "acme/product"]  # the coordinator's ROUTE_DUE takes its reports up
+    cmd = triage("o/r")
+    assert cmd[cmd.index("--home") + 1] == "acme/product"  # the coordinator's ROUTE_DUE takes its reports up
     assert "--home" not in triage("o/s")  # no [product] home: none
 
 
@@ -935,13 +944,15 @@ def test_1487_in_a_home_repo_triage_reads_with_the_repo_itself_as_home(
 ) -> None:
     # the home repo's config sets [product] repos, not home: its coordinator routes its own
     # reports (upstream_state.py's ROUTE_DUE), so none is the maintainer's UPSTREAM row
-    fake = FakeGh(configs={"o/r": '[product]\nrepos = ["o/s"]\n', "o/s": "[product]\nstandalone = true\n"})
+    home = watch_out.whole('[agents]\napp_id = 1\n\n[product]\nrepos = ["o/s"]\n')
+    fake = FakeGh(configs={"o/r": home, "o/s": watch_out.whole("[product]\nstandalone = true\n")})
     run_queue(fl, tmp_path, capsys, fake, "--bot-login", BOT)
 
     def triage(repo: str) -> list[str]:
         return next(c for c in fake.calls if runs(c, "triage_state.py", repo))
 
-    assert triage("o/r")[-2:] == ["--home", "o/r"]
+    cmd = triage("o/r")
+    assert cmd[cmd.index("--home") + 1] == "o/r"
     assert "--home" not in triage("o/s")  # a repo that stands alone: no coordinator
 
 
@@ -990,12 +1001,12 @@ def garbled_fake(step: str, text: str) -> Garbled:
 @pytest.mark.parametrize(
     ("step", "text", "error"),
     [
-        ("watch_state.py", "not json", "watch_state.py: error: watch_state.py for o/s printed 'not json', not JSON"),
-        ("triage_state.py", "not json", "triage_state.py: error: triage_state.py for o/s printed 'not json', not JSON"),
+        ("watch_state.py", "not json", "watch_state.py: error: it printed 'not json', not its result"),
+        ("triage_state.py", "not json", "triage_state.py: it printed no result"),
         (
             "intake_state.py",
             "[1]\n",
-            "intake_state.py: error: intake_state.py for o/s printed '[1]', not a JSON object",
+            "intake_state.py: it printed no result",
         ),
         ("roles", "maintainer=amy\n", "shipmill roles --flags: error: shipmill roles --flags for o/s printed"),
         ("graphql", "not json", "gh api graphql: error: gh api graphql for o/s printed 'not json', not JSON"),
@@ -1038,7 +1049,9 @@ def test_3446_a_time_a_repos_check_prints_that_fleet_cant_read_is_its_repo_error
 ) -> None:
     path = tmp_path / "fleet.toml"
     path.write_text(THREE, encoding="utf-8")
-    fake = garbled_fake(step, json.dumps(line) + "\n")
+    text = json.dumps(line) + "\n"
+    printed = answering if step == "triage_state.py" else intake_out.answering
+    fake = garbled_fake(step, printed(proc(0, text)).stdout)
     code = fl.main(["queue", "--fleet", str(path), "--bot-login", BOT], runner=fake, clock=lambda: NOW)
     lines = capsys.readouterr().out.splitlines()
     assert code == 2
@@ -1053,7 +1066,7 @@ def test_3446_a_repo_whose_check_prints_what_fleet_cant_read_is_its_repo_error_i
     path.write_text(THREE, encoding="utf-8")
     fake = garbled_fake("watch_state.py", "not json")
     code = fl.main(["overview", "--fleet", str(path), "--bot-login", BOT], runner=fake, clock=lambda: NOW)
-    unread = "error: watch_state.py for o/s printed 'not json', not JSON"
+    unread = "error: it printed 'not json', not its result"
     assert code == 2  # report and queue each would exit 2
     assert capsys.readouterr().out.splitlines() == [
         "o/r NEEDS_DECISION o/r              #1",
@@ -1069,18 +1082,21 @@ def test_3446_a_repo_whose_check_prints_what_fleet_cant_read_is_its_repo_error_i
     assert found["queue"]["errors"] == [{"repo": "o/s", "step": "watch_state.py", "error": unread}]
     assert found["report"]["repos"][1] == {
         "repo": "o/s",
-        "rows": [{"state": "REPO_ERROR", "subject": "watch_state.py", "detail": unread}],
+        "rows": [{"state": "REPO_ERROR", "subject": "watch_state.py", "detail": unread, "action": False}],
+        "metrics": None,
     }
 
 
-def test_3446_a_bad_login_still_stops_the_whole_run(fl: ModuleType, tmp_path: Path) -> None:
+def test_3446_a_bad_login_still_stops_the_whole_run(
+    fl: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = tmp_path / "fleet.toml"
     path.write_text(THREE, encoding="utf-8")
     fake = garbled_fake("watch_state.py", "not json")
     with pytest.raises(SystemExit) as refused:
         fl.main(["queue", "--fleet", str(path), "--login", "not a login"], runner=fake, clock=lambda: NOW)
-    assert refused.value.code == 2 and str(refused.value) == "error: 'not a login' is not a GitHub login"
-    assert not isinstance(refused.value, fl.Unreadable)
+    assert refused.value.code == 2 and fake.calls == []
+    assert capsys.readouterr().err == "error: 'not a login' is not a GitHub login\n"
 
 
 def test_a_bot_login_that_isnt_a_login_is_refused(fl: ModuleType, tmp_path: Path) -> None:
@@ -1128,7 +1144,8 @@ def test_1479_overview_prints_the_reports_rows_and_the_queues_items_as_the_two_c
     report = json.loads(capsys.readouterr().out)
     _, queue = run_queue(fl, tmp_path, capsys, overview_fake(), "--json", "--bot-login", BOT)
     code, both = run_overview(fl, tmp_path, capsys, overview_fake(), "--json")
-    assert json.loads(both) == {"report": report, "queue": json.loads(queue)}
+    found = json.loads(both)
+    assert (found["report"], found["queue"]) == (report, json.loads(queue))  # each its own command's object
     assert code == 1
     assert [i["number"] for i in json.loads(queue)["items"]] == [7, 2, 1]  # oldest first across repos
     assert [r["repo"] for r in report["repos"]] == ["o/r", "o/s"]
@@ -1177,7 +1194,7 @@ def test_1479_a_repo_whose_read_fails_gets_its_error_rows_and_the_others_print(
 
 @dataclass
 class Gated(FakeGh):
-    """o/r's clone waits until o/s's last read has ended: o/s is read first, yet o/r prints first"""
+    """o/r's clone waits until o/s's watch has ended: o/s is read first, yet o/r prints first"""
 
     later: threading.Event = field(default_factory=threading.Event)
 
@@ -1186,8 +1203,8 @@ class Gated(FakeGh):
         if cmd[:4] == ["gh", "repo", "clone", "o/r"]:
             assert self.later.wait(10), "o/s was never read while o/r waited: the repos aren't read concurrently"
         found = super().__call__(cmd, cwd)
-        if cmd[:3] == ["gh", "api", "graphql"] and "name=s" in cmd and "pullRequests(" in cmd[4]:
-            self.later.set()  # o/s's open pull requests: its last read
+        if runs(cmd, "watch_state.py", "o/s"):
+            self.later.set()  # the report's last read of o/s
         return found
 
 
@@ -1286,7 +1303,7 @@ def test_s086_13_json_gains_holds_and_order(fl: ModuleType, tmp_path: Path, caps
     code, out = run_queue(fl, tmp_path, capsys, fake, "--bot-login", BOT, "--order", "impact", "--json")
     assert code == 1
     found = json.loads(out)
-    assert found["order"] == "impact" and "impact_error" not in found
+    assert found["order"] == "impact" and found["impact_error"] is None
     assert [(i["repo"], i["number"], i["holds"]) for i in found["items"]] == [
         ("o/s", 9, 3),
         ("o/r", 2, 1),
@@ -1311,7 +1328,7 @@ def test_s086_13_without_order_impact_the_queue_and_its_commands_are_spec_069s(
     assert [c[:3] for c in fake.calls] == [c[:3] for c in plain.calls]
     if as_json:
         found = json.loads(expected[1])
-        assert set(found) == {"login", "items", "errors"} and all("holds" not in i for i in found["items"])
+        assert found["order"] == "age" and all(i["holds"] is None for i in found["items"])
     else:
         assert "holds" not in expected[1]
 
@@ -1332,7 +1349,7 @@ def test_s086_13_a_failed_walk_prints_impact_error_keeps_the_oldest_first_and_ex
     found = json.loads(out)
     assert code == 2 and found["order"] == "age"
     assert found["impact_error"] == "error: reading the open issues of o/s: HTTP 502"
-    assert [i["number"] for i in found["items"]] == [1, 2, 9] and all("holds" not in i for i in found["items"])
+    assert [i["number"] for i in found["items"]] == [1, 2, 9] and all(i["holds"] is None for i in found["items"])
 
 
 @pytest.mark.parametrize(
@@ -1371,7 +1388,7 @@ def test_s086_13_the_walk_runs_when_a_repo_failed_and_keeps_its_repo_error(
 
 def test_s086_13_chains_py_takes_the_walk_the_queue_runs(fl: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
     """The arguments impact_command gives are chains.py impact's own: run over a fleet with no
-    open issue, it reads each repo's open issues and prints {"rows": []}"""
+    open issue, it reads each repo's open issues and prints no row"""
     asked_for: list[dict[str, Any]] = []
 
     def run(query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -1382,8 +1399,8 @@ def test_s086_13_chains_py_takes_the_walk_the_queue_runs(fl: ModuleType, capsys:
     cmd = fl.impact_command([fl.Entry("o/r", None), fl.Entry("o/s", None)], BOT)
     step, words = child(cmd)
     assert step == "chains.py"
-    assert chains.main(words, run=run, now=NOW) == 0
-    assert json.loads(capsys.readouterr().out) == {"rows": []}
+    assert chains_out.main(words, run=run, now=NOW) == 0
+    assert json.loads(capsys.readouterr().out)["rows"] == []
     assert [(v["owner"], v["name"]) for v in asked_for] == [("o", "r"), ("o", "s")]
     assert fl.impact_counts(json.dumps({"rows": [impact_row("O/R#2", 4)]})) == {("o/r", 2): 4}
 
@@ -1395,5 +1412,5 @@ def test_s086_14_the_skills_document_order_impact_and_the_chain_views() -> None:
     assert fleet is not None
     assert "--order impact" in fleet.group(1) and "IMPACT_ERROR" in fleet.group(1)
     chains = (SCRIPTS.parents[1] / "github-issue-triage" / "references" / "chains.md").read_text(encoding="utf-8")
-    for view in ("chains.py impact", "chains.py stalled", "chains.py path"):
+    for view in ("script chains impact", "script chains stalled", "script chains path"):
         assert view in chains, view

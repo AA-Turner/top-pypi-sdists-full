@@ -33,6 +33,7 @@ from bitfab.browserbase_recorded_browser import Answers, RecordedBrowser
 from bitfab.browserbase_recorder import BrowserRecorder, StepRecord, StepStart
 from bitfab.browserbase_replay import ReplayBrowser
 from bitfab.browserbase_sandbox import (
+    SPAN_PREFIX,
     calling_browserbase,
     captured_step,
     owner_of,
@@ -52,6 +53,7 @@ from bitfab.browserbase_web_data import (
 from bitfab.client import (
     CurrentSpan,
     _active_span_context,
+    _active_trace_function_key,
     _trace_root_span_context,
     get_current_span,
     get_current_trace,
@@ -61,6 +63,7 @@ from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
 )
+from bitfab.mock_matching import MATCHER
 from bitfab.redact_text import (
     RedactedError,
     never_raising_redact,
@@ -1208,6 +1211,7 @@ class BitfabBrowserbaseIntegration:
         trace_function_key: str,
         browserbase_client: Any = None,
         mock_steps_on_replay: bool = False,
+        trace_each_step: bool = False,
         redact: Callable[..., str] | None = None,
         metadata: StepMetadata | None = None,
         should_record: Callable[[BrowserbaseStepContext], bool] | None = None,
@@ -1232,6 +1236,7 @@ class BitfabBrowserbaseIntegration:
         self._trace_function_key = trace_function_key
         self._browserbase_client = browserbase_client
         self._mock_steps_on_replay = mock_steps_on_replay
+        self._trace_each_step = trace_each_step
         self._browsers: weakref.WeakValueDictionary[str, _Browser] = (
             weakref.WeakValueDictionary()
         )
@@ -1682,6 +1687,14 @@ class BitfabBrowserbaseIntegration:
         )
         entry.__name__ = "run_step"
         entry._bitfab_trace_function_key = key  # type: ignore[attr-defined]
+        if not self._trace_each_step:
+            entry._bitfab_nothing_to_replay = (  # type: ignore[attr-defined]
+                "A Browserbase step that ran inside another trace is recorded in "
+                "that trace and cannot be replayed on its own. Pass "
+                f'get_browserbase_integration("{key}", trace_each_step=True) and record '
+                "again to give each step a trace of its own, or replay the trace "
+                "the step ran in."
+            )
         return entry
 
     def _browserbase(self) -> Any:
@@ -1718,7 +1731,38 @@ class BitfabBrowserbaseIntegration:
             finalize=lambda result: self._recorded_result(result, run.context),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
+            own_trace=self._trace_each_step,
         )
+
+    def _sandbox_span(
+        self, step: str
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        name = f"{SPAN_PREFIX}{step}"
+        return self._client._integration_span(
+            name,
+            name=name,
+            type="function",
+            mock_on_replay=True,
+            instrumentation=INSTRUMENTATION,
+            keeps_own_key=True,
+        )
+
+    def _only_sandbox_recorded(self, step: str) -> bool:
+        context = _replay_context.get()
+        if context is None or not self._steps_are_mocked():
+            return False
+        name = f"{SPAN_PREFIX}{step}"
+
+        def was_recorded(trace_function_key: str | None) -> bool:
+            key = MATCHER.key_for(
+                context,
+                trace_function_key=trace_function_key or "",
+                span_name=name,
+                variant_chain=self._client._current_variant_chain(),
+            )
+            return f"{key}:0" in (context.get("mock_tree") or {})
+
+        return was_recorded(name) and not was_recorded(_active_trace_function_key())
 
     def _recorded_result(self, result: Any, context: BrowserbaseStepContext) -> Any:
         return redacted_value(
@@ -1792,9 +1836,13 @@ class BitfabBrowserbaseIntegration:
                 self._mark_skipped(run)
 
         try:
-            return await self._span(step, run)(browser_step)(
-                step, self._recorded_arguments(arguments, called_from)
-            )
+            if calling_browserbase.get() and not self._trace_each_step:
+                return await browser_step(step, arguments)
+            given = self._recorded_arguments(arguments, called_from)
+            if self._only_sandbox_recorded(step):
+                answered = await self._sandbox_span(step)(browser_step)(step, given)
+                return answered["result"]
+            return await self._span(step, run)(browser_step)(step, given)
         except RedactedError as stand_in:
             original = stand_in.original
         raise original
@@ -1941,17 +1989,19 @@ class BitfabBrowserbaseIntegration:
 
     def _label_step(self, browser: _Browser, step: str, is_root: bool) -> None:
         session_id = browser.session_id
-        if not is_root or session_id is None or _replay_context.get() is not None:
+        if session_id is None or _replay_context.get() is not None:
+            return
+        metadata = {
+            "browserbase.session_id": session_id,
+            "browserbase.session_url": f"https://browserbase.com/sessions/{session_id}",
+        }
+        if not is_root:
+            get_current_span().set_metadata(metadata)
             return
         trace = get_current_trace()
         trace.set_session_id(session_id)
         trace.set_name(f"Browserbase session {session_id}, {step}")
-        trace.set_metadata(
-            {
-                "browserbase.session_id": session_id,
-                "browserbase.session_url": f"https://browserbase.com/sessions/{session_id}",
-            }
-        )
+        trace.set_metadata(metadata)
 
     def _stamp_metadata(self, run: _StepRun, is_root: bool) -> None:
         given = self._metadata

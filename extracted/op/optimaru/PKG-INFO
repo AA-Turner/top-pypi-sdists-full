@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optimaru
-Version: 0.21.0
+Version: 0.22.0
 Summary: Metaheuristic optimization engine for routing, scheduling, timetabling and allocation — 24 ready-to-use models.
 Author: optimaru
 License-Expression: Apache-2.0
@@ -210,9 +210,10 @@ print(solution.lists, solution.score)
 ```
 
 A model can carry scenarios, and a constraint with a risk measure (`om.expected()`,
-`om.quantile(a)`, `om.cvar(a)`, `om.worst_case()`) is scored over them. Python constraints are
-slower than the use cases' C++ ones, and a model solves single-start on your machine, never on
-the API. The [guide](https://github.com/optimaru/optimaru/blob/main/docs/modeling.md) has the
+`om.quantile(a)`, `om.cvar(a)`, `om.worst_case()`) is scored over them. With a C++ compiler on
+the machine, `solve` compiles the Python functions (14 to 27 times as many steps per second) and
+checks each copy against its function; one that cannot be translated runs in Python, or in C++ that
+you write for it. A model solves on your machine, never on the API. The [guide](https://github.com/optimaru/optimaru/blob/main/docs/modeling.md) has the
 details.
 
 ## Where could this go, and what does each part cost?
@@ -312,6 +313,22 @@ Construction heuristics that a plugin registers for a use case are tried across 
 starts with `config.construction.portfolio = "rotate"` (start *i* uses construction *i mod n*)
 or `"best"` (every start keeps the best); the default, `"off"`, leaves the solve as it is
 ([extending guide](https://github.com/optimaru/optimaru/blob/main/docs/extending.md#constructions-of-your-own)).
+
+## Moves of your own
+
+A search step that makes sense in your problem alone can be written in C++, in one file, and loaded
+into the installed package. It runs inside the solver, with no Python in the loop:
+
+```python
+from optimaru import knapsack, moves
+
+config = knapsack.SolverConfig()
+config.custom_moves.libraries = [moves.build("my_moves.cpp")]
+solution = knapsack.solve(problem, config=config)
+```
+
+It needs a C++17 compiler, on Linux or macOS. The
+[guide](https://github.com/optimaru/optimaru/blob/main/docs/move-libraries.md) has two moves to start from.
 
 ## Links
 

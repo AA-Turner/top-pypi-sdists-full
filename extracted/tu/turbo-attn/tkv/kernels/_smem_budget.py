@@ -28,10 +28,48 @@ SMEM_OPTIN_BY_ARCH: dict[str, int] = {
 SMEM_OPTIN_DEFINE = "TKV_SMEM_OPTIN"
 
 
+@functools.lru_cache(maxsize=16)
+def device_smem_optin(device_index: int | None = None) -> int | None:
+    """Query the active CUDA device's opt-in shared memory per block, or None if unavailable."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None
+        dev = torch.cuda.current_device() if device_index is None else int(device_index)
+        props = torch.cuda.get_device_properties(dev)
+        val = getattr(props, "shared_memory_per_block_optin", None)
+        if val is not None and int(val) > 0:
+            return int(val)
+    except Exception:  # noqa: BLE001 -- no CUDA driver / runtime
+        return None
+    return None
+
+
+def _active_device_smem_for_arch(arch: str) -> int | None:
+    """Return the live CUDA device's opt-in SMEM if its SM matches ``arch``, else None."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None
+        dev = torch.cuda.current_device()
+        props = torch.cuda.get_device_properties(dev)
+        if f"{props.major}{props.minor}" == str(arch):
+            return device_smem_optin(dev)
+    except Exception:  # noqa: BLE001 -- no CUDA driver / runtime
+        return None
+    return None
+
+
 def smem_optin_for_archs(archs: list[str] | tuple[str, ...]) -> int:
     "Return the shared-memory limit for a set of build architectures."
     if not archs:
         return SMEM_OPTIN_DEFAULT
+    if len(archs) == 1:
+        live = _active_device_smem_for_arch(str(archs[0]))
+        if live is not None:
+            return live
     return min(SMEM_OPTIN_BY_ARCH.get(str(a), SMEM_OPTIN_DEFAULT) for a in archs)
 
 

@@ -1,11 +1,11 @@
-import sys
 from itertools import product
 
 import numpy as np
 import psutil
 import pytest
 from scipy import sparse
-from sparse_dot_topn import _has_openmp_support, api, awesome_cossim_topn, sp_matmul, sp_matmul_topn, zip_sp_matmul_topn
+from sparse_dot_topn import _has_openmp_support, api, sp_matmul, sp_matmul_topn, unchecked, zip_sp_matmul_topn
+from sparse_dot_topn.lib import _sparse_dot_topn_core as _core
 
 from ._resources import _assert_array_equal, _assert_smat_equal, _get_topn_elements
 
@@ -25,11 +25,33 @@ def test_sp_matmul_nthreads(rng, dtype):
     B = sparse.random(10, 100, density=0.5, format="csr", dtype=dtype, random_state=rng)
     C_ref = A.dot(B)
     if not _has_openmp_support:
-        with pytest.warns(UserWarning):
+        with pytest.warns(UserWarning, match="compiled without parallelisation"):
             C = sp_matmul(A, B, n_threads=2)
     else:
         C = sp_matmul(A, B, n_threads=2)
     _assert_smat_equal(C, C_ref)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
+@pytest.mark.parametrize("n_threads", [1, 2] if _has_openmp_support else [1])
+@pytest.mark.parametrize("func", [sp_matmul, sp_matmul_topn])
+def test_sp_matmul_cancelled_sums(dtype, n_threads, func):
+    # Row 0 disappears and row 1 loses one entry. Row 2 moves two slots
+    # to the left, so its source and destination overlap.
+    cases = [
+        ([[1, -1, 0], [1, -1, 1], [1, 1, 1]], [[1, 0, 0, 0], [1, 0, 0, 0], [0, 5, 6, 7]], [0, 0, 3, 7]),
+        ([[1, -1]], [[1, 2], [1, 2]], [0, 0]),
+    ]
+    for a_vals, b_vals, expected_indptr in cases:
+        A = sparse.csr_matrix(a_vals, dtype=dtype)
+        B = sparse.csr_matrix(b_vals, dtype=dtype)
+        # An unsorted full-width request without a threshold delegates to sp_matmul.
+        kwargs = {"top_n": B.shape[1]} if func is sp_matmul_topn else {}
+        C = func(A, B, n_threads=n_threads, **kwargs)
+        np.testing.assert_array_equal(C.indptr, expected_indptr)
+        _assert_array_equal(C.toarray(), A.dot(B).toarray())
+        assert C.nnz == expected_indptr[-1]
+        assert not np.any(C.data == 0)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
@@ -59,7 +81,7 @@ def test_sp_matmul_topn_nthreads(rng, dtype):
     B = sparse.random(10, 100, density=0.5, format="csr", dtype=dtype, random_state=rng)
     C_ref = A.dot(B)
     if not _has_openmp_support:
-        with pytest.warns(UserWarning):
+        with pytest.warns(UserWarning, match="compiled without parallelisation"):
             C = sp_matmul_topn(A, B, top_n=B.shape[1], n_threads=2)
     else:
         C = sp_matmul_topn(A, B, top_n=B.shape[1], n_threads=2)
@@ -104,6 +126,20 @@ def test_sp_matmul_topn_threshold(rng, dtype):
     C_ref = A.dot(B)
     assert C.data.min() > threshold
     assert C.data.size < C_ref.data.size
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
+@pytest.mark.parametrize(
+    ("threshold", "expected_columns", "expected_values"), [(0.75, [3, 2], [2, 1]), (-1.25, [3, 2, 1], [2, 1, -1])]
+)
+def test_sp_matmul_topn_fractional_threshold_with_integer_data(dtype, threshold, expected_columns, expected_values):
+    A = sparse.csr_matrix([[1]], dtype=dtype)
+    B = sparse.csr_matrix([[-2, -1, 1, 2]], dtype=dtype)
+
+    C = sp_matmul_topn(A, B, top_n=3, threshold=threshold, sort=True)
+
+    np.testing.assert_array_equal(C.indices, expected_columns)
+    np.testing.assert_array_equal(C.data, expected_values)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
@@ -213,7 +249,6 @@ def test_zip_sp_matmul_topn(rng, dtype):
     _assert_array_equal(C_zip.indices, C_ref.indices)
 
 
-@pytest.mark.skipif(sys.version_info < (3, 9), reason="not all dtypes supported in scipy vstack for python 3.8")
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
 def test_stack_zip_sp_matmul_topn(rng, dtype):
     # matching 1000 names against 600 gt-names,
@@ -249,6 +284,58 @@ def test_zip_sp_matmul_topn_empty():
         zip_sp_matmul_topn(top_n=10, C_mats=[])
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize("threshold", [None, 0])
+def test_sp_matmul_topn_zero(rng, dtype, sort, threshold):
+    A = (10 * sparse.random(20, 50, density=0.5, format="csr", random_state=rng)).astype(dtype)
+    B = (10 * sparse.random(50, 30, density=0.5, format="csr", random_state=rng)).astype(dtype)
+    C = sp_matmul_topn(A, B, top_n=0, sort=sort, threshold=threshold)
+    assert C.shape == (20, 30)
+    assert C.dtype == dtype
+    assert C.nnz == 0
+
+    C_zip = zip_sp_matmul_topn(top_n=0, C_mats=[A, A])
+    assert C_zip.shape == (20, 100)
+    assert C_zip.dtype == dtype
+    assert C_zip.nnz == 0
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
+@pytest.mark.parametrize("sort", [True, False])
+def test_extension_topn_zero(rng, dtype, sort):
+    A = (10 * sparse.random(20, 50, density=0.5, format="csr", random_state=rng)).astype(dtype)
+    B = (10 * sparse.random(50, 30, density=0.5, format="csr", random_state=rng)).astype(dtype)
+    C = unchecked.sp_matmul_topn(A, B, top_n=0, sort=sort, threshold=0, density=1.0)
+    assert C.shape == (20, 30)
+    assert C.nnz == 0
+
+    if _has_openmp_support:
+        C_mt = unchecked.sp_matmul_topn_mt(A, B, top_n=0, sort=sort, threshold=0, n_threads=2)
+        assert C_mt.shape == (20, 30)
+        assert C_mt.nnz == 0
+
+    data, indices, indptr = _core.zip_sp_matmul_topn(
+        top_n=0,
+        Z_max_nnz=0,
+        nrows=20,
+        B_ncols=np.array([50, 50], A.indices.dtype),
+        data=[A.data, A.data],
+        indptr=[A.indptr, A.indptr],
+        indices=[A.indices, A.indices],
+    )
+    assert len(data) == len(indices) == 0
+    assert np.all(indptr == 0)
+
+
+def test_topn_negative_raises(rng):
+    A = sparse.random(20, 20, density=0.5, format="csr", random_state=rng)
+    with pytest.raises(ValueError, match="non-negative"):
+        sp_matmul_topn(A, A, top_n=-1)
+    with pytest.raises(ValueError, match="non-negative"):
+        zip_sp_matmul_topn(top_n=-1, C_mats=[A, A])
+
+
 def test_zip_sp_matmul_topn_mixed_index_dtypes(rng):
     A = sparse.random(20, 50, density=0.2, format="csr", random_state=rng)
     B = sparse.random(30, 50, density=0.2, format="csr", random_state=rng)
@@ -268,12 +355,6 @@ def test_default_n_threads(monkeypatch, physical, logical, expected):
     counts = {False: physical, True: logical}
     monkeypatch.setattr(psutil, "cpu_count", lambda logical=True: counts[logical])
     assert api._default_n_threads() == expected
-
-
-def test_awesome_cossim_topn_test_nnz_max_raises(rng):
-    A = sparse.random(10, 10, density=0.5, format="csr", random_state=rng)
-    with pytest.raises(TypeError, match="awesome_cossim_topn"):
-        awesome_cossim_topn(A, A, ntop=5, test_nnz_max=10)
 
 
 def _mixed_sign_random(rng, m, n, density, dtype):
@@ -368,3 +449,35 @@ def test_int_float_mix_raises(rng, func):
     kwargs = {"top_n": 5} if func is sp_matmul_topn else {}
     with pytest.raises(TypeError):
         func(A, B, **kwargs)
+
+
+def test_zip_sp_matmul_topn_large_nrows_top_n():
+    # nrows * top_n does not fit in a 32 bit integer, the number of elements does
+    nrows, top_n = 2**20, 2**11
+    C_i = sparse.csr_matrix(([1.0], ([nrows - 1], [top_n - 1])), shape=(nrows, top_n))
+    C = zip_sp_matmul_topn(top_n=top_n, C_mats=[C_i, C_i])
+    assert C.nnz == 2
+    _assert_array_equal(C[nrows - 1].toarray(), sparse.hstack([C_i, C_i]).tocsr()[nrows - 1].toarray())
+
+
+def test_zip_sp_matmul_topn_many_columns():
+    # the last column index of the result does not fit in a 32 bit integer
+    ncols = 2**31 - 1
+    C_i = sparse.csr_matrix(([1.0], [ncols - 1], [0, 1]), shape=(1, ncols))
+    C = zip_sp_matmul_topn(top_n=2, C_mats=[C_i, C_i])
+    assert C.shape == (1, 2 * ncols)
+    _assert_array_equal(np.sort(C.indices), [ncols - 1, 2 * ncols - 1])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.int64])
+def test_sp_matmul_topn_sizing_early_stop(dtype):
+    # The first list fills the reservation. The next cancels the leading
+    # value and introduces a new maximum. Later rows touch 4, 2 and 0 columns.
+    A = sparse.csr_matrix([[1, 1], [1, 0], [0, 1], [0, 0]], dtype=dtype)
+    B = sparse.csr_matrix([[5, 4, 3, 2, 0], [-5, 0, 0, 0, 100]], dtype=dtype)
+
+    C = sp_matmul_topn(A, B, top_n=3, threshold=None, sort=True, n_threads=1)
+
+    expected = np.array([[0, 4, 3, 0, 100], [5, 4, 3, 0, 0], [-5, 0, 0, 0, 100], [0, 0, 0, 0, 0]], dtype=dtype)
+    _assert_array_equal(C.toarray(), expected)
+    _assert_array_equal(C.indptr, [0, 3, 6, 8, 8])

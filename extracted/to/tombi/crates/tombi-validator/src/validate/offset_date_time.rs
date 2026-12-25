@@ -25,13 +25,19 @@ impl Validate for OffsetDateTime {
         schema_context: &'a tombi_schema_store::SchemaContext,
     ) -> BoxFuture<'b, Result<crate::Valid, crate::Invalid>> {
         async move {
-            let (lint_rules, lint_rules_diagnostics) =
+            let (lint_rules, mut lint_rules_diagnostics) =
                 get_tombi_key_table_value_rules_and_diagnostics::<
                     OffsetDateTimeCommonFormatRules,
                     OffsetDateTimeCommonLintRules,
                 >(self.comment_directives(), accessors)
                 .await;
 
+            crate::validate::handle_unused_type_mismatch_noqa(
+                &mut lint_rules_diagnostics,
+                current_schema,
+                self.comment_directives(),
+                lint_rules.as_ref().map(|rules| &rules.common),
+            );
             let result = if let Some(current_schema) = current_schema {
                 match current_schema.schema_view.as_ref() {
                     SchemaView::OffsetDateTime(offset_date_time_schema) => {

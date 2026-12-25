@@ -1,7 +1,7 @@
-"""Compatibility layer for Office 365 and Exchange Server iCalendar files.
+"""Compatibility layer for non-conforming iCalendar files.
 
-This module provides a context manager that can allow invalid calendar files
-to be parsed.
+This module provides a context manager that relaxes strict RFC 5545 validation
+for known broken calendar generators.
 """
 
 import contextlib
@@ -9,29 +9,20 @@ from collections.abc import Generator
 import logging
 import re
 
-from . import (
-    date_compat,
-    dtstart_dtend_compat,
-    dtstart_until_compat,
-    duration_compat,
-    duration_dtend_compat,
-    same_day_dtend_compat,
-    timezone_compat,
-)
+from ical.parse_context import CompatOptions, with_compat_options
 
 
 _LOGGER = logging.getLogger(__name__)
 
 # Capture group that extracts the PRODID from the ics content.
-_PRODID_RE = r"PRODID:(?P<prodid>[^\r\n]+)"
+_PRODID_RE = re.compile(r"PRODID:(?P<prodid>[^\r\n]+)")
 
 _EXCHANGE_PRODID = "Microsoft Exchange Server"
-_GOOGLE_PRODID = "Google Inc//Google Calendar"
 
 
 def _get_prodid(ics: str) -> str | None:
     """Extract the PRODID from the iCalendar content."""
-    match = re.search(_PRODID_RE, ics)
+    match = _PRODID_RE.search(ics)
     if match:
         _LOGGER.debug("Extracted PRODID: %s", match)
         return match.group("prodid")
@@ -41,31 +32,24 @@ def _get_prodid(ics: str) -> str | None:
 @contextlib.contextmanager
 def enable_compat_mode(ics: str) -> Generator[str]:
     """Enable compatibility mode to fix known broken calendar content."""
-    # Always enable same-day DTEND, invalid dates, and duration compatibility for all calendars
-    # This is a common issue across many calendar providers
-    with (
-        same_day_dtend_compat.enable_same_day_dtend_compat(),
-        date_compat.enable_allow_invalid_dates(),
-        duration_compat.enable_duration_compat(),
-        duration_dtend_compat.enable_duration_dtend_compat(),
-        dtstart_dtend_compat.enable_dtstart_dtend_compat(),
-    ):
-        # Check if the PRODID is from Microsoft Exchange Server
-        prodid = _get_prodid(ics)
+    prodid = _get_prodid(ics)
+    is_exchange = bool(prodid and _EXCHANGE_PRODID in prodid)
+    if is_exchange:
+        _LOGGER.debug("Enabling compatibility mode for Microsoft Exchange Server")
 
-        if prodid and _EXCHANGE_PRODID in prodid:
-            _LOGGER.debug("Enabling compatibility mode for Microsoft Exchange Server")
-            # Enable compatibility mode for Microsoft Exchange Server
-            with (
-                timezone_compat.enable_allow_invalid_timezones(),
-                timezone_compat.enable_extended_timezones(),
-            ):
-                yield ics
-        elif prodid and _GOOGLE_PRODID in prodid:
-            _LOGGER.debug("Enabling compatibility mode for Google Calendar")
-            # Google Calendar historically generates RRULE UNTIL as DATE when
-            # DTSTART is DATE-TIME, violating RFC 5545 section 3.3.10.
-            with dtstart_until_compat.enable_dtstart_until_compat():
-                yield ics
-        else:
-            yield ics
+    # Always enable broadly safe fixups for all calendars, plus Exchange-only flags.
+    options = CompatOptions(
+        same_day_dtend=True,
+        inverted_dtend=True,
+        allow_invalid_dates=True,
+        allow_missing_alarm_description=True,
+        duration=True,
+        duration_dtend=True,
+        dtstart_dtend=True,
+        floating_dtstart_until=True,
+        extended_timezones=True,
+        allow_invalid_timezones=True if is_exchange else None,
+        exchange_midnight_recurrence_id=True if is_exchange else None,
+    )
+    with with_compat_options(options):
+        yield ics

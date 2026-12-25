@@ -10,7 +10,7 @@ module-name = "levanter"
 
 [project]
 name = "marin-levanter"
-version = "0.2.539.dev51522587267"
+version = "0.2.550.dev51778945242"
 description = "Scalable Training for Foundation Models with Named Tensors and JAX"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -36,14 +36,14 @@ classifiers = [
 dependencies = [
     "aqtp>=0.8.2",
     "marin-finelog",
-    "marin-finestore==0.2.539.dev51522587267",
-    "marin-haliax==0.2.539.dev51522587267",
-    "marin-iris==0.2.539.dev51522587267",
+    "marin-finestore==0.2.550.dev51778945242",
+    "marin-haliax==0.2.550.dev51778945242",
+    "marin-iris==0.2.550.dev51778945242",
     "equinox>=0.11.7,!=0.12.0",
     "jax>=0.9.2,<0.13",
-    "marin-fray==0.2.539.dev51522587267",
-    "marin-rigging==0.2.539.dev51522587267",
-    "marin-zephyr==0.2.539.dev51522587267",
+    "marin-fray==0.2.550.dev51778945242",
+    "marin-rigging==0.2.550.dev51778945242",
+    "marin-zephyr==0.2.550.dev51778945242",
     "einops",
     "jaxtyping>=0.2.34",
     "tokenizers>=0.15.2",

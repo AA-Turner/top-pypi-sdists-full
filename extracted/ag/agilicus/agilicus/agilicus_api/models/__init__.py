@@ -1015,6 +1015,8 @@ from agilicus_api.model.user_status_enum import UserStatusEnum
 from agilicus_api.model.user_summary import UserSummary
 from agilicus_api.model.vnc_connection_info import VNCConnectionInfo
 from agilicus_api.model.vnc_password_authentication import VNCPasswordAuthentication
+from agilicus_api.model.vnc_security_config import VNCSecurityConfig
+from agilicus_api.model.vnctls_config import VNCTLSConfig
 from agilicus_api.model.web_auth_n_enrollment import WebAuthNEnrollment
 from agilicus_api.model.web_auth_n_enrollment_answer import WebAuthNEnrollmentAnswer
 from agilicus_api.model.web_auth_n_enrollment_spec import WebAuthNEnrollmentSpec

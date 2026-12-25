@@ -232,6 +232,7 @@ class OpenAIAdapter:
             # stream consumers get no deltas, tool calls or reasoning.
             stream_callback=kwargs.get('stream_callback'),
             emit_events=kwargs.get('emit_events', False),
+            **({'raise_when_cancelled': True} if kwargs.get('cancel_token') is not None else {}),
             **{k: v for k, v in kwargs.items() if k not in {
                 'max_tokens', 'execute_tool_fn', 'console', 'display_fn',
                 'reasoning_steps', 'verbose', 'max_iterations',
@@ -253,7 +254,7 @@ class OpenAIAdapter:
         Delegates to async method following protocol requirements for
         sync methods to be wrappers around the canonical async implementation.
         """
-        from ..utils.async_bridge import run_coroutine_on_thread_loop
+        from ._model_middleware import run_sync_turn
 
         # For streaming, explicitly disallow as it violates sync protocol contract
         if kwargs.get('stream', False):
@@ -268,9 +269,7 @@ class OpenAIAdapter:
         # its keep-alive pool) is not rebuilt every sync turn.
         if kwargs.get('rate_limiter') is not None:
             kwargs['_use_sync_rate_limiter'] = True
-        return run_coroutine_on_thread_loop(
-            self.achat_completion(messages, **kwargs), timeout=None
-        )
+        return run_sync_turn(self.achat_completion(messages, **kwargs), kwargs.get('_model_middleware'))
 
 
 class UnifiedLLMDispatcher:

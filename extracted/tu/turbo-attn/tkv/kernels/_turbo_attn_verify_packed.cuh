@@ -58,7 +58,7 @@ __host__ __device__ constexpr bool tq_verify_packed_on()
 #if TQ_BLOCK_M > 1 && TQ_VEC_SIZE_R == 0
     return TQ_VERIFY_PACKED != 0 && tq_verify_streamk_gqa_on<Loader>() && K_BIT_WIDTH == 4
         && V_BIT_WIDTH == 4 && LOGICAL_HEAD_DIM == HEAD_DIM_V && HEAD_DIM_V % 64 == 0
-        && HEAD_DIM_V <= 256 && !TQ_SCORE_MOD && TQ_MMA_FAST && !TQ_FUSE_OSCAR_OUT;
+        && HEAD_DIM_V <= 256 && !TQ_SCORE_MOD && TQ_MMA_FAST;
 #else
     return false;
 #endif

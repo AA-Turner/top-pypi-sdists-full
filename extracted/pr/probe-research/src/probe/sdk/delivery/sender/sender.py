@@ -16,6 +16,7 @@ from ...artifact.kept_coordinates import note_kept_coordinates
 from ..ops.ignored_points import warn_ignored_points
 from ..ops.ops import SentWrite
 from ..sink import HeldClient, SinkKind
+from ..transport.metrics_post import wait_until_stored
 from ..transport.transport import use_idempotency_key
 from .call_writes import CallWrites, WriteOutcome, count_call_write, get_call_writes, track_call_writes
 from .policy import SendPolicy
@@ -102,7 +103,8 @@ class Sender:
         try:
             from ..ops.op_handler import gate_write_body
 
-            with use_idempotency_key(sent.key) if sent is not None else nullcontext():
+            with use_idempotency_key(sent.key) if sent is not None else nullcontext(), wait_until_stored(
+                    policy.is_stored_answer_read):
                 resp = client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
             count_call_write(WriteOutcome.SENT)
             # A 2xx with a non-JSON body raises ValueError, not RosError (`Transport.delete`

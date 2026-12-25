@@ -38,7 +38,7 @@ _DIGEST_DISK_CACHE_ENABLED = True
 _DIGEST_DISK_CACHE_PATH: Path | None = None
 
 
-_VERSION: Final = "2.3.2"
+_VERSION: Final = "2.3.3"
 _CORE_HOOKS: Final = ("pre-commit", "pre-push", "commit-msg")
 _LFS_POST_HOOKS: Final = ("post-checkout", "post-commit", "post-merge")
 _DISCOVERY_TIMEOUT: Final = timedelta(seconds=5)
@@ -92,7 +92,8 @@ def _install_managed_hooks(
             mode=stat.S_IMODE(native_binary.stat(follow_symlinks=False).st_mode),
         )
         marker = f"export LEFTHOOK_BIN={shlex.quote(durable_binary.as_posix())}"
-        uvx_path = f'export PATH={shlex.quote(uvx.parent.as_posix())}:"$PATH" {_UVX_PATH_MARKER}'
+        uvx_directory = adoption_hooks.version_independent_directory(uvx)
+        uvx_path = f'export PATH={shlex.quote(uvx_directory.as_posix())}:"$PATH" {_UVX_PATH_MARKER}'
         for hook_path in hook_paths:
             lines = [
                 line

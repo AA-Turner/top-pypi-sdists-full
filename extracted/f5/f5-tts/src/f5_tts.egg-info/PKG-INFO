@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: f5-tts
-Version: 1.2.0
+Version: 1.2.1
 Summary: F5-TTS: A Fairytaler that Fakes Fluent and Faithful Speech with Flow Matching
 License: MIT License
 Project-URL: Homepage, https://github.com/SWivid/F5-TTS
@@ -21,7 +21,7 @@ Requires-Dist: librosa
 Requires-Dist: matplotlib
 Requires-Dist: numpy<=1.26.4; python_version <= "3.10"
 Requires-Dist: pydub
-Requires-Dist: pypinyin
+Requires-Dist: pypinyin<=0.54.0
 Requires-Dist: rjieba
 Requires-Dist: safetensors
 Requires-Dist: soundfile

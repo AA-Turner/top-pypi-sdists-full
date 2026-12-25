@@ -31,6 +31,9 @@ HEAL_METHODS = [
     # way when the element is gone. Generated scroll-into-view code calls it:
     # locator.evaluate("el => el.scrollIntoView({block: 'center'})").
     "evaluate",
+    # execute_js(element=) finds a JS step's element with it before the
+    # script's clock starts: locator.evaluate_handle("el => el").
+    "evaluate_handle",
 ]
 
 # Maps Playwright Locator method → autoheal API action_type enum
@@ -45,6 +48,7 @@ _METHOD_TO_ACTION_TYPE = {
     # The heal API has no neutral value; "click" is the generic
     # "find this element" hint. The retry still runs evaluate.
     "evaluate": "click",
+    "evaluate_handle": "click",
 }
 
 _RETRY_TIMEOUT_CAP_MS = 5_000

@@ -9,8 +9,8 @@ from shipmill import ops
 from shipmill.commands import arguments
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.grammar import RepoName
-from shipmill.domain.measured import Window, ending, moment_of
-from shipmill.domain.measures import Measure, measures
+from shipmill.domain.measures.measured import Window, ending, moment_of
+from shipmill.domain.measures.weekly import Measure, measures
 from shipmill.forge import permission
 from shipmill.forge.graphql_pages import Runner, gh_graphql
 from shipmill.forge.measure_reads import fetch
@@ -54,11 +54,12 @@ class MetricsTable(ops.Result):
 @dataclass(frozen=True, slots=True)
 class Counted:
     """What a repo's own setup changes in the count: the environments whose deployments count, every
-    one for none, its incident and blocker labels, and the logins that are machines"""
+    one for none, its incident and blocker labels, the blocker's None where its gate is off, and the logins that are
+    machines"""
 
     environments: frozenset[str] = frozenset()
     incident_label: str = "incident"
-    blocker_label: str = "release-blocker"
+    blocker_label: str | None = "release-blocker"
     bots: frozenset[str] = frozenset()
 
 

@@ -24,6 +24,15 @@
 #define TH_FALLTHROUGH ((void)0)
 #endif
 
+/* Implemented in core/module.c. A caller's iterable read item by item into a new list, a tuple, or (for the
+   PySequence_Fast_GET_* macros) itself when it is an exact list or tuple. CPython's list(), tuple() and
+   PySequence_Fast allocate up front for the length __len__ or __length_hint__ reports, so an object reporting
+   sys.maxsize raised MemoryError before its first item was read. th_fast_of raises TypeError with message when the
+   object is not iterable, as PySequence_Fast does. */
+PyObject *th_list_of(PyObject *iterable);
+PyObject *th_tuple_of(PyObject *iterable);
+PyObject *th_fast_of(PyObject *iterable, const char *message);
+
 /* Implemented in escape.c. Signature matches METH_VARARGS | METH_KEYWORDS. */
 PyObject *turbohtml_escape(PyObject *module, PyObject *args, PyObject *kwds);
 
@@ -210,7 +219,7 @@ PyObject *turbohtml_url_language_matches(PyObject *module, PyObject *args);
    reaches _url_to_ascii(host) for its registered-name hosts instead of the IDNA-2003 str.encode("idna") codec; the host
    is a borrowed str, the result a new ASCII str, NULL with a ValueError when a label holds a code point punycode cannot
    encode (an unpaired surrogate). METH_O. */
-PyObject *th_url_to_ascii(PyObject *host);
+PyObject *th_url_to_ascii(PyObject *host, int *too_long);
 PyObject *turbohtml_url_to_ascii(PyObject *module, PyObject *arg);
 
 /* Implemented in url/url.c. th_url_host_canonical runs the rest of the WHATWG host parser
@@ -430,6 +439,8 @@ PyObject *turbohtml_work_steps(PyObject *module, PyObject *ignored);
 /* Implemented in core/coverage_flush.c: write this process's gcov counters to the .gcda files now and zero them. */
 PyObject *turbohtml_coverage_flush(PyObject *module, PyObject *ignored);
 PyObject *turbohtml_coverage_schema_stack_guard(PyObject *module, PyObject *guard);
+/* Implemented in query/xslt.c: the result tree allowance of the calling thread's transforms, 0 for the default. */
+PyObject *turbohtml_coverage_xslt_result_tree_bytes(PyObject *module, PyObject *bytes);
 #endif
 
 /* Implemented in validate/conformance.c, the HTML5 authoring-conformance checker behind
@@ -463,6 +474,13 @@ static inline uint64_t swar_haslane16(uint64_t word, uint16_t value) {
 static inline uint64_t swar_haslane32(uint64_t word, uint32_t value) {
     uint64_t lanes = word ^ (0x0000000100000001ULL * value);
     return (lanes - 0x0000000100000001ULL) & ~lanes & 0x8000000080000000ULL;
+}
+
+/* Call str's own `name` method on the str `value`. A subclass override could return something that is not a str, so
+   only an exact str takes the cheaper bound-method call. */
+static inline PyObject *th_str_method(PyObject *value, const char *name) {
+    return PyUnicode_CheckExact(value) ? PyObject_CallMethod(value, name, NULL)
+                                       : PyObject_CallMethod((PyObject *)&PyUnicode_Type, name, "O", value);
 }
 
 #endif /* TURBOHTML_H */

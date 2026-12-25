@@ -14,7 +14,7 @@ from bench.ci import benchmarks
 from bench.core import OPERATIONS
 from bench.operations import INPUTS, Case
 
-from turbohtml import Comment, Document, Element, Namespace, Node, ShadowRoot, Text, parse, parse_xml
+from turbohtml import Comment, Document, DocumentFragment, Element, Namespace, Node, ShadowRoot, Text, parse, parse_xml
 from turbohtml.mutations import MutationObserver
 
 if TYPE_CHECKING:
@@ -432,7 +432,7 @@ def test_set_checked_false_removes_the_attribute() -> None:
 
 def test_set_checked_accepts_truthy_values() -> None:
     field = _control("<input type=radio>", "input")
-    setattr(field, "checked", 1)  # ruff:ignore[set-attr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
+    setattr(field, "checked", 1)  # ruff:ignore[setattr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
     assert field.checked is True
 
 
@@ -444,7 +444,7 @@ def test_set_checked_propagates_a_failing_bool() -> None:
 
     field = _control("<input type=checkbox>", "input")
     with pytest.raises(ValueError, match="nope"):
-        setattr(field, "checked", Boom())  # ruff:ignore[set-attr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
+        setattr(field, "checked", Boom())  # ruff:ignore[setattr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
 
 
 def test_set_checked_on_a_text_input_raises() -> None:
@@ -474,7 +474,7 @@ def test_set_checked_on_a_non_input_raises() -> None:
 def test_delete_checked_raises() -> None:
     field = _control("<input type=checkbox checked>", "input")
     with pytest.raises(TypeError, match="cannot delete checked"):
-        delattr(field, "checked")  # ruff:ignore[del-attr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
+        delattr(field, "checked")  # ruff:ignore[delattr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
 
 
 def test_checking_a_radio_clears_the_group() -> None:
@@ -723,14 +723,14 @@ def test_set_input_value_to_none_removes_the_attribute() -> None:
 
 def test_delete_input_value_removes_the_attribute() -> None:
     field = _tree_field_value_control("<input name=q value=old>", "input")
-    delattr(field, "field_value")  # ruff:ignore[del-attr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
+    delattr(field, "field_value")  # ruff:ignore[delattr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
     assert field.html == '<input name="q">'
 
 
 def test_set_input_value_rejects_non_str() -> None:
     field = _tree_field_value_control("<input name=q>", "input")
     with pytest.raises(TypeError, match="must be a str or None"):
-        setattr(field, "field_value", 5)  # ruff:ignore[set-attr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
+        setattr(field, "field_value", 5)  # ruff:ignore[setattr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
 
 
 def test_set_textarea_value_replaces_text() -> None:
@@ -836,7 +836,7 @@ def test_set_multiple_select_rejects_a_bare_str() -> None:
 def test_set_multiple_select_rejects_non_str_member() -> None:
     select = _tree_field_value_control("<select multiple><option value=a>A</select>", "select")
     with pytest.raises(TypeError, match="multiple select must be a list of str or None"):
-        setattr(select, "field_value", [1])  # ruff:ignore[set-attr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
+        setattr(select, "field_value", [1])  # ruff:ignore[setattr-with-constant]  # ty rejects the deliberate invalid value; setattr keeps the runtime check under test
 
 
 def test_set_field_value_on_non_control_raises() -> None:
@@ -859,13 +859,13 @@ def test_select_skips_an_optgroup_wrapper() -> None:
 
 def test_delete_textarea_value_clears_it() -> None:
     field = _tree_field_value_control("<textarea>old</textarea>", "textarea")
-    delattr(field, "field_value")  # ruff:ignore[del-attr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
+    delattr(field, "field_value")  # ruff:ignore[delattr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
     assert field.html == "<textarea></textarea>"
 
 
 def test_delete_single_select_value_clears_all() -> None:
     select = _tree_field_value_control("<select><option value=r selected>Red<option value=g>Green</select>", "select")
-    delattr(select, "field_value")  # ruff:ignore[del-attr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
+    delattr(select, "field_value")  # ruff:ignore[delattr-with-constant]  # ty rejects deleting this property; delattr keeps the runtime check under test
     assert "selected" not in select.find_all("option")[0].attrs
 
 
@@ -2543,6 +2543,16 @@ def test_normalize_recurses_into_child_elements() -> None:
     assert bold.html == "<b>xy</b>"
 
 
+def test_normalize_leaves_template_content_runs() -> None:
+    document = parse("<div><template>a</template><p>b</p></div>")
+    content = _found(document, "template").children[0]
+    assert isinstance(content, DocumentFragment)
+    content.append(Text("c"))
+    _found(document, "p").append(Text("d"))
+    _found(document, "div").normalize()
+    assert [len(content.children), len(_found(document, "p").children)] == [2, 1]
+
+
 @pytest.mark.parametrize("count", [pytest.param(3, id="small"), pytest.param(100, id="wide")])
 def test_attribute_growth_preserves_values_and_order(count: int) -> None:
     root: Final[Element] = Element("p")
@@ -2949,6 +2959,132 @@ def radio_scope_document() -> Document:
     )
 
 
+@pytest.mark.parametrize("group_size", [2, 4000])
+def test_radio_group_assignments_stay_linear(group_size: int, work_steps: WorkSteps) -> None:
+    def select_all(size: int) -> Callable[[], None]:
+        fields = "".join(f"<input type=radio name=q{index // group_size} form=f>" for index in range(size))
+        radios = parse(f"<form id=f></form>{fields}").select("input")
+
+        def check() -> None:
+            for radio in radios:
+                radio.checked = True
+            assert [index for index, radio in enumerate(radios) if radio.checked] == list(
+                range(min(size, group_size) - 1, size, group_size)
+            )
+
+        return check
+
+    work_steps.assert_linear(select_all, (1000, 4000))
+
+
+def test_radio_group_index_survives_unrelated_attribute_writes(work_steps: WorkSteps) -> None:
+    def fill(size: int) -> Callable[[], None]:
+        questions = "".join(
+            f"<p><input type=radio name=q{i}><input type=radio name=q{i}><input name=t{i}>" for i in range(size)
+        )
+        inputs = parse(f"<form>{questions}</form>").select("input")
+
+        def answer() -> None:
+            for index in range(0, len(inputs), 3):
+                inputs[index].checked = True
+                inputs[index + 2].attrs["value"] = "answer"
+
+        return answer
+
+    work_steps.assert_linear(fill, (250, 1000))
+
+
+def test_radio_group_follows_attribute_edits_between_checks() -> None:
+    first, second = parse("<form id=f><p><input type=radio name=q></p><p><input type=radio name=q></p></form>").select(
+        "input"
+    )
+    states: list[tuple[bool, bool]] = []
+    first.checked = True
+    second.attrs["value"] = "v"
+    del second.attrs["value"]
+    second.attrs["checked"] = ""
+    first.checked = True
+    states.append((first.checked, second.checked))
+    del first.attrs["name"]
+    first.attrs["checked"] = ""
+    second.checked = True
+    states.append((first.checked, second.checked))
+    first.attrs["name"] = "q"
+    first.checked = True
+    states.append((first.checked, second.checked))
+    first.attrs["type"] = "checkbox"
+    second.checked = True
+    states.append((first.checked, second.checked))
+    first.attrs["type"] = "radio"
+    first.checked = True
+    second.attrs["form"] = "g"
+    second.checked = True
+    states.append((first.checked, second.checked))
+    assert states == [(True, False), (True, True), (True, False), (True, True), (True, True)]
+
+
+def test_radio_group_changes_ignore_unrelated_forms(work_steps: WorkSteps) -> None:
+    def select_first(size: int) -> Callable[[], None]:
+        forms = "<form><input type=radio name=q><input type=radio name=q></form>" * size
+        first, second = parse(forms).select("input")[:2]
+
+        def check() -> None:
+            for _ in range(32):
+                first.checked = True
+                second.checked = True
+            assert (first.checked, second.checked) == (False, True)
+
+        return check
+
+    work_steps.assert_within(select_first(256), select_first(1), factor=2)
+
+
+@pytest.mark.parametrize("padding", [pytest.param("", id="small"), pytest.param("<br>" * 32, id="large")])
+def test_radio_group_skips_unnamed_sibling(padding: str) -> None:
+    radios = parse(
+        f"<form><input type=radio name=q checked> {padding}<input type=radio checked><input type=radio name=q></form>"
+    ).select("input")
+    radios[-1].checked = True
+    assert [radio.checked for radio in radios] == [False, True, True]
+
+
+def test_radio_group_outside_the_document_index() -> None:
+    document = parse("<section><input type=radio name=q checked><input type=radio name=q></section>")
+    section = document.select("section")[0]
+    first, second = section.select("input")
+    section.extract()
+    assert document.select("input") == []
+    second.checked = True
+    assert (first.checked, second.checked) == (False, True)
+
+
+def test_radio_group_rebuilds_after_edits(radio_scope_document: Document) -> None:
+    first, second, outside = radio_scope_document.select("input")
+    second.checked = True
+    first.attrs["name"] = "other"
+    first.checked = True
+    assert second.checked is True
+    second.attrs["name"] = "other"
+    second.checked = True
+    assert first.checked is False
+    first.attrs["type"] = "checkbox"
+    first.checked = True
+    second.checked = True
+    assert first.checked is True
+    form = radio_scope_document.select("form")[0]
+    form.attrs["id"] = "f"
+    outside.attrs["name"] = "other"
+    outside.attrs["form"] = "f"
+    outside.checked = True
+    assert second.checked is False
+    form.attrs["id"] = "renamed"
+    second.checked = True
+    assert outside.checked is True
+    form.append(Element("input", {"type": "radio", "name": "other", "checked": ""}))
+    second.checked = True
+    assert [node.checked for node in form.select("input")] == [True, True, False]
+
+
 def test_radio_group_index_keeps_unedited_scope(radio_scope_document: Document) -> None:
     form: Final[Element] = radio_scope_document.select("form")[0]
     _first, selected, outside = radio_scope_document.select("input")
@@ -3344,6 +3480,8 @@ def test_attrs_foreign_names_found_after_removals_move_them() -> None:
     names = [f"f{index}" for index in range(40)]
     spelled = [*names[:5], "viewBox", *names[5:35], "preserveAspectRatio", *names[35:]]
     svg = first(f"<svg {' '.join(f'{name}={name}' for name in spelled)}></svg>", "svg")
+    # a wide element scans its first three lookups, so these reads make the removals below move indexed entries
+    assert [svg.attrs[name] for name in names[:3]] == names[:3]
     del svg.attrs["f8"]
     del svg.attrs["f33"]
     found = (svg.attrs.get("viewbox"), svg.attrs.get("preserveaspectratio"))
@@ -3829,13 +3967,15 @@ def test_radio_group_ignores_foreign_form_ancestor(selected: int) -> None:
     assert [radio.checked for radio in radios] == [index == selected for index in range(2)]
 
 
-def test_radio_group_includes_radio_root() -> None:
+@pytest.mark.parametrize("selected", [pytest.param(0, id="root"), pytest.param(1, id="child")])
+def test_radio_group_includes_radio_root(selected: int) -> None:
     root: Final[Element] = Element("input", {"type": "radio", "name": "x", "checked": ""})
-    root.append(Element("input", {"type": "radio", "name": "x"}))
+    root.append(Element("input", {"type": "radio", "name": "x", "checked": ""}))
     child: Final[Node] = root.children[0]
     assert isinstance(child, Element)
-    child.checked = True
-    assert (root.checked, child.checked) == (False, True)
+    radios = (root, child)
+    radios[selected].checked = True
+    assert [radio.checked for radio in radios] == [index == selected for index in range(2)]
 
 
 @pytest.mark.parametrize(
@@ -3856,6 +3996,24 @@ def test_radio_group_many_explicit_owners(count: int, selected_index: int) -> No
     radios: Final[list[Element]] = list(document.find_all("input"))
     radios[selected_index].checked = True
     assert [radio.checked for radio in radios] == [index == selected_index for index in range(len(radios))]
+
+
+def test_radio_group_index_probes_past_other_names_and_owners() -> None:
+    # The index hashes the owner's address, so only this many groups make a probe pass both another name under the
+    # same form and the same name under another form on every run.
+    count: Final[int] = 256
+    named: Final[str] = "".join(
+        f"<input type=radio name=n{index} checked><input type=radio name=n{index}>" for index in range(count)
+    )
+    owned: Final[str] = "<form><input type=radio name=n0 checked></form>" * count
+    radios: Final[list[Element]] = list(parse(f"<form>{named}</form>{owned}").find_all("input"))
+    radios[1].checked = True
+    assert [radio.checked for radio in radios] == [
+        False,
+        True,
+        *[index % 2 == 0 for index in range(2, 2 * count)],
+        *[True] * count,
+    ]
 
 
 def test_radio_group_ownerless_radio_among_many_form_ids() -> None:

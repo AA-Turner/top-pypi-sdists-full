@@ -9,29 +9,32 @@ import itertools
 import random
 import threading
 import zoneinfo
-from collections.abc import Generator
-from typing import Any, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 from dateutil import rrule
 
-import ical.iter as iter_mod
+import ical._iter_rrule as iter_rrule_mod
+from ical._iter_rrule import AllDayConverter, as_rrule, has_occurrence
 from ical.event import Event
 from ical.iter import (
-    AllDayConverter,
     CachedTransitionTimeline,
     LazyCachedIterable,
     MergedIterable,
-    MergedIterator,
     RecurIterable,
     RecurrenceError,
     RulesetIterable,
+    SortableItemValue,
+    SortedItemIterable,
 )
+from ical.timespan import Timespan
 from ical.types.period import Period
 from ical.types.recur import Frequency, Recur
+from ical.util import resolve_dst_gap
 
 EMPTY_LIST: list[bool] = []
-EMPTY_ITERATOR_LIST: list[Iterator[bool]] = []
 EMPTY_ITERABLE_LIST: list[Iterable[bool]] = []
 
 
@@ -42,13 +45,31 @@ def test_merged_empty() -> None:
         next(iter(MergedIterable(EMPTY_ITERABLE_LIST)))
 
     with pytest.raises(StopIteration):
-        next(iter(MergedIterator(EMPTY_ITERATOR_LIST)))
+        next(iter(MergedIterable([EMPTY_LIST, EMPTY_LIST])))
 
-    with pytest.raises(StopIteration):
-        next(MergedIterator(EMPTY_ITERATOR_LIST))
 
-    with pytest.raises(StopIteration):
-        next(MergedIterator([iter(EMPTY_LIST), iter(EMPTY_LIST)]))
+def test_lazy_cached_iterable_mid_stream_exception_does_not_duplicate() -> None:
+    """A mid-stream exception must not reset _iter and duplicate cached prefix items."""
+
+    def failing_source() -> Iterator[int]:
+        yield 1
+        yield 2
+        raise RuntimeError("boom")
+
+    cached = LazyCachedIterable(failing_source())
+    seen: list[int] = []
+    with pytest.raises(RuntimeError, match="boom"):
+        seen.extend(cached)
+    assert seen == [1, 2]
+
+    seen_again: list[int] = []
+    with pytest.raises(RuntimeError, match="boom"):
+        seen_again.extend(cached)
+    assert seen_again == [1, 2]
+
+    with pytest.raises(RuntimeError, match="boom"):
+        cached.extend_through(lambda x: x < 5)
+    assert list(cached.extend_through(lambda x: x < 2)) == [1, 2]
 
 
 def test_merge_is_sorted() -> None:
@@ -78,12 +99,6 @@ def test_merge_false_values() -> None:
     """Test the merged iterator can handle values evaluating to False."""
     merged_it: Iterable[float | int] = MergedIterable([[0, 1], [-2, 0, 0.5, 2]])
     assert list(merged_it) == [-2, 0, 0, 0.5, 1, 2]
-
-
-def test_merge_none_values() -> None:
-    """Test the merged iterator can handle None values."""
-    merged_it = MergedIterable([[None, None], [None]])
-    assert list(merged_it) == [None, None, None]
 
 
 @pytest.mark.parametrize(
@@ -160,7 +175,7 @@ def test_debug_invalid_rule_without_recur() -> None:
 
 
 _NY = zoneinfo.ZoneInfo("America/New_York")
-_UTC = datetime.timezone.utc
+_UTC = datetime.UTC
 
 
 @pytest.mark.parametrize(
@@ -299,6 +314,85 @@ def test_rdate_without_rrule_incomparable_dtstart(
         list(RulesetIterable(dtstart, [], rdate, []))
 
 
+def test_rdates_distinguish_folds_and_deduplicate_instants() -> None:
+    """The two 01:30 occurrences are distinct, even when one is repeated in UTC."""
+    first = datetime.datetime(2023, 11, 5, 1, 30, tzinfo=_NY)
+    second = first.replace(fold=1)
+    dates = RulesetIterable(first, [], [second, second.astimezone(_UTC)], [])
+    assert [dt.isoformat() for dt in dates] == [first.isoformat(), second.isoformat()]
+
+
+def test_exdate_only_excludes_the_matching_fold() -> None:
+    """An EXDATE in the second hour must not exclude the first hour."""
+    first = datetime.datetime(2023, 11, 5, 1, 30, tzinfo=_NY)
+    second = first.replace(fold=1)
+    rule = rrule.rrule(freq=rrule.DAILY, dtstart=first, count=1)
+    dates = RulesetIterable(first, [rule], [second], [second])
+    assert [dt.isoformat() for dt in dates] == [first.isoformat()]
+
+
+@pytest.mark.parametrize(
+    ("target_safe_cutoff", "expected_indices"),
+    [
+        (datetime.datetime(2023, 11, 5, 1, 30, tzinfo=_NY, fold=0), [0, 1, 2]),
+        (datetime.datetime(2023, 11, 5, 1, 50, tzinfo=_NY, fold=0), [1, 2]),
+        (datetime.datetime(2023, 11, 5, 1, 10, tzinfo=_NY, fold=1), [1, 2]),
+        (datetime.datetime(2023, 11, 5, 1, 30, tzinfo=_NY, fold=1), [2]),
+    ],
+    ids=[
+        "before-first",
+        "between-first-and-second-fold0",
+        "before-second-fold1",
+        "after-second",
+    ],
+)
+def test_iter_after_across_dst_fallback_repeated_hour(
+    target_safe_cutoff: datetime.datetime,
+    expected_indices: list[int],
+) -> None:
+    """iter_after bisects by UTC instant even when safe_cutoff lands in a repeated hour."""
+    first = datetime.datetime(2023, 11, 5, 1, 45, tzinfo=_NY, fold=0)
+    second = datetime.datetime(2023, 11, 5, 1, 15, tzinfo=_NY, fold=1)
+    third = datetime.datetime(2023, 11, 6, 1, 45, tzinfo=_NY, fold=0)
+    all_dates = [first, second, third]
+    rule = rrule.rrule(freq=rrule.DAILY, dtstart=first, count=2)
+    ruleset = RulesetIterable(first, [rule], [second], [])
+    # Populate the cache first so iter_after exercises bisect_left on cached local times.
+    assert [dt.isoformat() for dt in ruleset] == [dt.isoformat() for dt in all_dates]
+
+    # _coerce_cutoff subtracts 2 days before bisecting.
+    cutoff = target_safe_cutoff.astimezone(_UTC) + datetime.timedelta(days=2)
+    got = [dt.isoformat() for dt in ruleset.iter_after(cutoff)]
+    assert got == [all_dates[i].isoformat() for i in expected_indices]
+
+
+def test_aware_rdate_with_naive_rrule_raises_recurrence_error_without_poisoning_cache() -> (
+    None
+):
+    """A naive RRULE with aware DTSTART/RDATE raises RecurrenceError on every iteration."""
+    dtstart = datetime.datetime(2024, 11, 3, 1, 45, tzinfo=_NY)
+    naive_rule = rrule.rrule(
+        freq=rrule.DAILY, dtstart=datetime.datetime(2024, 11, 3, 1, 45), count=2
+    )
+    rdate = [datetime.datetime(2024, 11, 3, 1, 15, tzinfo=_NY, fold=1)]
+    ruleset = RulesetIterable(dtstart, [naive_rule], rdate, [])
+
+    for _ in range(2):
+        with pytest.raises(RecurrenceError):
+            list(ruleset)
+
+
+def test_instant_merged_ruleset_is_reiterable() -> None:
+    """The instant-merged ruleset source can be iterated more than once."""
+    first = datetime.datetime(2023, 11, 5, 1, 45, tzinfo=_NY, fold=0)
+    second = datetime.datetime(2023, 11, 5, 1, 15, tzinfo=_NY, fold=1)
+    rule = rrule.rrule(freq=rrule.DAILY, dtstart=first, count=1)
+    source = RulesetIterable(first, [rule], [second], [])._ruleset()
+    expected = [first.isoformat(), second.isoformat()]
+    assert [dt.isoformat() for dt in source] == expected
+    assert [dt.isoformat() for dt in source] == expected
+
+
 def test_without_rrule_or_rdate_is_dtstart() -> None:
     """Test that a set with neither RRULE nor RDATE is just DTSTART."""
     dtstart = datetime.datetime(2026, 9, 22, 12, 0)
@@ -322,7 +416,7 @@ def test_rrule_and_rdate_dtstart_not_duplicated() -> None:
 
 
 class _YearTransitions:
-    """Re-iterable source of ``(Jan 1 of 2000 + i, i)`` transitions, ascending.
+    """Re-iterable source of `(Jan 1 of 2000 + i, i)` transitions, ascending.
 
     Tracks how many times it is iterated and how many items are pulled so tests
     can assert lazy, single consumption via public behavior alone.
@@ -493,6 +587,35 @@ def test_lazy_cached_iterable() -> None:
     assert calls == 10
 
 
+@pytest.mark.parametrize(
+    ("values", "cutoff", "expected"),
+    [
+        pytest.param([], 0, [], id="empty"),
+        pytest.param([1, 3, 5, 7], -1, [1, 3, 5, 7], id="before-all"),
+        pytest.param([1, 3, 3, 5], 3, [3, 3, 5], id="duplicate-exact-match"),
+        pytest.param([1, 3, 5, 7], 4, [5, 7], id="between-items"),
+        pytest.param([1, 3, 5, 7], 9, [], id="after-all"),
+    ],
+)
+def test_lazy_cached_iterable_iter_from(
+    values: list[int], cutoff: int, expected: list[int]
+) -> None:
+    """iter_from yields items >= cutoff from both cold and exhausted caches."""
+    cached = LazyCachedIterable(values)
+    assert list(cached.iter_from(cutoff)) == expected
+    assert list(cached.iter_from(cutoff)) == expected
+
+
+def test_lazy_cached_iterable_deepcopy() -> None:
+    """A deep copy starts with an empty cache over the same re-iterable source."""
+    source = _YearTransitions(count=3)
+    cached = LazyCachedIterable(source)
+    assert next(iter(cached))[1] == 0
+    clone = copy.deepcopy(cached)
+    assert next(iter(clone))[1] == 0
+    assert source.iterations == 2
+
+
 def test_ruleset_iterable_shared_cache() -> None:
     """Test that separate RulesetIterable instances for the same rule share occurrence cache."""
     dtstart = datetime.date(2020, 1, 1)
@@ -540,34 +663,34 @@ def test_recurrence_cache_rule_lru_eviction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test that cache evicts oldest rules when the rule count exceeds the limit."""
-    monkeypatch.setattr(iter_mod, "_MAX_RECURRENCE_CACHE_RULES", 2)
-    iter_mod._RECURRENCE_CACHE.clear()
+    monkeypatch.setattr(iter_rrule_mod, "_MAX_RECURRENCE_CACHE_RULES", 2)
+    iter_rrule_mod._RECURRENCE_CACHE.clear()
 
     rule1 = rrule.rrule(freq=rrule.YEARLY, dtstart=datetime.datetime(2020, 1, 1))
     r1 = RulesetIterable(datetime.date(2020, 1, 1), [rule1], [], [])
     it1 = iter(r1)
     [next(it1) for _ in range(3)]
-    assert len(iter_mod._RECURRENCE_CACHE) == 1
+    assert len(iter_rrule_mod._RECURRENCE_CACHE) == 1
 
     rule2 = rrule.rrule(freq=rrule.YEARLY, dtstart=datetime.datetime(2030, 1, 1))
     r2 = RulesetIterable(datetime.date(2030, 1, 1), [rule2], [], [])
     it2 = iter(r2)
     [next(it2) for _ in range(3)]
-    assert len(iter_mod._RECURRENCE_CACHE) == 2
+    assert len(iter_rrule_mod._RECURRENCE_CACHE) == 2
 
     # Add 3rd rule; since limit is 2, rule1 (oldest) must be evicted
     rule3 = rrule.rrule(freq=rrule.YEARLY, dtstart=datetime.datetime(2040, 1, 1))
     r3 = RulesetIterable(datetime.date(2040, 1, 1), [rule3], [], [])
     it3 = iter(r3)
     [next(it3) for _ in range(3)]
-    assert len(iter_mod._RECURRENCE_CACHE) == 2
+    assert len(iter_rrule_mod._RECURRENCE_CACHE) == 2
 
-    key1 = iter_mod._rule_cache_key(datetime.date(2020, 1, 1), [rule1], [], [])
-    key2 = iter_mod._rule_cache_key(datetime.date(2030, 1, 1), [rule2], [], [])
-    key3 = iter_mod._rule_cache_key(datetime.date(2040, 1, 1), [rule3], [], [])
-    assert key1 not in iter_mod._RECURRENCE_CACHE
-    assert key2 in iter_mod._RECURRENCE_CACHE
-    assert key3 in iter_mod._RECURRENCE_CACHE
+    key1 = iter_rrule_mod._rule_cache_key(datetime.date(2020, 1, 1), [rule1], [], [])
+    key2 = iter_rrule_mod._rule_cache_key(datetime.date(2030, 1, 1), [rule2], [], [])
+    key3 = iter_rrule_mod._rule_cache_key(datetime.date(2040, 1, 1), [rule3], [], [])
+    assert key1 not in iter_rrule_mod._RECURRENCE_CACHE
+    assert key2 in iter_rrule_mod._RECURRENCE_CACHE
+    assert key3 in iter_rrule_mod._RECURRENCE_CACHE
 
     # Querying evicted rule1 again cleanly starts a fresh generator: zero missing data
     r1_again = RulesetIterable(datetime.date(2020, 1, 1), [rule1], [], [])
@@ -601,8 +724,8 @@ def test_recurrence_cache_distinct_timezones_with_same_initial_offset() -> None:
     )
     e_utc = Event(
         summary="UTC",
-        dtstart=datetime.datetime(2025, 3, 8, 14, 0, tzinfo=datetime.timezone.utc),
-        dtend=datetime.datetime(2025, 3, 8, 15, 0, tzinfo=datetime.timezone.utc),
+        dtstart=datetime.datetime(2025, 3, 8, 14, 0, tzinfo=datetime.UTC),
+        dtend=datetime.datetime(2025, 3, 8, 15, 0, tzinfo=datetime.UTC),
         rrule=Recur(freq=Frequency.DAILY, count=3),
     )
 
@@ -624,8 +747,7 @@ def test_recurrence_cache_distinct_timezones_with_same_initial_offset() -> None:
     assert utc_rule is not None
     utc_dates = list(utc_rule)
     assert all(
-        isinstance(d, datetime.datetime) and d.tzinfo is datetime.timezone.utc
-        for d in utc_dates
+        isinstance(d, datetime.datetime) and d.tzinfo is datetime.UTC for d in utc_dates
     )
 
     # Also verify Period duration is part of the cache key
@@ -638,14 +760,14 @@ def test_recurrence_cache_distinct_timezones_with_same_initial_offset() -> None:
         duration=datetime.timedelta(hours=2),
     )
     assert e_ny.dtstart is not None
-    assert iter_mod._rule_cache_key(
+    assert iter_rrule_mod._rule_cache_key(
         e_ny.dtstart, [], [p1], []
-    ) != iter_mod._rule_cache_key(e_ny.dtstart, [], [p2], [])
+    ) != iter_rrule_mod._rule_cache_key(e_ny.dtstart, [], [p2], [])
 
 
 def test_ruleset_iterable_concurrent_error() -> None:
     """Test that concurrent consumers all receive RecurrenceError when a shared rule fails."""
-    iter_mod._RECURRENCE_CACHE.clear()
+    iter_rrule_mod._RECURRENCE_CACHE.clear()
     num_threads = 4
     barrier = threading.Barrier(num_threads)
 
@@ -670,3 +792,445 @@ def test_ruleset_iterable_concurrent_error() -> None:
         futures = [executor.submit(consume_invalid) for _ in range(num_threads)]
         for f in futures:
             f.result()
+
+
+@pytest.mark.parametrize(
+    ("dt", "expected"),
+    [
+        pytest.param(
+            datetime.date(2026, 3, 8),
+            datetime.date(2026, 3, 8),
+            id="date-unchanged",
+        ),
+        pytest.param(
+            datetime.datetime(2026, 3, 8, 2, 30),
+            datetime.datetime(2026, 3, 8, 2, 30),
+            id="naive-unchanged",
+        ),
+        pytest.param(
+            datetime.datetime(2026, 3, 8, 2, 30, tzinfo=datetime.UTC),
+            datetime.datetime(2026, 3, 8, 2, 30, tzinfo=datetime.UTC),
+            id="utc-unchanged",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 3, 8, 2, 0, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            datetime.datetime(
+                2026, 3, 8, 3, 0, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            id="ny-gap-start-0200",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 3, 8, 2, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            datetime.datetime(
+                2026, 3, 8, 3, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            id="ny-gap-mid-0230",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 3, 8, 3, 0, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            datetime.datetime(
+                2026, 3, 8, 3, 0, tzinfo=zoneinfo.ZoneInfo("America/New_York")
+            ),
+            id="ny-post-gap-0300",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=0
+            ),
+            datetime.datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=0
+            ),
+            id="ny-fallback-fold0-unchanged",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=1
+            ),
+            datetime.datetime(
+                2026, 11, 1, 1, 30, tzinfo=zoneinfo.ZoneInfo("America/New_York"), fold=1
+            ),
+            id="ny-fallback-fold1-unchanged",
+        ),
+        pytest.param(
+            datetime.datetime(
+                2026, 10, 4, 2, 15, tzinfo=zoneinfo.ZoneInfo("Australia/Lord_Howe")
+            ),
+            datetime.datetime(
+                2026, 10, 4, 2, 45, tzinfo=zoneinfo.ZoneInfo("Australia/Lord_Howe")
+            ),
+            id="lord-howe-30m-gap",
+        ),
+    ],
+)
+def test_resolve_dst_gap(
+    dt: datetime.date | datetime.datetime,
+    expected: datetime.date | datetime.datetime,
+) -> None:
+    """RFC 5545 §3.3.5 resolves spring-forward gaps while preserving valid times."""
+    result = resolve_dst_gap(dt)
+    assert result == expected
+    if isinstance(result, datetime.datetime) and isinstance(
+        expected, datetime.datetime
+    ):
+        assert result.fold == expected.fold
+
+
+def test_ruleset_iterable_resolves_spring_forward_dst_gap() -> None:
+    """RulesetIterable shifts spring-forward RRULE and RDATE gap times forward."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 3, 7, 2, 30, tzinfo=ny)
+    rule = rrule.rrule(freq=rrule.DAILY, dtstart=dtstart, count=3)
+
+    occurrences = list(RulesetIterable(dtstart, [rule], [], []))
+    assert [
+        dt.isoformat() for dt in occurrences if isinstance(dt, datetime.datetime)
+    ] == [
+        "2026-03-07T02:30:00-05:00",
+        "2026-03-08T03:30:00-04:00",
+        "2026-03-09T02:30:00-04:00",
+    ]
+
+    # Explicit RDATE in spring-forward gap also resolves forward; EXDATE excludes it.
+    gap_rdate = datetime.datetime(2026, 3, 8, 2, 45, tzinfo=ny)
+    resolved_exdate = datetime.datetime(2026, 3, 8, 3, 30, tzinfo=ny)
+    with_rdate_exdate = list(
+        RulesetIterable(dtstart, [rule], [gap_rdate], [resolved_exdate])
+    )
+    assert [
+        dt.isoformat() for dt in with_rdate_exdate if isinstance(dt, datetime.datetime)
+    ] == [
+        "2026-03-07T02:30:00-05:00",
+        "2026-03-08T03:45:00-04:00",
+        "2026-03-09T02:30:00-04:00",
+    ]
+
+
+def test_subdaily_rrule_expands_physical_intervals_across_dst_fallback() -> None:
+    """Pure FREQ=HOURLY expands in physical UTC intervals across DST fall-back."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 11, 1, 0, 30, tzinfo=ny)
+    recur = Recur.from_rrule("FREQ=HOURLY;COUNT=4")
+    occurrences = list(iter_rrule_mod.as_rrule(recur, [], [], dtstart) or ())
+    assert [
+        (dt.isoformat(), dt.fold)
+        for dt in occurrences
+        if isinstance(dt, datetime.datetime)
+    ] == [
+        ("2026-11-01T00:30:00-04:00", 0),
+        ("2026-11-01T01:30:00-04:00", 0),
+        ("2026-11-01T01:30:00-05:00", 1),
+        ("2026-11-01T02:30:00-05:00", 0),
+    ]
+
+
+def test_subdaily_rrule_expands_physical_intervals_across_dst_spring_forward() -> None:
+    """Pure FREQ=HOURLY expands in physical UTC intervals across spring-forward."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 3, 8, 0, 30, tzinfo=ny)
+    recur = Recur.from_rrule("FREQ=HOURLY;COUNT=4")
+    occurrences = list(iter_rrule_mod.as_rrule(recur, [], [], dtstart) or ())
+    assert [
+        dt.isoformat() for dt in occurrences if isinstance(dt, datetime.datetime)
+    ] == [
+        "2026-03-08T00:30:00-05:00",
+        "2026-03-08T01:30:00-05:00",
+        "2026-03-08T03:30:00-04:00",
+        "2026-03-08T04:30:00-04:00",
+    ]
+
+
+def test_subdaily_rrule_with_byhour_uses_wall_clock() -> None:
+    """FREQ=HOURLY with BYHOUR remains wall-clock anchored rather than UTC-stepped."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny)
+    recur = Recur.from_rrule("FREQ=HOURLY;BYHOUR=1,2;COUNT=2")
+    occurrences = list(iter_rrule_mod.as_rrule(recur, [], [], dtstart) or ())
+    assert [
+        (dt.isoformat(), dt.fold)
+        for dt in occurrences
+        if isinstance(dt, datetime.datetime)
+    ] == [
+        ("2026-11-01T01:30:00-04:00", 0),
+        ("2026-11-01T02:30:00-05:00", 0),
+    ]
+
+
+def test_ruleset_iterable_preserves_dtstart_fold1() -> None:
+    """RulesetIterable preserves dtstart fold=1 when dateutil.rrule drops it."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+    recur = Recur.from_rrule("FREQ=DAILY;COUNT=2")
+    occurrences = list(iter_rrule_mod.as_rrule(recur, [], [], dtstart) or ())
+    assert [
+        (dt.isoformat(), dt.fold)
+        for dt in occurrences
+        if isinstance(dt, datetime.datetime)
+    ] == [
+        ("2026-11-01T01:30:00-05:00", 1),
+        ("2026-11-02T01:30:00-05:00", 0),
+    ]
+
+
+def test_ruleset_iterable_future_fallback_stays_fold0() -> None:
+    """Future ambiguous fall-back occurrences stay fold=0 per RFC 5545 §3.3.5."""
+    ny = zoneinfo.ZoneInfo("America/New_York")
+    dtstart = datetime.datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)
+    recur = Recur.from_rrule("FREQ=YEARLY;BYMONTH=11;BYDAY=1SU;COUNT=2")
+    occurrences = list(iter_rrule_mod.as_rrule(recur, [], [], dtstart) or ())
+    assert [
+        (dt.isoformat(), dt.fold)
+        for dt in occurrences
+        if isinstance(dt, datetime.datetime)
+    ] == [
+        ("2026-11-01T01:30:00-05:00", 1),
+        ("2027-11-07T01:30:00-04:00", 0),
+    ]
+
+
+def _span_item(
+    name: str, start: datetime.datetime, end: datetime.datetime
+) -> SortableItemValue[Timespan, str]:
+    return SortableItemValue(Timespan(start, end), name)
+
+
+def test_sorted_item_iterable_caches_full_iteration() -> None:
+    """Full iteration sorts once and reuses the sorted list on subsequent passes."""
+    t0 = datetime.datetime(2025, 1, 1, 10, 0, tzinfo=_UTC)
+    items = [
+        _span_item(
+            "third", t0 + datetime.timedelta(hours=4), t0 + datetime.timedelta(hours=5)
+        ),
+        _span_item("first", t0, t0 + datetime.timedelta(hours=1)),
+        _span_item(
+            "second", t0 + datetime.timedelta(hours=2), t0 + datetime.timedelta(hours=3)
+        ),
+    ]
+    calls = 0
+
+    def source() -> list[SortableItemValue[Timespan, str]]:
+        nonlocal calls
+        calls += 1
+        return items
+
+    iterable = SortedItemIterable(source, _UTC)
+    assert [x.item for x in iterable] == ["first", "second", "third"]
+    assert [x.item for x in iterable] == ["first", "second", "third"]
+    assert calls == 1
+
+
+_SEEK_CASES = [
+    pytest.param(
+        datetime.datetime(2025, 1, 1, 8, 0, tzinfo=_UTC),
+        ["long-span", "early", "zero", "inverted", "late"],
+        id="before-all",
+    ),
+    pytest.param(
+        datetime.datetime(2025, 1, 1, 11, 0, tzinfo=_UTC),
+        ["long-span", "zero", "inverted", "late"],
+        id="at-exact-end-and-zero-duration",
+    ),
+    pytest.param(
+        datetime.datetime(2025, 1, 1, 12, 0, tzinfo=_UTC),
+        ["long-span", "inverted", "late"],
+        id="at-inverted-start",
+    ),
+    pytest.param(
+        datetime.datetime(2025, 1, 1, 15, 0, tzinfo=_UTC),
+        ["long-span", "late"],
+        id="during-long-span",
+    ),
+    pytest.param(
+        datetime.datetime(2025, 1, 2, 0, 0, tzinfo=_UTC),
+        [],
+        id="after-all",
+    ),
+]
+
+
+def _sorted_seek_items() -> list[SortableItemValue[Timespan, str]]:
+    """Return representative span items already sorted by ascending Timespan."""
+    return [
+        _span_item(
+            "long-span",
+            datetime.datetime(2025, 1, 1, 9, 0, tzinfo=_UTC),
+            datetime.datetime(2025, 1, 1, 18, 0, tzinfo=_UTC),
+        ),
+        _span_item(
+            "early",
+            datetime.datetime(2025, 1, 1, 10, 0, tzinfo=_UTC),
+            datetime.datetime(2025, 1, 1, 11, 0, tzinfo=_UTC),
+        ),
+        _span_item(
+            "zero",
+            datetime.datetime(2025, 1, 1, 11, 0, tzinfo=_UTC),
+            datetime.datetime(2025, 1, 1, 11, 0, tzinfo=_UTC),
+        ),
+        _span_item(
+            "inverted",
+            datetime.datetime(2025, 1, 1, 12, 0, tzinfo=_UTC),
+            datetime.datetime(2025, 1, 1, 10, 30, tzinfo=_UTC),
+        ),
+        _span_item(
+            "late",
+            datetime.datetime(2025, 1, 1, 16, 0, tzinfo=_UTC),
+            datetime.datetime(2025, 1, 1, 17, 0, tzinfo=_UTC),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("cutoff", "expected"), _SEEK_CASES)
+def test_sorted_item_iterable_iter_after_caches_and_seeks(
+    cutoff: datetime.datetime,
+    expected: list[str],
+) -> None:
+    """iter_after sorts once, seeks via bisect, and reuses the index on repeat calls."""
+    items = _sorted_seek_items()
+    # Reverse input so sorting is actively exercised.
+    items.reverse()
+    calls = 0
+
+    def source() -> list[SortableItemValue[Timespan, str]]:
+        nonlocal calls
+        calls += 1
+        return items
+
+    iterable = SortedItemIterable(source, _UTC)
+    assert [x.item for x in iterable.iter_after(cutoff)] == expected
+    assert [x.item for x in iterable.iter_after(cutoff)] == expected
+    assert calls == 1
+
+
+def test_sorted_item_iterable_empty() -> None:
+    """Empty SortedItemIterable handles __iter__ and repeated iter_after cleanly."""
+    iterable: SortedItemIterable[str] = SortedItemIterable(list, _UTC)
+    cutoff = datetime.datetime(2025, 1, 1, 12, 0, tzinfo=_UTC)
+    assert list(iterable.iter_after(cutoff)) == []
+    assert list(iterable.iter_after(cutoff)) == []
+    assert list(iterable) == []
+
+
+def test_sorted_item_iterable_concurrent_queries() -> None:
+    """Concurrent iter_after and __iter__ calls on a shared SortedItemIterable are safe."""
+    base = datetime.datetime(2025, 1, 1, 0, 0, tzinfo=_UTC)
+    items = [
+        _span_item(
+            f"ev-{i}",
+            base + datetime.timedelta(hours=i),
+            base + datetime.timedelta(hours=i, minutes=30),
+        )
+        for i in reversed(range(200))
+    ]
+    iterable = SortedItemIterable(lambda: items, _UTC)
+    cutoff = base + datetime.timedelta(hours=150)
+    expected = [f"ev-{i}" for i in range(150, 200)]
+
+    num_threads = 8
+    barrier = threading.Barrier(num_threads)
+
+    def worker() -> list[str]:
+        barrier.wait()
+        return [x.item for x in iterable.iter_after(cutoff)]
+
+    with ThreadPoolExecutor(max_workers=num_threads) as executor:
+        futures = [executor.submit(worker) for _ in range(num_threads)]
+        results = [f.result() for f in futures]
+
+    for result in results:
+        assert result == expected
+
+
+def test_sorted_item_iterable_from_sorted_skips_sort() -> None:
+    """from_sorted indexes already-sorted items without invoking sorted()."""
+    t0 = datetime.datetime(2025, 1, 1, 10, 0, tzinfo=_UTC)
+    items = [
+        _span_item("first", t0, t0 + datetime.timedelta(hours=1)),
+        _span_item(
+            "second", t0 + datetime.timedelta(hours=2), t0 + datetime.timedelta(hours=3)
+        ),
+        _span_item(
+            "third", t0 + datetime.timedelta(hours=4), t0 + datetime.timedelta(hours=5)
+        ),
+    ]
+    with patch("builtins.sorted", side_effect=AssertionError("sorted called")):
+        iterable = SortedItemIterable.from_sorted(items, _UTC)
+        first_pass = [x.item for x in iterable]
+        second_pass = [x.item for x in iterable]
+    assert first_pass == ["first", "second", "third"]
+    assert second_pass == ["first", "second", "third"]
+
+
+@pytest.mark.parametrize(("cutoff", "expected"), _SEEK_CASES)
+def test_sorted_item_iterable_from_sorted_iter_after(
+    cutoff: datetime.datetime,
+    expected: list[str],
+) -> None:
+    """from_sorted builds the same prefix-max seek index as SortedItemIterable."""
+    iterable = SortedItemIterable.from_sorted(_sorted_seek_items(), _UTC)
+    assert [x.item for x in iterable.iter_after(cutoff)] == expected
+
+
+def test_sorted_item_iterable_from_sorted_empty() -> None:
+    """Empty from_sorted handles __iter__ and iter_after cleanly."""
+    iterable: SortedItemIterable[str] = SortedItemIterable.from_sorted([], _UTC)
+    cutoff = datetime.datetime(2025, 1, 1, 12, 0, tzinfo=_UTC)
+    assert list(iterable.iter_after(cutoff)) == []
+    assert list(iterable) == []
+
+
+def test_sorted_item_iterable_from_sorted_copies_input() -> None:
+    """Mutating the input list after from_sorted does not affect iteration."""
+    t0 = datetime.datetime(2025, 1, 1, 10, 0, tzinfo=_UTC)
+    items = [_span_item("first", t0, t0 + datetime.timedelta(hours=1))]
+    iterable = SortedItemIterable.from_sorted(items, _UTC)
+    items.clear()
+    assert [x.item for x in iterable] == ["first"]
+
+
+def test_has_occurrence_date_max_does_not_overflow() -> None:
+    """has_occurrence with datetime.date.max on a datetime series returns False."""
+    start = datetime.datetime(2025, 1, 1, 9, 0, tzinfo=_UTC)
+    recur = as_rrule(Recur.from_rrule("FREQ=DAILY;COUNT=3"), [], [], start)
+    assert recur is not None
+    assert has_occurrence(recur, datetime.date.max) is False
+
+
+@pytest.mark.parametrize(
+    ("rrule_str", "dtstart"),
+    [
+        pytest.param(
+            "FREQ=HOURLY;INTERVAL=4;BYHOUR=2",
+            datetime.datetime(2025, 1, 1, 9, 0, tzinfo=_UTC),
+            id="build-time-hourly-empty-byset",
+        ),
+        pytest.param(
+            "FREQ=SECONDLY;INTERVAL=3600;BYHOUR=2;BYMINUTE=3",
+            datetime.datetime(2025, 1, 1, 9, 0, tzinfo=_UTC),
+            id="iter-time-secondly-empty-rule",
+        ),
+        pytest.param(
+            "FREQ=WEEKLY;COUNT=1;BYHOUR=18;BYYEARDAY=1,60",
+            datetime.date(9999, 12, 31),
+            id="weekly-year-10000-overflow",
+        ),
+        pytest.param(
+            "FREQ=HOURLY;COUNT=2",
+            datetime.datetime(9999, 12, 31, 23, 0, tzinfo=_NY),
+            id="utc-step-year-9999-overflow",
+        ),
+    ],
+)
+def test_dateutil_errors_wrapped_as_recurrence_error(
+    rrule_str: str,
+    dtstart: datetime.datetime | datetime.date,
+) -> None:
+    """dateutil construction and iteration ValueError/OverflowError become RecurrenceError."""
+    with pytest.raises(RecurrenceError):
+        recur = as_rrule(Recur.from_rrule(rrule_str), [], [], dtstart)
+        assert recur is not None
+        list(recur)

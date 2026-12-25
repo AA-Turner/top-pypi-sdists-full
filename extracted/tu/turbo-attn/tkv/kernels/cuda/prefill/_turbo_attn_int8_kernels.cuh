@@ -168,6 +168,7 @@ constexpr Ni8Meta ni8_meta_value()
     m.rq_k = RQ_K ? 1 : 0;
     m.rq_v = RQ_V ? 1 : 0;
     m.sparse = NI8_SPARSE ? 1 : 0;
+    m.codec_only = NI8_CODEC_ONLY ? 1 : 0;
     return m;
 }
 

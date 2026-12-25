@@ -27,6 +27,9 @@ class MarketplaceLinkGuarantee:
             live_url (str):
             target_url (str):
             replacements (int):
+            guaranteed (bool | Unset): `False` = monitored only: the sale carries no guarantee term, so a dead link tells
+                buyer and seller (`marketplace_sale.monitored_link_down`) but no 14-day clock and no credit start; it stays
+                `failing` until it reads again.
             starts_at (datetime.datetime | None | Unset):
             ends_at (datetime.datetime | None | Unset): null = lifetime (or the term has not started).
             last_checked_at (datetime.datetime | None | Unset):
@@ -48,6 +51,7 @@ class MarketplaceLinkGuarantee:
     live_url: str
     target_url: str
     replacements: int
+    guaranteed: bool | Unset = UNSET
     starts_at: datetime.datetime | None | Unset = UNSET
     ends_at: datetime.datetime | None | Unset = UNSET
     last_checked_at: datetime.datetime | None | Unset = UNSET
@@ -76,6 +80,8 @@ class MarketplaceLinkGuarantee:
         target_url = self.target_url
 
         replacements = self.replacements
+
+        guaranteed = self.guaranteed
 
         starts_at: None | str | Unset
         if isinstance(self.starts_at, Unset):
@@ -177,6 +183,8 @@ class MarketplaceLinkGuarantee:
                 "replacements": replacements,
             }
         )
+        if guaranteed is not UNSET:
+            field_dict["guaranteed"] = guaranteed
         if starts_at is not UNSET:
             field_dict["starts_at"] = starts_at
         if ends_at is not UNSET:
@@ -214,6 +222,8 @@ class MarketplaceLinkGuarantee:
         target_url = d.pop("target_url")
 
         replacements = d.pop("replacements")
+
+        guaranteed = d.pop("guaranteed", UNSET)
 
         def _parse_starts_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -415,6 +425,7 @@ class MarketplaceLinkGuarantee:
             live_url=live_url,
             target_url=target_url,
             replacements=replacements,
+            guaranteed=guaranteed,
             starts_at=starts_at,
             ends_at=ends_at,
             last_checked_at=last_checked_at,

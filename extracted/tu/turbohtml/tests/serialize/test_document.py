@@ -33,6 +33,7 @@ from turbohtml import (
     Node,
     PlainText,
     ProcessingInstruction,
+    Range,
     ShadowRoot,
     Text,
     parse,
@@ -508,16 +509,16 @@ for edit_name, edit in EDITS.items():
     assert (result.returncode, result.stdout) == (0, expected), result.stderr
 
 
-def test_serialize_iter_raises_when_a_versionless_edit_detaches_the_cursor() -> None:
-    # normalize unlinks the resume node without bumping the version, so serialize_iter must notice the broken parent
-    # chain rather than the version counter; a regression serializes a detached node and kills the interpreter.
+def test_serialize_iter_raises_when_normalize_detaches_the_cursor() -> None:
+    # normalize unlinks the resume node through its own fast path, which must still count as an edit; a regression
+    # serializes a detached node and kills the interpreter.
     script: Final[str] = textwrap.dedent("""
         from turbohtml import Element, Text
 
         root = Element("div", children=[Text("x" * 200000), Text("y"), Element("p", children=[Text("z" * 200000)])])
         walk = root.serialize_iter()
         next(walk)  # the huge first text ends the chunk; the cursor resumes on Text("y")
-        root.normalize()  # merges Text("y") into the first text and unlinks it, without bumping the version
+        root.normalize()  # merges Text("y") into the first text and unlinks it
         try:
             next(walk)
         except RuntimeError as exc:
@@ -3025,6 +3026,40 @@ def test_encode_meta_charset_declares_the_whatwg_label(codec: str, text: str, la
     assert (doc.encoding, paragraph.text) == (label, text)
 
 
+def test_meta_charset_tables_belong_to_each_interpreter() -> None:
+    script = textwrap.dedent("""
+        import sys
+        labels = ("windows-1251", "euc-jp", "euc-kr", "gb18030", "shift_jis", "koi8-r")
+        encode = '''
+        from turbohtml import Html, parse
+        for label in labels:
+            print(parse("<p>x").encode(label, Html(meta_charset=True)).endswith(b"<p>x</p></body></html>"))
+        '''
+        if sys.version_info < (3, 14):
+            exec(encode)
+        else:
+            from concurrent import interpreters
+            first = interpreters.create()
+            second = interpreters.create()
+            first.prepare_main(labels=labels[:1])
+            first.exec(encode)
+            second.prepare_main(labels=labels[1:])
+            second.exec(encode)
+            second.close()
+            first.close()
+    """)
+    result = subprocess.run(  # ruff:ignore[subprocess-without-shell-equals-true]  # fixed code isolates interpreter shutdown
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert (result.returncode, result.stdout) == (0, "True\n" * 6), result.stderr
+
+
+@pytest.mark.parametrize("text", [pytest.param("¥", id="roman"), pytest.param("日", id="jis")])
+def test_minified_iso_2022_jp_ends_in_ascii(text: str) -> None:
+    encoded = parse(f"<p>{text}").encode("iso-2022-jp", Html(meta_charset=True, layout=Minify()))
+    assert encoded == b'<meta charset="ISO-2022-JP"><p>' + text.encode("iso-2022-jp")
+
+
 def test_encode_meta_charset_declares_utf_8_for_the_bom_codec() -> None:
     out: Final[bytes] = parse("<p>x").encode("utf-8-sig", Html(meta_charset=True))
     assert out == b'\xef\xbb\xbf<html><head><meta charset="utf-8"></head><body><p>x</p></body></html>'
@@ -3165,7 +3200,8 @@ def register_codec() -> Iterator[Callable[[str, codecs.CodecInfo], None]]:
 def test_encode_refuses_a_shift_code_past_a_codec_switch_for_a_later_character(
     register_codec: Callable[[str, codecs.CodecInfo], None],
 ) -> None:
-    # the CJK samples are outside the codec's repertoire, so only the sweep reaches U+0100 and its switch
+    # the CJK samples are outside the codec's repertoire, so only the sweep reaches U+0100 and its switch; each sweep
+    # run holds characters the codec refuses, so the probe tries them one at a time, past unshifted ones to U+0100
     register_codec("turbohtml_esc_latin", _codec_info(_EscLatinEncoder))
     doc: Final[Document] = parse("<p>a\x1b</p>")
     with pytest.raises(UnicodeEncodeError, match="shift code") as refused:
@@ -3190,7 +3226,7 @@ class _EscLatinEncoder(codecs.IncrementalEncoder):
         super().__init__(errors)
         self.extended = False
 
-    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-argument-shadowing, boolean-type-hint-positional-argument, boolean-default-value-positional-argument]  # the codecs API passes final positionally
+    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-parameter-shadowing, boolean-annotated-positional-parameter, boolean-positional-parameter-default]  # the codecs API passes final positionally
         out = bytearray()
         for character in input:
             if (code := ord(character)) < 0x80:
@@ -3198,7 +3234,9 @@ class _EscLatinEncoder(codecs.IncrementalEncoder):
                     out += b"\x1b(B"
                     self.extended = False
                 out += character.encode("ascii")
-            elif 0x100 <= code <= 0x17F:
+            elif 0xA0 <= code <= 0xBF:
+                out.append(code)
+            elif 0x100 <= code <= 0x13F:
                 if not self.extended:
                     out += b"\x1b$B"
                     self.extended = True
@@ -3228,7 +3266,7 @@ def test_encode_keeps_a_shift_code_under_a_stateless_codec_with_a_narrow_reperto
 
 
 class _NarrowEncoder(codecs.IncrementalEncoder):
-    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-argument-shadowing, boolean-type-hint-positional-argument, boolean-default-value-positional-argument, unused-method-argument, no-self-use]  # the codecs API passes final positionally
+    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-parameter-shadowing, boolean-annotated-positional-parameter, boolean-positional-parameter-default, unused-method-parameter, unused-self]  # the codecs API passes final positionally
         return codecs.charmap_encode(input, "strict", _NARROW_TABLE)[0]
 
 
@@ -3251,7 +3289,7 @@ class _FlushShiftEncoder(_NarrowEncoder):
         super().__init__(errors)
         self.wide = False
 
-    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-argument-shadowing, boolean-type-hint-positional-argument, boolean-default-value-positional-argument]  # the codecs API passes final positionally
+    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-parameter-shadowing, boolean-annotated-positional-parameter, boolean-positional-parameter-default]  # the codecs API passes final positionally
         self.wide = self.wide or any(0x100 <= ord(character) <= 0x17F for character in input)
         out = super().encode(input, final)
         if final and self.wide:
@@ -3356,13 +3394,13 @@ def test_encode_keeps_a_shift_code_when_the_incremental_encoder_fails(
 
 
 class _StartFailsEncoder(codecs.IncrementalEncoder):
-    def __init__(self, errors: str = "strict") -> None:  # ruff:ignore[unused-method-argument]  # the constructor is what fails
+    def __init__(self, errors: str = "strict") -> None:  # ruff:ignore[unused-method-parameter]  # the constructor is what fails
         msg = "cannot start"
         raise ValueError(msg)
 
 
 class _FlushFailsEncoder(_NarrowEncoder):
-    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-argument-shadowing, boolean-type-hint-positional-argument, boolean-default-value-positional-argument]  # the codecs API passes final positionally
+    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-parameter-shadowing, boolean-annotated-positional-parameter, boolean-positional-parameter-default]  # the codecs API passes final positionally
         if final:
             msg = "flush refused"
             raise ValueError(msg)
@@ -3370,7 +3408,7 @@ class _FlushFailsEncoder(_NarrowEncoder):
 
 
 class _TextEncoder(_NarrowEncoder):
-    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-argument-shadowing, boolean-type-hint-positional-argument, boolean-default-value-positional-argument, unused-method-argument, no-self-use]  # the codecs API passes final positionally
+    def encode(self, input: str, final: bool = False) -> bytes:  # ruff:ignore[builtin-parameter-shadowing, boolean-annotated-positional-parameter, boolean-positional-parameter-default, unused-method-parameter, unused-self]  # the codecs API passes final positionally
         return cast("bytes", input)
 
 
@@ -3416,6 +3454,70 @@ def test_encode_iso_2022_reports_the_first_shift_code(text: str) -> None:
     with pytest.raises(UnicodeEncodeError) as refused:
         parse(f"<p>{text}").select("p")[0].encode("iso-2022-jp")
     assert (refused.value.start, refused.value.end) == (4, 5)
+
+
+@pytest.mark.parametrize(
+    "codec",
+    [
+        pytest.param("shift_jis", id="shift-jis"),
+        pytest.param("euc-jp", id="euc-jp"),
+        pytest.param("shift_jis_2004", id="jis-2004"),
+        pytest.param("shift_jisx0213", id="jis-x0213"),
+    ],
+)
+@pytest.mark.parametrize("text", [pytest.param("¥‾", id="yen"), pytest.param("‾", id="overline")])
+def test_encode_rejects_ascii_aliases(codec: str, text: str) -> None:
+    with pytest.raises(UnicodeEncodeError) as refused:
+        parse_fragment(f"<p>{text}</p>").encode(codec, inner=True)
+    assert (refused.value.start, refused.value.end) == (3, 4)
+
+
+def test_etree_escapes_ascii_aliases() -> None:
+    assert tostring(fragment_fromstring("<p>¥‾</p>"), encoding="shift_jis", method="text") == b"&#165;&#8254;"
+
+
+def test_encode_rejects_arabic_percent_as_ascii() -> None:
+    with pytest.raises(UnicodeEncodeError) as refused:
+        parse_fragment("50٪41").encode("cp864", inner=True)
+    assert (refused.value.start, refused.value.end) == (2, 3)
+    assert tostring(fragment_fromstring("<p>50٪41</p>"), encoding="cp864", method="text") == b"50&#1642;41"
+
+
+def test_encode_rejects_registered_ascii_alias(register_codec: Callable[[str, codecs.CodecInfo], None]) -> None:
+    def encode(text: str, errors: str = "strict") -> tuple[bytes, int]:
+        return text.replace("Ω", "x").encode("ascii", errors), len(text)
+
+    register_codec("turbohtml_alias", codecs.CodecInfo(encode, codecs.lookup("ascii").decode))
+    with pytest.raises(UnicodeEncodeError, match="ASCII"):
+        parse_fragment("Ω").encode("turbohtml_alias", inner=True)
+
+
+def test_encode_preserves_yen_in_other_codecs() -> None:
+    assert parse_fragment("¥").encode("latin-1", inner=True) == b"\xa5"
+
+
+@pytest.mark.parametrize("codec", [pytest.param("cp037", id="cp037"), pytest.param("cp273", id="cp273")])
+def test_encode_keeps_ebcdic_letters_below_128(codec: str) -> None:
+    assert parse_fragment("<p>Grüße é</p>").encode(codec, inner=True) == "<p>Grüße é</p>".encode(codec)
+
+
+def test_encode_keeps_distinct_single_byte_mappings(register_codec: Callable[[str, codecs.CodecInfo], None]) -> None:
+    table = {ord("¥"): 0xA5, ord("‾"): 0xAF}
+
+    def encode(text: str, errors: str = "strict") -> tuple[bytes, int]:
+        return codecs.charmap_encode(text, errors, table)
+
+    register_codec("turbohtml_roman", codecs.CodecInfo(encode, codecs.lookup("latin-1").decode))
+    assert parse_fragment("¥‾").encode("turbohtml_roman", inner=True) == b"\xa5\xaf"
+
+
+def test_encode_reports_nonbytes_codec_output(register_codec: Callable[[str, codecs.CodecInfo], None]) -> None:
+    def encode(text: str, errors: str = "strict") -> tuple[memoryview, int]:
+        return memoryview(text.encode("shift_jis", errors)), len(text)
+
+    register_codec("turbohtml_view", cast("codecs.CodecInfo", (encode, codecs.lookup("shift_jis").decode, None, None)))
+    with pytest.raises(TypeError, match="memoryview"):
+        parse_fragment("¥").encode("turbohtml_view", inner=True)
 
 
 def test_encode_iso_2022_jp_round_trips_without_a_shift_code() -> None:
@@ -3547,3 +3649,162 @@ def _render(options: Html | PlainText | Canonical) -> str | bytes:
 def test_render_options_reject_subclass_extra_fields(options: Html | PlainText | Canonical) -> None:
     with pytest.raises(AttributeError, match="has no attribute 'extra'"):
         _render(options)
+
+
+@pytest.mark.parametrize("text", [pytest.param("admin", id="plain"), pytest.param("]]>", id="split")])
+def test_indent_preserves_xml_cdata(text: str) -> None:
+    document = Element("user", children=[Element("role", children=[CData(text)]), Element("name")])
+    out = parse_xml(document.serialize(_XML)).serialize(Html(xml=True, layout=Indent()))
+    assert parse_xml(out).select("role")[0].serialize(_XML) == document.children[0].serialize(_XML)
+
+
+@pytest.mark.parametrize(
+    "layout", [pytest.param(Indent(), id="default"), pytest.param(Indent(default_block=True), id="block")]
+)
+def test_indent_keeps_cdata_inline_in_html_head(layout: Indent) -> None:
+    head = Element("head", children=[CData("admin")])
+    assert head.serialize(Html(xml=True, layout=layout)) == "<head><![CDATA[admin]]></head>"
+
+
+def test_serialize_iter_stops_after_text_edit() -> None:
+    document = parse(f"<p>{'x' * 9000}</p>trailing")
+    text = document.select("body")[0].children[-1]
+    assert isinstance(text, Text)
+    stream = document.serialize_iter(Html(layout=Indent(2)))
+    next(stream)
+    text.data = " " * len(text.data)
+    with pytest.raises(RuntimeError, match=_ITER_CHANGED):
+        next(stream)
+
+
+def test_serialize_iter_stops_after_css_rewrite() -> None:
+    document = parse(f"<p>{'x' * 9000}</p><style>a{{background:url(image.png)}}</style>")
+    stream = document.serialize_iter()
+    next(stream)
+    document.resolve_links("https://example.com/")
+    with pytest.raises(RuntimeError, match=_ITER_CHANGED):
+        next(stream)
+
+
+def test_serialize_iter_stops_after_range_text_deletion() -> None:
+    document = parse(f"<p>{'x' * 9000}</p>trailing")
+    text = document.select("body")[0].children[-1]
+    boundary = Range(text, 0)
+    boundary.set_end(text, 1)
+    stream = document.serialize_iter()
+    next(stream)
+    boundary.delete_contents()
+    with pytest.raises(RuntimeError, match=_ITER_CHANGED):
+        next(stream)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(lambda element: element.attrs.__setitem__("class", "changed"), id="set"),
+        pytest.param(lambda element: element.attrs.__delitem__("class"), id="delete"),
+        pytest.param(lambda element: element.attrs.clear(), id="clear"),
+    ],
+)
+def test_serialize_iter_stops_after_attribute_edit(edit: Callable[[Element], None]) -> None:
+    document = parse(f"<p>{'x' * 9000}</p><p class='kept'>trailing</p>")
+    stream = document.serialize_iter()
+    next(stream)
+    edit(document.select("p")[-1])
+    with pytest.raises(RuntimeError, match=_ITER_CHANGED):
+        next(stream)
+
+
+def test_indent_trims_inline_run_with_empty_text_and_cdata() -> None:
+    node = Element("div", children=[Text(" a"), Text(""), CData("b"), Text("c ")])
+    assert node.serialize(Html(layout=Indent())) == "<div>a<![CDATA[b]]>c</div>"
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        pytest.param("<pre>\n\nlead</pre>", id="pre"),
+        pytest.param("<textarea>\nlead</textarea>", id="textarea"),
+        pytest.param("<listing>\nlead</listing>", id="listing"),
+        pytest.param("<PRE>\nlead</PRE>", id="upper-case"),
+        pytest.param('<pre xmlns="urn:other">\nlead</pre>', id="other-namespace"),
+        pytest.param("<pre><!--c-->\nlead</pre>", id="after-comment"),
+        pytest.param('<x:pre xmlns:x="urn:other">\nlead</x:pre>', id="prefixed"),
+    ],
+)
+@pytest.mark.parametrize(
+    "render",
+    [
+        pytest.param(lambda node: node.serialize(), id="compact"),
+        pytest.param(lambda node: node.serialize(Html(layout=Minify())), id="minify"),
+        pytest.param(lambda node: node.to_source(), id="source"),
+    ],
+)
+def test_html_of_xml_tree_reparses_to_the_same_leading_newline(markup: str, render: Callable[[Node], str]) -> None:
+    source = parse_xml(f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{markup}</body></html>')
+    reparsed = parse(render(source))
+    assert reparsed.select("body")[0].children[0].text == source.select("body")[0].children[0].text
+
+
+_PRESIZE_BULK: Final[str] = "<p>yy</p>" * 50_000
+_PRESIZE_LONG: Final[str] = "y" * 2_000_000
+_PRESIZE_SUBTREE: Final[str] = "<div id=first><p>x</p></div>"
+
+
+@pytest.mark.parametrize(
+    ("source", "edit"),
+    [
+        pytest.param(f"<div id=first><p></p></div>{_PRESIZE_BULK}", lambda _: None, id="pristine"),
+        *(
+            pytest.param(source, lambda _: None, id=name)
+            for name, source in {
+                "text-after": f"{_PRESIZE_SUBTREE}<p>{_PRESIZE_LONG}</p>",
+                "text-before": f"<p>{_PRESIZE_LONG}</p>{_PRESIZE_SUBTREE}",
+                "attribute-after": f"{_PRESIZE_SUBTREE}<p title='{_PRESIZE_LONG}'></p>",
+                "attribute-before": f"<p title='{_PRESIZE_LONG}'></p>{_PRESIZE_SUBTREE}",
+                "comment-after": f"{_PRESIZE_SUBTREE}<!--{_PRESIZE_LONG}-->",
+                "comment-before": f"<!--{_PRESIZE_LONG}-->{_PRESIZE_SUBTREE}",
+                "script-after": f"{_PRESIZE_SUBTREE}<script>{_PRESIZE_LONG}</script>",
+                "script-before": f"<script>{_PRESIZE_LONG}</script>{_PRESIZE_SUBTREE}",
+                "nested-deep": f"<div id=first>{'<div>' * 100}x{'</div>' * 100}</div><p>{_PRESIZE_LONG}</p>",
+            }.items()
+        ),
+        pytest.param(
+            f"<div id=first><p></p></div>{_PRESIZE_BULK}",
+            lambda document: document.select("#first p")[0].append(Element("b")),
+            id="append",
+        ),
+        pytest.param(
+            f"<div id=first><p></p></div>{_PRESIZE_BULK}",
+            lambda document: document.select("#first p")[0].insert(0, Element("b")),
+            id="insert-at-front",
+        ),
+        pytest.param(
+            f"<div id=first><p></p></div><section>{_PRESIZE_BULK}</section>",
+            lambda document: document.select("#first")[0].append(document.select("section")[0].children[-1]),
+            id="move",
+        ),
+        pytest.param(
+            f"<div id=first><p></p></div>{_PRESIZE_BULK}",
+            lambda document: document.select("#first")[0].append(parse("<i>x</i>").select("i")[0]),
+            id="adopt",
+        ),
+        pytest.param(
+            f"<div id=first><section>{_PRESIZE_BULK}</section><p>hi</p></div>",
+            lambda document: document.select("section")[0].decompose(),
+            id="remove",
+        ),
+    ],
+)
+@pytest.mark.parametrize("render", ["serialize", "to_text", "to_markdown"])
+def test_subtree_render_allocates_for_its_output(source: str, edit: Callable[[Document], None], render: str) -> None:
+    tracemalloc = pytest.importorskip("tracemalloc")
+    document = parse(source)
+    edit(document)
+    first = document.select("#first")[0]
+    getattr(first, render)()  # the first render builds per-tree caches that outlive it
+    tracemalloc.start()
+    output = getattr(first, render)()
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 65_536 + 16 * len(output), f"{render}() of {len(output)} characters allocated {peak} bytes"

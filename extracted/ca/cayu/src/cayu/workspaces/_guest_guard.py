@@ -43,10 +43,12 @@ import base64
 import binascii
 import json
 from collections.abc import Iterator, Sequence
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
 from cayu.runners import ExecCommand
 from cayu.workspaces.base import (
+    WorkspaceContentTransferError,
     WorkspaceFileReadOutcome,
     WorkspaceFileReadRequest,
     WorkspaceGitMode,
@@ -81,6 +83,7 @@ _STATUS_EXISTS = "exists"
 _STATUS_OFFSET = "offset"
 _STATUS_STALE = "stale"
 _STATUS_AMBIGUOUS = "ambiguous"
+_STATUS_DAMAGED = "damaged"
 
 _READ_OUTPUT_HEADROOM_BYTES = 4096
 # Transports cap command input (a brokered sandbox takes 1 MiB), and the
@@ -91,11 +94,14 @@ _COMBINED_EDIT_STDIN_LIMIT_BYTES = 64 * 1024
 
 # The program below runs inside the guest. It communicates over a tiny
 # protocol: exit code 0 with a first stdout line of "ok[ <size>]", "enoent",
-# "escape", "notfile", "notdir", "isdir", "hardlink", "offset <size>", or
-# "unsupported"; any
+# "escape", "notfile", "notdir", "isdir", "hardlink", "offset <size>",
+# "damaged", or "unsupported"; any
 # non-zero exit is an operational error whose detail is on stderr. Read
 # payloads are base64 on stdout after the status line; write payloads are
-# base64 on stdin. Line lookups answer only
+# base64 on stdin, after the program itself (see _exec_guard). Base64 cut short can
+# still be valid, so "write", "create" and "replace" take the content's SHA-256 as
+# their last argument. They check it before they take a lock or create a missing
+# parent directory, and answer "damaged" when what arrived does not match. Line lookups answer only
 # "ok <size> <start offset> <end offset> <lines>" and return no file content.
 # A line read ("read-lines") and a text edit ("edit-text") answer "ok", then
 # JSON metadata lines, then each read's bytes as one base64 line.
@@ -765,6 +771,16 @@ def move_payload_from_identity(before):
     }
 
 
+def read_content(expected_sha256):
+    try:
+        content = base64.b64decode(sys.stdin.read(), validate=True)
+        if content_identity(content)[1] == expected_sha256:
+            return content
+    except ValueError:
+        pass
+    raise GuardPathError("damaged")
+
+
 def main():
     mode = sys.argv[1]
     root = sys.argv[2]
@@ -803,6 +819,8 @@ def main():
                 print("ambiguous" if ambiguous else "ok")
                 print(json.dumps(move_payload_from_identity(before_data)))
                 return
+        if mode in ("write", "create", "replace"):
+            payload = read_content(sys.argv[-1])
         with workspace_source_lock(root_fd, False), workspace_path_lock(root_fd, rel_path):
             parent_fd, leaf_name = open_guarded_parent(
                 root_fd, parts, mode in ("write", "create")
@@ -844,20 +862,17 @@ def main():
                 located = locate_lines(leaf_fd, int(sys.argv[4]), int(sys.argv[5]))
                 finish("ok " + " ".join(str(value) for value in located))
             if mode == "write":
-                payload = base64.b64decode(sys.stdin.read(), validate=True)
                 write_guarded_regular(leaf_name, parent_fd, (payload,))
                 finish("ok")
             if mode == "delete":
                 finish("ok" if delete_guarded_regular(leaf_name, parent_fd) else "enoent")
             if mode == "create":
-                payload = base64.b64decode(sys.stdin.read(), validate=True)
                 create_guarded_regular_atomic(leaf_name, parent_fd, payload)
                 print("ok")
                 print(json.dumps(mutation_payload("create", None, payload)))
                 return
             if mode == "replace":
                 expected_revision = sys.argv[4]
-                payload = base64.b64decode(sys.stdin.read(), validate=True)
                 before_data, stale_revision = replace_guarded_regular_if_revision(
                     leaf_name, parent_fd, payload, expected_revision
                 )
@@ -1142,14 +1157,31 @@ def read_files_main():
 """
 
 
+_MAIN_MODES = frozenset(
+    {
+        "read",
+        "lines",
+        "write",
+        "delete",
+        "create",
+        "replace",
+        "delete-if-revision",
+        "require-absent",
+        "move-if-revision",
+    }
+)
 _COMBINED_MODES = frozenset({"read-lines", "edit-text"})
 _READ_FILES_MODE = "read-files"
+# Every guard operation: ``_guard_program`` has no program for any other.
+GUARD_MODES = _MAIN_MODES | _COMBINED_MODES | {_READ_FILES_MODE}
 
 
 def _guard_program(mode: str) -> str:
     """The guard program, with the combined modes only when ``mode`` is one."""
 
-    if mode not in _COMBINED_MODES and mode != _READ_FILES_MODE:
+    if mode not in GUARD_MODES:
+        raise ValueError(f"Unknown workspace guard mode: {mode}")
+    if mode in _MAIN_MODES:
         return GUEST_GUARD_PROGRAM
     program = GUEST_GUARD_PROGRAM.removesuffix("\nmain()\n")
     if program == GUEST_GUARD_PROGRAM:
@@ -1651,6 +1683,7 @@ async def guard_write(
         "write",
         root,
         rel_path,
+        sha256(content).hexdigest(),
         stdin=base64.b64encode(content).decode("ascii"),
         timeout_s=timeout_s,
     )
@@ -1896,7 +1929,10 @@ async def _guard_conditional_mutation(
     python_executable: str,
 ) -> WorkspaceMutationResult:
     extra_args = (expected_revision,) if expected_revision is not None else ()
-    stdin = base64.b64encode(content).decode("ascii") if content is not None else None
+    stdin = None
+    if content is not None:
+        extra_args += (sha256(content).hexdigest(),)
+        stdin = base64.b64encode(content).decode("ascii")
     result = await _exec_guard(
         runner,
         mode,
@@ -1937,13 +1973,43 @@ async def _exec_guard(
     output_limit_bytes: int | None = None,
     python_executable: str = GUEST_PYTHON,
 ) -> ExecResult:
-    command = ExecCommand.process(
-        python_executable, "-c", _guard_program(mode), mode, root, rel_path, *extra_args
-    )
-    kwargs: dict[str, object] = {"stdin": stdin, "timeout_s": timeout_s}
-    if output_limit_bytes is not None:
-        kwargs["output_limit_bytes"] = output_limit_bytes
-    return await runner.exec(command, **kwargs)  # type: ignore
+    """Run one guard operation, sending its program on stdin ahead of ``stdin``.
+
+    The bootstrap takes exactly the program's length, so the operation reads only
+    what follows. A payload that fits the runner's declared stdin bound alone, but
+    not beside the program, gets the whole bound: the program is then an argument.
+    """
+
+    program = _guard_program(mode)
+
+    async def run(source: str, standard_input: str | None) -> ExecResult:
+        command = ExecCommand.process(
+            python_executable, "-c", source, mode, root, rel_path, *extra_args
+        )
+        kwargs: dict[str, object] = {"stdin": standard_input, "timeout_s": timeout_s}
+        if output_limit_bytes is not None:
+            kwargs["output_limit_bytes"] = output_limit_bytes
+        return await runner.exec(command, **kwargs)  # type: ignore
+
+    if not _exceeds_stdin_bound(runner, program, stdin):
+        try:
+            return await run(guest_program_bootstrap(program), program + (stdin or ""))
+        except ValueError:
+            # A deferred runner knows its bound only once a command has started it. A
+            # command over the bound was refused before it ran, so sending it again is safe.
+            if not _exceeds_stdin_bound(runner, program, stdin):
+                raise
+    return await run(program, stdin)
+
+
+def _exceeds_stdin_bound(runner: Runner, program: str, stdin: str | None) -> bool:
+    bound = runner.max_exec_stdin_bytes
+    return bound is not None and _utf8_bytes(program) + _utf8_bytes(stdin or "") > bound
+
+
+def _utf8_bytes(text: str) -> int:
+    # Programs and base64 payloads are ASCII, which Python knows without a copy.
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
 
 
 def _guard_status(
@@ -1977,6 +2043,11 @@ def _raise_common_status(status: str, *, mode: str, backend: str, original_path:
     if status == _STATUS_UNSUPPORTED:
         raise RuntimeError(
             f"{backend} workspace requires POSIX descriptor-relative filesystem primitives."
+        )
+    if status == _STATUS_DAMAGED:
+        raise WorkspaceContentTransferError(
+            f"Failed to {mode} {backend} workspace file: {original_path}: its content did not "
+            "reach the guest intact. Nothing was changed; the operation can be retried."
         )
     if status == _STATUS_OK or status.startswith(f"{_STATUS_OK} "):
         return

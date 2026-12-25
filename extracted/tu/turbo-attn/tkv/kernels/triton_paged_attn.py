@@ -1,22 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
-"""Pure-Triton compressed paged attention kernels over TKV's rotated KV slabs.
-
-Decompresses 2..8-bit rotated Lloyd-Max KV caches **in registers** (zero
-materialized bf16 cache, zero CUDA/``nvcc`` dependency) directly from TKV's
-``uint8`` ``(num_pages, page_size, total_bytes)`` paged slab.
-
-Kernels:
-  1. ``triton_tkv_decode``: Two-stage Split-K Flash-Decoding with GQA-grouped
-     Tensor-Core Stage 1 (4x-8x less compressed KV HBM traffic), per-Q-head
-     fallback for MHA / ``head_dim >= 512``, sliding window, exact per-head
-     ``attn_sink`` in Stage 2, and zero host sync (100% CUDA/HIP-graph
-     capturable).
-  2. ``triton_tkv_prefill``: Tiled online FlashAttention over compressed KV
-     slabs with bottom-right causal alignment, ``causal=True/False``,
-     sliding window, ``attn_sink``, and ``UNIFORM_Q_LEN`` for 100%
-     capture-safe MTP / external-drafter verify.
-"""
+"""Run Triton paged attention by decompressing rotated KV tiles in registers."""
 
 from __future__ import annotations
 

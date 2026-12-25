@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rustpy-xlsxwriter
-Version: 0.10.0
+Version: 0.10.1
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -35,7 +35,6 @@ Provides-Extra: tests
 License-File: LICENSE
 Summary: High-performance Excel and CSV file generation powered by Rust (~7-9x faster)
 Keywords: excel,xlsx,csv,rust,xlsxwriter,performance,polars,pandas,arrow
-Home-Page: https://github.com/rahmadafandi/rustpy-xlsxwriter
 Author-email: Rahmad Afandi <rahmadafandiii@gmail.com>
 License: MIT
 Requires-Python: >=3.9

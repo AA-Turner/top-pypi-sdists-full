@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import os
 import time
 from collections.abc import Awaitable
 from typing import Any, Literal, Protocol, cast
@@ -19,7 +18,7 @@ from typing import Any, Literal, Protocol, cast
 import httpx
 
 from . import _account, _transport
-from ._client import lookup_namespace
+from ._client import lookup_namespace, resolve_api_key
 from ._errors import AnyAPIError, ConnectionError, RequestPendingError, TimeoutError
 from ._transport import (
     DEFAULT_MAX_IN_PROGRESS_WAIT,
@@ -42,13 +41,6 @@ from .types import (
 __all__ = ["AsyncAnyAPI"]
 
 _DEFAULT_BASE_URL = "https://api.getanyapi.com"
-
-
-def _resolve_api_key(api_key: str | None) -> str:
-    key = api_key if api_key is not None else os.environ.get("ANYAPI_API_KEY")
-    if not key:
-        raise AnyAPIError("no API key: pass api_key= or set ANYAPI_API_KEY", status=0)
-    return key
 
 
 class _AsyncGetRequest(Protocol):
@@ -94,6 +86,7 @@ class AsyncAnyAPI:
         self,
         *,
         api_key: str | None = None,
+        keyless: bool = False,
         base_url: str = _DEFAULT_BASE_URL,
         timeout: float = 300.0,
         max_retries: int = 2,
@@ -101,7 +94,7 @@ class AsyncAnyAPI:
         max_in_progress_wait: float = DEFAULT_MAX_IN_PROGRESS_WAIT,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._api_key = _resolve_api_key(api_key)
+        self._api_key = resolve_api_key(api_key, keyless)
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._max_retries = max_retries
@@ -319,7 +312,7 @@ class AsyncAnyAPI:
     ) -> object:
         url = f"{self._base_url}{path}"
         headers = {
-            "Authorization": f"Bearer {self._api_key}",
+            **_transport.credential_headers(self._api_key),
             "Accept": "application/json",
             "User-Agent": self._user_agent,
         }

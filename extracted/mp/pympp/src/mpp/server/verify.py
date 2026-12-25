@@ -48,6 +48,7 @@ from mpp.errors import (
     PaymentOutcomeUnknownError,
     VerificationError,
     VerificationFailedError,
+    _BroadcastOutcomeUnknownError,
 )
 from mpp.events import CHALLENGE_CREATED, PAYMENT_FAILED, PAYMENT_SUCCESS, EventDispatcher
 from mpp.x402._server import X402Input, X402Intent, x402_credential
@@ -65,22 +66,35 @@ async def _settle(intent: Any, credential: Credential, request: dict[str, Any]) 
     """Run ``validate`` then ``broadcast`` when the intent has them, else ``verify``.
 
     The validation's ``payer`` is copied to the receipt unless it already has one, and an
-    invalid receipt ``method`` is replaced by the credential's.
+    invalid receipt ``method`` is replaced by the credential's. A broadcast whose outcome is
+    unknown raises :class:`PaymentOutcomeUnknownError` for the credential.
     """
     # Imported here so this module's import list stays as on main.
     from mpp._parsing import receipt_with_valid_method
 
-    if hasattr(intent, "broadcast"):
-        validation = await intent.validate(credential, request)
-        if not isinstance(validation, Validation):
-            raise VerificationFailedError("Intent returned an invalid validation result")
-        receipt: Receipt = await intent.broadcast(credential, request)
-        if validation.payer is not None and receipt.payer is None:
-            receipt = replace(receipt, payer=validation.payer)
-        return receipt_with_valid_method(receipt, credential.challenge.method)
-    return receipt_with_valid_method(
-        await intent.verify(credential, request), credential.challenge.method
-    )
+    try:
+        if hasattr(intent, "broadcast"):
+            validation = await intent.validate(credential, request)
+            if not isinstance(validation, Validation):
+                raise VerificationFailedError("Intent returned an invalid validation result")
+            receipt: Receipt = await intent.broadcast(credential, request)
+            if validation.payer is not None and receipt.payer is None:
+                receipt = replace(receipt, payer=validation.payer)
+            return receipt_with_valid_method(receipt, credential.challenge.method)
+        return receipt_with_valid_method(
+            await intent.verify(credential, request), credential.challenge.method
+        )
+    except _BroadcastOutcomeUnknownError as error:
+        # The payment may still settle: the server answers without a Challenge, so the client
+        # sends this credential again, which settles the same transaction (mppx).
+        cause = error.__cause__ or error
+        raise PaymentOutcomeUnknownError(
+            credential.challenge,
+            cause,
+            credential=credential,
+            request=request,
+            transaction_hash=error.transaction_hash,
+        ) from cause
 
 
 def _settles_later(intent: Any) -> bool:
@@ -628,13 +642,44 @@ def _requests_match(
 ) -> bool:
     """Whether an echoed wire request pays for the route's current one."""
     if stable_binding is None:
-        return echoed == expected
+        return _with_normalized_addresses(echoed) == _with_normalized_addresses(expected)
     if echoed.get("_mppx_scope") != expected.get("_mppx_scope"):
         return False
     try:
-        return dict(stable_binding(echoed)) == dict(stable_binding(expected))
+        return _with_normalized_addresses(stable_binding(echoed)) == _with_normalized_addresses(
+            stable_binding(expected)
+        )
     except Exception:
         return False
+
+
+_EVM_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def _normalize_address(value: Any) -> Any:
+    """Lowercase an EVM address (0x and 40 hex digits); any other value compares as given."""
+    if isinstance(value, str) and _EVM_ADDRESS_RE.fullmatch(value):
+        return value.lower()
+    return value
+
+
+def _with_normalized_addresses(request: Mapping[str, Any]) -> dict[str, Any]:
+    """A request whose hex ``currency`` and ``recipient`` (top level and in ``methodDetails``)
+    are lowercased, so a Challenge issued with a checksummed address still binds to a request
+    that carries it in lowercase, as mppx does. The Challenge ID still covers the request as sent.
+    """
+    normalized = dict(request)
+    for key in ("currency", "recipient"):
+        if key in normalized:
+            normalized[key] = _normalize_address(normalized[key])
+    details: Any = normalized.get("methodDetails")
+    if isinstance(details, dict):
+        details_map = dict(cast(dict[str, Any], details))
+        for key in ("currency", "recipient"):
+            if key in details_map:
+                details_map[key] = _normalize_address(details_map[key])
+        normalized["methodDetails"] = details_map
+    return normalized
 
 
 def _secret_keys(secret_key: str | Sequence[str]) -> tuple[str, ...]:

@@ -8,15 +8,16 @@ No command reads `load` in 4.0. The old tree's commands read `Settings.load` and
 the old reader, which keeps D-63's and D-64's path (`refused.py`) until it goes at 4.6"""
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from shipmill import cli_command
 from shipmill.domain import ShipmillError
-from shipmill.domain.label import BLOCKER
-from shipmill.domain.lane import Lane
-from shipmill.domain.version import Part
+from shipmill.domain.items.label import BLOCKER
+from shipmill.domain.release.lane import Lane
+from shipmill.domain.release.version import Part
 from shipmill.policy import environments, land_window, legacy, requires
 from shipmill.policy.agents import AgentsConfig, ProductConfig, read_agents
 from shipmill.policy.autonomy import AutonomyPolicy
@@ -24,7 +25,7 @@ from shipmill.policy.decide import DecisionPolicy
 from shipmill.policy.downstream import DownstreamConfig
 from shipmill.policy.environments import Environment, OperateConfig
 from shipmill.policy.land_window import LandWindow
-from shipmill.policy.refused_key import RefusedKey
+from shipmill.policy.refused_key import NOTHING, RefusedKey
 from shipmill.policy.release import (
     BumpConfig,
     BumpFrom,
@@ -45,7 +46,7 @@ from shipmill.policy.release import (
 )
 from shipmill.policy.roadmap import RoadmapConfig
 from shipmill.policy.schedule import Freeze
-from shipmill.policy.table import Invalid, Table, UnknownKeys, branch_name, raw
+from shipmill.policy.table import Invalid, LooseTable, Table, UnknownKeys, branch_name, near_miss, raw
 from shipmill.policy.trends import TrendsConfig
 
 KEYS = (
@@ -74,6 +75,23 @@ KEYS = (
     "trends",
 )
 """The top-level keys the settings declare"""
+
+JUDGED = (
+    requires.KEY,
+    "name",
+    "mode",
+    "branch",
+    "version_files",
+    "changelog",
+    "bump",
+    "lanes",
+    "environments",
+    "autonomy",
+    "agents",
+    "operate",
+    "decisions",
+)
+"""The top-level keys a change is judged by, and those their parsers need"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +135,9 @@ class Settings:
     # the keys dropped with a coded refusal (R-5): the malformed [agents.sandbox] keys; the old
     # reader puts the catalogued keys the config sets before them, [agents]'s included (spec 052)
     refused: tuple[RefusedKey, ...] = ()
+    # the top-level branch as the config sets it, None without the key: the watch then reads GitHub's
+    # default branch (#694), where `branch` reads main
+    set_branch: str | None = None
 
     def lane_off(self, lane: Lane) -> RefusedKey | None:
         """The refusal that turns the lane off, configured as it is (S-052-6), or None"""
@@ -231,13 +252,19 @@ Policy = Settings
 """The settings under the name the old tree imports them by (S-166-1)"""
 
 
-def read_settings(raw: Mapping[str, Any], where: str, platform: str = sys.platform) -> Settings:
+def read_settings(
+    raw: Mapping[str, Any],
+    where: str,
+    platform: str = sys.platform,
+    table: Callable[[Mapping[str, Any], str], Table] = Table,
+) -> Settings:
     """A config's TOML read strictly into settings (R-2): every table through its parser, a key
     no parser declares refused naming it, [autonomy] alone setting the levels (R-9). Raises the
     parser's own error, whose message the old reader keeps; `load` turns it into `Invalid`.
-    platform is the host's, which [agents.sandbox] local_ports and tunnels depend on (S-087-26)"""
+    platform is the host's, which [agents.sandbox] local_ports and tunnels depend on (S-087-26);
+    table is how the tables are read, `Table` refusing a key no parser declares"""
     requires.check(raw)  # first: a config newer than this CLI says so, not "unknown keys" (spec 031)
-    top = Table(raw, where)
+    top = table(raw, where)
     top.allow(*KEYS)
     mode = top.enum("mode", Mode)
     # releases off: the release side's tables may be left out, and one that is there is read as ever (#856)
@@ -308,6 +335,7 @@ def read_settings(raw: Mapping[str, Any], where: str, platform: str = sys.platfo
         land_window=window,
         trends=TrendsConfig.parse(top.table("trends")) if "trends" in raw else None,
         refused=() if agents is None else agents.refused,
+        set_branch=top.string("branch") if "branch" in raw else None,
     )
 
 
@@ -315,12 +343,79 @@ def load(text: str, where: str = requires.FILE, platform: str = sys.platform) ->
     """The whole config, read strictly into one `Settings` (spec 166 section 6, S-166-16): any
     fault, a syntax error, an unmet `requires`, a key no parser declares or a bad value, raises
     `Invalid` naming the key and the fix, which exits 2. where names the file, or the ref it was
-    read at; platform is the host's (S-087-26)"""
+    read at; platform is the host's (S-087-26). Every command reads this, save one the merge gate
+    judges a pull request by, which reads `judged`"""
     try:
         return read_settings(raw(text, where), where, platform)
     except UnknownKeys as exc:
         named = ", ".join(exc.unknown)
-        fix = f"take {named} out of {exc.where}, which declares {', '.join(exc.allowed)}"
+        fix = f"take {named} out of {exc.where}; for a key shipmill once read, `{cli_command()} upgrade` lists the edit"
         raise Invalid(str(exc), fix) from None
     except ShipmillError as exc:
         raise Invalid(str(exc), exc.fix or f"correct the value the message names in {where}") from None
+
+
+DECISIONS = "decisions"
+UNKNOWN = "is no key shipmill reads"
+RETIRED = frozenset(
+    {("", "roadmap"), ("", "notices")}
+    | {("[agents]", key) for key in ("prs", "notify", "remind_hours", "credit", "state_labels")}
+)
+"""The keys, each after its table, that `load` no longer declares and the old reader still takes: `refused`'s
+two lists of deprecated keys, until it goes at 4.6"""
+
+
+def judged(text: str, where: str, platform: str = sys.platform, tables: Collection[str] = ()) -> Settings:
+    """The settings of the default branch, for a command the merge gate judges a pull request by, and for the
+    merge; every other command reads `load`. A key no parser declares is dropped and listed in `refused`,
+    since refusing it would hold every pull request, the one that removes it included (spec 171 section 5).
+    A malformed value of `JUDGED` still raises `Invalid`, and so does a typo that would lose a protection
+    unseen (#3550): a key of [decisions] that is no zone, a mistyped name of the table [decisions] or
+    [land.window], and an unknown key of [land.window] when tables names "land". tables are the tables a
+    command reads beyond `JUDGED`; the others aren't read"""
+    dropped: list[tuple[str, str]] = []
+    try:
+        found = raw(text, where)
+        strays = [("", key) for key in sorted(set(found) - set(KEYS))]
+        _refuse_lost_tables(found, where)
+        kept = {key: value for key, value in found.items() if key in JUDGED or key in tables}
+        settings = read_settings(kept, where, platform, lambda table, name: LooseTable(table, name, dropped))
+    except ShipmillError as exc:
+        fix = f"correct it in {where}; the merge gate reads this too, so the maintainer merges the fix by hand"
+        meant = []
+        if isinstance(exc, UnknownKeys):
+            meant = [f"did you mean {name}?" for key in exc.unknown if (name := near_miss(key, exc.allowed))]
+        raise Invalid("; ".join([str(exc), *meant]), exc.fix or fix) from None
+    strays += [(table.removeprefix(where).strip().replace("] [", "."), key) for table, key in dropped]
+    known = {(key.table, key.key): key for key in legacy.removed(found)}
+    refused = tuple(known.get(stray) or _stray(*stray) for stray in strays)
+    return replace(settings, refused=settings.refused + refused)
+
+
+def _refuse_lost_tables(found: Mapping[str, Any], where: str) -> None:
+    """Refuse a mistyped name of the table [decisions] or [land.window], whose levels or hours would be lost
+    unseen: a near miss of the first, and for the second any other key of [land] or a `window` table of a
+    top-level table shipmill doesn't know"""
+    land = found.get("land")
+    for key in sorted(set(land) - {"window"}) if isinstance(land, dict) else ():
+        raise ShipmillError(f"{where}: [land] {key} {UNKNOWN}; did you mean {land_window.SECTION}?")
+    for name in sorted(set(found) - set(KEYS)):
+        table = found[name]
+        if not isinstance(table, dict):
+            continue
+        if near_miss(name, [DECISIONS]):
+            raise ShipmillError(f"{where}: [{name}] is no table shipmill knows; did you mean [{DECISIONS}]?")
+        if isinstance(table.get("window"), dict):
+            raise ShipmillError(
+                f"{where}: [{name}.window] is no table shipmill knows; did you mean {land_window.SECTION}?"
+            )
+
+
+def _stray(table: str, key: str) -> RefusedKey:
+    why = "" if (table, key) in RETIRED else UNKNOWN
+    return RefusedKey(table or "top level", key, "166", NOTHING, "delete it", why=why)
+
+
+def retired(key: RefusedKey) -> bool:
+    """Whether the old reader still takes the key, so a command that reads by both doesn't call it dropped"""
+    return (key.table.removeprefix("top level"), key.key) in RETIRED

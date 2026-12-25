@@ -381,10 +381,10 @@ def _deliver_items(journal, client, batch, run_ids, send) -> tuple[list, list, i
                 path, op = item
                 try:
                     with _delivery_scope(op):
-                        _execute(journal, client, path, op, run_ids)
+                        deliver_op(_execute, journal, client, path, op, run_ids)
                 except Exception as exc:  # noqa: BLE001 -- settled by the caller
                     failed.append((item, exc))
-                    if classify(exc) not in ("permanent", "idempotent"):
+                    if classify(exc) not in ("permanent", "idempotent") or getattr(exc, HAS_ROWS_BEHIND, False):
                         return False
                     continue
                 landed.append(item)
@@ -487,6 +487,7 @@ def _send_merged(client, items):
     head = items[0][1]
     body = {**head["body"], "points": points}
     return client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
+from probe.sdk.delivery.journal.row_log.row_ops import HAS_ROWS_BEHIND, deliver_op  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import classify  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ignored_points import record_ignored  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first

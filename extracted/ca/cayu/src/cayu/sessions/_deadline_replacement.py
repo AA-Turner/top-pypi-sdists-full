@@ -106,6 +106,14 @@ def continuation_event_metadata(
         or (event_id is None and explicit)
     ):
         return metadata
+    return metadata_without_task_event(metadata)
+
+
+def metadata_without_task_event(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Session metadata with the session's own bound, as a turn for another event starts from."""
+    binding = metadata.get(TASK_EVENT_BINDING_METADATA_KEY)
+    if not isinstance(binding, dict):
+        return metadata
     restored = {k: v for k, v in metadata.items() if k not in EXECUTION_DEADLINE_METADATA_KEYS}
     restored[EXECUTION_DEADLINE_METADATA_KEY] = binding["base_deadline"]
     if binding.get("base_origin") is not None:
@@ -130,7 +138,10 @@ def metadata_with_execution_deadline(
         allow_rebind=deadline._event_rebinding_allowed,
     )
     binding = metadata.get(TASK_EVENT_BINDING_METADATA_KEY)
-    replaces_base = replace_worker_default or deadline.origin == "explicit" or renewal is not None
+    # Direct store edits can have no origin. Event caps arrive as enclosing limits.
+    replaces_base = (
+        replace_worker_default or deadline.origin in (None, "explicit") or renewal is not None
+    )
     base = deadline if replaces_base else deadline_from_metadata(metadata)
     replaced = {
         key: value for key, value in metadata.items() if key not in EXECUTION_DEADLINE_METADATA_KEYS

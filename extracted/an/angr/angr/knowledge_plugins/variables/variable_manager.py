@@ -46,6 +46,7 @@ from angr.utils.ail import is_phi_assignment
 from angr.utils.orderedset import OrderedSet
 from angr.utils.types import relink_typerefs, replace_pointer_pts_to, unpack_pointer
 
+from .data_symbols import DataSymbolTable
 from .spilling_vardict import USE_SPILLING_DVARS, SpillingVariableInternalDict
 from .variable_access import VariableAccess, VariableAccessSort
 
@@ -155,12 +156,21 @@ class VariableManagerInternal(Serializable):
 
         self.ret_val_size = None
 
+        # The data-object symbol tables from which global variables were created. Clear it after removing a global
+        # variable, because a symbol may no longer have a global variable.
+        self._data_symbol_tables: dict[bool, DataSymbolTable] = {}
+
+        # The layouts of local structs when they were stored in `self.types`. A struct with another layout was edited.
+        self._stored_struct_layouts: dict[str, tuple] = {}
+
     #
     # Serialization
     #
 
     def __setstate__(self, state):
         self.flavor = None
+        self._data_symbol_tables = {}
+        self._stored_struct_layouts = {}
         self.__dict__.update(state)
 
     def __getstate__(self):
@@ -255,6 +265,7 @@ class VariableManagerInternal(Serializable):
             set, {k: {var(v) for v in vs} for k, vs in self._phi_variables_by_block.items()}
         )
         new.types = self.types.copy(manager.kb)
+        new._stored_struct_layouts = dict(self._stored_struct_layouts)
         new.variable_to_types = {var(v): t for v, t in self.variable_to_types.items()}
         new.variables_with_manual_types = {var(v) for v in self.variables_with_manual_types}
         new.array_length_exprs = {var(v): e for v, e in self.array_length_exprs.items()}
@@ -690,6 +701,7 @@ class VariableManagerInternal(Serializable):
             self._register_region.remove_variable(existing.reg_offsets[0], existing)
         elif isinstance(existing, SimMemoryVariable):
             self._global_region.remove_variable(existing.addr, existing)
+            self._data_symbol_tables.clear()
 
         # drop it from the phi bookkeeping: a variable defined by a phi statement is also a phi variable, and a stale
         # one left here would be unified again next to its replacement
@@ -726,6 +738,27 @@ class VariableManagerInternal(Serializable):
         region.set_variable(start, variable)
         self._variables.add(variable)
         self._variables_without_writes.add(variable)
+
+    def add_data_symbol_variables(self, table: DataSymbolTable, sized_only: bool = False) -> None:
+        """
+        Create a global variable for each data-object symbol whose address is not covered by any global variable. We
+        do not recreate a global variable that already exists, because we would lose the types that earlier
+        decompilations inferred for the global variable.
+
+        :param table:      The data-object symbols of the main object.
+        :param sized_only: True to skip symbols without sizes. False to create one-byte variables for them.
+        """
+        if self._data_symbol_tables.get(sized_only) is table:
+            return
+        for addr, size, name in table.symbols:
+            if not size and sized_only:
+                continue
+            if self.get_global_variables(addr):
+                continue
+            variable = SimMemoryVariable(addr, size or 1, name=name, ident=self.next_variable_ident("global"))
+            variable.renamed = True
+            self.set_variable("global", addr, variable)
+        self._data_symbol_tables[sized_only] = table
 
     def write_to(self, variable, offset, location, overwrite=False, atom=None):
         self._record_variable_access(
@@ -1104,6 +1137,12 @@ class VariableManagerInternal(Serializable):
 
         return variables
 
+    def has_variable(self, variable: SimVariable) -> bool:
+        """
+        Whether a variable belongs to this manager.
+        """
+        return variable in self._variables
+
     @overload
     def get_unified_variables(self, sort: Literal["stack"]) -> list[SimStackVariable]: ...
     @overload
@@ -1377,9 +1416,36 @@ class VariableManagerInternal(Serializable):
             name = self.types.unique_type_name()
         if name in self.types:
             return cast(TypeRef, self.types[name])
+        return self._store_struct_type(name, ty)
+
+    def _store_struct_type(self, name: str, ty: SimStruct) -> TypeRef:
         ty_ref = TypeRef(name, ty).with_arch(self.manager.kb.project.arch)
         self.types[name] = ty_ref
+        self._stored_struct_layouts[name] = self._struct_layout(ty_ref.type)
         return ty_ref
+
+    @staticmethod
+    def _struct_layout(struct: SimStruct) -> tuple:
+        # Fields of unknown size do not have an offset
+        offsets = struct.offsets
+        return struct.name, tuple((name, offsets.get(name), ty.c_repr()) for name, ty in struct.fields.items())
+
+    def update_struct_type(self, struct: SimStruct) -> None:
+        """
+        Replace the stored struct that has the same name as a new struct but other field offsets. We keep the stored
+        struct if it was edited after we stored it.
+        """
+        name = struct.name
+        if name not in self._stored_struct_layouts or name not in self.types:
+            return
+        stored = self.types.get_own(name).type
+        if (
+            isinstance(stored, SimStruct)
+            and self._struct_layout(stored) == self._stored_struct_layouts[name]
+            and set(stored.offsets.values()) != set(struct.offsets.values())
+        ):
+            # We do not update the existing TypeRef because the prototype of the function may use it
+            self._store_struct_type(name, struct)
 
     def set_variable_type(
         self,
@@ -1408,7 +1474,10 @@ class VariableManagerInternal(Serializable):
 
         if name:
             if name not in self.types:
-                self.types[name] = TypeRef(name, ty).with_arch(self.manager.kb.project.arch)
+                if isinstance(ty, SimStruct):
+                    self._store_struct_type(name, ty)
+                else:
+                    self.types[name] = TypeRef(name, ty).with_arch(self.manager.kb.project.arch)
             ty = self.types[name]
         elif (inner_ty := unpack_pointer(ty, iterative=True)) and isinstance(inner_ty, SimStruct):
             typeref = self._register_struct_type(inner_ty)

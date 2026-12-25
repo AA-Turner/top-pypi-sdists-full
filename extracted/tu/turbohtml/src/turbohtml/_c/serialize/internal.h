@@ -15,6 +15,7 @@
 
 #include "core/ascii.h"      /* is_space, the shared HTML ASCII-whitespace predicate */
 #include "core/common.h"     /* SWAR lane probes for the serializer's clean-run scan */
+#include "core/node_map.h"   /* th_node_map, the walked elements of ser_in_text_only */
 #include "core/vec.h"        /* th_grow_cap overflow-safe buffer growth */
 #include "core/work_steps.h" /* TH_WORK_STEP, the loop counter the complexity tests read */
 #include "data/entity_names.h"
@@ -24,6 +25,17 @@
 
 #include "serialize/buffer.h" /* the sbuf struct and its reserve/append hot path */
 #include "serialize/xml_text.h"
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+static inline int sbuf_ctz(unsigned value) {
+    unsigned long index;
+    _BitScanForward(&index, value);
+    return (int)index;
+}
+#else
+#define sbuf_ctz __builtin_ctz
+#endif
 
 /* The #document attribute sort works in fixed stack buffers: at most this many
    attributes are ordered, each rendered name capped at this many bytes. */
@@ -100,17 +112,6 @@ static inline int sbuf_block_has_special(const Py_UCS4 *text, int escape_quote, 
 
 #define SBUF_SCAN_STEP 8
 #define SBUF_VECTOR_FIND
-
-#if defined(_MSC_VER)
-#include <intrin.h>
-static inline int sbuf_ctz(unsigned value) {
-    unsigned long index;
-    _BitScanForward(&index, value);
-    return (int)index;
-}
-#else
-#define sbuf_ctz __builtin_ctz
-#endif
 
 /* Two vectors of four code points pack into one of eight 16-bit lanes. Every special is below 0x100 and
    the saturating pack maps anything wider to 0x7FFF, so the 16-bit compares match exactly the same code
@@ -471,7 +472,79 @@ static inline int ucs4_has_gt(const Py_UCS4 *text, Py_ssize_t len) {
     return 0;
 }
 
-static inline void sbuf_put_html_pi(sbuf *out, const Py_UCS4 *text, Py_ssize_t len) {
+/* The tag atom a reparse reads element's start tag as. XML nodes carry their original name without an HTML tag atom,
+   and an HTML fragment root carries the html atom whatever context name it writes; names longer than annotation-xml
+   name no tag the callers test. Every element carries its name, so the lookup never reads an empty one. */
+static inline uint16_t ser_reparsed_atom(const th_node *element) {
+    if (element->atom != TH_TAG_UNKNOWN && element->atom != TH_TAG_HTML) {
+        return element->atom;
+    }
+    char name[sizeof("annotation-xml") - 1];
+    if (element->text_len > (Py_ssize_t)sizeof(name)) {
+        return TH_TAG_UNKNOWN;
+    }
+    for (Py_ssize_t index = 0; index < element->text_len; index++) {
+        if (element->text[index] >= 128) {
+            return TH_TAG_UNKNOWN;
+        }
+        name[index] = (char)lower_ascii(element->text[index]);
+    }
+    return th_tag_lookup(name, element->text_len);
+}
+
+/* Whether node's parent is an HTML html element, where a head or body start tag is optional. Elsewhere it is not: in
+   foreign content it breaks out, so leaving it out moves the element's children. Both callers pass a node below the
+   root they write, which has a parent. */
+static inline int ser_under_html_element(const th_node *node) {
+    const th_node *parent = node->parent;
+    return parent->type == TH_NODE_ELEMENT && parent->ns == TH_NS_HTML && ser_reparsed_atom(parent) == TH_TAG_HTML;
+}
+
+static inline int ser_text_only_parent(const th_node *parent) {
+    if (parent->type != TH_NODE_ELEMENT || parent->ns != TH_NS_HTML) {
+        return 0;
+    }
+    uint16_t atom = ser_reparsed_atom(parent);
+    return atom == TH_TAG_SCRIPT || (th_tag_flags(atom) & (TH_TAG_RAWTEXT | TH_TAG_RCDATA));
+}
+
+/* The elements ser_in_text_only has walked (map): TH_TEXT_ONLY_OUTSIDE when no text-only element encloses one,
+   TH_TEXT_ONLY_INSIDE when one does. reparse holds the contexts ser_parent_contexts found for each node it walked, and
+   path the nodes its current walk climbed; starts holds the contexts each raw-text element's start tag may read in
+   below foreign content, and frames the open elements ser_simulate follows there. */
+struct th_text_only_seen {
+    th_node_map map;
+    th_node_map reparse;
+    const th_node **path;
+    Py_ssize_t path_cap;
+    th_node_map starts;
+    struct ser_reparse_frame *frames;
+    Py_ssize_t frames_cap;
+};
+
+enum { TH_TEXT_ONLY_OUTSIDE = 1, TH_TEXT_ONLY_INSIDE = 2 };
+
+int ser_in_text_only(sbuf *out, const th_node *element);
+
+/* In a text-only element, the tokenizer recognizes its end tag even inside comment or PI data. */
+static inline int ser_comment_as_text(sbuf *out, const th_node *node) {
+    for (Py_ssize_t index = 1; index < node->text_len; index++) {
+        if (node->text[index - 1] == '<' && node->text[index] == '/') {
+            return ser_in_text_only(out, node->parent);
+        }
+    }
+    return 0;
+}
+
+static inline void sbuf_put_html_pi(sbuf *out, const th_node *node) {
+    const Py_UCS4 *text = node->text;
+    Py_ssize_t len = node->text_len;
+    if (ser_comment_as_text(out, node)) {
+        sbuf_puts(out, "<?");
+        sbuf_put_text(out, text, len, 0, TH_FMT_WHATWG);
+        sbuf_putc(out, '>');
+        return;
+    }
     if (ucs4_has_gt(text, len)) {
         sbuf_puts(out, "<!--?");
         sbuf_put_xml_comment(out, text, len);
@@ -533,7 +606,13 @@ static inline void sbuf_put_rawtext_node(sbuf *out, th_tree *tree, th_node *node
 }
 
 /* The HTML tokenizer also ends a comment at `-->` or `--!>`; parsed data does not hold these, DOM-built data can. */
-static inline void sbuf_put_comment(sbuf *out, const Py_UCS4 *text, Py_ssize_t len) {
+static inline void sbuf_put_comment(sbuf *out, const th_node *node) {
+    const Py_UCS4 *text = node->text;
+    Py_ssize_t len = node->text_len;
+    if (ser_comment_as_text(out, node)) {
+        sbuf_put_text(out, text, len, 0, TH_FMT_WHATWG);
+        return;
+    }
     sbuf_put_comment_start(out, text, len);
     Py_ssize_t start = 0;
     for (Py_ssize_t index = 1; index + 1 < len; index++) {
@@ -575,11 +654,10 @@ static inline void sbuf_put_xml_pi_data(sbuf *out, const Py_UCS4 *text, Py_ssize
 }
 
 /* `]]>` cannot appear inside a CDATA section, so the section closes after `]]` and a new one starts at `>`. The
-   scan skips the characters XML forbids, since dropping one can bring a `]]` and a `>` together. */
-static inline void sbuf_put_xml_cdata(sbuf *out, const Py_UCS4 *text, Py_ssize_t len) {
-    sbuf_puts(out, "<![CDATA[");
+   scan skips the characters XML forbids, since dropping one can bring a `]]` and a `>` together. *closing_brackets
+   carries the `]` the section ends with from one piece of its text to the next. */
+static inline void sbuf_put_xml_cdata_text(sbuf *out, const Py_UCS4 *text, Py_ssize_t len, int *closing_brackets) {
     Py_ssize_t start = 0;
-    int closing_brackets = 0;
     for (Py_ssize_t index = 0; index < len; index++) {
         Py_UCS4 character = text[index];
         if (xml_char_invalid(character)) {
@@ -587,15 +665,14 @@ static inline void sbuf_put_xml_cdata(sbuf *out, const Py_UCS4 *text, Py_ssize_t
             start = index + 1;
             continue;
         }
-        if (character == '>' && closing_brackets >= 2) {
+        if (character == '>' && *closing_brackets >= 2) {
             sbuf_put_ucs4(out, text + start, index - start);
             sbuf_puts(out, "]]><![CDATA[");
             start = index;
         }
-        closing_brackets = character == ']' ? closing_brackets + 1 : 0;
+        *closing_brackets = character == ']' ? *closing_brackets + 1 : 0;
     }
     sbuf_put_ucs4_tail(out, text, start, len);
-    sbuf_puts(out, "]]>");
 }
 
 /* An element whose text children serialize literally rather than escaped: the
@@ -612,6 +689,105 @@ static inline int is_rawtext_tag(uint16_t atom, uint8_t flags, int scripting) {
 static inline int is_rawtext_element(const th_node *node, int scripting) {
     /* The caller passes only elements. Foreign elements never carry HTML raw text. */
     return node->ns == TH_NS_HTML && is_rawtext_tag(node->atom, node->tag_flags, scripting);
+}
+
+/* Foster parenting can place an HTML mglyph directly under a MathML text integration point. A nested form
+   ignored on reparse can also pop an SVG form and move later siblings into foreign content. */
+static inline int ser_rawtext_allowed(const th_node *up) {
+    int foreign_form = 0;
+    for (int depth = 0; up != NULL && depth < TH_MAX_TREE_DEPTH; depth++, up = up->parent) {
+        TH_WORK_STEP();
+        if ((up->atom == TH_TAG_MGLYPH || up->atom == TH_TAG_MALIGNMARK) && up->ns == TH_NS_HTML &&
+            up->parent != NULL && up->parent->ns == TH_NS_MATHML && up->parent->atom != TH_TAG_ANNOTATION_XML) {
+            return 0;
+        }
+        if (up->atom == TH_TAG_FORM) {
+            if (foreign_form && up->ns == TH_NS_HTML) {
+                return 0;
+            }
+            foreign_form = up->ns != TH_NS_HTML;
+        }
+    }
+    return 1;
+}
+
+/* Where a reparse of the output reads an element's children. A raw-text start tag opens raw text only in the first
+   three: HTML; below a MathML text integration point, which reads HTML except that mglyph and malignmark stay MathML;
+   and inside an element written as raw text, whose content is all text however the tree nests it. Foreign content
+   reads a script or style as a foreign element and its text as markup, and an RCDATA element (textarea, title) decodes
+   the references that keep a descendant's text from ending it. The values start at 1, as a node map keeps 0 for a
+   node it lacks. */
+enum {
+    SER_IN_HTML = 1,
+    SER_IN_TEXT_INTEGRATION,
+    SER_IN_RAWTEXT,
+    SER_IN_RCDATA,
+    SER_IN_SVG,
+    SER_IN_MATHML,
+    SER_IN_ANNOTATION
+};
+
+/* A node's value in the reparse memo: the set of contexts its children may read in, one bit per SER_IN_* value, and the
+   tree-order state a reparse carries down (SER_CARRIED). SER_SIMULATED marks a node below foreign content, which
+   ser_simulate answered. */
+#define SER_CONTEXT(context) ((Py_ssize_t)1 << ((context) - 1))
+#define SER_ALL_CONTEXTS (SER_CONTEXT(SER_IN_ANNOTATION + 1) - 1)
+#define SER_RAW_TEXT_CONTEXTS                                                                                          \
+    (SER_CONTEXT(SER_IN_HTML) | SER_CONTEXT(SER_IN_TEXT_INTEGRATION) | SER_CONTEXT(SER_IN_RAWTEXT))
+#define SER_FOREIGN_CONTEXTS (SER_CONTEXT(SER_IN_SVG) | SER_CONTEXT(SER_IN_MATHML) | SER_CONTEXT(SER_IN_ANNOTATION))
+#define SER_SIMULATED SER_CONTEXT(SER_IN_ANNOTATION + 1)
+#define SER_IN_TABLE SER_CONTEXT(SER_IN_ANNOTATION + 2)
+#define SER_FORMATTING_OPEN SER_CONTEXT(SER_IN_ANNOTATION + 3)
+#define SER_IN_SELECT SER_CONTEXT(SER_IN_ANNOTATION + 4)
+#define SER_CLOSABLE_OPEN SER_CONTEXT(SER_IN_ANNOTATION + 5)
+#define SER_OVER_TEXT_INTEGRATION SER_CONTEXT(SER_IN_ANNOTATION + 6)
+/* a Bloom filter of the open elements' names, in the bits left on a 32-bit build */
+#define SER_NAME_BUCKETS 16
+#define SER_NAME(atom) SER_CONTEXT(SER_IN_ANNOTATION + 7 + (atom) % SER_NAME_BUCKETS)
+#define SER_NAMES (SER_CONTEXT(SER_IN_ANNOTATION + 7 + SER_NAME_BUCKETS) - SER_CONTEXT(SER_IN_ANNOTATION + 7))
+/* the answer when the walk cannot run: a context that escapes the text */
+#define SER_UNREADABLE SER_CONTEXT(SER_IN_SVG)
+#define SER_CARRIED                                                                                                    \
+    (SER_IN_TABLE | SER_FORMATTING_OPEN | SER_IN_SELECT | SER_CLOSABLE_OPEN | SER_OVER_TEXT_INTEGRATION | SER_NAMES)
+
+/* The context of a value that holds one, as the simulation's exact frames do. */
+static inline int ser_context_of(Py_ssize_t value) {
+    int context = SER_IN_HTML;
+    while (context < SER_IN_ANNOTATION && !(value & SER_CONTEXT(context))) {
+        context++;
+    }
+    return context;
+}
+
+/* Whether the parser built tree and no edit has touched it since, attribute edits included (an annotation-xml encoding
+   or a font attribute decides where a reparse reads the children): each raw-text element stands where a reparse of the
+   input put it, with the text it read there, so its text goes out literally without a walk. An HTML fragment parsed in
+   an svg or math context is left out, as its root writes the start tag that opens foreign content around what the parse
+   read as HTML. An XML parse needs no test of its own: its elements carry no HTML tag atom, so none reaches here as
+   raw text until an edit gives it one. */
+static inline int ser_tree_as_parsed(const th_tree *tree) {
+    const th_node *root = tree->fragment_root;
+    return tree->edit_version == 0 && tree->attr_version == 0 && tree->data != NULL &&
+           (root == NULL || (root->atom != TH_TAG_SVG && root->atom != TH_TAG_MATH));
+}
+
+/* Whether a raw-text element's text goes out literally, past the tests ser_writes_rawtext inlines into every element's
+   step. */
+int ser_rawtext_written(sbuf *out, th_tree *tree, const th_node *node);
+
+static inline int ser_writes_rawtext(sbuf *out, th_tree *tree, const th_node *node) {
+    if (!is_rawtext_element(node, tree->scripting)) {
+        return 0;
+    }
+    return (ser_tree_as_parsed(tree) && !th_tree_reparse_hazard(tree)) || ser_rawtext_written(out, tree, node);
+}
+
+/* Whether node, inside raw text the outermost raw-text element opened, goes out without its end tag: that tag would
+   end the element's text, and everything after it would read as markup. Its start tag and content still go out, as
+   text, so a reparse the text of an earlier element left reading markup finds node open over the same content. */
+static inline int ser_rawtext_drops_end(const th_serialize_opts *opts, const th_node *node) {
+    return opts->in_rawtext && node->type == TH_NODE_ELEMENT && opts->in_rawtext != TH_TAG_PLAINTEXT &&
+           ser_reparsed_atom(node) == opts->in_rawtext;
 }
 
 /* A raw-text element's first child that is not text, or NULL: a parse gives such an element only text children, so
@@ -635,6 +811,7 @@ void ser_put_rawtext_markup(sbuf *out, th_tree *tree, th_node *element, th_node 
 /* Write a doctype in HTML syntax with the public and system identifiers that choose the document mode, or the
    shortest malformed spelling that keeps a forced quirks mode; an identifier HTML cannot spell is left out. */
 void ser_put_html_doctype(sbuf *out, th_tree *tree, th_node *node);
+int ser_reparses_quirks(th_tree *tree, th_node *root);
 
 /* Whether a reparse closes node where the tree does once its end tag is left out: the WHATWG optional-tag rule on the
    tree as it stands, for the minifier and for the lossless serializer. formatting_depth counts the formatting elements
@@ -642,25 +819,29 @@ void ser_put_html_doctype(sbuf *out, th_tree *tree, th_node *node);
    reparses in. */
 int ser_end_tag_omissible(th_tree *tree, th_node *node, int strip_comments, int formatting_depth,
                           int trailing_formatting, int quirks);
-/* Write the end tag a script needs ahead of its own when its content, which the caller wrote at out[content..], leaves
-   a re-parse in the script data double escaped state: after a "<!--" that no "-->" ended and, inside it, a "<script"
-   start tag that no "</script" end tag ended. There the next "</script>" only ends the double escape, so one end tag
-   does not close the element. A parse makes such text only in a script the input ended inside, but the walk is in tree
-   order, where the "after head" and "after body" rules and foster parenting put that script ahead of a comment or
-   style the source had before it: left open it would run on to a "</script>" inside one and turn the rest of that
-   node into markup. Writes nothing for an element that is not a script, and callers skip a script nested in another
-   raw-text element, whose end tag is text there. verbatim says out[content..] is the element's text unchanged: a
-   script whose content is one Text node then keeps a clean result on that node (script_text_closes), so serializing
-   the same tree again skips the scan. The parser sets that bit on the text of a script its end tag closed. */
-void ser_script_end_scan(sbuf *out, th_node *element, Py_ssize_t content, th_node *alone);
-static inline void ser_end_script_double_escape(sbuf *out, th_node *element, Py_ssize_t content, int verbatim) {
-    if (element->atom != TH_TAG_SCRIPT) {
+/* Make the content of raw-text element, which the caller wrote at out[content..], end where the element's end tag goes.
+   Content a re-parse would end early, at an end tag of the element's name its text or a nested element's attribute
+   spells, is rewritten as escaped text: the algorithm writes it literally, and the rest would read as markup. A script
+   whose content leaves a re-parse in the script data double escaped state (after a "<!--" that no "-->" ended and,
+   inside it, a "<script" start tag that no "</script" end tag ended) gets one more end tag ahead of its own, since the
+   next "</script>" there only ends the double escape. A parse makes such text only in a script the input ended inside,
+   but the walk is in tree order, where the "after head" and "after body" rules and foster parenting put that script
+   ahead of a comment or style the source had before it: left open it would run on to a "</script>" inside one and
+   turn the rest of that node into markup. Callers skip an element nested in another raw-text element, whose end tag
+   is text there. verbatim says out[content..] is the element's text unchanged: a script whose content is one Text
+   node then keeps a clean result on that node (script_text_closes), so serializing the same tree again skips the
+   scan. The parser sets that bit on the text of a script its end tag closed. The text of any other raw-text element of
+   a tree as the parser left it (ser_tree_as_parsed) never spells the end tag that ended it, so it skips the scan. */
+void ser_rawtext_end_scan(sbuf *out, th_node *element, Py_ssize_t content, th_node *alone);
+static inline void ser_end_rawtext(sbuf *out, const th_tree *tree, th_node *element, Py_ssize_t content, int verbatim) {
+    if (element->atom == TH_TAG_PLAINTEXT) {
         return;
     }
     th_node *text = element->first_child;
     th_node *alone = verbatim && text != NULL && text->type == TH_NODE_TEXT && text->next_sibling == NULL ? text : NULL;
-    if (alone == NULL || !alone->script_text_closes) {
-        ser_script_end_scan(out, element, content, alone);
+    if (element->atom == TH_TAG_SCRIPT ? alone == NULL || !alone->script_text_closes
+                                       : !verbatim || !ser_tree_as_parsed(tree)) {
+        ser_rawtext_end_scan(out, element, content, alone);
     }
 }
 
@@ -684,31 +865,6 @@ static inline Py_ssize_t doctype_name_len(const th_node *node) {
     return index;
 }
 
-/* A pre/textarea/listing element whose first child is a text node beginning with
-   a newline needs an extra leading newline on output: the parser drops one such
-   newline when reading, so re-emitting it keeps the round trip faithful. */
-static inline int ser_leading_newline_at(th_tree *tree, th_node *node, int strip_comments) {
-    if (node->ns != TH_NS_HTML) {
-        return 0;
-    }
-    if (node->atom != TH_TAG_PRE && node->atom != TH_TAG_TEXTAREA && node->atom != TH_TAG_LISTING) {
-        return 0;
-    }
-    th_node *first = node->first_child;
-    while (first != NULL && strip_comments && first->type == TH_NODE_COMMENT) {
-        first = first->next_sibling;
-    }
-    if (first == NULL || first->type != TH_NODE_TEXT || first->text_len == 0) {
-        return 0;
-    }
-    const Py_UCS4 *text = need_text(tree, first);
-    return text != NULL && text[0] == '\n'; /* GCOVR_EXCL_BR_LINE: NULL is a lazy text OOM the walk reports */
-}
-
-static inline int ser_needs_leading_newline(th_tree *tree, th_node *node) {
-    return ser_leading_newline_at(tree, node, 0);
-}
-
 /* ASCII case-insensitive compare of a UCS-4 attribute value against a lowercase
    literal: the value matches when it has the same length and folds to the same
    bytes (only A-Z fold, the only case mapping the labels here need). */
@@ -724,6 +880,72 @@ static inline int ser_value_iequals(const Py_UCS4 *value, Py_ssize_t len, const 
         }
     }
     return index == len && ascii[index] == '\0';
+}
+
+/* Whether the element's first child, past any comments when strip_comments is set, is text starting with a newline.
+   Out of line, as few elements get this far, so the check every element runs keeps no stack frame. */
+static TH_NOINLINE TH_MAYBE_UNUSED int ser_first_text_starts_newline(th_tree *tree, th_node *node, int strip_comments) {
+    th_node *first = node->first_child;
+    while (first != NULL && strip_comments && first->type == TH_NODE_COMMENT) {
+        first = first->next_sibling;
+    }
+    if (first == NULL || first->type != TH_NODE_TEXT || first->text_len == 0) {
+        return 0;
+    }
+    const Py_UCS4 *text = need_text(tree, first);
+    return text != NULL && text[0] == '\n'; /* GCOVR_EXCL_BR_LINE: NULL is a lazy text OOM the walk reports */
+}
+
+/* An XML tree carries no tag atoms, and an HTML parse of its output goes by the written name, whatever the namespace.
+   An HTML element without an atom, such as a custom element, reads as written. */
+static TH_NOINLINE TH_MAYBE_UNUSED int ser_unknown_leading_newline_at(th_tree *tree, th_node *node,
+                                                                      int strip_comments) {
+    if (!tree->xml || !(ser_value_iequals(node->text, node->text_len, "pre") ||
+                        ser_value_iequals(node->text, node->text_len, "textarea") ||
+                        ser_value_iequals(node->text, node->text_len, "listing"))) {
+        return 0;
+    }
+    return ser_first_text_starts_newline(tree, node, strip_comments);
+}
+
+/* A pre/textarea/listing element whose first child is a text node beginning with
+   a newline needs an extra leading newline on output: the parser drops one such
+   newline when reading, so re-emitting it keeps the round trip faithful. */
+static inline int ser_leading_newline_at(th_tree *tree, th_node *node, int strip_comments) {
+    if (node->ns != TH_NS_HTML) {
+        return 0;
+    }
+    if (node->atom != TH_TAG_PRE && node->atom != TH_TAG_TEXTAREA && node->atom != TH_TAG_LISTING) {
+        return node->atom == TH_TAG_UNKNOWN ? ser_unknown_leading_newline_at(tree, node, strip_comments) : 0;
+    }
+    return ser_first_text_starts_newline(tree, node, strip_comments);
+}
+
+enum { SER_NEWLINE_KEPT, SER_NEWLINE_DROPPED, SER_NEWLINE_BY_NAME };
+
+/* What an HTML parse does with a newline that starts an element's text, by tag atom. */
+static TH_MAYBE_UNUSED const uint8_t ser_leading_newline_atoms[TH_TAG_XMP + 1] = {
+    [TH_TAG_UNKNOWN] = SER_NEWLINE_BY_NAME,
+    [TH_TAG_LISTING] = SER_NEWLINE_DROPPED,
+    [TH_TAG_PRE] = SER_NEWLINE_DROPPED,
+    [TH_TAG_TEXTAREA] = SER_NEWLINE_DROPPED,
+};
+
+/* ser_leading_newline_at for the compact walk, which keeps it out of line: there one table load per element costs
+   less than the atom compares. The minify and source walks inline ser_leading_newline_at, and its compares fold into
+   their own switch on the atom. */
+static inline int ser_needs_leading_newline(th_tree *tree, th_node *node) {
+    if (node->ns != TH_NS_HTML) {
+        return 0;
+    }
+    uint8_t kind = ser_leading_newline_atoms[node->atom];
+    if (kind == SER_NEWLINE_KEPT) {
+        return 0;
+    }
+    if (kind == SER_NEWLINE_BY_NAME) {
+        return ser_unknown_leading_newline_at(tree, node, 0);
+    }
+    return ser_first_text_starts_newline(tree, node, 0);
 }
 
 /* How a <meta> element declares the document encoding, for the meta_charset
@@ -1416,7 +1638,7 @@ static inline int ser_xml_ns_copy(sbuf *out, th_tree *tree, const ser_xml_ns_bin
     Py_ssize_t name_len;
     const char *name = th_attr_name(tree, binding->attr->name_atom, &name_len);
     Py_ssize_t start = out->len;
-    if (spend != NULL && !xml_ns_copy_funded(spend->copied, spend->flushed + start,
+    if (spend != NULL && !xml_ns_copy_funded(spend->copied + out->clone_copied, spend->flushed + start,
                                              name_len + binding->attr->value_len + 4, spend->base)) {
         PyErr_Format(PyExc_ValueError,
                      "the namespace declarations the children inherit exceed the allowance of %zd characters "
@@ -1431,7 +1653,18 @@ static inline int ser_xml_ns_copy(sbuf *out, th_tree *tree, const ser_xml_ns_bin
     sbuf_put_xml_text(out, binding->attr->value, binding->attr->value_len, 1);
     sbuf_putc(out, '"');
     if (spend != NULL) {
-        spend->copied += out->len - start; /* what was written: escaping can lengthen the value */
+        Py_ssize_t cost = out->len - start;
+        if (!xml_ns_copy_funded(spend->copied + out->clone_copied, spend->flushed + start, cost, spend->base)) {
+            PyErr_Format(PyExc_ValueError,
+                         "the namespace declarations the children inherit exceed the allowance of %zd characters "
+                         "plus %d per character of other output; serialize the element itself to write them once",
+                         spend->base, TH_XML_NS_PER_CHAR);
+            out->failed = 1;
+            return 0;
+        }
+        spend->copied += cost;
+        out->clone_credit -= 2 * cost;
+        out->namespace_copied += cost;
     }
     return 1;
 }
@@ -1537,7 +1770,7 @@ static inline const th_xml_unwrap_frame *ser_xml_unwrapped(const th_xml_unwrap *
 }
 
 void ser_xml_unwrapped_ns_decls(sbuf *out, th_tree *tree, const th_node *node, xml_ns_emitted emitted,
-                                th_xml_unwrap *unwrap, Py_ssize_t chain);
+                                th_xml_unwrap *unwrap, Py_ssize_t chain, th_xml_ns_spend *spend);
 
 /* Copy onto node the namespace declarations of what its tag stands in for: the ancestors above the boundary when node
    is written right below it, after those of a left-out run between the two, or the left-out run node is a child of. */
@@ -1546,7 +1779,8 @@ static inline void ser_xml_copied_ns_decls(sbuf *out, th_tree *tree, const th_no
                                            const th_node *parent) {
     th_xml_unwrap *unwrap = opts->xml_unwrap;
     if (unwrapped != NULL && unwrapped->chain < unwrap->decls_len) {
-        ser_xml_unwrapped_ns_decls(out, tree, node, emitted, unwrap, unwrapped->chain);
+        ser_xml_unwrapped_ns_decls(out, tree, node, emitted, unwrap, unwrapped->chain,
+                                   opts->xml_ns_spend != NULL ? opts->xml_ns_spend : &unwrap->spend);
     }
     if (opts->xml_scope != NULL && parent == opts->xml_scope->boundary) {
         ser_xml_inherited_ns_decls(
@@ -1563,7 +1797,8 @@ static inline xml_ns_emitted ser_xml_ns_decls(sbuf *out, th_tree *tree, const th
     xml_ns_emitted emitted = {0};
     const th_xml_unwrap_frame *unwrapped = ser_xml_unwrapped(opts->xml_unwrap, node->parent);
     const th_node *parent = unwrapped == NULL ? node->parent : unwrapped->anchor;
-    if (parent == NULL ? node->ns != TH_NS_HTML : parent->ns != node->ns) {
+    /* the enum compare first: it is almost always false, and the flag is read only when it is true */
+    if ((parent == NULL ? node->ns != TH_NS_HTML : parent->ns != node->ns) && !opts->xml_declared_ns) {
         sbuf_puts(out, node->ns == TH_NS_HTML  ? " xmlns=\"\""
                        : node->ns == TH_NS_SVG ? " xmlns=\"http://www.w3.org/2000/svg\""
                                                : " xmlns=\"http://www.w3.org/1998/Math/MathML\"");
@@ -1675,7 +1910,8 @@ static inline int commonmark_attr_name_valid(const char *name, Py_ssize_t name_l
 /* The tree builder reopens an unclosed formatting element in every block after it, attributes and all. The output a
    writer has produced funds the attributes of those clones, so a value spelled once cannot multiply the output. This is
    where a clone's attributes start in out, or -1 for an element the source wrote, which pays for itself. */
-static inline Py_ssize_t ser_clone_start(const sbuf *out, const th_node *node) {
+static inline Py_ssize_t ser_clone_start(sbuf *out, const th_node *node) {
+    out->clone_namespace_start = out->namespace_copied;
     return node->tag_flags & TH_ELEM_IMPLIED ? out->len : -1;
 }
 
@@ -1685,8 +1921,12 @@ static inline int ser_clone_first(sbuf *out, const th_node *node) {
     return added;
 }
 
+static inline Py_ssize_t ser_clone_budget(const sbuf *out) {
+    return TH_CLONE_ALLOWANCE + out->clone_credit + out->len;
+}
+
 static inline int ser_clone_fits(const sbuf *out, Py_ssize_t start, Py_ssize_t cost) {
-    return cost <= TH_CLONE_ALLOWANCE + out->clone_credit + out->len - 2 * (out->len - start);
+    return cost <= ser_clone_budget(out) - 2 * (out->len - start);
 }
 
 static inline int ser_clone_admit(sbuf *out, Py_ssize_t start, const th_node *node, Py_ssize_t cost) {
@@ -1701,7 +1941,9 @@ static inline int ser_clone_admit(sbuf *out, Py_ssize_t start, const th_node *no
    allowance; a no-op for an element the source wrote. */
 static inline void ser_clone_settle(sbuf *out, Py_ssize_t start) {
     if (start >= 0) {
-        out->clone_credit -= 2 * (out->len - start);
+        Py_ssize_t copied = out->len - start - (out->namespace_copied - out->clone_namespace_start);
+        out->clone_credit -= 2 * copied;
+        out->clone_copied += copied;
     }
 }
 
@@ -1715,6 +1957,8 @@ static inline Py_ssize_t ser_clone_attrs_cost(th_tree *tree, const th_node *node
     }
     return cost;
 }
+
+int ser_option_refused(const sbuf *out, th_tree *tree, th_node *target);
 
 /* Whether the XML output leaves an attribute out: a name XML cannot hold, a namespace binding that would not reparse,
    or a name whose prefix nothing binds. */
@@ -1861,6 +2105,8 @@ static inline void ser_close_tag(sbuf *out, th_node *node) {
 static inline Py_UCS4 *sbuf_finish(sbuf *out, Py_ssize_t *out_len) {
     th_clone_seen_free(out->clone_seen);
     out->clone_seen = NULL;
+    th_text_only_seen_free(out->text_only_seen);
+    out->text_only_seen = NULL;
     if (out->failed) {         /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
         PyMem_Free(out->data); /* GCOVR_EXCL_LINE: allocation-failure path */
         return NULL;           /* GCOVR_EXCL_LINE: allocation-failure path */
@@ -1872,18 +2118,81 @@ static inline Py_UCS4 *sbuf_finish(sbuf *out, Py_ssize_t *out_len) {
     return out->data;
 }
 
+/* The code points a subtree holds (tag names twice, attribute values, text and comments) plus the few characters of
+   markup per node and attribute, counted in document order until the total reaches limit. */
+static TH_NOINLINE TH_MAYBE_UNUSED Py_ssize_t ser_subtree_size_upto(const th_node *root, Py_ssize_t limit) {
+    Py_ssize_t total = 0;
+    const th_node *node = root;
+    for (;;) {
+        total += 2 * node->text_len + 5;
+        if (node->type == TH_NODE_ELEMENT) {
+            for (Py_ssize_t index = 0; index < node->attr_count; index++) {
+                total += node->attrs[index].value_len + 8;
+            }
+        }
+        if (total >= limit) {
+            return limit;
+        }
+        if (node->first_child != NULL) {
+            node = node->first_child;
+            continue;
+        }
+        while (node != root && node->next_sibling == NULL) {
+            node = node->parent;
+        }
+        if (node == root) {
+            return total;
+        }
+        node = node->next_sibling;
+    }
+}
+
+/* Subtree estimates past this many code points are checked against what the subtree holds before they are reserved. */
+#define SER_PRESIZE_UNCHECKED 16384
+
 /* When serializing a whole parsed document, the output length tracks the input
    length closely, so reserve it up front. That turns the buffer's geometric
    doubling (about ten reallocs and ~2x the output in memmoves for a 235 kB page)
-   into a single allocation. A subtree serialize keeps the default growth, since
-   the input length would wildly over-reserve. */
+   into a single allocation. A subtree reserves the share of the input its nodes
+   take: a parse stamps seq in document order, so the seqs from the node to its
+   last descendant count its subtree, and reserving the whole input would wildly
+   over-reserve for a small one. Nodes are not bytes, though: a few nodes next to a
+   long text, attribute or comment outside the subtree would claim a share of it, so
+   a large estimate is checked against what the subtree itself holds. The reservation
+   never exceeds the larger of SER_PRESIZE_UNCHECKED and four times the subtree's own
+   size, plus headroom. */
 static inline void sbuf_presize_for_root(sbuf *out, th_tree *tree, th_node *node) {
-    if (node == th_tree_document(tree)) {
-        /* the end tags, quotes and escapes the serializer adds can run the output a little past the input; that
-           overshoot would double the buffer through one realloc whose copy depends on whether the heap happens to
-           leave room to grow in place, so the headroom keeps the common case to the one allocation */
-        sbuf_reserve(out, tree->length + tree->length / 16 + 64);
+    Py_ssize_t expected = tree->length;
+    if (expected == 0) {
+        return; /* a programmatic tree has no input to size by, and the first write allocates as much as the headroom */
     }
+    if (node != th_tree_document(tree)) {
+        th_node *last = node;
+        while (last->last_child != NULL) {
+            last = last->last_child;
+        }
+        /* The span counts the subtree only in the layout the parse handed over. A node made since then and appended
+           last stretches it over every node made in between, and a move or removal (the only edits that unlink)
+           leaves seqs of other nodes inside it. The adoption agency can move older nodes below a newer clone, which
+           wraps the unsigned span. */
+        uint32_t span = last->seq - node->seq;
+        if (span >= tree->node_seq || last->seq >= tree->pristine_seq || th_tree_unlinks() != tree->pristine_unlinks) {
+            return;
+        }
+        expected = (Py_ssize_t)((double)tree->length * span / tree->node_seq);
+        /* counting a quarter is enough to bound the reservation, and costs a quarter of the walk */
+        if (expected > SER_PRESIZE_UNCHECKED) {
+            Py_ssize_t quarter = expected / 4;
+            Py_ssize_t held = ser_subtree_size_upto(node, quarter);
+            if (held < quarter) {
+                expected = held;
+            }
+        }
+    }
+    /* the end tags, quotes and escapes the serializer adds can run the output a little past the input; that
+       overshoot would double the buffer through one realloc whose copy depends on whether the heap happens to
+       leave room to grow in place, so the headroom keeps the common case to the one allocation */
+    sbuf_reserve(out, expected + expected / 16 + 64);
 }
 
 /* The NAMED formatter writes most non-ASCII characters as a reference several times their length, so its output

@@ -101,6 +101,7 @@ use crate::api::_helpers::resources::{
         run_reads::recall,
         run_reads::recall_deliveries,
         run_reads::recall_delivery_page,
+        run_reads::recall_delivery_runs,
         trigger_reads::current,
     ),
     components(schemas(
@@ -294,6 +295,16 @@ pub(crate) struct RecallDeliveriesQuery {
     pub(crate) since: chrono::DateTime<chrono::Utc>,
 }
 
+/// One page of a location target's finished runs that ended at or after `since`, after the run `after_ended_at` and `after_run_id` name, in the windows of the listing read at `after_listed_at`, when continuing.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecallDeliveryRunsQuery {
+    pub(crate) since: chrono::DateTime<chrono::Utc>,
+    pub(crate) after_ended_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) after_run_id: Option<Uuid>,
+    pub(crate) after_listed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 /// One page of an invocation's rows, from `table` and `offset` when continuing.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -379,7 +390,7 @@ pub struct ServerFacts {
     /// How long an acknowledged attention condition stays hidden while unchanged.
     pub attention_snooze: dagnet_server::acknowledgements::models::AttentionSnooze,
     /// How long a lost run blocks the nodes it may still write when its statements can't be confirmed stopped.
-    pub stale_claim_timeout: crate::run_core::lost_runs::models::StaleClaimTimeout,
+    pub stale_claim_timeout: dagnet_server::lost_runs::models::StaleClaimTimeout,
     /// The address people reach the server at, which sensor events link runs under; `None` without a sign-in origin.
     pub origin: Option<String>,
     /// Where run output is kept; `None` on a server that keeps none, which refuses output reads and batches.

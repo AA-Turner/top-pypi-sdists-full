@@ -10,6 +10,7 @@ import warnings
 import types
 import inspect
 import itertools
+import weakref
 try:
     from thread import get_ident  # Python 2
 except ImportError:
@@ -32,13 +33,10 @@ LINESEP = os.linesep
 COLUMN_GAP = 2
 YPICKLE_PROTOCOL = 2
 
-# this dict holds {full_name: code object or PyCfunctionobject}. We did not hold
-# this in YStat because it makes it unpickable. I played with some code to make it
-# unpickable by NULLifying the fn_descriptor attrib. but there were lots of happening
-# and some multithread tests were failing, I switched back to a simpler design:
-# do not hold fn_descriptor inside YStats. This is also better design since YFuncStats
-# will have this value only optionally because of unpickling problems of CodeObjects.
-_fn_descriptor_dict = {}
+# Keep descriptors outside pickled stats. Reading stats must not extend the
+# lifetime of Python code. Some builtin method descriptors cannot be weakly held.
+_code_objects = weakref.WeakValueDictionary()
+_builtin_descriptors = {}
 
 COLUMNS_FUNCSTATS = ["name", "ncall", "ttot", "tsub", "tavg"]
 SORT_TYPES_FUNCSTATS = {
@@ -171,6 +169,10 @@ def _func_fullname(builtin, module, lineno, name):
         return "%s:%d %s" % (module, lineno, name)
 
 
+def _descriptor_map(builtin):
+    return _builtin_descriptors if builtin else _code_objects
+
+
 def module_matches(stat, modules):
 
     if not isinstance(stat, YStat):
@@ -186,14 +188,20 @@ def module_matches(stat, modules):
     if not len(modules):
         raise YappiError("Argument 'modules' cannot be empty.")
 
-    if stat.full_name not in _fn_descriptor_dict:
+    descriptor = _descriptor_map(stat.builtin).get(stat.full_name)
+    if descriptor is None and stat.builtin:
         return False
 
     modules = set(modules)
     for module in modules:
         if not isinstance(module, types.ModuleType):
             raise YappiError(f"Non-module item in 'modules'. ({module})")
-    return inspect.getmodule(_fn_descriptor_dict[stat.full_name]) in modules
+    # A Python stat can outlive its code object. Its filename still identifies
+    # the module, even after the weak reference expires.
+    if descriptor is None:
+        # A stripped basename could resolve to a different file in the cwd.
+        return os.path.isabs(stat.module) and inspect.getmodule(None, stat.module) in modules
+    return inspect.getmodule(descriptor) in modules
 
 
 def func_matches(stat, funcs):
@@ -222,7 +230,8 @@ def func_matches(stat, funcs):
     if not len(funcs):
         raise YappiError("Argument 'funcs' cannot be empty.")
 
-    if stat.full_name not in _fn_descriptor_dict:
+    descriptor = _descriptor_map(stat.builtin).get(stat.full_name)
+    if descriptor is None:
         return False
 
     funcs = set(funcs)
@@ -236,7 +245,7 @@ def func_matches(stat, funcs):
             funcs.add(func.__code__)
 
     try:
-        return _fn_descriptor_dict[stat.full_name] in funcs
+        return descriptor in funcs
     except TypeError:
         # some builtion methods like <method 'get' of 'dict' objects> are not hashable
         # thus we cannot search for them in funcs set.
@@ -250,7 +259,7 @@ some differences between the statistics parameters. The PSTAT format is as follo
 PSTAT expects a dict. entry as following:
 
 stats[("mod_name", line_no, "func_name")] = \
-    ( total_call_count, actual_call_count, total_time, cumulative_time,
+    ( primitive_call_count, total_call_count, total_time, cumulative_time,
     {
         ("mod_name", line_no, "func_name") :
         (total_call_count, --> total count caller called the callee
@@ -315,11 +324,11 @@ def convert2pstats(stats):
             _callers[ct][pstat_id(fs)
                          ] = (ct.ncall, ct.nactualcall, ct.tsub, ct.ttot)
 
-    # populate the pstat dict.
+    # pstats stores primitive calls first for functions, total calls first for callers.
     for fs in stats:
         _pdict[pstat_id(fs)] = (
-            fs.ncall,
             fs.nactualcall,
+            fs.ncall,
             fs.tsub,
             fs.ttot,
             _callers[fs],
@@ -827,9 +836,12 @@ class YFuncStats(YStatsIndexable):
                     if rstat is None:
                         continue
 
-                    tavg = rstat.ttot / rstat.ncall
+                    # a function that ran in several contexts or tags has one
+                    # merged stat, the child has to carry the index of that one.
+                    rstat = self[rstat.full_name]
+                    tavg = child_tpl[3] / child_tpl[1]
                     cfstat = YChildFuncStat(
-                        child_tpl + (
+                        (rstat.index, ) + child_tpl[1:] + (
                             tavg,
                             rstat.builtin,
                             rstat.full_name,
@@ -846,7 +858,6 @@ class YFuncStats(YStatsIndexable):
         return result
 
     def _enumerator(self, stat_entry):
-        global _fn_descriptor_dict
         fname, fmodule, flineno, fncall, fnactualcall, fbuiltin, fttot, ftsub, \
             findex, fchildren, fctxid, fctxname, ftag, ffn_descriptor = stat_entry
 
@@ -854,7 +865,7 @@ class YFuncStats(YStatsIndexable):
         ffull_name = _func_fullname(bool(fbuiltin), fmodule, flineno, fname)
         ftavg = fttot / fncall
         fstat = YFuncStat(stat_entry + (ftavg, ffull_name))
-        _fn_descriptor_dict[ffull_name] = ffn_descriptor
+        _descriptor_map(fbuiltin)[ffull_name] = ffn_descriptor
 
         # do not show profile stats of yappi itself.
         if os.path.basename(
@@ -900,11 +911,14 @@ class YFuncStats(YStatsIndexable):
 
         # fix children's index values
         for saved_stat in saved_stats:
+            children = YChildFuncStats()
             for saved_child_stat in saved_stat.children:
                 # we know for sure child's index is pointing to a valid stat in saved_stats
                 # so as saved_stat is already in sync. (in above loop), we can safely assume
                 # that we shall point to a valid stat in current_stats with the child's full_name
                 saved_child_stat.index = self[saved_child_stat.full_name].index
+                children.append(saved_child_stat)
+            saved_stat.children = children
 
         # merge stats
         for saved_stat in saved_stats:
@@ -1250,9 +1264,9 @@ def get_func_stats(tag=None, ctx_id=None, filter=None, filter_callback=None):
     if not filter:
         filter = {}
 
-    if tag:
+    if tag is not None:
         filter['tag'] = tag
-    if ctx_id:
+    if ctx_id is not None:
         filter['ctx_id'] = ctx_id
 
     # multiple invocation pause/resume is allowed. This is needed because
@@ -1502,13 +1516,16 @@ def main():
 
     if (len(sys.argv) > 0):
         sys.path.insert(0, os.path.dirname(sys.argv[0]))
+        # like `python script.py`: the script runs in a __main__ module of its own
+        main_module = types.ModuleType('__main__')
+        main_module.__file__ = os.path.abspath(sys.argv[0])
+        sys.modules['__main__'] = main_module
         set_clock_type(options.clock_type)
         start(options.profile_builtins, not options.profile_single_thread)
         try:
             exec(
                 compile(open(sys.argv[0], encoding='utf8').read(), sys.argv[0], 'exec'),
-                sys._getframe(1).f_globals,
-                sys._getframe(1).f_locals
+                main_module.__dict__
             )
         finally:
             stop()
@@ -1524,4 +1541,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # `python -m yappi` executes a second copy of this module. Saved stats refer
+    # to the classes of the importable one.
+    from yappi import main
     main()

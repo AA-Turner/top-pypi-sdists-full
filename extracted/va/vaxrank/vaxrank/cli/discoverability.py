@@ -65,7 +65,7 @@ and patient HLA type, and writes peptide or mRNA vaccine constructs plus reports
 # topic -> (what it covers, help-group titles it prints)
 HELP_TOPICS = {
     "variants": ("variant input: VCF, MAF, structural variants, genome",
-                 ("Variants", "Structural variants")),
+                 ("Variants", "Structural variants", "DNA annotation")),
     "isovar": ("RNA reads, assembly, translation and filtering (Isovar)", (
         "RNA", "Multiple BAM/CRAM inputs", "Matched-normal RNA", "Determine coding sequence from RNA",
         "Translation from cDNA to protein sequence",
@@ -269,6 +269,11 @@ OUTPUT_LABELS = (
     ("antigen export", "output_antigens"),
     ("policy exports", "output_policy_dir"),
     ("input predictions", "output_input_predictions"),
+    ("Isovar summary CSV", "output_isovar_csv"),
+    ("Isovar RNA candidates", "output_rna_candidates"),
+    ("Varcode DNA effects", "output_effects_json"),
+    ("phase-refined DNA effects", "output_phase_refined_effects_json"),
+    ("Topiary predictions", "output_topiary_tsv"),
     ("JSON data", "output_json_file"),
     ("ASCII report", "output_ascii_report"),
     ("HTML report", "output_html_report"),

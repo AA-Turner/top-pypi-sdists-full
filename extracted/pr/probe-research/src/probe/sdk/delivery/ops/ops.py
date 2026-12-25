@@ -376,6 +376,12 @@ def _write_epoch_of(op: dict) -> int | None:
         return None
 
 
+def is_past_attempt(op: dict, min_epoch: int | None) -> bool:
+    """Whether ``op`` carries an older write epoch than ``min_epoch``: refused as superseded, so nothing waits for it."""
+    epoch = _write_epoch_of(op)
+    return min_epoch is not None and epoch is not None and epoch < min_epoch
+
+
 #: Key a takeover barrier (`Client._hold_status_writes`) stamps on a status op it set
 #: aside in `failed/`: `{pid, host, until, last_error, blocking}`.
 TAKEOVER_HOLD_KEY = "takeover_hold"

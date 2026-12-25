@@ -53,6 +53,10 @@ def sync_detailed(
 ) -> Response[GetInstanceGroupResponse200]:
     """get instance group
 
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group, and only see their
+    own workspaces listed. Any other group is reported as not found.
+
     Args:
         name (str):
 
@@ -82,6 +86,10 @@ def sync(
 ) -> Optional[GetInstanceGroupResponse200]:
     """get instance group
 
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group, and only see their
+    own workspaces listed. Any other group is reported as not found.
+
     Args:
         name (str):
 
@@ -105,6 +113,10 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
 ) -> Response[GetInstanceGroupResponse200]:
     """get instance group
+
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group, and only see their
+    own workspaces listed. Any other group is reported as not found.
 
     Args:
         name (str):
@@ -132,6 +144,10 @@ async def asyncio(
     client: Union[AuthenticatedClient, Client],
 ) -> Optional[GetInstanceGroupResponse200]:
     """get instance group
+
+     Superadmins and devops read every group. Other callers read the groups they are in and those
+    affecting one of their workspaces, without the instance role and the IdP group, and only see their
+    own workspaces listed. Any other group is reported as not found.
 
     Args:
         name (str):

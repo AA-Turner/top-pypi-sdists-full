@@ -171,6 +171,31 @@ class TestTransforms(unittest.TestCase):
         with self.assertRaises(SelectorError):
             JustHTML("<p>Hello</p>", transforms=[SetAttrs("div[invalid", id="x")])
 
+    def test_transform_pseudos_are_validated_before_matching(self) -> None:
+        for selector in (
+            "p:nth-child",
+            "p:nth-last-child(1 of p)",
+            "p:nth-of-type()",
+            "p:nth-last-of-type(invalid)",
+            "p:not(:nth-child(bad))",
+            "div, p:unknown",
+            "p:not()",
+            "p:contains",
+            "p:first-child(2)",
+        ):
+            with self.subTest(selector=selector), self.assertRaises(SelectorError):
+                JustHTML("", fragment=True, transforms=[Drop(selector)])
+
+    def test_transform_validation_is_independent_of_query_cache(self) -> None:
+        doc = JustHTML("<p>x</p>", fragment=True)
+        selector = "p:nth-child(bad)"
+        assert doc.query(selector) == []
+        with self.assertRaisesRegex(SelectorError, "Invalid positional formula"):
+            compile_transforms([SetAttrs(selector, id="x")])
+        assert doc.query(selector) == []
+        doc = JustHTML("<p>x</p><p>y</p>", fragment=True, transforms=[Drop("p:not(:nth-last-child(1)):first-child")])
+        assert doc.to_html(pretty=False) == "<p>y</p>"
+
     def test_sanitize_policy_selector_limits_allow_larger_transform_selectors(self) -> None:
         selector = "." + "a" * 8_192
         policy = SanitizationPolicy(
@@ -188,6 +213,20 @@ class TestTransforms(unittest.TestCase):
     def test_default_selector_limits_still_apply_without_sanitize_policy_override(self) -> None:
         with self.assertRaisesRegex(SelectorError, "too long"):
             compile_transforms([SetAttrs("." + "a" * 8_192, id="matched"), Sanitize()])
+
+    def test_drop_tag_list_respects_selector_limits_before_optimization(self) -> None:
+        policy = SanitizationPolicy(
+            allowed_tags={"p"}, allowed_attributes={}, selector_limits=SelectorLimits(max_length=16, max_list_items=1)
+        )
+        with self.assertRaisesRegex(SelectorError, "too long"):
+            compile_transforms([Drop("a" * 17), Sanitize(policy=policy)])
+        with self.assertRaisesRegex(SelectorError, "too many entries"):
+            compile_transforms([Drop("p, span"), Sanitize(policy=policy)])
+        compile_transforms([Drop("p, p"), Sanitize(policy=policy)])
+
+    def test_drop_preserves_combinators_and_case_insensitive_tag_lists(self) -> None:
+        doc = JustHTML("<p>x</p><div><p>y</p></div><b>z</b>", fragment=True, transforms=[Drop("div p"), Drop("B, I")])
+        assert doc.to_html(pretty=False) == "<p>x</p><div></div>"
 
     def test_sanitize_policy_selector_limits_apply_to_transform_matching(self) -> None:
         policy = SanitizationPolicy(
@@ -383,7 +422,7 @@ class TestTransforms(unittest.TestCase):
         assert doc.to_html(pretty=False) == '<div class="y"></div>'
         assert dropped == ["div"]
 
-    def test_drop_with_callback_tag_list_fast_path_rejection_still_validates_selector(self) -> None:
+    def test_drop_with_callback_preserves_trailing_comma_behavior(self) -> None:
         dropped: list[str] = []
 
         def callback(node: Node) -> None:
@@ -1703,6 +1742,35 @@ class TestTransforms(unittest.TestCase):
                 )
                 assert doc.query("p")[0].attrs == {"class": f"{token} {added}"}
                 assert doc.query('[class~="alpha"]') == []
+
+    def test_mergeattrs_deduplicates_whitespace_separated_groups(self) -> None:
+        merge = MergeAttrs(" A ", attr=" REL ", tokens=["next prev", "prev", "next\tlast"])
+        doc = JustHTML('<a rel="Next next">ok</a>', fragment=True, transforms=[merge, merge])
+        assert doc.to_html() == '<a rel="next last prev">ok</a>'
+        with self.assertRaises(ValueError):
+            MergeAttrs("a", attr=" ", tokens=["next"])
+        with self.assertRaises(TypeError):
+            MergeAttrs("a", attr="rel", tokens=[None])
+
+    def test_transform_collections_reject_scalar_strings(self) -> None:
+        with self.assertRaises(TypeError):
+            MergeAttrs("a", attr="rel", tokens="next")
+        with self.assertRaises(TypeError):
+            DropAttrs("*", patterns="on*")
+        with self.assertRaises(TypeError):
+            Linkify(skip_tags="code")
+        with self.assertRaises(TypeError):
+            CollapseWhitespace(block_tags="pre")
+
+    def test_transform_tag_configuration_trims_names(self) -> None:
+        doc = JustHTML(
+            "<p>www.example.com</p><div> x   y </div>",
+            fragment=True,
+            transforms=[Linkify(skip_tags=[" P "]), CollapseWhitespace(skip_tags=[" DIV "])],
+        )
+        assert doc.to_html(pretty=False) == "<p>www.example.com</p><div> x   y </div>"
+        assert Linkify(extra_tlds=[" TEST "]).extra_tlds == {"test"}
+        assert CollapseWhitespace(block_tags=[" DIV "]).block_tags == {"div"}
 
     def test_mergeattrs_normalizes_ascii_whitespace(self) -> None:
         for space in ASCII_WHITESPACE:

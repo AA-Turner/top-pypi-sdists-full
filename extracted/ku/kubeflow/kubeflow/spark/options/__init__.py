@@ -16,18 +16,20 @@
 
 from kubeflow.spark.options.kubernetes import (
     Annotations,
+    Dependencies,
+    DynamicAllocation,
     Labels,
     Name,
     NodeSelector,
-    PodTemplateOverride,
     Toleration,
 )
 
 __all__ = [
     "Annotations",
+    "Dependencies",
+    "DynamicAllocation",
     "Labels",
     "Name",
     "NodeSelector",
-    "PodTemplateOverride",
     "Toleration",
 ]

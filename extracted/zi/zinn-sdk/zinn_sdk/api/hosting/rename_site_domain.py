@@ -115,7 +115,8 @@ def sync_detailed(
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
     name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
-    `createSite` returns), unless the site runs on that platform. A name another site already holds
+    `createSite` returns), unless the site runs on that platform. One of OUR domains is refused with
+    `422` and `refusal.site.ownDomain` for a customer organization. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
     and `refusal.rename.domainInUse` before any run starts; the answer is identical either way and never
     says who holds it. Retrying the SAME name whose last run failed because another DNS account holds
@@ -178,7 +179,8 @@ def sync(
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
     name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
-    `createSite` returns), unless the site runs on that platform. A name another site already holds
+    `createSite` returns), unless the site runs on that platform. One of OUR domains is refused with
+    `422` and `refusal.site.ownDomain` for a customer organization. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
     and `refusal.rename.domainInUse` before any run starts; the answer is identical either way and never
     says who holds it. Retrying the SAME name whose last run failed because another DNS account holds
@@ -236,7 +238,8 @@ async def asyncio_detailed(
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
     name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
-    `createSite` returns), unless the site runs on that platform. A name another site already holds
+    `createSite` returns), unless the site runs on that platform. One of OUR domains is refused with
+    `422` and `refusal.site.ownDomain` for a customer organization. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
     and `refusal.rename.domainInUse` before any run starts; the answer is identical either way and never
     says who holds it. Retrying the SAME name whose last run failed because another DNS account holds
@@ -297,7 +300,8 @@ async def asyncio(
     `refusal.rename.nameTooDeepForFreeAddress`, because no certificate on the estate can serve it. A
     name on a hosting platform's own domain (`*.netlify.app`, `*.vercel.app`, `*.github.io`,...) is
     refused with `422` and `refusal.site.hostedPlatformDomain` (the same code `HOSTED_PLATFORM_DOMAIN`
-    `createSite` returns), unless the site runs on that platform. A name another site already holds
+    `createSite` returns), unless the site runs on that platform. One of OUR domains is refused with
+    `422` and `refusal.site.ownDomain` for a customer organization. A name another site already holds
     (another account's, or one of the caller's own other sites) is refused with `409` `DOMAIN_IN_USE`
     and `refusal.rename.domainInUse` before any run starts; the answer is identical either way and never
     says who holds it. Retrying the SAME name whose last run failed because another DNS account holds

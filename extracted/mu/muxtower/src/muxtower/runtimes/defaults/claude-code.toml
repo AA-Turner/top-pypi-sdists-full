@@ -8,6 +8,7 @@ icon = "asterisk.svg"  # a generic shape, not a vendor's mark (docs/agents.md �
 trigger_start_mode = "auto"
 # Summarizes long replies with `claude -p` when summaries.provider names this runtime
 summarizer = "claude-print"
+side_fork = "claude-print" # side questions: a fork of the conversation in print mode, without tools (side_chat/adapters.py)
 # Links its panes to its process files, transcripts and Remote Control ids (agents/plugins.py)
 processes = "claude"
 # Its transcripts: ~/.claude/projects/<folder>/<id>.jsonl (sessions/transcript_formats.py)
@@ -72,9 +73,12 @@ prompt_args = ["--", "{prompt}"]
 name_options = ["-n", "--name"]
 # Its input box between two rules (older versions: "> " over "? for shortcuts"). While it shows, a dialog
 # can only be the panel framed right above it (a tip like "Teach auto mode…"), whatever the conversation
-# above quotes.
+# above quotes. A dialog known by name takes the box's place, all but that tip (`replaces_prompt`): one above the box is
+# quoted. One no rule names is told there, with no choices.
 prompt = '^─{8,}[^\n]*\n❯[^\n]*(?:\n[^─\n][^\n]*)*\n─{8,}|^>[^\n]*\n\s*\?\s+for\s+shortcuts'
 panel_rule = '^─{8,}\s*$'
+# The edge of the pane a plugin of its owner's opens beside the chat (a plan, a list of files).
+side_pane_edge = "│"
 # No Stop hook comes after an interrupt (Esc, ctrl+c) or a turn a dialog ended (/login, then Esc): a "working"
 # hook is believed until the box has shown with no spinner and no "esc to interrupt" for this long. Both show
 # through the whole turn (tool runs, subagents, compaction, API retries); the margin is for a redraw between.
@@ -100,6 +104,10 @@ bottom = '[❯!]'
 under = '.|$'
 closing = '─{8,}'
 above = '─{8,}'
+# A draft too long for the box scrolls inside it: "─── ↑ 40 more ───" over it, with no "❯" then, and "─── ↓ 12 more ───"
+# under it. The session's name still ends the upper one, in a narrow pane right after the count (2.1.358).
+more_above = '─+ ↑ \d[\d.,]*k? more [^\n]*─[ \t]*$'
+more_below = '─+ ↓ \d[\d.,]*k? more ─+[ \t]*$'
 composer = '❯(?![ \t\u00a0]*\d+\.[ \t])'
 # A dialog drawn between rules: a cursor on a choice, or its footer of keys under the lower one.
 not_composer = '^[ \t]*❯[ \t]*\d+\.[ \t]|(?i:enter\s+to\s+(?:submit|confirm|continue|select)|esc\s+to\s+(?:cancel|exit|go\s+back))'
@@ -158,6 +166,7 @@ reachable_label = "Also reachable from the Claude apps"
 # row. These three come first, each told by words of its own: a question may ask "Do you want to …?" over "1. Yes", and
 # what a plan quotes is no permission.
 name = "question"
+replaces_prompt = true
 state = "needs_answer"
 pattern = '\n[ \t]*❯[ \t]*(?:\d+\.|\[)[^\n]*\n(?s:.*)(?i:Enter\s+to\s+(?:select|submit))\b'
 dialog = true
@@ -165,12 +174,14 @@ own_words = true
 
 [[rules]]
 name = "question-multi-step"
+replaces_prompt = true
 state = "needs_answer"
 pattern = '\A(?:[─▔]{8,}[ \t]*\n)?(?:[ \t]*\n)*[^\n]*☐[^\n]*✔\s*Submit'
 dialog = true
 
 [[rules]]
 name = "plan-review"
+replaces_prompt = true
 state = "plan_review"
 # "How would you like to proceed?" in older builds, "Would you like to proceed?" since (seen in 2.1.357).
 pattern = '(?:How\s+w|W)ould\s+you\s+like\s+to\s+proceed\?'
@@ -186,12 +197,31 @@ login = true
 replaces_prompt = true
 dialog = true
 title = '[ \t]*Paste code here if prompted[ \t]*$'
-pattern = '(?m)^[ \t]*Paste code here if prompted[ \t]*\n(?:[ \t]*\n)*[ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*\Z'
+# Its field, then the footer; under its panel (the rule, then "Login", at most the item's own line above) with any other
+# line too, one a new version adds or another footer. Never with a cursor on a choice: that dialog only shows the words.
+pattern = '''(?mx)^[ \t]*Paste[ ]code[ ]here[ ]if[ ]prompted[ \t]*\n(?:[ \t]*\n)*
+    [ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*(?i:Esc[ ]to[ ](?:cancel|go[ ]back))[ \t]*\Z
+  | \A(?:[^\n]*\n)??(?:[ \t]*\n)*[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*Login[ \t]*\n(?:[^\n]*\n)*?
+    [ \t]*Paste[ ]code[ ]here[ ]if[ ]prompted[ \t]*\n(?!(?s:.*?)^[ \t]*❯[ \t]*\d+\.[ \t])(?:[^\n]*\n)*?
+    [ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*$'''
+
+[[rules]]
+# The same at a first start, which has no panel, with a line not known: a sign-in, but it can also be a long reply that
+# quotes one, its start scrolled off. So nothing is typed into it: what the owner sends is held, for them.
+name = "login-code-changed"
+state = "needs_answer"
+login = true
+replaces_prompt = true
+dialog = true
+title = '[ \t]*Paste code here if prompted[ \t]*$'
+pattern = '''(?mx)\A[ \t]*Paste[ ]code[ ]here[ ]if[ ]prompted[ \t]*\n(?!(?s:.*?)^[ \t]*❯[ \t]*\d+\.[ \t])(?:[^\n]*\n)*?
+    [ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*$'''
 
 [[rules]]
 # A message from another Claude session (its SendMessage, or Remote Control from no app of the owner's)
 # held for the owner: delivered or denied by its own two choices, never by a default.
 name = "peer-message"
+replaces_prompt = true
 state = "needs_permission"
 kind = "peer_message"
 # At the bottom: its last choice is the screen's last line (a reply quoting the dialog is none).
@@ -201,6 +231,7 @@ sender = '^[ \t]*Another\s+Claude\s+session\s+sent\s+a\s+message:\s+from\s+([^\n
 
 [[rules]]
 name = "tool-permission"
+replaces_prompt = true
 deliver_after = true
 state = "needs_permission"
 pattern = '(?i:Tab\s+to\s+amend).*(?i:ctrl\+e\s+to\s+explain)'
@@ -210,6 +241,7 @@ own_words = true
 [[rules]]
 # The tool approval's own prompt and rejection choice together identify it.
 name = "tool-permission-confirm"
+replaces_prompt = true
 state = "needs_permission"
 deliver_after = true
 pattern = 'Do\s+you\s+want\s+to\s+proceed\?[^\n]*\n[ \t]*❯?[ \t]*1\.[ \t]*Yes\b(?:[^\n]*\n)+?[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No, and tell Claude what to do differently[^\n]*\Z'
@@ -221,6 +253,7 @@ own_words = true
 # amend" in the footer, or its own way to say no as the last choice (a web fetch). A question may ask the same words;
 # without the sign the owner answers.
 name = "tool-permission-generic"
+replaces_prompt = true
 state = "needs_permission"
 pattern = 'Do\s+you\s+want\s+to[^?]*\?[^\n]*\n\s*❯?\s*1\.\s*Yes(?!.*\b(?i:enter\s+to\s+(?:select|submit))\b).*(?:\n[ \t]*(?:[^\n]*·[ \t]*)?(?i:tab\s+to\s+amend)\b[ \t]*(?:·[^\n]*(?:\n[ \t]*\S[^\n]*)?)?|\n[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No,\s+and\s+tell\s+Claude\s+what\s+to\s+do\s+differently\b[^\n]*(?:\n(?![ \t]*(?:❯[ \t]*)?\d+\.)[^\n]*)*)\s*\Z'
 dialog = true
@@ -228,6 +261,7 @@ own_words = true
 
 [[rules]]
 name = "mcp-server-trust"
+replaces_prompt = true
 state = "needs_trust"
 # Anchored (\A): an unanchored lookahead is tried at every position of the screen, each scanning to its end.
 # The dialog's last line is its footer (a quote of these words sits above the input box instead).
@@ -237,12 +271,14 @@ dialog = true
 [[rules]]
 # The first start in bypass mode asks to accept it: the owner's to answer, as a trust prompt.
 name = "bypass-mode-confirm"
+replaces_prompt = true
 state = "needs_trust"
 pattern = '\A(?=.*Bypass\s+Permissions\s+mode).*Yes,\s+I\s+accept'
 dialog = true
 
 [[rules]]
 name = "workspace-trust"
+replaces_prompt = true
 state = "needs_trust"
 pattern = '\A(?=.*trust\s+this\s+folder).*(?i:Enter\s+to\s+confirm)[^\n]*\Z'
 dialog = true
@@ -264,6 +300,7 @@ scope_repository = '(?i)\brepositor(?:y|ies)\b|\bworktrees?\b'
 # (needs_answer: never approved for them). The theme is told by any line of its own with only indented ones under it:
 # a short pane shows part of its list ("↓ 3 more") and no title, and its footer, drawn last, changed between versions.
 name = "first-start-theme"
+replaces_prompt = true
 state = "needs_answer"
 pattern = '''(?x)(?m:^)[ \t]*
   (?:Choose\s+the\s+text\s+style\b | To\s+change\s+this\s+later,\s+run\s+/theme\b | Syntax[ ]theme:
@@ -280,7 +317,14 @@ name = "first-start-login"
 state = "needs_answer"
 login = true
 replaces_prompt = true
-pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n[ \t]+(?!\d+\.|❯|(?i:Esc to))\S[^\n]*)*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*)?\Z'
+# Other lines are taken too under its panel, or from the cue on at a first start: none that asks something above the
+# choices, and no second cursor, which would be those of a dialog that only shows the words.
+pattern = '''(?mx)^[ \t]*Select[ ]login[ ]method:[ \t]*\n(?:[ \t]*\n)*
+    (?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n[ \t]+(?!\d+\.|❯|(?i:Esc[ ]to))\S[^\n]*)*(?:\n|\Z))+
+    (?:(?:[ \t]*\n)*[ \t]*(?i:Esc[ ]to[ ](?:cancel|go[ ]back))[ \t]*)?\Z
+  | \A(?:(?:[^\n]*\n)??(?:[ \t]*\n)*[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*Login[ \t]*\n(?:[^\n]*\n)*?)?
+    [ \t]*Select[ ]login[ ]method:[ \t]*\n(?:(?![ \t]*❯|[^\n]*\?[ \t]*$)[^\n]*\n)*
+    [ \t]*❯[ \t]*\d+\.[ \t]+\S(?!(?s:.*?)^[ \t]*❯[ \t]*\d+\.[ \t])'''
 dialog = true
 title = '[ \t]*Select login method:[ \t]*$'
 
@@ -308,14 +352,15 @@ pattern = '(?m)^▔{8,}[ \t]*\n[ \t]*[A-Za-z][\w./()-]*(?: [\w./()-]+)*(?:[ \t]{
 
 # Any other dialog of Claude Code's (a tip, /model, /resume, "Resume this conversation?"…): the owner's
 # to answer, and nothing typed goes into it. Tried after every dialog known by name, and seen only where a
-# dialog can be (the screen without its input box, or the panel framed right above the box): what a reply
-# quotes above the box is none. It says its title: the first line under its top rule.
+# dialog can be (the screen without its input box, or the panel framed right above the box, whose
+# choices are not offered: a reply can quote a whole dialog there). It says its title: the first line under its top rule.
 [[rules]]
 # Its footer, as its last line: a key and what it does ("Enter to confirm · Esc to resume", "↓ to navigate
 # · ↑ to switch tabs · Esc to go back", "s to use this session only · Enter to save · Esc to cancel"). Not
 # the status bar under the box ("⏵⏵ … (shift+tab to cycle)", "esc to interrupt"), shown with no box.
 name = "dialog-footer"
 state = "needs_answer"
+unnamed = true
 kind = "dialog"
 pattern = '(?m)^(?![^\n]*(?:⏵|(?i:shift\+tab|esc\s+to\s+inter)))[ \t]*(?:[^\n]*·[ \t]+)?(?:(?i:Esc|Enter|Space|Tab)|Ctrl\+\S+|[↑↓←→](?:/[↑↓←→])?)[ \t]+to[ \t]+\w[^\n]*(?:\n[ \t]*)*\Z'
 dialog = true
@@ -326,6 +371,7 @@ detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 # In a short pane the first or last one drawn has a scroll arrow ("  ↓ 2. No").
 name = "dialog-menu"
 state = "needs_answer"
+unnamed = true
 kind = "dialog"
 pattern = '(?m)\A(?=.*^[ \t]*❯[ \t]*\d+\.[ \t]+\S)(?=.*^[ \t]+(?:[↑↓][ \t]*)?\d+\.[ \t]+\S)'
 dialog = true
@@ -335,6 +381,7 @@ detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 # Choices to tick: two checkbox lines ("[ ] …", "[x] …", "◯ …", "◉ …").
 name = "dialog-checkboxes"
 state = "needs_answer"
+unnamed = true
 kind = "dialog"
 pattern = '(?m)^[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S[^\n]*\n(?:[^\n]*\n)*?[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S'
 dialog = true
@@ -531,10 +578,12 @@ not_footer = [
   '(?i)\bctrl\+b\s+to\s+run\s+in\s+background\b', '^↓\s+to\s+manage\b',
 ]
 # What may sit under a dialog's footer: the status bar (its modes, background shells, "? for shortcuts"), a scroll hint.
+# The editor's hint, alone on its line: among a dialog's keys ("·") it is a part of the footer.
 # The bare hints from the line's start: the spinner line says "esc to interrupt" too, and is work, not chrome.
 chrome = [
   '^[⏵⏸]', '(?i)\(shift\+tab\s+to\s+cycle\)', '^\?\s+for\s+shortcuts\b', '(?i)^esc\s+to\s+inter',
   '(?i)^ctrl\+t\s+to\s+(?:hide|show)\s+todos\b', '^[↑↓][ \t]*\d+[ \t]+more\b',
+  '(?i)^ctrl\+g\s+to\s+edit\s+in\s+[^·\n]+$',
 ]
 # What its own dialogs draw under their choices: /model's further models and its effort, /mcp's servers that cannot be
 # picked, the theme's preview.

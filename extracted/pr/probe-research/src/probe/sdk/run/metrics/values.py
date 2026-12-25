@@ -14,8 +14,12 @@ from ...values import values as _coerce
 from ...redaction import is_sensitive_key
 
 
+def _read_clock() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _read_clock().isoformat()
 
 
 #: The last stamp `_log_stamp` handed out in this process, and its lock.
@@ -24,7 +28,7 @@ _log_stamp_lock = threading.Lock()
 
 
 def _log_stamp() -> str:
-    """``_now()`` for ``Run.log``'s points, strictly increasing per process.
+    """Now, as text, for ``Run.log``'s points: strictly increasing per process.
 
     An unstepped point's server identity includes its ``wall_clock`` (the
     wall-clock unique index on ``metric_points``, ``ON CONFLICT DO NOTHING``),
@@ -33,7 +37,7 @@ def _log_stamp() -> str:
     the first one, silently. A stamp not later than the last one becomes the
     last one plus 1 us (PR #2002 review)."""
     global _last_log_stamp
-    stamp = datetime.fromisoformat(_now())
+    stamp = _read_clock()
     with _log_stamp_lock:
         last = _last_log_stamp
         if last is not None and stamp <= last:
@@ -66,7 +70,7 @@ def _as_metric_value(value: Any) -> float | None:
         return float(value)
     if isinstance(value, (str, bytes, bytearray)):
         return None
-    if isinstance(value, bool):
+    if kind is bool:  # nothing can subclass it
         return float(value)
     unwrapped = _coerce.array_scalar(value)
     if unwrapped is not _coerce.NOT_AN_ARRAY:

@@ -46,6 +46,15 @@ FORMAT_EXTENSIONS: Final = frozenset({
     "cjs", "css", "cts", "gql", "graphql", "gs", "handlebars", "hbs", "htm", "html", "js", "json", "json5", "jsonc",
     "jsx", "less", "markdown", "md", "mdx", "mjs", "mts", "pcss", "scss", "toml", "ts", "tsx", "vue", "yaml", "yml",
 })  # fmt: skip
+_NEVER_FORMATTED_SUFFIXES: Final = frozenset({
+    ".bash", ".cfg", ".conf", ".dockerfile", ".hcl", ".hogql", ".ini", ".jsonl", ".kt", ".kts", ".patch", ".pdf",
+    ".png", ".pro", ".properties", ".py", ".pyi", ".service", ".sh", ".sql", ".svg", ".swift", ".tf", ".tfvars",
+    ".tftpl", ".timer", ".tmpl", ".ttf", ".txt", ".typed", ".xml", ".zsh",
+})  # fmt: skip
+_NEVER_FORMATTED_NAMES: Final = frozenset({
+    ".dockerignore", ".gcloudignore", ".gitattributes", ".gitignore", "Dockerfile", "LICENSE", "Makefile", "uv.lock",
+})  # fmt: skip
+_ASSOCIATIONS_OPTION: Final = "associations"
 _PRETTIER_EXTENSIONS: Final = FORMAT_EXTENSIONS - {"gs", "toml"}
 _BIOME_LANGUAGES: Final[Mapping[str, frozenset[str]]] = {
     "javascript": frozenset({"cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"}),
@@ -175,22 +184,50 @@ def reports(
     runner: ProcessExecutor,
     trust: TrustMode,
 ) -> list[ToolReport]:
-    results: list[ToolReport] = []
+    return [
+        *(_missing_config(project, root) for project in projects if project_for(project, root) is None),
+        *(
+            _report(scoped, owner, root=root, runner=runner, trust=trust)
+            for owner, scoped in selected_owners(inputs, projects, root=root)
+        ),
+    ]
+
+
+def selected_owners(
+    inputs: Sequence[str], projects: Sequence[Path], *, root: Path
+) -> tuple[tuple[Path, tuple[Path, ...]], ...]:
     operands: dict[Path, set[Path]] = {}
     for path in (Path(item).resolve() for item in inputs):
         if (owner := project_for(path, root)) is not None:
             operands.setdefault(owner, set()).add(path)
     for project in projects:
         owner = project_for(project, root)
-        if owner is None:
-            results.append(_missing_config(project, root))
-        elif not _overlaps_selection(project, operands):
+        if owner is not None and not _overlaps_selection(project, operands):
             operands.setdefault(owner, set()).add(owner)
-    for owner, paths in sorted(operands.items()):
-        scoped = sorted(path for path in paths if not _covered_by_other_owner(path, owner, operands))
-        if scoped:
-            results.append(_report(scoped, owner, root=root, runner=runner, trust=trust))
-    return results
+    selected = (
+        (
+            owner,
+            tuple(
+                sorted(
+                    path
+                    for path in paths
+                    if may_format(path, owner) and not _covered_by_other_owner(path, owner, operands)
+                )
+            ),
+        )
+        for owner, paths in sorted(operands.items())
+    )
+    return tuple((owner, scoped) for owner, scoped in selected if scoped)
+
+
+def may_format(path: Path, project: Path) -> bool:
+    skipped = path.suffix.lower() in _NEVER_FORMATTED_SUFFIXES or path.name in _NEVER_FORMATTED_NAMES
+    return not skipped or path.is_dir() or _maps_other_file_types(project)
+
+
+def _maps_other_file_types(project: Path) -> bool:
+    config = config_path(project)
+    return config is not None and _ASSOCIATIONS_OPTION in config.read_text(encoding="utf-8", errors="replace")
 
 
 def _missing_config(project: Path, root: Path) -> ToolReport:

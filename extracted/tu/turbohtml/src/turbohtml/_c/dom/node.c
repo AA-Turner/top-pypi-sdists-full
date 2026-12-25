@@ -254,7 +254,9 @@ static int element_walk_matches(th_node *node, ElementWalkerObject *walker) {
     if (walker->tags == NULL) {
         return 1;
     }
-    if (node->atom != TH_TAG_UNKNOWN) {
+    /* an HTML element with a builtin atom is spelled as that atom; a foreign one keeps the case the tree builder gave
+       it, so the SVG element spelled foreignObject holds the foreignobject atom and only its spelling can decide */
+    if (node->atom != TH_TAG_UNKNOWN && node->ns == TH_NS_HTML) {
         return (walker->tag_atoms[node->atom >> 6] & ((uint64_t)1 << (node->atom & 63))) != 0;
     }
     PyObject *tags = walker->tags;
@@ -471,7 +473,7 @@ static PyObject *node_iter_elements(PyObject *self, PyObject *args, PyObject *kw
         if (PyUnicode_Check(tags_arg)) {
             tags = PyTuple_Pack(1, tags_arg);
         } else {
-            tags = PySequence_Tuple(tags_arg);
+            tags = th_tuple_of(tags_arg);
         }
         if (tags == NULL) {
             return NULL;
@@ -626,7 +628,7 @@ PyType_Spec string_walker_spec = {
 };
 
 /* opts.charset is static, layout keeps the indent buffer alive and handle pins the tree, but an edit can still detach
-   or move the resume node, so each chunk first compares the handle's mutation_version with the one recorded here. */
+   or move the resume node, so each chunk first compares the tree's edit version with the one recorded here. */
 static PyObject *serialize_iter_new(module_state *state, PyObject *handle, th_node *root, const th_serialize_opts *opts,
                                     const th_indent_opts *indent, PyObject *layout) {
     PyTypeObject *type = (PyTypeObject *)state->serialize_iter_type;
@@ -646,9 +648,11 @@ static PyObject *serialize_iter_new(module_state *state, PyObject *handle, th_no
     self->cursor.unwrap = (th_xml_unwrap){.spend = {0, 0, TH_XML_NS_BASE}};
     self->cursor.clone_credit = 0;
     self->cursor.clone_seen = NULL;
+    self->cursor.text_only_seen = NULL;
     self->cursor.pretty_runs = (th_pretty_runs){0};
     self->indent = indent;
-    self->mutation_version = ((HandleObject *)handle)->mutation_version;
+    self->edit_version = th_tree_edit_version(((HandleObject *)handle)->tree);
+    self->attr_version = th_tree_attr_version(((HandleObject *)handle)->tree);
     return (PyObject *)self;
 }
 
@@ -658,13 +662,12 @@ static void serialize_iter_dealloc(PyObject *self) {
     Py_XDECREF(((SerializeIterObject *)self)->layout);
     th_xml_unwrap_free(&((SerializeIterObject *)self)->cursor.unwrap);
     th_clone_seen_free(((SerializeIterObject *)self)->cursor.clone_seen);
+    th_text_only_seen_free(((SerializeIterObject *)self)->cursor.text_only_seen);
     PyMem_Free(((SerializeIterObject *)self)->cursor.pretty_runs.levels);
     type->tp_free(self);
     Py_DECREF(type);
 }
 
-/* normalize and strip_comments unlink nodes without bumping mutation_version, so a detached resume node shows only as
-   a broken parent chain, not as a version change. */
 static int cursor_reaches_root(const th_node *cursor, const th_node *root) {
     for (const th_node *node = cursor; node != NULL; node = node->parent) {
         if (node == root) {
@@ -686,7 +689,8 @@ static PyObject *serialize_iter_next(PyObject *self) {
     /* the chunk walks live tree nodes; hold the per-tree lock so a concurrent mutate
        cannot rewire them mid-chunk (a no-op on the GIL build) */
     Py_BEGIN_CRITICAL_SECTION(iter->handle);
-    changed = handle->mutation_version != iter->mutation_version || !cursor_reaches_root(iter->cursor.node, iter->root);
+    changed = th_tree_edit_version(handle->tree) != iter->edit_version ||
+              th_tree_attr_version(handle->tree) != iter->attr_version;
     if (!changed) {
         data = th_node_serialize_chunk(handle->tree, iter->root, &iter->opts, iter->indent, &iter->cursor, &out_len);
     }
@@ -1273,6 +1277,7 @@ static PyObject *node_markdown_render(PyObject *self, PyObject *spec) {
        its own once the converters are unpacked, so the walk and the elements it wraps stay on the tree it started in */
     PyObject *handle = Py_NewRef(((NodeObject *)self)->handle);
     wrap_ctx.handle = handle;
+    opt.mutation_version = th_tree_edit_version_ptr(((HandleObject *)handle)->tree);
     Py_ssize_t out_len;
     Py_UCS4 *data;
     Py_BEGIN_CRITICAL_SECTION(handle);
@@ -1370,7 +1375,8 @@ static int text_parse_rule(PyObject *key, PyObject *value, text_rule *rule, PyOb
         PyErr_SetString(PyExc_TypeError, "annotation_rules keys must be strings");
         return -1;
     }
-    if (PyUnicode_Check(value)) {
+    /* bytes would otherwise become one int label per byte */
+    if (PyUnicode_Check(value) || PyBytes_Check(value) || PyByteArray_Check(value)) {
         PyErr_SetString(PyExc_TypeError, "annotation_rules values must be a list of labels, not a string");
         return -1;
     }
@@ -1408,7 +1414,7 @@ static int text_parse_rule(PyObject *key, PyObject *value, text_rule *rule, PyOb
             rule->value = vbuf;
         }
     }
-    PyObject *labels = PySequence_Tuple(value);
+    PyObject *labels = th_tuple_of(value);
     if (labels == NULL) {
         return -1;
     }
@@ -1435,25 +1441,32 @@ static PyObject *node_annotated_render(PyObject *self, PyObject *rules_dict, PyO
     if (text_opts_from_spec(&opt, spec) < 0) {
         return NULL;
     }
-    Py_ssize_t rule_count = PyDict_Size(rules_dict);
+    /* reading a rule's labels runs the caller's iterator, which can edit the dict, and a rule points into its key's
+       UTF-8, so the rules come from a snapshot that holds every key */
+    PyObject *items = PyDict_Items(rules_dict);
+    if (items == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
+        return NULL;     /* GCOVR_EXCL_LINE: allocation-failure path */
+    }
+    Py_ssize_t rule_count = PyList_GET_SIZE(items);
     text_rule *rules = PyMem_Calloc((size_t)(rule_count > 0 ? rule_count : 1), sizeof(text_rule));
     PyObject **labels = PyMem_Calloc((size_t)(rule_count > 0 ? rule_count : 1), sizeof(PyObject *));
     Py_UCS4 **values = PyMem_Calloc((size_t)(rule_count > 0 ? rule_count : 1), sizeof(Py_UCS4 *));
     if (rules == NULL || labels == NULL || values == NULL) { /* GCOVR_EXCL_BR_LINE: cannot force an alloc failure */
+        Py_DECREF(items);                                    /* GCOVR_EXCL_LINE: allocation-failure path */
         PyMem_Free(rules);                                   /* GCOVR_EXCL_LINE: allocation-failure path */
         PyMem_Free(labels);                                  /* GCOVR_EXCL_LINE: allocation-failure path */
         PyMem_Free(values);                                  /* GCOVR_EXCL_LINE: allocation-failure path */
         return PyErr_NoMemory();                             /* GCOVR_EXCL_LINE: allocation-failure path */
     }
-    PyObject *key, *value;
-    Py_ssize_t pos = 0, filled_count = 0;
+    Py_ssize_t filled_count = 0;
     int failed = 0;
-    while (PyDict_Next(rules_dict, &pos, &key, &value)) {
-        if (text_parse_rule(key, value, &rules[filled_count], &labels[filled_count], &values[filled_count]) < 0) {
+    for (; filled_count < rule_count; filled_count++) {
+        PyObject *pair = PyList_GET_ITEM(items, filled_count);
+        if (text_parse_rule(PyTuple_GET_ITEM(pair, 0), PyTuple_GET_ITEM(pair, 1), &rules[filled_count],
+                            &labels[filled_count], &values[filled_count]) < 0) {
             failed = 1;
             break;
         }
-        filled_count++;
     }
     PyObject *result = NULL;
     if (!failed) {
@@ -1492,6 +1505,7 @@ static PyObject *node_annotated_render(PyObject *self, PyObject *rules_dict, PyO
     PyMem_Free(rules);
     PyMem_Free(labels);
     PyMem_Free(values);
+    Py_DECREF(items);
     return result;
 }
 
@@ -1679,6 +1693,32 @@ static PyObject *article_tags(const th_article_tag *tags, Py_ssize_t count) {
     return tuple;
 }
 
+/* Every article on the page shares these immutable fields. Structural edits and text writes
+   clear the tuple, while attribute edits advance the version checked here. */
+static PyObject *article_metadata(HandleObject *handle) {
+    th_tree *tree = handle->tree;
+    uint64_t version = th_tree_attr_version(tree);
+    if (handle->article_meta != NULL && handle->article_attr_version == version) {
+        return Py_NewRef(handle->article_meta);
+    }
+    th_article_meta meta = {0};
+    th_article_metadata(tree, th_tree_document(tree), &meta);
+    if (th_tree_failed(tree)) {       /* GCOVR_EXCL_BR_LINE: allocation failure */
+        th_article_meta_clear(&meta); /* GCOVR_EXCL_LINE: allocation failure */
+        return PyErr_NoMemory();      /* GCOVR_EXCL_LINE: allocation failure */
+    }
+    PyObject *fields = Py_BuildValue(
+        "(NNNNNNNNN)", article_field(meta.title, meta.title_len), article_field(meta.byline, meta.byline_len),
+        article_field(meta.date, meta.date_len), article_field(meta.description, meta.description_len),
+        article_field(meta.lang, meta.lang_len), article_field(meta.canonical, meta.canonical_len),
+        article_field(meta.site_name, meta.site_name_len), article_tags(meta.tags, meta.tags_count),
+        article_field(meta.image, meta.image_len));
+    th_article_meta_clear(&meta);
+    Py_XSETREF(handle->article_meta, fields);
+    handle->article_attr_version = version;
+    return Py_XNewRef(fields);
+}
+
 PyDoc_STRVAR(article_doc, "article()\n--\n\n"
                           "Return an Article record for the dominant content under this node: the\n"
                           "scored content body (element), its layout-aware plain text (text, as\n"
@@ -1702,7 +1742,7 @@ TH_NODE_API(static, PyObject *, node_article, (PyObject * self, PyObject *ignore
     th_node *winner = NULL;
     Py_UCS4 *text_data = NULL;
     Py_ssize_t text_len = 0;
-    th_article_meta meta = {0};
+    PyObject *fields = NULL;
     int failed;
     Py_BEGIN_CRITICAL_SECTION(((NodeObject *)self)->handle);
     winner = th_node_main_content(tree, ((NodeObject *)self)->node);
@@ -1712,39 +1752,29 @@ TH_NODE_API(static, PyObject *, node_article, (PyObject * self, PyObject *ignore
     }
     /* GCOVR_EXCL_BR_START: failed or a NULL text_data only when out of memory */
     if (!failed && (winner == NULL || text_data != NULL)) {
-        th_article_metadata(tree, th_tree_document(tree), &meta);
-        failed = th_tree_failed(tree);
+        fields = article_metadata((HandleObject *)((NodeObject *)self)->handle);
     }
     Py_END_CRITICAL_SECTION();
-    if (failed || (winner != NULL && text_data == NULL)) {
+    if (fields == NULL) {
         /* GCOVR_EXCL_BR_STOP */
-        th_article_meta_clear(&meta); /* GCOVR_EXCL_LINE: allocation-failure path */
-        return PyErr_NoMemory();      /* GCOVR_EXCL_LINE: allocation-failure path */
+        PyMem_Free(text_data);   /* GCOVR_EXCL_LINE: allocation failure */
+        return PyErr_NoMemory(); /* GCOVR_EXCL_LINE: allocation failure */
     }
 
     PyObject *element = winner != NULL ? turbohtml_node_wrap_in(self, winner) : Py_NewRef(Py_None);
     PyObject *text = winner != NULL ? ucs4_to_str(text_data, text_len) : ucs4_to_str(NULL, 0);
     PyMem_Free(text_data);
-    PyObject *title = article_field(meta.title, meta.title_len);
-    PyObject *byline = article_field(meta.byline, meta.byline_len);
-    PyObject *date = article_field(meta.date, meta.date_len);
-    PyObject *description = article_field(meta.description, meta.description_len);
-    PyObject *lang = article_field(meta.lang, meta.lang_len);
-    PyObject *canonical = article_field(meta.canonical, meta.canonical_len);
-    PyObject *site_name = article_field(meta.site_name, meta.site_name_len);
-    PyObject *image = article_field(meta.image, meta.image_len);
-    PyObject *tags = article_tags(meta.tags, meta.tags_count);
-    th_article_meta_clear(&meta);
-
-    /* Py_BuildValue("(N...)") steals each reference and, if any field is NULL from
-       an (unforceable) allocation failure, propagates the error and frees the rest. */
-    PyObject *args = Py_BuildValue("(NNNNNNNNNNN)", element, text, title, byline, date, description, lang, canonical,
-                                   site_name, tags, image);
-    if (args == NULL) { /* GCOVR_EXCL_BR_LINE: a field is NULL only on an unforceable allocation failure */
-        return NULL;    /* GCOVR_EXCL_LINE: allocation-failure path */
+    PyObject *result = NULL;
+    if (element != NULL && text != NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        PyObject *args[11] = {element, text};
+        for (Py_ssize_t index = 0; index < 9; index++) {
+            args[index + 2] = PyTuple_GET_ITEM(fields, index);
+        }
+        result = PyObject_Vectorcall(state_of(self)->article_type, args, 11, NULL);
     }
-    PyObject *result = PyObject_CallObject(state_of(self)->article_type, args);
-    Py_DECREF(args);
+    Py_XDECREF(element);
+    Py_XDECREF(text);
+    Py_DECREF(fields);
     return result;
 }
 
@@ -1792,11 +1822,10 @@ static PyGetSetDef node_getset[] = {
 };
 
 TH_NODE_API(static, Py_ssize_t, node_length, (PyObject * self), (self), (PyObject * self), (NodeObject *)self, NULL) {
-    Py_ssize_t count = 0;
+    Py_ssize_t count;
     Py_BEGIN_CRITICAL_SECTION(((NodeObject *)self)->handle);
-    for (th_node *child = ((NodeObject *)self)->node->first_child; child != NULL; child = child->next_sibling) {
-        count++;
-    }
+    TH_WORK_STEP();
+    count = ((NodeObject *)self)->node->child_count;
     Py_END_CRITICAL_SECTION();
     return count;
 }
@@ -1821,10 +1850,7 @@ TH_NODE_API(static, PyObject *, node_item, (PyObject * self, Py_ssize_t index), 
     }
     th_node *child;
     Py_BEGIN_CRITICAL_SECTION(node->handle);
-    child = node->node->first_child;
-    for (Py_ssize_t step = 0; step < index && child != NULL; step++) {
-        child = child->next_sibling;
-    }
+    child = th_child_at((HandleObject *)node->handle, node->node, index);
     Py_END_CRITICAL_SECTION();
     if (child == NULL) {
         PyErr_SetString(PyExc_IndexError, "node child index out of range");
@@ -2144,6 +2170,9 @@ PyDoc_STRVAR(find_doc,
              "    predicate); filter a literal text attribute through attrs={'text': ...}.\n"
              ":param filters: further attribute filters given as keyword arguments.\n"
              ":returns: the first matching Element, or None.\n"
+             ":raises ValueError: if a nonliteral text filter reads over 67,108,864 characters of candidates\n"
+             "    nested inside 512 or more other candidates. Only that nesting counts toward the limit,\n"
+             "    so trees the HTML parser builds never reach it.\n"
              ":raises TypeError: if axis is not an Axis, or a filter is not a str, bool, regex,\n"
              "    callable, or a list of those.");
 
@@ -2164,7 +2193,9 @@ PyDoc_STRVAR(find_all_doc,
              ":returns: the matching Elements in document order.\n"
              ":raises TypeError: if axis is not an Axis, limit is not an int or None, or a\n"
              "    filter is not a str, bool, regex, callable, or a list of those.\n"
-             ":raises ValueError: if limit is negative.");
+             ":raises ValueError: if limit is negative or a nonliteral text filter reads over 67,108,864\n"
+             "    characters of candidates nested inside 512 or more other candidates. Only that nesting\n"
+             "    counts toward the limit, so trees the HTML parser builds never reach it.");
 
 PyDoc_STRVAR(insert_before_doc, "insert_before(*nodes)\n--\n\n"
                                 "Insert each node into this node's parent right before this node, in order. A\n"
@@ -2397,6 +2428,8 @@ static PyObject *node_serialize_str(PyObject *self, PyObject *formatter_obj, PyO
                               NULL,
                               0,
                               charset_written,
+                              0,
+                              0,
                               0};
     if (resolve_formatter(state_of(self), formatter_obj, &opts.formatter) < 0) {
         return NULL;
@@ -2609,6 +2642,11 @@ static unsigned renest_flags(const th_node *node) {
 /* Whether a subtree holds a start tag that would close an element above it, with no scope boundary in between. armed
    holds the families with such an element open above node. */
 static int renest_subtree(const th_node *node, unsigned armed) {
+    if (node->type == TH_NODE_ELEMENT &&
+        ((node->atom == TH_TAG_FORM && node->ns != TH_NS_HTML) ||
+         (node->ns == TH_NS_HTML && (node->atom == TH_TAG_MGLYPH || node->atom == TH_TAG_MALIGNMARK)))) {
+        return 1;
+    }
     unsigned flags = node->type == TH_NODE_ELEMENT ? renest_flags(node) : 0;
     if (armed & (flags >> RENEST_FAMILIES) & RENEST_ALL) {
         return 1;
@@ -2727,15 +2765,22 @@ PyObject *turbohtml_minify_document(PyObject *module, PyObject *args) {
     const th_noscript_span *unstable = first_unstable(&track);
     PyObject *result;
     /* a node the cap moved has no minified form that reparses to the same tree, so the markup comes back as written */
-    if ((unstable != NULL && !unstable->cut) || th_tree_depth_capped(tree)) {
+    if ((unstable != NULL && (!unstable->cut || !cursor_reaches_root(unstable->node, th_tree_document(tree)))) ||
+        th_tree_depth_capped(tree)) {
         result = Py_NewRef(html);
     } else {
-        th_minify_source source = {track.spans, track.count};
+        /* A body tag keeps a frameset copied in the tail from replacing the body on reparse. */
+        const th_node *body = unstable != NULL && track.has_frameset && !unstable->frameset_ok ? unstable->body : NULL;
+        th_minify_source source = {track.spans, track.count, body};
         minify_opts.source = track.count > 0 ? &source : NULL; /* with no noscript, the walk skips the source checks */
-        th_serialize_opts opts = {0, 0, 0, "utf-8", 5, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0};
+        th_serialize_opts opts = {0, 0, 0, "utf-8", 5, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, 0, 0};
         Py_ssize_t out_len;
         Py_UCS4 *data = th_node_minify(tree, th_tree_document(tree), &minify_opts, &opts, &out_len);
-        result = data == NULL ? PyErr_NoMemory() : ucs4_to_str(data, out_len); /* GCOVR_EXCL_BR_LINE: OOM */
+        if (data == NULL) {                                      /* GCOVR_EXCL_BR_LINE: OOM or malformed CSS */
+            result = PyErr_Occurred() ? NULL : PyErr_NoMemory(); /* GCOVR_EXCL_LINE: allocation-failure path */
+        } else {
+            result = ucs4_to_str(data, out_len);
+        }
         PyMem_Free(data);
         if (result != NULL && renest_in_tree(tree)) { /* GCOVR_EXCL_BR_LINE: OOM leaves no result */
             int kept = minified_keeps_structure(tree, result);
@@ -2921,27 +2966,119 @@ static int run_writes_shift(PyObject *info, const Py_UCS4 *code_points, Py_ssize
     return 0;
 }
 
-static int codec_sweep_writes_shift(PyObject *info) {
-    static const Py_UCS4 samples[] = {0x3042, 0xAC00, 0x4E2D};
-    int shifting = run_writes_shift(info, samples, Py_ARRAY_LENGTH(samples));
-    Py_UCS4 run[256];
-    Py_ssize_t count = 0;
-    for (Py_UCS4 code = 0x80; shifting == 0 && code <= 0xFFFF; code++) {
-        if (code >= 0xD800 && code <= 0xDFFF) {
-            continue;
-        }
-        run[count++] = code;
-        if (count == Py_ARRAY_LENGTH(run)) {
-            shifting = run_writes_shift(info, run, count);
-            count = 0;
+static PyObject *codec_probe_bytes(PyObject *info, const Py_UCS4 *run, Py_ssize_t length) {
+    PyObject *text = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, run, length);
+    if (text == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        return NULL;    /* GCOVR_EXCL_LINE: allocation failure */
+    }
+    PyObject *pair = PyObject_CallFunction(PyTuple_GET_ITEM(info, 0), "Os", text, "ignore");
+    Py_DECREF(text);
+    PyObject *data = pair == NULL ? NULL : PySequence_GetItem(pair, 0);
+    Py_XDECREF(pair);
+    if (data == NULL) {
+        PyErr_Clear(); /* A codec may reject mixed runs even with errors="ignore". */
+        return Py_NewRef(Py_None);
+    }
+    return data;
+}
+
+static int codec_may_alias(PyObject *data) {
+    if (!PyBytes_Check(data)) {
+        return 1;
+    }
+    const unsigned char *bytes = (const unsigned char *)PyBytes_AS_STRING(data);
+    for (Py_ssize_t index = 0; index < PyBytes_GET_SIZE(data); index++) {
+        if (bytes[index] < 128) {
+            return 1;
         }
     }
-    return shifting == 0 ? run_writes_shift(info, run, count) : shifting;
+    return 0;
+}
+
+/* A multibyte character can end in an ASCII byte. Only a single-byte encoding is an alias. */
+static int codec_ascii_aliases(PyObject *info, PyObject *table, const Py_UCS4 *run, Py_ssize_t length) {
+    PyObject *data = codec_probe_bytes(info, run, length);
+    if (data == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        return -1;      /* GCOVR_EXCL_LINE: allocation failure */
+    }
+    int possible = codec_may_alias(data);
+    Py_DECREF(data);
+    if (!possible) {
+        return 0;
+    }
+    for (Py_ssize_t index = 0; index < length; index++) {
+        PyObject *encoded = codec_probe_bytes(info, run + index, 1);
+        if (encoded == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+            return -1;         /* GCOVR_EXCL_LINE: allocation failure */
+        }
+        int alias = PyBytes_Check(encoded) && PyBytes_GET_SIZE(encoded) == 1 &&
+                    (unsigned char)PyBytes_AS_STRING(encoded)[0] < 128;
+        Py_DECREF(encoded);
+        if (alias) {
+            PyObject *key = PyLong_FromUnsignedLong(run[index]);
+            PyObject *reference = th_str_format("&#%u;", (unsigned)run[index]);
+            int result = -1;
+            if (key != NULL && reference != NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                result = PyDict_SetItem(table, key, reference);
+            }
+            Py_XDECREF(key);
+            Py_XDECREF(reference);
+            if (result < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                return -1;    /* GCOVR_EXCL_LINE: allocation failure */
+            }
+        }
+    }
+    return 0;
+}
+
+/* HTML's ASCII-compatible encodings write these characters as their ASCII bytes. EBCDIC code pages do not: they write
+   Latin letters as bytes below 128 that stand for no ASCII character there, so such a byte aliases nothing. */
+static int codec_ascii_compatible(PyObject *info) {
+    static const char ascii[] =
+        "\t\n\f\r !\"&',-./0123456789:;<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    Py_UCS4 run[sizeof(ascii) - 1];
+    for (size_t index = 0; index < Py_ARRAY_LENGTH(run); index++) {
+        run[index] = (unsigned char)ascii[index];
+    }
+    PyObject *data = codec_probe_bytes(info, run, Py_ARRAY_LENGTH(run));
+    if (data == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        return -1;      /* GCOVR_EXCL_LINE: allocation failure */
+    }
+    int compatible = PyBytes_Check(data) && PyBytes_GET_SIZE(data) == (Py_ssize_t)Py_ARRAY_LENGTH(run) &&
+                     memcmp(PyBytes_AS_STRING(data), ascii, Py_ARRAY_LENGTH(run)) == 0;
+    Py_DECREF(data);
+    return compatible;
+}
+
+static int codec_sweep(PyObject *info, PyObject *table) {
+    static const Py_UCS4 samples[] = {0x3042, 0xAC00, 0x4E2D};
+    int shifting = run_writes_shift(info, samples, Py_ARRAY_LENGTH(samples));
+    int compatible = codec_ascii_compatible(info);
+    if (compatible < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+        return -1;        /* GCOVR_EXCL_LINE: allocation failure */
+    }
+    Py_UCS4 run[128];
+    for (Py_UCS4 start = 0x80; start < 0x10000; start += Py_ARRAY_LENGTH(run)) {
+        if (start >= 0xD800 && start <= 0xDFFF) {
+            continue;
+        }
+        for (Py_UCS4 index = 0; index < Py_ARRAY_LENGTH(run); index++) {
+            run[index] = start + index;
+        }
+        if (shifting == 0) {
+            shifting = run_writes_shift(info, run, Py_ARRAY_LENGTH(run));
+        }
+        int status = compatible ? codec_ascii_aliases(info, table, run, Py_ARRAY_LENGTH(run)) : 0;
+        if (status < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+            return -1;    /* GCOVR_EXCL_LINE: allocation failure */
+        }
+    }
+    return shifting;
 }
 
 /* The entry holds info, so its address, the cache key, cannot be taken by another codec while the entry stands. */
-static int codec_remember(module_state *state, PyObject *key, PyObject *info, int shifting) {
-    PyObject *entry = Py_BuildValue("(OO)", info, shifting ? Py_True : Py_False);
+static int codec_remember(module_state *state, PyObject *key, PyObject *info, PyObject *table) {
+    PyObject *entry = PyTuple_Pack(2, info, table);
     if (entry == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
         return -1;       /* GCOVR_EXCL_LINE: allocation-failure path */
     }
@@ -2953,54 +3090,41 @@ static int codec_remember(module_state *state, PyObject *key, PyObject *info, in
     return stored;
 }
 
-/* Whether the codec writes U+000E, U+000F or U+001B as bytes that switch a decoder's state: 1 or 0, or -1 with an
-   exception set. A codec writes its switch bytes only for characters in its repertoire, which nothing exposes, so the
-   three CJK samples are tried first (every ISO-2022 codec switches for them) and then the whole BMP outside ASCII is
-   encoded through the incremental encoder, final flush included. The answer is cached per codec object, keyed by its
-   identity: CodecInfo compares as a tuple of its four functions and streams, so two codecs can compare equal while
-   their incremental encoders differ. codecs.lookup returns the same object until the codec is unregistered. hz and
-   UTF-7 spell their switches as "~{" and "+" and write no raw shift byte. */
-static int codec_emits_shift_bytes(module_state *state, const char *encoding) {
+/* CodecInfo compares as a tuple of its four functions and streams. Cache by identity because equal tuples
+   can still have different incremental encoders. */
+static PyObject *markup_codec_table(module_state *state, const char *encoding) {
     PyObject *info = codec_lookup(encoding);
     if (info == NULL) {
-        return -1;
+        return NULL;
     }
     PyObject *key = PyLong_FromVoidPtr(info);
     if (key == NULL) {   /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
         Py_DECREF(info); /* GCOVR_EXCL_LINE: allocation-failure path */
-        return -1;       /* GCOVR_EXCL_LINE: allocation-failure path */
+        return NULL;     /* GCOVR_EXCL_LINE: allocation-failure path */
     }
-    int shifting = -1;
+    PyObject *table = NULL;
     Py_BEGIN_CRITICAL_SECTION(state->codec_shift_cache);
     PyObject *entry = PyDict_GetItem(state->codec_shift_cache, key);
-    shifting = entry == NULL ? -1 : PyTuple_GET_ITEM(entry, 1) == Py_True;
+    if (entry != NULL) {
+        table = Py_NewRef(PyTuple_GET_ITEM(entry, 1));
+    }
     Py_END_CRITICAL_SECTION();
-    if (shifting < 0) {
-        /* the sweep calls into codec code, so it runs outside the critical section */
-        shifting = codec_sweep_writes_shift(info);
-        /* GCOVR_EXCL_START: the sweep and the store fail only on allocation */
-        if (shifting >= 0 && codec_remember(state, key, info, shifting) < 0) {
-            shifting = -1;
+    if (table == NULL) {
+        /* The sweep calls into codec code, so it runs outside the critical section. */
+        table = PyDict_New();
+        int shifting = table == NULL ? -1 : codec_sweep(info, table); /* GCOVR_EXCL_BR_LINE: allocation failure */
+        if (shifting > 0) {
+            PyObject *controls = Py_BuildValue("{i:s,i:s,i:s}", 0x0E, "&#14;", 0x0F, "&#15;", 0x1B, "&#27;");
+            shifting = controls == NULL ? -1 : PyDict_Update(table, controls); /* GCOVR_EXCL_BR_LINE: OOM */
+            Py_XDECREF(controls);
         }
-        /* GCOVR_EXCL_STOP */
+        if (shifting < 0 || codec_remember(state, key, info, table) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+            Py_CLEAR(table);                                               /* GCOVR_EXCL_LINE: allocation failure */
+        }
     }
     Py_DECREF(key);
     Py_DECREF(info);
-    return shifting;
-}
-
-/* The first U+000E, U+000F or U+001B in text, or -1: each sweep stops where the one before it matched. */
-static Py_ssize_t shift_code_find(PyObject *text) {
-    static const Py_UCS4 shift_codes[] = {0x0E, 0x0F, 0x1B};
-    Py_ssize_t first = -1;
-    for (size_t index = 0; index < sizeof(shift_codes) / sizeof(shift_codes[0]); index++) {
-        Py_ssize_t end = first < 0 ? PyUnicode_GET_LENGTH(text) : first;
-        Py_ssize_t found = PyUnicode_FindChar(text, shift_codes[index], 0, end, 1);
-        if (found >= 0) {
-            first = found;
-        }
-    }
-    return first;
+    return table;
 }
 
 /* CPython's ISO-2022 encoders write U+000E, U+000F and U+001B unchanged, and a decoder reads those bytes as shift
@@ -3009,30 +3133,42 @@ static Py_ssize_t shift_code_find(PyObject *text) {
    (https://encoding.spec.whatwg.org/#iso-2022-jp-encoder), so under those codecs they are characters the encoding
    cannot represent: a strict encode raises UnicodeEncodeError, and charrefs writes them the way "xmlcharrefreplace"
    writes every other such character. The codec probe is cached per codec, so the scan of the text runs only for
-   codecs that switch. */
+   codecs with shift bytes or ASCII aliases. */
 PyObject *markup_encode(module_state *state, PyObject *text, const char *encoding, int charrefs) {
     const char *errors = charrefs ? "xmlcharrefreplace" : NULL;
-    int stateful = codec_emits_shift_bytes(state, encoding);
-    if (stateful < 0) {
+    PyObject *table = markup_codec_table(state, encoding);
+    if (table == NULL) {
         return NULL;
     }
-    Py_ssize_t shift = stateful ? shift_code_find(text) : -1;
+    Py_ssize_t shift = -1;
+    Py_ssize_t pos = 0;
+    PyObject *key;
+    while (PyDict_Next(table, &pos, &key, NULL)) {
+        Py_ssize_t end = shift < 0 ? PyUnicode_GET_LENGTH(text) : shift;
+        Py_ssize_t found = PyUnicode_FindChar(text, (Py_UCS4)PyLong_AsLong(key), 0, end, 1);
+        if (found >= 0) {
+            shift = found;
+        }
+    }
     if (shift < 0) {
+        Py_DECREF(table);
         return PyUnicode_AsEncodedString(text, encoding, errors);
     }
     if (!charrefs) {
+        Py_DECREF(table);
+        int stateful = PyUnicode_READ_CHAR(text, shift) < 128;
         PyObject *error = PyObject_CallFunction(PyExc_UnicodeEncodeError, "sOnns", encoding, text, shift, shift + 1,
-                                                "a shift code would change the decoder's state");
+                                                stateful ? "a shift code would change the decoder's state"
+                                                         : "character would decode as ASCII");
         if (error != NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced from a test */
             PyErr_SetObject(PyExc_UnicodeEncodeError, error);
             Py_DECREF(error);
         }
         return NULL;
     }
-    PyObject *table = Py_BuildValue("{i:s,i:s,i:s}", 0x0E, "&#14;", 0x0F, "&#15;", 0x1B, "&#27;");
+    PyObject *inert = PyObject_CallMethod(text, "translate", "O", table);
+    Py_DECREF(table);
     /* GCOVR_EXCL_BR_START: the untested arms require allocation failure */
-    PyObject *inert = table == NULL ? NULL : PyObject_CallMethod(text, "translate", "O", table);
-    Py_XDECREF(table);
     PyObject *encoded = inert == NULL ? NULL : PyUnicode_AsEncodedString(inert, encoding, errors);
     /* GCOVR_EXCL_BR_STOP */
     Py_XDECREF(inert);
@@ -3054,8 +3190,9 @@ TH_NODE_API(static, PyObject *, node_encode, (PyObject * self, PyObject *args, P
     if (text == NULL) {
         return NULL;
     }
-    PyObject *encoded = declared_label != NULL ? declared_encode(declared_label, text, encoding)
-                                               : markup_encode(state_of(self), text, encoding, 0);
+    PyObject *encoded = declared_label != NULL
+                            ? declared_encode(state_of(self)->reverse_tables, declared_label, text, encoding)
+                            : markup_encode(state_of(self), text, encoding, 0);
     Py_DECREF(text);
     return encoded;
 }
@@ -3082,16 +3219,29 @@ static int parse_canonical_spec(PyObject *spec, th_c14n_opts *opts, const char *
     if (!parsed) { /* GCOVR_EXCL_BR_LINE: _unpack only ever emits the known keys */
         return -1; /* GCOVR_EXCL_LINE: argument-error path */
     }
-    /* _unpack emits version only when it differs from the "1.0" default, i.e. is "1.1",
-       so its mere presence selects c14n 1.1 */
+    /* _unpack emits version only when it differs from the "1.0" default, so a valid one is "1.1"; Canonical does not
+       check the label, so any other value would select 1.1 silently */
+    if (version_obj != NULL && !PyUnicode_Check(version_obj)) {
+        PyErr_Format(PyExc_TypeError, "version must be a str, not %.100s", Py_TYPE(version_obj)->tp_name);
+        return -1;
+    }
+    if (version_obj != NULL && PyUnicode_CompareWithASCIIString(version_obj, "1.1") != 0) {
+        PyErr_Format(PyExc_ValueError, "version must be \"1.0\" or \"1.1\", got %R", version_obj);
+        return -1;
+    }
     opts->version = version_obj != NULL;
     opts->inclusive = NULL;
     opts->inclusive_count = 0;
     *inclusive_utf8 = NULL;
     if (inclusive == NULL) {
-        /* _unpack omits an empty prefix tuple (it equals the default), so a present
-           inclusive is always non-empty and the malloc below is never zero-sized */
         return 0;
+    }
+    /* _unpack omits an empty prefix tuple (it equals the default), so a present tuple is never empty and the malloc
+       below is never zero-sized */
+    if (!PyTuple_Check(inclusive)) {
+        PyErr_Format(PyExc_TypeError, "inclusive_ns_prefixes must be a tuple of str, not %.100s",
+                     Py_TYPE(inclusive)->tp_name);
+        return -1;
     }
     Py_ssize_t count = PyTuple_GET_SIZE(inclusive);
     const char **names = PyMem_Malloc((size_t)count * sizeof(const char *));
@@ -3100,10 +3250,17 @@ static int parse_canonical_spec(PyObject *spec, th_c14n_opts *opts, const char *
         return -1;        /* GCOVR_EXCL_LINE: allocation-failure path */
     }
     for (Py_ssize_t index = 0; index < count; index++) {
-        names[index] = PyUnicode_AsUTF8(PyTuple_GET_ITEM(inclusive, index));
-        if (names[index] == NULL) { /* GCOVR_EXCL_BR_LINE: the config validates str members */
-            PyMem_Free(names);      /* GCOVR_EXCL_LINE: encode-failure path */
-            return -1;              /* GCOVR_EXCL_LINE: encode-failure path */
+        PyObject *prefix = PyTuple_GET_ITEM(inclusive, index);
+        if (!PyUnicode_Check(prefix)) {
+            PyErr_Format(PyExc_TypeError, "inclusive_ns_prefixes must hold only str, not %.100s",
+                         Py_TYPE(prefix)->tp_name);
+            PyMem_Free(names);
+            return -1;
+        }
+        names[index] = PyUnicode_AsUTF8(prefix);
+        if (names[index] == NULL) { /* a lone surrogate has no UTF-8 form */
+            PyMem_Free(names);
+            return -1;
         }
         opts->default_forced |= strcmp(names[index], "#default") == 0;
         opts->xlink_forced |= strcmp(names[index], "xlink") == 0;
@@ -3124,9 +3281,8 @@ static Py_NO_INLINE PyObject *canonicalize_failed(void) {
 static PyObject *node_canonicalize_from_spec(PyObject *self, PyObject *spec) {
     th_c14n_opts opts = {0};
     const char **inclusive_utf8;
-    /* parse_canonical_spec fails only on the excluded allocation/encode paths */
-    if (parse_canonical_spec(spec, &opts, &inclusive_utf8) < 0) { /* GCOVR_EXCL_BR_LINE */
-        return NULL;                                              /* GCOVR_EXCL_LINE */
+    if (parse_canonical_spec(spec, &opts, &inclusive_utf8) < 0) {
+        return NULL;
     }
     Py_ssize_t out_len;
     Py_UCS4 *data;
@@ -3212,6 +3368,8 @@ static PyObject *node_make_serialize_iter(PyObject *self, PyObject *formatter_ob
                               NULL,
                               0,
                               NULL,
+                              0,
+                              0,
                               0};
     if (resolve_formatter(state, formatter_obj, &opts.formatter) < 0) {
         return NULL;

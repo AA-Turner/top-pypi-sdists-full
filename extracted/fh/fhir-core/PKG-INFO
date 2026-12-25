@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fhir_core
-Version: 1.1.13
+Version: 1.1.14
 Summary: FHIR Core library
 Home-page: https://github.com/nazrulworld/fhir-core
 Author: Md Nazrul Islam
@@ -201,6 +201,44 @@ owned by `Health Level Seven International <https://www.hl7.org/legal/trademarks
 
 History
 =======
+
+1.1.14 (2026-12-25)
+-------------------
+
+Fixes
+
+- Serialize ``integer64`` values as JSON strings in ``model_dump_json()`` and
+  ``model_dump(mode="json")``, as the FHIR JSON format requires, and accept the
+  minimum value -9,223,372,036,854,775,808 (the lower bound was off by one).
+  Input accepts the value as a string or a number.
+- Load XML in which a repeating primitive element has extensions but no
+  ``value`` (for example ``<event><extension .../></event>`` in ``Timing``).
+  It raised ``KeyError``, and when such an element came before one with a
+  value, its extension was moved onto that value.
+- Write and read the ``id`` of an element as an ``id`` attribute in XML, as
+  the FHIR XML format requires (``<birthDate id="b1" value="1970-03-30"/>``).
+  The id of a primitive element was dropped on output and ignored on input,
+  and the id of a complex element was written as an ``<id>`` child, which the
+  FHIR schema rejects. Resource ids are still ``<id>`` elements.
+- Read ``README.rst`` and ``HISTORY.rst`` as UTF-8 in ``setup.py``, so
+  installing from source no longer fails with ``UnicodeDecodeError`` on
+  systems whose default encoding is not UTF-8 (for example Windows with a
+  cp950, cp936 or cp932 locale).
+- Keep non-ASCII characters in an XHTML narrative (``Narrative.div``) loaded
+  from XML. They were turned into numeric character references, so
+  ``<div>王</div>`` was loaded as ``<div>&#29579;</div>``.
+- Write non-ASCII characters as they are in ``model_dump_yaml()`` and
+  ``yaml_dumps()`` instead of ``\uXXXX`` escapes, by passing
+  ``allow_unicode=True`` to PyYAML. ``yaml_dumps()`` accepts
+  ``allow_unicode=False`` to get the previous output.
+- Reject whitespace in ``url`` values, as 1.1.13 does for ``uri`` and
+  ``canonical``. ``Attachment(url="http://example.org/a b")`` and
+  ``Endpoint.address`` values with a trailing space validated.
+- Reject numbers given for ``date``, ``dateTime``, ``instant`` and ``time``
+  values. Pydantic read them as Unix timestamps, so ``20251001`` validated as
+  ``1970-08-23T09:16:41Z`` and ``202510`` as ``1970-01-03T08:15:10Z``, while
+  FHIR represents these values as strings nazrulworld/fhir.resources#192
+
 
 1.1.13 (2026-11-30)
 -------------------

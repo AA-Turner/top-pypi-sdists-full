@@ -337,6 +337,9 @@ async def _lifespan(_app):
     # ...and the browsers this folder's last run left open are its own to close (instance.claim made it the one live run) - off the
     # window's path, each close can take seconds
     if not cap: threading.Thread(target=close_orphan_browsers, daemon=True, name='browser-orphans').start()
+    # ...and the door what agents send goes out by (outgoing) stands before any of them starts
+    from . import outgoing as _outgoing
+    if not cap: _outgoing.start(store)
     from . import sandboxsetup
     try: cap or (sandboxsetup.build(store), sandboxsetup.ahead())   # ...the wall's missing ACEs on his folders, and his settings in the agents' home: in the background
     except Exception as e: logger.warning(f'the wall was not checked at launch: {e}')
@@ -1243,6 +1246,18 @@ async def bug_report_draft(request: Request):
         raise HTTPException(422, bugreport.SAFE_MSG)
 
 
+@app.get('/api/bug-report/script')
+def bug_report_script(request: Request, task: int):
+    "A task's agent script with what is private taken out (bugreport.script): shown in Report a problem, copied and sent by the owner."
+    from . import bugreport
+    _owner_only(request, "an agent's script is the owner's")
+    if not store.get_task(task): raise HTTPException(404, 'task not found')
+    try: return {'text': bugreport.script(store, task)}
+    except Exception as e:
+        logger.warning(f'agent script refused: {type(e).__name__}')
+        raise HTTPException(422, bugreport.SAFE_MSG)
+
+
 class OpenUrl(BaseModel):
     url: str = ''
 
@@ -1996,16 +2011,11 @@ def _run_kind(op: dict, background: BackgroundTasks):
         return {'title': title, 'deleted': out.get('deleted') or True}
     if kind == 'setting.set':
         from . import settings_schema
-        key, meta = str(p.get('setting') or '').strip(), settings_schema.knobs().get(str(p.get('setting') or '').strip())
+        key = str(p.get('setting') or '').strip()
+        meta = settings_schema.knobs().get(key)
         if not meta: raise HTTPException(422, f'{key or "that"} is not a setting the schema knows')
-        raw, t = p.get('value'), meta.get('type')
-        v = str(raw if raw is not None else '').strip()
-        if t == 'switch': v = '1' if v.lower() in ('1', 'true', 'on', 'yes') else '0' if v.lower() in ('0', 'false', 'off', 'no') else None
-        elif t == 'number':
-            if settings_schema.refuse(key, v): v = None         # '--5', 'nan', 'inf', -5 get the same sentence as 'often'
-            elif v: n = float(v); v = str(int(n)) if n.is_integer() else str(n)   # 0.6 stays 0.6; blank is the default
-        elif t == 'select': v = v if v in [str(o) for o in (meta.get('options') or [])] else None
-        if v is None: raise HTTPException(422, f"{meta['label']} takes {'on or off' if t == 'switch' else 'a number, 0 or more' if t == 'number' else 'one of ' + ', '.join(str(o) for o in meta.get('options') or [])} - not {raw!r}")
+        raw = p.get('value')
+        v = _normalize_setting(key, str(raw if raw is not None else '').strip())
         prev = store.get_setting(key)
         store.set_setting(key, v, ACTOR)
         store.audit('setting', 0, 'set', 'assistant', detail={'key': key, 'from': prev, 'to': v})
@@ -8859,7 +8869,13 @@ def sources():
     for r in rows:
         if r.get('Channel') != 'report': continue
         # ...and its clock in the server's one phrase (reports.schedule_words): the page draws it, never says it again
-        try: c = json.loads(r.get('ConfigJson') or '{}'); r['RouteWords'], r['ScheduleWords'] = route_words(c), schedule_words(c)
+        try:
+            from . import workflows
+            c = json.loads(r.get('ConfigJson') or '{}')
+            if workflows.is_workflow(c) and 'auto_email_to' not in c:
+                c['auto_email_to'] = ', '.join(sorted(workflows.automatic_recipients(store, c)))
+                r['ConfigJson'] = json.dumps(c)
+            r['RouteWords'], r['ScheduleWords'] = route_words(c), schedule_words(c)
         except ValueError: pass
     return {'data': rows, 'default_repo': (cfg.get('github') or {}).get('default_repo')}
 
@@ -11047,6 +11063,30 @@ def cli_setup_signin(sid: str, request: Request):
     "A set-up pane's sign-in as its card shows it (clisetup.Signin): the link opened in his browser, a code to show or one it waits on."
     _owner_only(request, "a sign-in is the owner's")
     return _signin_of(sid).state()
+
+@app.get('/api/cli/setup/{sid}/progress')
+def cli_setup_progress(sid: str, request: Request):
+    _owner_only(request, "a sign-in is the owner's")
+    return _signin_of(sid).progress()
+
+
+@app.post('/api/cli/setup/{sid}/verify')
+def cli_setup_verify(sid: str, request: Request):
+    _owner_only(request, "a sign-in is the owner's")
+    signin = _signin_of(sid)
+    try: return {'ok': signin.verify()}
+    except Exception:
+        # Never echo CLI output, sign-in codes, command lines or credentials into a setup card.
+        return {'ok': False}
+
+
+@app.post('/api/cli/setup/{sid}/reopen')
+def cli_setup_reopen(sid: str, request: Request):
+    _owner_only(request, "a sign-in is the owner's")
+    try: _signin_of(sid).reopen()
+    except ValueError as e: raise HTTPException(409, str(e))
+    return {'ok': True}
+
 
 class CliCodeBody(BaseModel): code: str
 
@@ -13484,6 +13524,21 @@ def audit_assistant(limit: int = 60):
     return {'data': out}
 
 
+def _settings_notes(key: str | None = None) -> dict:
+    from . import remote_assistant, suggest
+    notes = {}
+    for name, read in ((suggest.BY, suggest.knob_notes), (remote_assistant.WALK_KEY, remote_assistant.walk_options)):
+        if key is None or key == name: notes.update(read(store))
+    return notes
+
+
+def _normalize_setting(key: str, value: str) -> str:
+    from . import settings_schema
+    options = _settings_notes(key).get(key, {}).get('Options')
+    try: return settings_schema.normalize(key, value, options)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+
+
 @app.get('/api/settings')
 def settings():
     """Every knob, with the value it SHIPS with beside the value it has.
@@ -13503,25 +13558,24 @@ def settings():
     shipped = lambda k: '\n'.join(default_folders()) if k == FOLDERS_KEY else DEFAULT_SETTINGS.get(k)
     # ...and what holds for a knob on this install now (suggest.knob_notes: the decision-model cards Suggestions by offers, or none)
     from . import suggest
-    from . import remote_assistant
-    notes = suggest.knob_notes(store) | remote_assistant.walk_options(store)
+    notes = _settings_notes()
     if notes[suggest.BY]['Options'] == [suggest.OFF]:
         rows = [r for r in rows if r['Name'] != suggest.BY]
     return {'data': [{**r, 'Default': shipped(r['Name']), **notes.get(r['Name'], {})} for r in rows]}
 
 @app.patch('/api/settings')
 def set_setting(body: SettingBody):
-    from . import aidefaults, settings_schema, suggest
-    if why := settings_schema.refuse(body.name, body.value): raise HTTPException(422, why)
+    from . import aidefaults, suggest
+    value = _normalize_setting(body.name, body.value)
     prev = store.get_setting(body.name)
     # the owner's name and address go through the one door that also turns them into {{owner}} tokens in the docs - set here
     # plainly, triage and every agent went on reading the template's John Smith beside the new name (the email walk, 2026-10-29)
-    if body.name == 'owner_name' and str(body.value or '').strip(): store_mod.set_owner(store, str(body.value).strip(), None, ACTOR)
-    elif body.name == 'owner_email': store_mod.set_owner(store, (store.get_setting('owner_name') or '').strip(), str(body.value or ''), ACTOR)
-    elif body.name in aidefaults.MODEL_OF: aidefaults.keep_model(store, body.name, body.value, ACTOR)   # a model, with the brain it is for
-    else: store.set_setting(body.name, body.value, ACTOR)
+    if body.name == 'owner_name' and str(value or '').strip(): store_mod.set_owner(store, str(value).strip(), None, ACTOR)
+    elif body.name == 'owner_email': store_mod.set_owner(store, (store.get_setting('owner_name') or '').strip(), str(value or ''), ACTOR)
+    elif body.name in aidefaults.MODEL_OF: aidefaults.keep_model(store, body.name, value, ACTOR)   # a model, with the brain it is for
+    else: store.set_setting(body.name, value, ACTOR)
     if body.name == suggest.BY: suggest.forget()
-    store.audit('setting', 0, 'set', ACTOR, detail={'key': body.name, 'from': prev, 'to': body.value})   # as the chat's setting.set does
+    store.audit('setting', 0, 'set', ACTOR, detail={'key': body.name, 'from': prev, 'to': value})   # as the chat's setting.set does
     if body.name == hub_agents.DEV_MODE: live_bus.emit(live_bus.FEED)
     # the share-only listener follows its switch and its port at once (sharing.sync_listener)
     if body.name in ('share_links_lan', 'share_port'):

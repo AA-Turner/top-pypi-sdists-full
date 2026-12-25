@@ -20,29 +20,19 @@ SCRIPT = "script"
 # (spec 169); a test holds both to skills/*/scripts/*.py
 COMMANDS: Mapping[str, Mapping[str, Path]] = {
     STATE: {
-        "triage": Path("github-issue-triage/scripts/triage_state.py"),
-        "upstream": Path("github-issue-triage/scripts/upstream_state.py"),
-        "watch": Path("github-ship-watch/scripts/watch_state.py"),
-        "intake": Path("product-intake/scripts/intake_state.py"),
         "setup": Path("shipmill-setup/scripts/setup_state.py"),
     },
     SCRIPT: {
-        "chains": Path("github-issue-triage/scripts/chains.py"),
         "decisions": Path("github-issue-triage/scripts/decisions.py"),
         "specs": Path("github-issue-triage/scripts/specs.py"),
         "suite-lock": Path("github-issue-triage/scripts/suite_lock.py"),
-        "base-red": Path("github-pr-triage/scripts/base_red.py"),
         "changelog-guard": Path("github-pr-triage/scripts/changelog_guard.py"),
         "failed-tests": Path("github-pr-triage/scripts/failed_tests.py"),
-        "landed": Path("github-pr-triage/scripts/landed.py"),
         "pr-gate": Path("github-pr-triage/scripts/pr_gate.py"),
         "release-ready": Path("github-pr-triage/scripts/release_ready.py"),
-        "shipped": Path("github-pr-triage/scripts/shipped.py"),
         "test-proof": Path("github-pr-triage/scripts/test_proof.py"),
-        "fleet": Path("github-ship-watch/scripts/fleet.py"),
         "gh-call": Path("github-ship-watch/scripts/gh_call.py"),
         "precheck": Path("github-ship-watch/scripts/precheck.py"),
-        "retro": Path("github-ship-watch/scripts/retro.py"),
     },
 }
 
@@ -51,29 +41,19 @@ COMMANDS: Mapping[str, Mapping[str, Path]] = {
 # file; a test holds its names to COMMANDS' (S-148-9)
 MOVED: Mapping[str, Mapping[str, str]] = {
     STATE: {
-        "intake": "shipmill.state.intake",
-        "triage": "shipmill.state.triage",
-        "upstream": "shipmill.state.upstream",
         "setup": "shipmill.state.setup",
-        "watch": "shipmill.state.watch",
     },
     SCRIPT: {
         "decisions": "shipmill.scripts.decisions",
         "gh-call": "shipmill.scripts.gh_call",
-        "fleet": "shipmill.scripts.fleet",
-        "chains": "shipmill.scripts.chains",
         "precheck": "shipmill.scripts.precheck",
-        "retro": "shipmill.scripts.retro",
         "suite-lock": "shipmill.scripts.suite_lock",
         "specs": "shipmill.scripts.specs",
         # github-pr-triage's (S-148-9)
-        "base-red": "shipmill.scripts.base_red",
         "changelog-guard": "shipmill.scripts.changelog_guard",
         "failed-tests": "shipmill.scripts.failed_tests",
-        "landed": "shipmill.scripts.landed",
         "pr-gate": "shipmill.scripts.pr_gate",
         "release-ready": "shipmill.scripts.release_ready",
-        "shipped": "shipmill.scripts.shipped",
         "test-proof": "shipmill.scripts.test_proof",
     },
 }
@@ -143,7 +123,7 @@ def run_child(argv: Sequence[str]) -> int:
 
 def child_failure(ran: subprocess.CompletedProcess[str]) -> str:
     """Why a child failed: a moved command's refusals, which it prints as JSON on stdout (O-2), each
-    with its fix, else what the child wrote on stderr"""
+    with its fix, else what the child wrote on stderr, or for refusals of another shape its stdout"""
     try:
         answer = json.loads(ran.stdout)
     except ValueError:
@@ -151,7 +131,49 @@ def child_failure(ran: subprocess.CompletedProcess[str]) -> str:
     refusals = answer.get("refusals") if isinstance(answer, dict) else None
     if not refusals:
         return (ran.stderr or "").strip()
-    return "; ".join(text for refusal in refusals for text in (refusal["message"], refusal["fix"]) if text)
+    if not isinstance(refusals, list) or not all(isinstance(r, dict) and r.get("message") for r in refusals):
+        return ((ran.stderr or "").strip() or ran.stdout.strip())[-500:]
+    return "; ".join(str(text) for refusal in refusals for text in (refusal["message"], refusal.get("fix")) if text)
+
+
+def watched(ran: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
+    """`shipmill state watch --json`'s run (spec 169, S-169-30) as its readers take one: stdout a JSON line per
+    row, stderr the notes and what the child wrote there; a run that gave no result, or an answer of another
+    shape, exits 2 (an unexpected failure's 1 is no answer), why on the last line of its stderr"""
+    try:
+        answer = json.loads(ran.stdout)
+    except ValueError:
+        answer = None
+    if ran.returncode not in (0, 1) or not isinstance(answer, dict) or not whole_watch(answer):
+        printed = f"it printed {ran.stdout[:200]!r}, not its result" if ran.stdout.strip() else "it printed no result"
+        said = gave_no_result(ran) or not ran.stderr.strip()
+        why = f"error: {child_failure(ran) if gave_no_result(ran) else printed}\n" if said else ""
+        return subprocess.CompletedProcess(ran.args, max(ran.returncode, 2), "", ran.stderr + why)
+    out = "".join(f"{json.dumps(row)}\n" for row in answer["rows"])
+    notes = "".join(f"{note}\n" for note in answer["notes"])
+    return subprocess.CompletedProcess(ran.args, ran.returncode, out, notes + ran.stderr)
+
+
+def whole_watch(answer: Mapping[str, object]) -> bool:
+    """Whether the object is the watch's result, so another is refused, never read as nothing found"""
+    rows, notes = answer.get("rows"), answer.get("notes")
+    return (
+        answer.get("ok") is True
+        and isinstance(rows, list)
+        and all(isinstance(row, dict) and {"state", "subject", "detail", "agent"} <= set(row) for row in rows)
+        and isinstance(notes, list)
+    )
+
+
+def gave_no_result(ran: subprocess.CompletedProcess[str]) -> bool:
+    """Whether a child printed a moved command's failure, one object whose `ok` is false (O-1): an
+    unexpected failure exits 1, as a report with an action row does, so its stdout is no answer.
+    Any other output, a script's JSON line per row among it, says nothing of the kind"""
+    try:
+        answer = json.loads(ran.stdout)
+    except ValueError:
+        return False
+    return isinstance(answer, dict) and answer.get("ok") is False
 
 
 def moved(module: str, passed: Sequence[str]) -> int:
@@ -163,6 +185,9 @@ def moved(module: str, passed: Sequence[str]) -> int:
     except SystemExit as exc:
         return exit_code(exc.code)
 
+
+CHAINS_SCRIPT = Path("github-issue-triage/scripts/chains.py")
+"""`script chains`' script under skills/, which a CHAIN row's fix names for a person to run"""
 
 TRENDS_SCRIPT = Path("github-ship-watch/scripts/trends.py")
 """`script trends`' script under skills/, which a DRIFT row's fix names for a person to run"""

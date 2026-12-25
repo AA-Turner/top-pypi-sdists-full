@@ -144,7 +144,8 @@ class ThreadsPostData(BaseModel):
         description="True when the author's account carries a verified badge.",
     )
     like_count: int = Field(
-        alias="likeCount", description="Number of likes on the post."
+        alias="likeCount",
+        description="Likes on Threads itself. For a post that was also shared to Instagram, Threads' page adds the Instagram likes and can show a much larger number; those are not included here.",
     )
     profile_pic_url: str | None = Field(
         default=None,
@@ -231,7 +232,8 @@ class ThreadsSearchPost(BaseModel):
         description="True when the author's account carries a verified badge.",
     )
     like_count: int = Field(
-        alias="likeCount", description="Number of likes on the post."
+        alias="likeCount",
+        description="Likes on Threads itself. For a post that was also shared to Instagram, Threads' page adds the Instagram likes and can show a much larger number; those are not included here.",
     )
     profile_pic_url: str | None = Field(
         default=None,
@@ -314,7 +316,8 @@ class ThreadsUserPostsPost(BaseModel):
         description="True when the author's account carries a verified badge.",
     )
     like_count: int = Field(
-        alias="likeCount", description="Number of likes on the post."
+        alias="likeCount",
+        description="Likes on Threads itself. For a post that was also shared to Instagram, Threads' page adds the Instagram likes and can show a much larger number; those are not included here.",
     )
     profile_pic_url: str | None = Field(
         default=None,

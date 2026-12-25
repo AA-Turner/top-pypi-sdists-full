@@ -1,8 +1,12 @@
 import aerosandbox.numpy as np
 from aerosandbox.common import AeroSandboxObject
-from typing import Any
+from pathlib import Path
+from typing import Any, Mapping, TYPE_CHECKING
 from aerosandbox.tools.string_formatting import trim_string
 from aerosandbox.numpy.typing import Vectorizable
+
+if TYPE_CHECKING:
+    from aerosandbox.geometry.airfoil import Airfoil
 
 
 class MassProperties(AeroSandboxObject):
@@ -134,6 +138,7 @@ class MassProperties(AeroSandboxObject):
         index
             The index that is being called; e.g.,:
 
+            >>> mass_props = MassProperties(mass=np.linspace(1, 2, 11))
             >>> first_mass_props = mass_props[0]
 
         Returns
@@ -143,6 +148,13 @@ class MassProperties(AeroSandboxObject):
             value, if possible.
         """
         self_length = len(self)
+
+        # Python stops iterating over an object at the first IndexError
+        if np.ndim(index) == 0 and not isinstance(index, slice):
+            if not -self_length <= index < self_length:
+                raise IndexError(
+                    f"Index {index} is out of range for a MassProperties object of length {self_length}."
+                )
 
         def get_item_of_attribute(a):
             if hasattr(a, "__len__") and hasattr(a, "__getitem__"):
@@ -480,11 +492,15 @@ class MassProperties(AeroSandboxObject):
         """
 
         ### This checks the basics
+        # For rods, plates, and point masses, some of these conditions are exact equalities, so allow
+        # for round-off.
+        tolerance = 1e-9 * (np.abs(self.Ixx) + np.abs(self.Iyy) + np.abs(self.Izz))
+
         impossible_conditions = [
             self.mass < 0,
-            self.Ixx < 0,
-            self.Iyy < 0,
-            self.Izz < 0,
+            self.Ixx < -tolerance,
+            self.Iyy < -tolerance,
+            self.Izz < -tolerance,
         ]
 
         eigs = np.linalg.eig(self.inertia_tensor)[0]
@@ -493,9 +509,9 @@ class MassProperties(AeroSandboxObject):
         # condition for an inertia tensor to be physically possible.
         impossible_conditions.extend(
             [
-                eigs[0] < 0,
-                eigs[1] < 0,
-                eigs[2] < 0,
+                eigs[0] < -tolerance,
+                eigs[1] < -tolerance,
+                eigs[2] < -tolerance,
             ]
         )
 
@@ -503,13 +519,26 @@ class MassProperties(AeroSandboxObject):
         # tensor to be physically possible.
         impossible_conditions.extend(
             [
-                eigs[0] + eigs[1] < eigs[2],
-                eigs[0] + eigs[2] < eigs[1],
-                eigs[1] + eigs[2] < eigs[0],
+                eigs[0] + eigs[1] < eigs[2] - tolerance,
+                eigs[0] + eigs[2] < eigs[1] - tolerance,
+                eigs[1] + eigs[2] < eigs[0] - tolerance,
             ]
         )
 
         return not any(impossible_conditions)
+
+    def _check_that_it_has_inertia(self) -> None:
+        """
+        Raise an error if a moment of inertia is zero, so that a moment would give infinite rates.
+        """
+        for name in ("Ixx", "Iyy", "Izz"):
+            inertia = getattr(self, name)
+            if not np.is_casadi_type(inertia) and np.any(inertia == 0):
+                raise ValueError(
+                    f"`{name}` of the `mass_props` is zero, but the rotation of a rigid body depends on it. Give "
+                    "`Ixx`, `Iyy` and `Izz` to `asb.MassProperties`, or estimate them with "
+                    "`asb.mass_properties_from_radius_of_gyration()`."
+                )
 
     def is_point_mass(self) -> bool:
         """
@@ -519,7 +548,7 @@ class MassProperties(AeroSandboxObject):
 
     def generate_possible_set_of_point_masses(
         self,
-        method="optimization",
+        method: str = "optimization",
         check_if_already_a_point_mass: bool = True,
     ) -> list["MassProperties"]:
         """
@@ -534,8 +563,8 @@ class MassProperties(AeroSandboxObject):
         Parameters
         ----------
         method : str
-            The method to use to generate the set of point masses. Currently, only "optimization"
-            is supported.
+            Has no effect; retained for backwards compatibility only. (The point masses used to be
+            found by optimization, which sometimes failed.)
         check_if_already_a_point_mass : bool
             If True, first check whether this object is already a point mass; if it is, return it
             directly (as a single-element list) instead of generating a new set of point masses.
@@ -544,7 +573,8 @@ class MassProperties(AeroSandboxObject):
         -------
         list[MassProperties]
             A list of MassProperties objects, each of which is a point mass (i.e., zero inertia
-            tensor).
+            tensor). These are four equal masses at the vertices of a tetrahedron, stretched to
+            give the right inertia tensor.
 
         Examples
         --------
@@ -557,83 +587,86 @@ class MassProperties(AeroSandboxObject):
             if self.is_point_mass():
                 return [self]
 
-        if method == "optimization":
-            from aerosandbox.optimization import Opti
+        if not (self.mass > 0 and self.is_physically_possible()):
+            raise ValueError(
+                "No set of point masses can have these mass properties, since they are not physically possible:\n"
+                f"{self}"
+            )
 
-            opti = Opti()
+        # The inertia tensor I follows from the second moments of mass S = sum(m * r * r^T), where r
+        # is relative to the center of mass, as I = trace(S) * identity - S. Solve this for S:
+        inertia_tensor = np.array(self.inertia_tensor, dtype=float)
+        second_moments = np.trace(inertia_tensor) / 2 * np.eye(3) - inertia_tensor
 
-            # Radius of gyration, from the trace of the inertia tensor. (Note
-            # that a length scale from mass and inertia is sqrt(I / m).)
-            approximate_radius = (
-                (self.Ixx + self.Iyy + self.Izz) / self.mass
-            ) ** 0.5 + 1e-16
+        # The vertices of a tetrahedron, as columns t. Since sum(t) = 0 and sum(t * t^T) = 4 * identity,
+        # masses of mass/4 at r = A @ t have S = mass * A @ A^T, for any matrix A.
+        tetrahedron = np.array([[1, 1, -1, -1], [1, -1, 1, -1], [1, -1, -1, 1]])
+        eigenvalues, eigenvectors = np.linalg.eigh(second_moments)
+        A = eigenvectors * np.sqrt(np.maximum(eigenvalues, 0) / self.mass)
 
-            point_masses = [
-                MassProperties(
-                    mass=self.mass / 4,
-                    x_cg=opti.variable(
-                        init_guess=self.x_cg - approximate_radius,
-                        scale=approximate_radius,
-                    ),
-                    y_cg=opti.variable(init_guess=self.y_cg, scale=approximate_radius),
-                    z_cg=opti.variable(init_guess=self.z_cg, scale=approximate_radius),
-                ),
-                MassProperties(
-                    mass=self.mass / 4,
-                    x_cg=opti.variable(init_guess=self.x_cg, scale=approximate_radius),
-                    y_cg=opti.variable(init_guess=self.y_cg, scale=approximate_radius),
-                    z_cg=opti.variable(
-                        init_guess=self.z_cg + approximate_radius,
-                        scale=approximate_radius,
-                    ),
-                ),
-                MassProperties(
-                    mass=self.mass / 4,
-                    x_cg=opti.variable(init_guess=self.x_cg, scale=approximate_radius),
-                    y_cg=opti.variable(init_guess=self.y_cg, scale=approximate_radius),
-                    z_cg=opti.variable(
-                        init_guess=self.z_cg - approximate_radius,
-                        scale=approximate_radius,
-                    ),
-                ),
-                MassProperties(
-                    mass=self.mass / 4,
-                    x_cg=opti.variable(init_guess=self.x_cg, scale=approximate_radius),
-                    y_cg=opti.variable(
-                        init_guess=self.y_cg + approximate_radius,
-                        scale=approximate_radius,
-                    ),
-                    z_cg=opti.variable(init_guess=self.z_cg, scale=approximate_radius),
-                ),
-            ]
+        return [
+            MassProperties(
+                mass=self.mass / 4,
+                x_cg=self.x_cg + dx,
+                y_cg=self.y_cg + dy,
+                z_cg=self.z_cg + dz,
+            )
+            for dx, dy, dz in (A @ tetrahedron).T
+        ]
 
-            mass_props_reconstructed = sum(point_masses)
+    @classmethod
+    def from_AVL(cls, path: Path | str) -> "MassProperties":
+        """
+        Read the mass properties from an AVL mass file (`.mass`), and add up all of its items.
 
-            # Add constraints
-            opti.subject_to(mass_props_reconstructed.x_cg == self.x_cg)
-            opti.subject_to(mass_props_reconstructed.y_cg == self.y_cg)
-            opti.subject_to(mass_props_reconstructed.z_cg == self.z_cg)
-            opti.subject_to(mass_props_reconstructed.Ixx == self.Ixx)
-            opti.subject_to(mass_props_reconstructed.Iyy == self.Iyy)
-            opti.subject_to(mass_props_reconstructed.Izz == self.Izz)
-            opti.subject_to(mass_props_reconstructed.Ixy == self.Ixy)
-            opti.subject_to(mass_props_reconstructed.Iyz == self.Iyz)
-            opti.subject_to(mass_props_reconstructed.Ixz == self.Ixz)
+        The units of the file (`Lunit`, `Munit`) are converted to meters and kilograms. Gravity and
+        density are not read, as these belong in the analysis.
 
-            opti.subject_to(point_masses[0].y_cg == self.y_cg)
-            opti.subject_to(point_masses[0].z_cg == self.z_cg)
-            opti.subject_to(point_masses[1].y_cg == self.y_cg)
+        Examples
+        --------
+        >>> airplane = asb.Airplane.from_AVL("my_airplane.avl")
+        >>> mass_props = asb.MassProperties.from_AVL("my_airplane.mass")
 
-            opti.subject_to(point_masses[0].x_cg < point_masses[1].x_cg)
+        Parameters
+        ----------
+        path : Path | str
+            The path of the `.mass` file.
 
-            return opti.solve(verbose=False)(point_masses)
+        Returns
+        -------
+        MassProperties
+            The mass properties of the airplane, in geometry axes.
+        """
+        from aerosandbox.geometry.airplane_readers import read_AVL_mass
 
-        elif method == "barbell":
-            raise NotImplementedError("Barbell method not yet implemented!")
-            principle_inertias, principle_axes = np.linalg.eig(self.inertia_tensor)
+        return read_AVL_mass(path)
 
-        else:
-            raise ValueError("Bad value of `method` argument!")
+    @classmethod
+    def from_XFLR5(
+        cls, path: Path | str, airfoils: "Mapping[str, Airfoil] | None" = None
+    ) -> "MassProperties":
+        """
+        Read the mass properties from an XFLR5 plane file (`.xml`): its point masses, and the masses of
+        its wings and body, which XFLR5 spreads over the volume of the wing and the skin of the body.
+
+        Parameters
+        ----------
+        path : Path | str
+            The path of the `.xml` file.
+        airfoils : Mapping[str, Airfoil] | None
+            The airfoils, by their names in XFLR5; see `asb.Airplane.from_XFLR5()`.
+
+        Returns
+        -------
+        MassProperties
+            The mass properties of the airplane, in geometry axes.
+        """
+        from aerosandbox.geometry.airplane_readers import read_XFLR5
+
+        mass_properties = read_XFLR5(path, airfoils, warn=False)[1]
+        if mass_properties is None:
+            raise ValueError(f"{path}: this file has no masses.")
+        return mass_properties
 
     def export_AVL_mass_file(
         self,
@@ -667,28 +700,14 @@ class MassProperties(AeroSandboxObject):
             "",
         ]
 
+        # AVL ignores what comes after the 128th character of a line. These numbers have at most 12
+        # characters (11 if positive), so they fit if they are not padded.
         def fmt(x: float) -> str:
-            return f"{x:.8g}".ljust(14)
+            return f"{x:.6g}"
 
         lines.extend(
             [
-                " ".join(
-                    [
-                        s.ljust(14)
-                        for s in [
-                            "#  mass",
-                            "x_cg",
-                            "y_cg",
-                            "z_cg",
-                            "Ixx",
-                            "Iyy",
-                            "Izz",
-                            "Ixy",
-                            "Ixz",
-                            "Iyz",
-                        ]
-                    ]
-                ),
+                "#  mass x_cg y_cg z_cg Ixx Iyy Izz Ixy Ixz Iyz",
                 " ".join(
                     [
                         fmt(x)

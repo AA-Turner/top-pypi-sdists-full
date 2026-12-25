@@ -1007,16 +1007,15 @@ class Correlator:
           correlations are shifted along the code axis by the drift the tile's
           own frequency implies, `f_tile / carrier` chips per chip, aligned to
           the block's middle (a linear phase on each epoch's product). The one
-          delay-Doppler map applies it at the block's end, read on a slow-time
-          grid 4 times finer and rounded. The bound is 0.09 dB, the worst over
-          33 tones and three dilations (docs/design/acq-surface.md §18.1); the
-          engine measures 0.020-0.026 dB on its equivalence test's carrier
-          scenes. dp_correlator_block_prompt() applies it exactly. A change of
-          carrier mid-block applies to the whole block. Measured at the
-          specification's 20 ppm with D = 154 (3.1 chips of drift across the
-          block): without it the block's peak is 13 dB down and 3 chips wide
-          and the depth detects nothing at 34 dB-Hz; with it the block reads as
-          a still one.
+          delay-Doppler map applies it, read on a slow-time grid 4 times finer
+          and rounded. The bound is 0.09 dB, the worst over 33 tones and three
+          dilations (docs/design/acq-surface.md §18.1); the engine measures
+          0.020-0.026 dB on its equivalence test's carrier scenes.
+          dp_correlator_block_prompt() applies it exactly. A change of carrier
+          mid-block applies to the whole block. Measured at the specification's
+          20 ppm with D = 154 (3.1 chips of drift across the block): without it
+          the block's peak is 13 dB down and 3 chips wide and the depth detects
+          nothing at 34 dB-Hz; with it the block reads as a still one.
         - **The hand-off** (dp_correlator_build_handoff()) advances the hit's
           code phase by the drift over half the dwell -- the non-coherent sum's
           peak is the phase at the dwell's middle, the seed is wanted at its
@@ -1092,7 +1091,9 @@ class Correlator:
         re-applies it, so an engine narrowed to one tile and widened again runs
         on the request, not on the 1 the narrow grid ran on. The workers are
         created here, once, and parked between pushes; nothing is created per
-        push after the first. The surface is bit-identical at every count --
+        push after the first. A push that completes a few epochs of a block (D
+        > 1) transforms them on the calling thread: waking the workers costs
+        more than it saves. The surface is bit-identical at every count --
         every output row and every decide chunk is computed whole by one
         worker, and the chunk count is the grid's -- so this changes the cost
         of a push and nothing about its result. The request travels in the
@@ -1386,6 +1387,13 @@ class Correlator:
         (docs/design/async-dsss-receiver-measurements.md §12.21). Coherent path
         only: a non-coherent dwell (`n_noncoh > 1`) is a power sum with no
         phase, and reads 0.
+
+        It reads the same until the next dwell is decided, whatever is pushed
+        or set in between; a reset or a restore forgets it (0). A search that
+        decides in strips holds no surface and makes this one when asked, so
+        the call costs a slow-time transform of the block on the calling
+        thread, not a copy, and is for a dwell worth looking at rather than for
+        every one.
 
         Parameters
         ----------

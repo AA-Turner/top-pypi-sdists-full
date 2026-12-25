@@ -270,9 +270,8 @@ class OutputQueueMixin:
 
     def _queue_generated(self, name: str, data: bytes, *, meta: dict, tag: str | None = None) -> bool:
         """Upload ``data`` from a private temporary file; the journal stages
-        its own copy before this returns."""
-        directory = _private_dir("outputs")
-        fd, tmp = tempfile.mkstemp(prefix=f"{self.run_id}.", suffix=f".{os.path.basename(name)}", dir=directory)
+        its own copy before this returns. Not named after ``name``, which may be as long as a file's name can be."""
+        fd, tmp = tempfile.mkstemp(prefix=f"{self.run_id}.", suffix=".upload", dir=_private_dir("outputs"))
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)

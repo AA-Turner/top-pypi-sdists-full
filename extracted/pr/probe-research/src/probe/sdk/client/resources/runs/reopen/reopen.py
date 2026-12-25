@@ -419,6 +419,14 @@ class ReopenMixin:
                 if readable and ref in refs:
                     out.setdefault((where, name), {"op_id": op_id, "run_ref": ref})
 
+        def _add_rows(queue, where: str, out: dict) -> None:
+            """Rows logged but not in line yet, as one write per file; before the queue's folders, where they go."""
+            for one in read_unlanded_rows(queue.dir)[0]:
+                if one.op.get("run_ref") in refs:
+                    known = out.get((where, one.path.name))
+                    end = max(one.end, known[ROWS_KEY]["files"][one.path.name][1] if known else 0)
+                    out[(where, one.path.name)] = {**one.op, "op_id": None, ROWS_KEY: {"files": {one.path.name: [0, end]}}}
+
         def queued() -> dict[tuple[str, str], dict]:
             """The incumbent's queued ops, by (queue, name): this client's queue,
             and every other queue of the outbox whose own worker is running --
@@ -431,6 +439,7 @@ class ReopenMixin:
             a worker), they are the same backlog, not a live writer's."""
             out: dict[tuple[str, str], dict] = {}
             try:
+                _add_rows(self.journal, mine, out)
                 for path, op in self.journal.pending():
                     if op.get("run_ref") in refs and _is_waited_for(op):
                         out[(mine, path.name)] = op
@@ -438,6 +447,7 @@ class ReopenMixin:
                 for queue in self.journal.other_queues():
                     if queue.receipt_enabled or not queue.worker_alive():
                         continue
+                    _add_rows(queue, str(queue.dir), out)
                     for path, op in queue.pending():
                         if op.get("run_ref") in refs and _is_waited_for(op):
                             out[(str(queue.dir), path.name)] = op
@@ -450,6 +460,8 @@ class ReopenMixin:
         self._restore_expired_holds()
         if not refs:
             return []
+        # What the dead attempt logged joins its backlog now: landed mid-barrier, it would read as a live writer's.
+        queue_rows(self.journal, lock_timeout=5.0)
         before = queued()
         if not before and not self._incumbent_writes_elsewhere(refs):
             return []
@@ -478,6 +490,8 @@ class ReopenMixin:
         before = queued()
         # Only what it waits for: a pass sending the open's archive could spend the budget on it.
         waited_for = frozenset(op.get("op_id") for op in before.values() if op.get("op_id"))
+        origins = {get_origin(op) for op in before.values() if op.get("op_id")}
+        row_ends = get_row_ends(before.values())
         budget = _env_seconds("PROBE_TAKEOVER_DRAIN_SEC", _TAKEOVER_DRAIN_SECONDS)
         deadline = time.monotonic() + budget
         delays = backoff_delays(1_000_000, (0.5, 10.0))
@@ -527,6 +541,12 @@ class ReopenMixin:
             if outage:
                 break
             now_queued = queued()
+            for key, op in now_queued.items():
+                # The rest of an op refused for one of its rows, or rows of the backlog put in line since.
+                if key not in before and (op.get(SPLIT_FROM_KEY) in origins or holds_rows_before(op, row_ends)):
+                    before[key] = op
+                    waited_for |= {op.get("op_id")}
+                    origins.add(get_origin(op))
             if set(now_queued) - set(before):
                 # A live writer is appending: not a dead attempt's backlog, and
                 # its verdict is its own. Back at once, ahead of what it adds.
@@ -573,6 +593,7 @@ class ReopenMixin:
             for queue in self.journal.other_queues():
                 if queue.receipt_enabled or queue.worker_alive():
                     continue
+                count += sum(op.get("run_ref") in refs for _path, op in list_unlanded_ops(queue.dir))
                 count += sum(
                     1 for _path, op in queue.pending() if op.get("run_ref") in refs and _is_waited_for(op)
                 )
@@ -580,6 +601,9 @@ class ReopenMixin:
             return count
         return count
 from probe.sdk.client.resources.runs.reopen.conflict import IncumbentCompleted, _repin_bracket_lease, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.landing import queue_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops, read_unlanded_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_ops import ROWS_KEY, SPLIT_FROM_KEY, get_origin, get_row_ends, holds_rows_before  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds, _takeover_wait_budget  # noqa: E402 -- pieces need each other; the front door loads this one first
 
 

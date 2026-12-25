@@ -8,18 +8,16 @@ import logging
 import posixpath
 import urllib.parse
 from collections.abc import Mapping
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 from ..client.rest_client import (
-    HomeAssistantAPIError,
-    HomeAssistantAuthError,
-    HomeAssistantConnectionError,
     HomeAssistantError,
 )
 from ..errors import ErrorCode, create_error_response
 from ..redaction import sentinel_option_keys
 from .config_entry_flow import COMPONENT_DOMAIN, is_component_domain
-from .helpers import core_error_message, raise_tool_error
+from .core_refusals import failure_text, failure_warning
+from .helpers import raise_tool_error
 from .no_component import no_component_only
 
 logger = logging.getLogger(__name__)
@@ -67,13 +65,6 @@ def is_single_entity_target(entity_id: str | None) -> bool:
     return entity_id is not None and "," not in entity_id and "." in entity_id
 
 
-def websocket_error_message(error: Any) -> str:
-    """Extract a readable message from a Home Assistant websocket error."""
-    if isinstance(error, dict):
-        return str(error.get("message", error))
-    return str(error)
-
-
 async def search_related(
     client: Any, item_type: str, item_id: str, warnings: list[str]
 ) -> dict[str, Any] | None:
@@ -82,17 +73,13 @@ async def search_related(
     None, with the reason in ``warnings``, when Core does not answer it.
     """
     try:
-        result = await client.send_websocket_message(
+        related: dict[str, Any] = await client.run_ws_command(
             {"type": "search/related", "item_type": item_type, "item_id": item_id}
         )
     except HomeAssistantError as e:
-        warnings.append(f"related unavailable: {e}")
+        warnings.append(failure_warning("related unavailable", e))
         return None
-    if not result.get("success"):
-        reason = core_error_message(result.get("error") or "request failed")
-        warnings.append(f"related unavailable: {reason}")
-        return None
-    return cast(dict[str, Any], result["result"])
+    return related
 
 
 def summarize_theme_listing(raw_themes: dict[str, Any]) -> dict[str, Any]:
@@ -247,10 +234,15 @@ def is_credential_ws_command(
     return normalized.startswith(_CREDENTIAL_WS_PREFIXES)
 
 
-# ha_mcp_tools commands Code Mode may not send, with what to use instead. The
-# component's reads stay reachable, and its call_service bridges refuse the
-# ha_mcp_tools domain themselves.
-_COMPONENT_PRIVILEGED_COMMANDS: dict[str, str] = {
+# Commands no tool sends, with what to do instead. Of the component's commands
+# only these writes: its reads stay reachable from Code Mode, and its
+# call_service bridges refuse the ha_mcp_tools domain themselves.
+_REFUSED_COMMANDS: dict[str, str] = {
+    "matter/remove_matter_fabric": (
+        "Removing a fabric unpairs the device from that controller and cannot be "
+        "undone. The user can do it on the device's page in Home Assistant, under "
+        "Manage fabrics."
+    ),
     f"{COMPONENT_DOMAIN}/server_entry_update": (
         "Install the component version you want (a Marketplace download or a "
         "manual copy), then restart Home Assistant."
@@ -319,9 +311,9 @@ def raw_ws_refusal(
 ) -> WsRefusal | None:
     """Why a raw WebSocket surface refuses ``command``, or ``None`` to send it.
 
-    One rule set for ha_call_service's ``ws_command`` (``sandbox=False``) and the
-    Code Mode ``ws_send`` bridge (``sandbox=True``), worded for each surface;
-    only the sandbox refuses ``config/core/update``.
+    One rule set for ha_call_service's ``ws_command`` and the integrations' own
+    commands (``sandbox=False``), and the Code Mode ``ws_send`` bridge
+    (``sandbox=True``), worded for the two cases; only the sandbox refuses ``config/core/update``.
     ``params`` are the message fields besides ``type``; ``supervisor/api`` is
     judged by its ``endpoint``, and fields carrying a redaction placeholder are
     refused for any command.
@@ -332,7 +324,7 @@ def raw_ws_refusal(
             f"WebSocket command {command!r} is blocked from the sandbox.",
             ["Use ha_call_service(ws_command='config/core/update') via call_tool."],
         )
-    if alternative := _COMPONENT_PRIVILEGED_COMMANDS.get(lowered):
+    if alternative := _REFUSED_COMMANDS.get(lowered):
         return WsRefusal(f"WebSocket command {command!r} is refused.", [alternative])
     if lowered == "call_service" and is_component_domain((params or {}).get("domain")):
         return WsRefusal(
@@ -545,23 +537,13 @@ async def get_logger_levels(client: Any, warnings: list[str]) -> dict[str, int]:
     development/CI.
     """
     try:
-        result = await client.send_websocket_message({"type": "logger/log_info"})
-    except (
-        HomeAssistantConnectionError,
-        HomeAssistantAPIError,
-        HomeAssistantAuthError,
-        TimeoutError,
-        OSError,
-    ) as exc:
+        rows = await client.run_ws_command({"type": "logger/log_info"})
+    except HomeAssistantError as exc:
         logger.debug("logger/log_info fetch failed: %s", exc)
-        warnings.append(f"log levels unavailable: {exc}")
+        warnings.append(failure_warning("log levels unavailable", exc))
         return {}
 
-    if not isinstance(result, dict) or not result.get("success"):
-        warnings.append("log levels unavailable: logger/log_info failed")
-        return {}
-
-    return {row["domain"]: row["level"] for row in result["result"]}
+    return {row["domain"]: row["level"] for row in rows}
 
 
 def add_log_level(target: dict[str, Any], domain: Any, levels: dict[str, int]) -> None:
@@ -582,28 +564,24 @@ def merge_visibility_warnings(
     return response
 
 
-async def list_visible_registry_ids(client: Any, domain: str) -> list[str]:
-    """Best-effort list of up to 10 visible ``domain`` entity IDs from the registry.
+async def list_visible_registry_ids(client: Any, domain: str) -> list[str] | None:
+    """Up to 10 visible ``domain`` entity IDs from the registry, or None when it
+    could not be read, for the ``available_*_ids`` hint of a RESOURCE_NOT_FOUND
+    error.
 
-    Populates the ``available_*_ids`` hint of a RESOURCE_NOT_FOUND error.
     Ids the enforce-mode outbound scan matches are dropped so the hint
-    neither leaks a hidden ID nor trips the outbound scan. Returns an empty list
-    on any failure: the caller treats absence as "no IDs to report" rather than
-    failing the structured error raise. The cap lives here so a new call site
-    can't bloat the error payload.
+    neither leaks a hidden ID nor trips the outbound scan. A failed read is
+    logged rather than failing the structured error raise; None keeps it apart
+    from an installation without such entities. The cap lives here so a new call
+    site can't bloat the error payload.
     """
     from ..visibility.enforcement import active_hidden_matcher
 
     try:
-        result = await client.send_websocket_message(
-            {"type": "config/entity_registry/list"}
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Failed to list %s entity_ids from registry: %s", domain, e)
-        return []
-    entries = result.get("result", []) if isinstance(result, dict) else result
-    if not isinstance(entries, list):
-        return []
+        entries = await client.run_ws_command({"type": "config/entity_registry/list"})
+    except HomeAssistantError as e:
+        logger.warning("Failed to list %s entity_ids: %s", domain, failure_text(e))
+        return None
     # The matcher also covers ``script.<hidden storage key>``, which another
     # script's entity_id can be.
     hidden = await active_hidden_matcher(client)
@@ -611,8 +589,6 @@ async def list_visible_registry_ids(client: Any, domain: str) -> list[str]:
     return [
         entity_id
         for entry in entries
-        if isinstance(entry, dict)
-        and isinstance(entity_id := entry.get("entity_id"), str)
-        and entity_id.startswith(prefix)
+        if (entity_id := entry["entity_id"]).startswith(prefix)
         and not (hidden and hidden.embeds(entity_id))
     ][:10]

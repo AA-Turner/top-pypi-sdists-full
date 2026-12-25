@@ -525,6 +525,8 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
 
         manifest = catalogs.validate_catalog(json.loads(sys.argv[1]))
         con = duckdb.connect()
+        # Else a query that takes 2 s, as on a busy machine, draws a progress bar on stdout.
+        con.execute("set enable_progress_bar = false")
         catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
         print(con.execute("select sum(x) from pub.t").fetchall())
     """)
@@ -739,6 +741,7 @@ def test_store_view_header_validation() -> None:
         sql_header("-- store: view\n-- partition_by: day\nselect 1 as day\n")
 
 
+@pytest.mark.subprocess_runner  # as in a hub: views attached and read in a runner of its own (#726)
 def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
     """Verify interactive catalog browsing (schemas -> tables -> preview) and
     `-- store: view` bypassing full storage while pushing downstream SQL & Python
@@ -864,6 +867,24 @@ def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+def test_the_note_of_an_unconfigured_catalog_mentions_examples_only_where_it_has_some(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in [n for n in os.environ if n.startswith(("GOOGLE_", "BIGQUERY_", "GCP_", "ICEBERG_", "CLICKHOUSE_"))]:
+        monkeypatch.delenv(name)
+    app = create_app(tmp_path / "proj")
+    with TestClient(app) as client:
+        for cid, examples in (("bigquery_public", True), ("iceberg_rest", False), ("clickhouse", False)):
+            got = client.get(f"/api/catalogs/{cid}/browse").json()
+            missing = ", ".join(got["missing_env"])
+            assert got["needs_config"] is True and missing, cid
+            assert bool(got["schemas"]) is examples, cid
+            assert got["note"] == (
+                ("Showing example datasets. " if examples else "")
+                + f"Set {missing} in Settings → Environment to browse and preview live."
+            )
+
+
 def test_python_view_input_cleans_up_default_duckdb_connection(tmp_path: Path) -> None:
     """Running a Python node with chained `-- store: view` inputs via
     ``runner.execute`` must drop its temp views and detach its catalog alias
@@ -946,3 +967,29 @@ def test_python_view_input_cleans_up_default_duckdb_connection(tmp_path: Path) -
     finally:
         os.chdir(prev_cwd)
         srv.shutdown()
+
+
+def test_every_bundled_dataset_has_a_topic_and_says_what_it_is() -> None:
+    """The data sources page and the website list them by topic, with the description."""
+    shown = [
+        (m["id"], t)
+        for m in catalogs.discover_catalogs()
+        if m["source"] == "bundled"
+        for t in (*m.get("tables", ()), *m.get("templates", ()), *m.get("sample_tables", ()))
+    ]
+    assert len(shown) >= 19
+    assert [(cid, t["name"]) for cid, t in shown if not t.get("topic") or not t.get("description")] == []
+
+
+def test_a_datasets_topic_and_address_are_checked() -> None:
+    def table(**more: Any) -> dict[str, Any]:
+        return {"id": "acme", "name": "Acme", "tables": [{"name": "t", "uri": "https://example.com/t.csv", "format": "csv", **more}]}
+
+    assert catalogs.validate_catalog(table(topic=" Climate "))["tables"][0]["topic"] == "Climate"
+    assert "topic" not in catalogs.validate_catalog(table())["tables"][0]
+    for bad in (7, "x" * 41, "two\nlines"):
+        with pytest.raises(ValueError, match="topic must be"):
+            catalogs.validate_catalog(table(topic=bad))
+    for bad in ({"schema": "org/repo"}, {"table": "a.csv"}):
+        with pytest.raises(ValueError, match="both schema and table"):
+            catalogs.validate_catalog({**table(), "sample_tables": [{"name": "csv('org/repo', 'a.csv')", **bad}]})

@@ -1,9 +1,9 @@
 //! Compiled SHACL shapes shared by datasets, stores and transactions.
 use std::sync::Arc;
 
-use oxigraph::io::RdfFormat;
 use pyo3::prelude::*;
 use pyshacl_turbo_engine::CompiledShapes;
+use turbo_rdf_io::RdfSyntax;
 
 use super::settings::Settings;
 use super::{Inoculation, Output, Report, dataset_validation, error, expansion, settings};
@@ -84,24 +84,23 @@ impl SharedShapes {
         let conformance = Arc::new(crate::conformance::Policy::resolve(conformance)?);
         let policy = shacl_bindings::compilation_policy(py, _policy)?;
         let comparison_host = shacl_bindings::comparison_host(py, _comparison_policy)?;
-        let compile = if conditional_shapes {
-            CompiledShapes::compile_conditional_shapes_with_host_policy
-        } else {
-            CompiledShapes::compile_with_host_policy
-        };
         let result = py.detach(|| {
             let graph = pyshacl_turbo_engine::IndexedShapesSource::parse_graph(
                 source,
-                RdfFormat::Turtle,
+                RdfSyntax::Turtle,
                 None,
             )?;
             Ok(Self {
                 comparison_host,
                 conformance,
-                inner: Arc::new(compile(
+                inner: Arc::new(CompiledShapes::compile_options_with_host_policy(
                     graph,
-                    advanced,
-                    numeric_booleans,
+                    pyshacl_turbo_engine::CompileOptions {
+                        advanced,
+                        numeric_booleans,
+                        conditional_shapes,
+                        ..Default::default()
+                    },
                     &namespaces,
                     shacl_bindings::python_decimal_digit,
                     policy.scalar(),

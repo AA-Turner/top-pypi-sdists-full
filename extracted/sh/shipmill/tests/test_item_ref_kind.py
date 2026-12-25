@@ -13,11 +13,15 @@ from pathlib import Path
 
 import pytest
 
-from shipmill import answer, app_gh, github, item_list, link, milestones, model, pool, spec_open, status, walk
+from shipmill import app_gh, item_list, milestones, model, pool, spec_open, status, walk
+from shipmill.domain.gate import pull_change
+from shipmill.domain.items import pool_findings, pool_record
+from shipmill.domain.items.pool_item import PoolItem
+from shipmill.domain.items.pool_proposal import ProposalKind, proposal_id, ref_of
+from shipmill.domain.items.pull_plan import plan_serves
 from shipmill.errors import ReleaseError
 from shipmill.item_records import waits_on
 from shipmill.model import ItemFacts, ItemRef, Kind
-from shipmill.pr_plan import _gate
 from shipmill.status import parse_issues
 
 from . import source_tree
@@ -55,7 +59,7 @@ def test_s153_1_only_item_ref_and_issue_close_declare_a_repo_and_a_number() -> N
 
 
 def test_s153_1_the_other_reference_types_are_gone() -> None:
-    gone = [(link, "LinkRef"), (milestones, "IssueRef"), (walk, "Waited"), (pool, "Ref"), (status, "PARENT_REF")]
+    gone = [(milestones, "IssueRef"), (walk, "Waited"), (pool, "Ref"), (status, "PARENT_REF")]
     assert [name for module, name in gone if hasattr(module, name)] == []
 
 
@@ -69,8 +73,8 @@ def test_s153_1_no_enum_but_model_kind_has_a_member_issue() -> None:
             ]
             if "issue" in values:
                 found.add(f"{module}.{node.name}")
-    assert found == {"domain.kind.Kind"}  # spec 166: lifted from model, which imports it back
-    assert model.Kind.__module__ == "shipmill.domain.kind"
+    assert found == {"domain.items.kind.Kind"}  # spec 166: lifted from model, which imports it back
+    assert model.Kind.__module__ == "shipmill.domain.items.kind"
     assert issubclass(Kind, Enum) and {k.value for k in Kind} == {"issue", "pull", "goal"}  # S-161-27
 
 
@@ -84,7 +88,7 @@ def test_s153_2_no_dataclass_has_a_pull_bool() -> None:
 
 @pytest.mark.parametrize(
     "record",
-    [item_list.Listed, answer.Item, github.SpecIssue, spec_open.Record, app_gh.CurrentRecord, pool.Item],
+    [item_list.Listed, pull_change.SpecIssue, spec_open.Record, app_gh.CurrentRecord, PoolItem],
 )
 def test_s153_2_the_readers_records_carry_kind(record: type) -> None:
     hints = typing.get_type_hints(record)
@@ -195,31 +199,6 @@ def checkout(root: Path, origin: str) -> Path:
     return root
 
 
-def test_s153_8_link_and_unlink_refuse_as_they_did(tmp_path: Path) -> None:
-    elsewhere = checkout(tmp_path / "elsewhere", "https://gitlab.com/o/r.git")
-    own = checkout(tmp_path / "own", "https://github.com/o/r.git")
-    no_origin = "names no repo and the checkout has no GitHub origin: write owner/repo#N"
-    refused = [
-        (elsewhere, ("link", "#5", "--blocked-by", "o/r#4"), f"shipmill: '#5' {no_origin}\n"),
-        (elsewhere, ("unlink", "o/r#5", "--blocked-by", "#4"), f"shipmill: '#4' {no_origin}\n"),
-        (own, ("link", "nope", "--blocked-by", "#4"), "shipmill: 'nope' is no reference: write #N or owner/repo#N\n"),
-        (own, ("unlink", "#5", "--child", "o/r#0"), "shipmill: 'o/r#0' is no reference: write #N or owner/repo#N\n"),
-        (
-            own,
-            ("link", "#5", "--blocked-by", "o/r#4 x"),
-            "shipmill: 'o/r#4 x' is no reference: write #N or owner/repo#N\n",
-        ),
-    ]
-    for root, argv, said in refused:
-        proc = shipmill(root, *argv)
-        assert (proc.returncode, proc.stderr, proc.stdout) == (2, said, "")
-
-
-def test_s153_8_link_parses_to_an_item_ref() -> None:
-    assert link.parse(" #5 ", "My_Org/r") == ItemRef("my_org/r", 5)
-    assert str(link.parse("Other/Lib#9", None)) == "Other/Lib#9"
-
-
 def test_s153_8_the_walk_refuses_a_waits_it_refused_an_underscore_owner_among_them() -> None:
     entry = {"session": "s1", "at": "2026-12-01T10:00:00+00:00", "idle": True}
     good = walk.hand_of("ISSUES NEW #5", entry | {"waits": "o/lib#12"})
@@ -248,9 +227,9 @@ POOL_DIGEST = "470eabaadc2aa4ed6ec7d5c0824637e825171714bfd06838566970297871bd64"
 
 def test_s153_8_the_pool_record_and_proposal_ids_are_byte_for_byte_main() -> None:
     p, viewer = fixture_pool()
-    found = pool.find(p, viewer, None, None, _gate().plan_serves)
+    found = pool_findings.find(p, viewer, None, None, plan_serves)
     data = {
-        "serialized": [pool.serialized(x) for x in found.proposals],
+        "serialized": [pool_record.serialized(x) for x in found.proposals],
         "records": [x.record(p.home, "open") for x in found.proposals],
         "items": found.items,
         "references": found.references,
@@ -261,11 +240,14 @@ def test_s153_8_the_pool_record_and_proposal_ids_are_byte_for_byte_main() -> Non
 
 
 def test_s153_8_the_pool_lowercases_a_reference_as_it_did() -> None:
-    ref = pool.ref_of("Shipmill/Shipmill", 7)
+    ref = ref_of("Shipmill/Shipmill", 7)
     assert str(ref) == "shipmill/shipmill#7" and ref.shown("Shipmill/Shipmill") == "#7"
-    assert pool.parse_ref("Acme/Web#3") == ItemRef("acme/web", 3) and str(pool.parse_ref("Acme/Web#3")) == "acme/web#3"
-    assert str(pool.proposal_id(pool.Kind.DUPLICATE, (pool.ref_of("A/B", 2), pool.ref_of("a/b", 1)))) == str(
-        pool.proposal_id(pool.Kind.DUPLICATE, (ItemRef("a/b", 1), ItemRef("a/b", 2)))
+    assert (
+        pool_record.parse_ref("Acme/Web#3") == ItemRef("acme/web", 3)
+        and str(pool_record.parse_ref("Acme/Web#3")) == "acme/web#3"
+    )
+    assert str(proposal_id(ProposalKind.DUPLICATE, (ref_of("A/B", 2), ref_of("a/b", 1)))) == str(
+        proposal_id(ProposalKind.DUPLICATE, (ItemRef("a/b", 1), ItemRef("a/b", 2)))
     )
 
 

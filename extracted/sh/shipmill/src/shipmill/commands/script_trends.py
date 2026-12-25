@@ -6,19 +6,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from shipmill import ops, policy
+from shipmill import ops
 from shipmill.commands import arguments
-from shipmill.domain import drift
-from shipmill.domain.drift import RUN_SERIES, Bucket, Drift, Series
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.grammar import RepoName
-from shipmill.domain.measured import Window, ending, lead_times
-from shipmill.domain.measures import review_times
+from shipmill.domain.measures import drift
+from shipmill.domain.measures.drift import RUN_SERIES, Bucket, Drift, Series
+from shipmill.domain.measures.measured import Window, ending, lead_times
+from shipmill.domain.measures.weekly import review_times
 from shipmill.forge.graphql_pages import Runner, gh_graphql
 from shipmill.forge.measure_reads import fetch
 from shipmill.forge.run_reads import Command, bucket_runs, default_branch, run_command
 from shipmill.policy import requires
 from shipmill.policy.trends import TrendsConfig
+from shipmill.store import checkout
 
 NAME = "script trends"
 HELP = "a repo's CI and review series against their own recent past, as its config's [trends] sets them"
@@ -80,15 +81,14 @@ def read(
     )
 
 
-def configured(checkout: Path) -> TrendsConfig:
-    """The checkout's `[trends]`, its config read whole and strictly"""
-    path = checkout / requires.FILE
-    if not path.is_file():
-        raise ShipmillError(f"no {path}", FIX)
-    config = policy.load(path.read_text(encoding="utf-8"), str(path)).trends
-    if config is None:
-        raise ShipmillError(f"{path} has no [trends] section", FIX)
-    return config
+def configured(root: Path) -> TrendsConfig:
+    """`[trends]` of the checkout's config at origin/HEAD, read whole and strictly"""
+    settings, where = checkout.landed_settings(root), f"{requires.FILE} at {checkout.ORIGIN_HEAD}"
+    if settings is None:
+        raise ShipmillError(f"no {where} in {root}", FIX)
+    if settings.trends is None:
+        raise ShipmillError(f"{where} has no [trends] section", FIX)
+    return settings.trends
 
 
 def run(argv: Sequence[str]) -> Trends:
@@ -102,4 +102,4 @@ def run(argv: Sequence[str]) -> Trends:
         end = ending(args.until, dt.datetime.now(dt.UTC))
     except ShipmillError as exc:
         raise ops.refuse(ops.Code.BAD_ARGUMENTS, str(exc)) from exc
-    return read(repo, configured(args.repo), end)
+    return read(repo, configured(checkout.top(args.repo)), end)

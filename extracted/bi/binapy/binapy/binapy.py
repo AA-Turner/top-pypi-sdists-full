@@ -7,6 +7,7 @@ import secrets
 from contextlib import suppress
 from functools import wraps
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     ClassVar,
@@ -18,7 +19,10 @@ from typing import (
     overload,
 )
 
-from typing_extensions import Literal
+from typing_extensions import Literal, Self
+
+if TYPE_CHECKING:
+    from types import NotImplementedType
 
 
 class BinaPy(bytes):
@@ -38,10 +42,10 @@ class BinaPy(bytes):
 
     def __new__(
         cls,
-        value: bytes | str | int | SupportsBytes = b"",
+        value: bytes | bytearray | str | int | SupportsBytes = b"",
         encoding: str = "utf-8",
         errors: str = "strict",
-    ) -> BinaPy:
+    ) -> Self:
         """Override base method to accept a string with a default encoding of "utf-8".
 
         See Also:
@@ -77,7 +81,7 @@ class BinaPy(bytes):
         Args:
             i: the integer to convert to BinaPy
             length: the length of the integer, in bytes.
-              If omitted,default to the minimal length that fits the given integer.
+                If omitted, default to the minimal length that fits the given integer.
             byteorder: "little" or "big" (defaults to "big")
             signed: determines whether two's complement is used to represent the integer.
 
@@ -150,7 +154,7 @@ class BinaPy(bytes):
                  a str with only URL-safe chars
 
         """
-        return self.re_match(r"^[A-Za-z0-9_.\-~]$")
+        return self.re_match(r"^[A-Za-z0-9_.\-~]*$")
 
     def alphanumeric(self) -> str:
         """Check that this BinaPy contains only alphanumeric characters.
@@ -159,7 +163,7 @@ class BinaPy(bytes):
                  a str with only alphanumeric chars
 
         """
-        return self.re_match(r"^[a-zA-Z]$")
+        return self.re_match(r"^[a-zA-Z0-9]*$")
 
     def to_int(self, *, byteorder: Literal["little", "big"] = "big", signed: bool = False) -> int:
         """Convert this BinaPy to an `int`.
@@ -249,12 +253,10 @@ class BinaPy(bytes):
         return cls(secrets.token_bytes(length // 8))
 
     @overload
-    def __getitem__(self, index: SupportsIndex) -> int:
-        ...  # pragma: no cover
+    def __getitem__(self, index: SupportsIndex) -> int: ...  # pragma: no cover
 
     @overload
-    def __getitem__(self, slice: slice) -> BinaPy:  # noqa: A002
-        ...  # pragma: no cover
+    def __getitem__(self, slice: slice) -> BinaPy: ...  # pragma: no cover
 
     def __getitem__(self, slice: slice | SupportsIndex) -> int | BinaPy:  # noqa: A002
         """Override the base method so that slicing returns a BinaPy instead of just bytes.
@@ -286,8 +288,8 @@ class BinaPy(bytes):
 
     def __add__(
         self,
-        other: Any,
-    ) -> BinaPy:
+        other: object,
+    ) -> BinaPy | NotImplementedType:
         """Override base method so that addition returns a BinaPy instead of bytes.
 
         Args:
@@ -297,7 +299,9 @@ class BinaPy(bytes):
             a BinaPy
 
         """
-        return self.__class__(super().__add__(other))
+        if isinstance(other, bytes):
+            return self.__class__(super().__add__(other))
+        return NotImplemented
 
     def __radd__(self, other: bytes) -> BinaPy:
         """Override base method so that right addition returns a BinaPy instead of bytes.
@@ -395,7 +399,7 @@ class BinaPy(bytes):
             raise NotImplementedError(msg)
         return method
 
-    def encode_to(self, name: str, *args: Any, **kwargs: Any) -> BinaPy:
+    def encode_to(self, name: str, *args: Any, **kwargs: object) -> BinaPy:
         """Encode data from this BinaPy according to the format `name`.
 
         Args:
@@ -411,7 +415,7 @@ class BinaPy(bytes):
 
         return encoder(self, *args, **kwargs)
 
-    def to(self, name: str, *args: Any, **kwargs: Any) -> BinaPy:
+    def to(self, name: str, *args: object, **kwargs: object) -> BinaPy:
         """Alias for `encode_to()`.
 
         Args:

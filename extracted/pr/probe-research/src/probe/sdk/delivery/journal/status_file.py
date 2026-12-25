@@ -108,9 +108,19 @@ def _forget_idle_refusals(status: dict, queue: Path) -> None:
         except OSError:
             return
     status[StatusField.REFUSED_FINGERPRINTS] = {}
+    status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
     status[StatusField.AUTH_BLOCKED_SINCE] = None
     status[StatusField.HELD] = 0
     status[StatusField.CLOSE_HELD] = 0
+    status.pop(StatusField.SCOPE_HELD, None)
+
+
+def _is_scope_only_last_error(last_error: Any) -> bool:
+    """Whether ``last_error`` names a scope/project 403 rather than a refused credential."""
+    from probe.sdk.settings.key_refusal import credential_refused
+
+    kind, _, message = str(last_error or "").partition(": ")
+    return kind == "ScopeError" and not credential_refused(403, message)
 
 
 def _blocked_marker(status: QueueStatus) -> QueueStatus:
@@ -118,18 +128,28 @@ def _blocked_marker(status: QueueStatus) -> QueueStatus:
     `blocked_reason`, when what it holds waits on a credential: `auth_blocked` (an older
     client's queue-wide block), `credential_refused` (writes held with a credential the API
     refused) or `held` (writes held for a credential nothing here has). A close held for its
-    run's writes in another queue is not (`close_held`). Judged per queue, so `read_status`'s
-    fold never pairs one queue's old backlog with another's fresh hold."""
+    run's writes in another queue (`close_held`) or a scope/project 403 (`scope_held`) is not.
+    Judged per queue, so `read_status`'s fold never pairs one queue's old backlog with
+    another's fresh hold."""
     pending = _status_count(status.get(StatusField.PENDING))
     oldest = status.get(StatusField.OLDEST_PENDING)
-    held = _status_count(status.get(StatusField.HELD)) - _status_count(status.get(StatusField.CLOSE_HELD))
+    held = (
+        _status_count(status.get(StatusField.HELD))
+        - _status_count(status.get(StatusField.CLOSE_HELD))
+        - _status_count(status.get(StatusField.SCOPE_HELD))
+    )
     refused = status.get(StatusField.REFUSED_FINGERPRINTS)
+    scope_refused = status.get(StatusField.SCOPE_REFUSED_FINGERPRINTS)
+    scope_fps = set(scope_refused) if isinstance(scope_refused, dict) else set()
+    non_scope_refused = (
+        {fp: at for fp, at in refused.items() if fp not in scope_fps} if isinstance(refused, dict) else {}
+    )
     if pending <= 0 or not oldest:
         reason = None
-    elif status.get(StatusField.AUTH_BLOCKED_SINCE):
+    elif status.get(StatusField.AUTH_BLOCKED_SINCE) and not _is_scope_only_last_error(status.get(StatusField.LAST_ERROR)):
         reason = "auth_blocked"
     elif held > 0:
-        reason = "credential_refused" if isinstance(refused, dict) and refused else "held"
+        reason = "credential_refused" if non_scope_refused else "held"
     else:
         reason = None
     return QueueStatus(blocked_oldest_pending=oldest if reason else None, blocked_reason=reason)
@@ -148,6 +168,23 @@ def _older_block(status: QueueStatus, child: QueueStatus) -> QueueStatus:
 def _get_older(mine: str | None, theirs: str | None) -> str | None:
     """The older of two queues' stamps, either of which may be missing."""
     return min(filter(None, (mine, theirs)), default=None)
+
+
+def _add_logged_rows(status: QueueStatus | None, rows: list, unreadable: list) -> QueueStatus | None:
+    """``status`` with the rows logged but not in line yet (`read_unlanded_rows`), and their age: as old as any write
+    in line."""
+    if not rows and not unreadable:
+        return status
+    status = QueueStatus(**(status or {}))
+    if unreadable:
+        status[StatusField.UNREADABLE_ROW_FILES] = len(unreadable)
+    if rows:
+        status[StatusField.LOGGED_ROWS] = sum(one.count for one in rows)
+        since = datetime.fromtimestamp(min(one.since for one in rows), timezone.utc).isoformat()
+        awaited = _get_older(get_oldest_awaited(status), since)
+        status[StatusField.OLDEST_PENDING] = _get_older(status.get(StatusField.OLDEST_PENDING), since)
+        status[StatusField.OLDEST_AWAITED] = awaited
+    return status
 
 
 class StatusFileMixin:
@@ -252,7 +289,15 @@ class StatusFileMixin:
         )
         if awaited != oldest:
             status[StatusField.OLDEST_AWAITED] = awaited
+        if previous.get(StatusField.SCOPE_REFUSED_FINGERPRINTS):
+            status[StatusField.SCOPE_REFUSED_FINGERPRINTS] = previous[StatusField.SCOPE_REFUSED_FINGERPRINTS]
+        if _status_count(previous.get(StatusField.SCOPE_HELD)) > 0:
+            status[StatusField.SCOPE_HELD] = _status_count(previous.get(StatusField.SCOPE_HELD))
         status.update(extra)
+        if not status.get(StatusField.SCOPE_REFUSED_FINGERPRINTS):
+            status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
+        if _status_count(status.get(StatusField.SCOPE_HELD)) <= 0:
+            status.pop(StatusField.SCOPE_HELD, None)
         # scanning disabled: if recount or extra:
             # An APPEND's status carries only numbers, timestamps this module minted and fields
             # copied from the previous status.json, scrubbed when written: scrubbing again was one
@@ -331,6 +376,11 @@ class StatusFileMixin:
         (outermost call only; folded queues' copy is never used)."""
         root = Path(directory).expanduser() if directory else default_dir()
         path = root / "status.json"
+        rows, unreadable = [], []
+        if _pause and not keep_idle_refusals:  # the outermost call reads the row files, once for every queue
+            # Before the counts: landed in between, they are in those.
+            is_every_queue = credential_queues and include_receipts and root.parent.name != CREDENTIAL_NAMESPACE
+            rows, unreadable = read_unlanded_rows(root, is_every_queue=is_every_queue)
         try:
             status = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError, ValueError):
@@ -393,13 +443,30 @@ class StatusFileMixin:
                 if isinstance(child_refused, dict) and child_refused:
                     # A refused credential's queue is the one holding its writes: the root's banner
                     # must see it (`auth_blocked_since`).
-                    merged = dict(status.get(StatusField.REFUSED_FINGERPRINTS) or {})
+                    parent_refused = status.get(StatusField.REFUSED_FINGERPRINTS) or {}
+                    parent_scope = status.get(StatusField.SCOPE_REFUSED_FINGERPRINTS) or {}
+                    child_scope = child.get(StatusField.SCOPE_REFUSED_FINGERPRINTS) or {}
+                    merged = dict(parent_refused)
+                    merged_scope: dict[str, str] = {}
                     for fp, at in child_refused.items():
                         merged[fp] = min(str(at), str(merged[fp])) if merged.get(fp) else at
+                    for fp, at in merged.items():
+                        in_parent_non_scope = fp in parent_refused and fp not in parent_scope
+                        in_child_non_scope = fp in child_refused and fp not in child_scope
+                        if (fp in parent_scope or fp in child_scope) and not in_parent_non_scope and not in_child_non_scope:
+                            merged_scope[fp] = at
                     status[StatusField.REFUSED_FINGERPRINTS] = merged
+                    if merged_scope:
+                        status[StatusField.SCOPE_REFUSED_FINGERPRINTS] = merged_scope
+                    else:
+                        status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
+                child_scope_held = _status_count(child.get(StatusField.SCOPE_HELD))
+                if child_scope_held:
+                    status[StatusField.SCOPE_HELD] = _status_count(status.get(StatusField.SCOPE_HELD)) + child_scope_held
                 status[StatusField.LAST_ERROR] = status.get(StatusField.LAST_ERROR) or child.get(
                     StatusField.LAST_ERROR
                 )
+        status = _add_logged_rows(status, rows, unreadable)
         if status is not None and _pause:
             # From the marker, never status.json: a pause that ran out is over, whatever the last
             # status write saw.
@@ -415,6 +482,7 @@ from probe.sdk.delivery.outbox.drain.adoption import _adoptions_path  # noqa: E4
 from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.row_log.row_log import read_unlanded_rows  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.paths import _credential_queue_dirs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _meta_of  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS agent_workers (
     host TEXT NOT NULL DEFAULT '',
     label TEXT NOT NULL DEFAULT '',
     platform TEXT NOT NULL DEFAULT '',
+    form TEXT NOT NULL DEFAULT '',
     cpu_percent REAL,
     memory_used_mb REAL,
     memory_total_mb REAL,
@@ -211,6 +212,8 @@ class AgentRunService:
             columns = {row[1] for row in await cur.fetchall()}
         if "gpus_json" not in columns:
             await self._db.execute("ALTER TABLE agent_workers ADD COLUMN gpus_json TEXT NOT NULL DEFAULT '[]'")
+        if "form" not in columns:
+            await self._db.execute("ALTER TABLE agent_workers ADD COLUMN form TEXT NOT NULL DEFAULT ''")
         await self._db.commit()
 
     def _iso(self) -> str:
@@ -297,13 +300,14 @@ class AgentRunService:
         gpus_json = json.dumps(gpus) if isinstance(gpus, list) else None
         await self._db.execute(
             """INSERT INTO agent_workers
-                   (id, host, label, platform, cpu_percent, memory_used_mb, memory_total_mb,
+                   (id, host, label, platform, form, cpu_percent, memory_used_mb, memory_total_mb,
                     load_avg, gpus_json, first_seen_at, last_seen_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                    host = COALESCE(NULLIF(excluded.host, ''), host),
                    label = COALESCE(NULLIF(excluded.label, ''), label),
                    platform = COALESCE(NULLIF(excluded.platform, ''), platform),
+                   form = COALESCE(NULLIF(excluded.form, ''), form),
                    cpu_percent = excluded.cpu_percent,
                    memory_used_mb = excluded.memory_used_mb,
                    memory_total_mb = excluded.memory_total_mb,
@@ -311,7 +315,7 @@ class AgentRunService:
                    gpus_json = CASE WHEN ? IS NULL THEN gpus_json ELSE excluded.gpus_json END,
                    last_seen_at = excluded.last_seen_at""",
             (
-                worker_id, meta.get("host") or "", meta.get("label") or "", meta.get("platform") or "",
+                worker_id, meta.get("host") or "", meta.get("label") or "", meta.get("platform") or "", meta.get("form") or "",
                 meta.get("cpu_percent"), meta.get("memory_used_mb"), meta.get("memory_total_mb"),
                 meta.get("load_avg"), gpus_json, now, now, gpus_json,
             ),

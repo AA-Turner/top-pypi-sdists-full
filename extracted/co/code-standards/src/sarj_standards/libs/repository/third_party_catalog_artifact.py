@@ -431,7 +431,7 @@ def _mobile_projections(root: Path) -> _ToolProjection:
     provider_specs = (
         _MobileProviderSpec("detekt", "Detekt", "detekt", "detekt", "https://detekt.dev/", "config-explicit"),
         _MobileProviderSpec(
-            "ktlint", "ktlint", "ktlint", "ktlint", "https://pinterest.github.io/ktlint/", "config-explicit"
+            "ktlint", "ktlint", "ktlint", "ktlint", "https://ktlint.github.io/ktlint/", "config-explicit"
         ),
         _MobileProviderSpec(
             "mobsfscan", "mobsfscan", "mobsfscan", "mobsfscan", "https://github.com/MobSF/mobsfscan", "provider-only"
@@ -701,15 +701,16 @@ def _embedded_sql_projection() -> _ToolProjection:
             id=RuleId(rule),
             display_id=DisplayRuleId(rule),
             summary=summary,
-            docs_url=f"https://docs.sqlfluff.com/en/{SQLFLUFF_VERSION}/reference/rules/ambiguous#{rule.lower()}",
+            docs_url=f"https://docs.sqlfluff.com/en/{SQLFLUFF_VERSION}/reference/rules/{section}#{rule.lower()}",
             family="correctness",
             autofix="none",
             has_suggestions=False,
             profiles=tuple(_Profile(name=name, contexts=(context,)) for name in ("application", "standard")),
         )
-        for rule, summary in (
-            ("AM07", "Set expressions have matching known column counts."),
-            ("AM08", "Joins declare their condition or use an explicit CROSS JOIN."),
+        for rule, section, summary in (
+            ("AL08", "aliasing", "Column aliases are unique within each SELECT clause."),
+            ("AM07", "ambiguous", "Set expressions have matching known column counts."),
+            ("AM08", "ambiguous", "Joins declare their condition or use an explicit CROSS JOIN."),
         )
     )
     return _ToolProjection((provider,), rules)
@@ -723,7 +724,7 @@ def _mobile_rule(
             family, name = rule_id.split(":", maxsplit=1)
             docs_url = f"https://detekt.dev/docs/1.23.8/rules/{family}/#{name.lower()}"
         case "ktlint":
-            docs_url = "https://pinterest.github.io/ktlint/1.8.0/rules/standard/"
+            docs_url = "https://ktlint.github.io/ktlint/2.0.0/rules/standard/"
         case _:
             docs_url = f"https://realm.github.io/SwiftLint/{rule_id}.html"
     context = _Context(id=context_id, label=context_label, level="error")

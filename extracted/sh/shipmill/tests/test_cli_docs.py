@@ -13,6 +13,7 @@ from pathlib import Path
 
 from shipmill import UVX, cli_command
 from shipmill.cli import _parser
+from shipmill.commands import MOVED
 
 from . import source_tree
 
@@ -28,7 +29,7 @@ PLUGIN_FORM = "uvx shipmill==<plugin version>"  # the docs' form for a person's 
 def subcommands() -> set[str]:
     actions = [a for a in _parser()._actions if isinstance(a, argparse._SubParsersAction)]
     assert len(actions) == 1
-    return set(actions[0].choices)
+    return set(actions[0].choices) | {words[0] for words in MOVED}
 
 
 def scanned() -> list[Path]:
@@ -134,30 +135,21 @@ def test_the_cli_output_names_shipmill_through_cli_command() -> None:
 # A skill script moved into the package as it was (spec 148) keeps its hints, which name the
 # skill's own form, until a change of its output rewrites them
 MOVED_AS_THEY_WERE = {
-    "src/shipmill/scripts/chains.py": [
-        "shipmill unlink",
-        "shipmill gh --product <that repo>",
-        "shipmill gh --product <the child's repo>",
-        "shipmill gh",
-    ],
+    "src/shipmill/commands/state_intake.py": ["shipmill roles --flags"],
+    "src/shipmill/commands/state_triage.py": ["shipmill gh --product"],
+    "src/shipmill/commands/state_watch.py": ["shipmill roles --flags"],
+    "src/shipmill/forge/product_gh.py": ["shipmill gh --product"],
+    "src/shipmill/ops/link.py": ["shipmill unlink"],  # the note it posts, which people read
     "src/shipmill/scripts/pr_gate.py": [
         "shipmill window --json --ref {}",
         "shipmill roles --json",
         "shipmill decide classify --pr {} --json",
-        "shipmill product check",
-        "shipmill review check",
-        "shipmill product check",
-        "shipmill product check",
-        "shipmill product check",
-        "shipmill product check",
         "shipmill decide classify",
         "shipmill window",
     ],
-    "src/shipmill/scripts/retro.py": ["shipmill product check --ref origin/HEAD --repo {}", "shipmill roles --flags"],
-    "src/shipmill/state/intake.py": ["shipmill roles --flags", "shipmill gh --product", "shipmill product show"],
+    "src/shipmill/domain/gate/protected.py": ["shipmill review check"],
     "src/shipmill/state/setup.py": ["shipmill app-create", "shipmill gate", "shipmill prepare"],
-    "src/shipmill/state/triage.py": ["shipmill gh --product", "shipmill gh --product", "shipmill product show"],
-    "src/shipmill/state/watch.py": ["shipmill operate --approve {}", "shipmill init --operate"],
+    "src/shipmill/domain/gate/watch_operate.py": ["shipmill operate --approve {}", "shipmill init --operate"],
 }
 
 

@@ -94,6 +94,25 @@ class TestAligner(unittest.TestCase):
         self.assertEqual(a1.cluster_fraction, a2.cluster_fraction)
         self.assertEqual(a1.cluster_iters, a2.cluster_iters)
 
+    def test_terminal_overhang_last_column(self):
+        a1 = Alignment([
+            GappedSequence(b"a1", b"ACDE"),
+            GappedSequence(b"a2", b"ACDE"),
+        ])
+        a2 = Alignment([
+            GappedSequence(b"b1", b"ACDEF"),
+            GappedSequence(b"b2", b"ACDEF"),
+        ])
+        aligner = Aligner(threads=1, refine=False)
+        alignment = aligner.align_profiles(a1, a2)
+        by_id = {seq.id: seq.sequence for seq in alignment}
+        self.assertEqual(by_id, {
+            b"a1": b"ACDE-",
+            b"a2": b"ACDE-",
+            b"b1": b"ACDEF",
+            b"b2": b"ACDEF",
+        })
+
 class TestAlign(unittest.TestCase, _Test):
 
     def test_no_sequence(self):
@@ -107,6 +126,15 @@ class TestAlign(unittest.TestCase, _Test):
         alignment = aligner.align([seq])
         self.assertEqual(len(alignment), 1)
         self.assertEqual(alignment[0].sequence, b"ATGC")
+
+    def test_noncanonical_symbols(self):
+        s1 = Sequence(b"a", b"MKQAEWWUGGA")   # U = selenocysteine
+        s2 = Sequence(b"b", b"MKQAEWWCGGA")
+        aligner = Aligner(threads=1)
+        alignment = aligner.align([s1, s2])
+        self.assertEqual(len(alignment), 2)
+        self.assertEqual(alignment[0].sequence, s1.sequence)
+        self.assertEqual(alignment[1].sequence, s2.sequence)
 
     def _test_famsa(self, test_case, guide_tree, tree_heuristic):
         filename = "{}.faa".format(test_case)

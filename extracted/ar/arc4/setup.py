@@ -4,7 +4,7 @@ except ImportError:
     from distutils.core import Extension, setup
 
 
-VERSION = '0.6.0'
+VERSION = '0.6.1'
 
 
 def read_file(path):
@@ -48,6 +48,7 @@ if __name__ == '__main__':
             'Programming Language :: Python :: 3.12',
             'Programming Language :: Python :: 3.13',
             'Programming Language :: Python :: 3.14',
+            'Programming Language :: Python :: 3.15',
             'Programming Language :: Python :: Implementation :: CPython',
             'Programming Language :: Python :: Implementation :: PyPy',
             'Topic :: Security :: Cryptography',

@@ -19,6 +19,11 @@ from bitfab.sandbox import (
     sandbox_state,
 )
 from bitfab.service_calls import ServiceCallHeldBackError, refuse
+from bitfab.when_no_recording import (
+    FAIL,
+    fails_unrecorded,
+    mark_start,
+)
 
 GMAIL_SANDBOX_NAME = "Gmail"
 GET_METHOD = "gmail.users.messages.get"
@@ -30,6 +35,17 @@ SEND_AS_LIST_METHOD = "gmail.users.settings.sendAs.list"
 DRAFT_GET_METHOD = "gmail.users.drafts.get"
 DRAFT_LIST_METHOD = "gmail.users.drafts.list"
 DRAFT_CREATE_METHOD = "gmail.users.drafts.create"
+THREAD_GET_METHOD = "gmail.users.threads.get"
+THREAD_LIST_METHOD = "gmail.users.threads.list"
+ATTACHMENT_METHOD = "gmail.users.messages.attachments.get"
+RECORDED_CALLS = "recorded-calls"
+METHODS_THAT_READ_NOTHING = frozenset(
+    {
+        "gmail.users.messages.send",
+        DRAFT_CREATE_METHOD,
+        "gmail.users.labels.create",
+    }
+)
 SYSTEM_LABELS = (
     "INBOX",
     "SENT",
@@ -220,7 +236,8 @@ def mailbox_from_recorded_calls(ctx: SandboxStartCtx) -> dict[str, Any]:
 
     Uses the state recorded with ``record_sandbox_state("Gmail", ...)`` when
     there is one. Otherwise takes every message the original run read
-    (``gmail.users.messages.get`` replies), each account's address from
+    (``gmail.users.messages.get`` and ``gmail.users.threads.get`` replies,
+    with the attachments it opened), each account's address from
     ``gmail.users.getProfile``, and the drafts the run found
     (``gmail.users.drafts.list`` and ``gmail.users.drafts.get`` replies, the
     first read of each draft), one mailbox per credential the calls used.
@@ -236,8 +253,11 @@ def mailbox_from_recorded_calls(ctx: SandboxStartCtx) -> dict[str, Any]:
     by_credential: dict[str | None, dict[str, Any]] = {}
     for name in (
         GET_METHOD,
+        THREAD_GET_METHOD,
         PROFILE_METHOD,
         LIST_METHOD,
+        THREAD_LIST_METHOD,
+        ATTACHMENT_METHOD,
         LABELS_LIST_METHOD,
         LABEL_GET_METHOD,
         SEND_AS_LIST_METHOD,
@@ -261,6 +281,7 @@ def mailbox_from_recorded_calls(ctx: SandboxStartCtx) -> dict[str, Any]:
                     "labels": {},
                     "sendAs": None,
                     "historyId": None,
+                    "attachments": {},
                 },
             )
             if name == LIST_METHOD and not given.get("pageToken"):
@@ -272,14 +293,17 @@ def mailbox_from_recorded_calls(ctx: SandboxStartCtx) -> dict[str, Any]:
                 )
                 for ref in output.get("messages") or []:
                     _keep_listed(box, ref, given)
-            if name == GET_METHOD and output.get("id"):
-                known = box["messages"].get(output["id"])
-                box["messages"][output["id"]] = _richer(
-                    None
-                    if known is not None and known.get("bitfabListedOnly")
-                    else known,
-                    output,
-                )
+            if name == GET_METHOD:
+                _keep_read(box, output)
+            if name == THREAD_GET_METHOD:
+                for message in output.get("messages") or []:
+                    _keep_read(box, message)
+            if name == THREAD_LIST_METHOD and not given.get("pageToken"):
+                _keep_listed_threads(box, output.get("threads") or [], given)
+            if name == ATTACHMENT_METHOD and output.get("data"):
+                box["attachments"][
+                    (str(given.get("messageId")), str(given.get("id")))
+                ] = output
             if name == PROFILE_METHOD:
                 box["emailAddress"] = output.get("emailAddress") or box["emailAddress"]
                 box["historyId"] = output.get("historyId") or box["historyId"]
@@ -303,14 +327,90 @@ def mailbox_from_recorded_calls(ctx: SandboxStartCtx) -> dict[str, Any]:
                     box["drafts"].setdefault(draft_id, draft)
     boxes = [
         {
-            **box,
-            "messages": list(box["messages"].values()),
+            **{key: value for key, value in box.items() if key != "attachments"},
+            "messages": [
+                _with_attachments(message, box["attachments"])
+                for message in box["messages"].values()
+            ],
             "labels": list(box["labels"].values()),
             "drafts": list(box["drafts"].values()),
         }
         for box in by_credential.values()
     ]
     return as_mailboxes(ctx, {"mailboxes": boxes or [{}]})
+
+
+def mailbox_from_original_trace(
+    ctx: SandboxStartCtx, when: str = FAIL
+) -> dict[str, Any]:
+    state = as_mailboxes(ctx, mailbox_from_recorded_calls(ctx))
+    if ctx.recorded_state is not None or ctx.original_trace_id is None:
+        return state
+    called_gmail = any(
+        span.output is not None for span in ctx.recorded_spans(prefix="gmail.")
+    )
+    if called_gmail:
+        for box in state["mailboxes"]:
+            box["startedFrom"] = RECORDED_CALLS
+    elif ctx.recorded_modes is not None:
+        for box in state["mailboxes"]:
+            _note(box, "the original run made no Gmail calls, so it starts empty")
+    else:
+        for box in state["mailboxes"]:
+            mark_start(box, ctx, when)
+            _note(box, "the original trace has no Gmail recording")
+    return state
+
+
+def _keep_read(box: dict[str, Any], message: Any) -> None:
+    if not isinstance(message, dict) or not message.get("id"):
+        return
+    known = box["messages"].get(message["id"])
+    if known is not None and known.get("bitfabListedOnly"):
+        known = None
+    box["messages"][message["id"]] = _richer(known, message)
+
+
+def _keep_listed_threads(
+    box: dict[str, Any], threads: list[Any], given: dict[str, Any]
+) -> None:
+    ids: list[str] = []
+    for thread in threads:
+        if not isinstance(thread, dict) or not thread.get("id"):
+            continue
+        thread_id = str(thread["id"])
+        read = [
+            str(m["id"])
+            for m in box["messages"].values()
+            if str(m.get("threadId")) == thread_id
+        ]
+        if not read:
+            _keep_listed(box, {"id": thread_id, "threadId": thread_id}, given)
+            box["messages"][thread_id]["snippet"] = str(thread.get("snippet") or "")
+            read = [thread_id]
+        ids.extend(reversed(read))
+    query = str(given.get("q") or "")
+    if not any(search_key(s["q"]) == search_key(query) for s in box["searches"]):
+        box["searches"].append({"q": query, "ids": ids})
+
+
+def _with_attachments(
+    message: dict[str, Any], opened: dict[tuple[str, str], dict[str, Any]]
+) -> dict[str, Any]:
+    replies = {
+        attachment_id: reply
+        for (message_id, attachment_id), reply in opened.items()
+        if message_id == str(message.get("id"))
+    }
+    if not replies:
+        return message
+    filled = copy.deepcopy(message)
+    for part in _attachments(filled.get("payload") or {}):
+        body = part.get("body") or {}
+        reply = replies.get(str(body.get("attachmentId")))
+        if reply is not None:
+            part["body"] = {**body, "data": reply["data"]}
+    return filled
 
 
 def _listed_labels(given: dict[str, Any]) -> list[str]:
@@ -535,6 +635,15 @@ def _note(state: dict[str, Any], text: str) -> None:
     notes = state.setdefault("notes", [])
     if text not in notes:
         notes.append(text)
+
+
+def _note_never_read(state: dict[str, Any], what: str) -> None:
+    if state.get("startedFrom") == RECORDED_CALLS:
+        _note(
+            state,
+            f"the original run never read {what}, so the sandbox answered that "
+            "it does not exist",
+        )
 
 
 def _not_found(what: str) -> dict[str, Any]:
@@ -946,6 +1055,16 @@ def _matching(state: dict[str, Any], params: dict[str, Any]) -> list[dict[str, A
         str(params.get("q") or ""),
         str(params.get("includeSpamTrash")).lower() == "true",
     )
+    query = str(params.get("q") or "")
+    if (
+        state.get("startedFrom") == RECORDED_CALLS
+        and _same_search(state, query) is None
+    ):
+        _note(
+            state,
+            f"the original run never searched {query!r}, so the search ran over "
+            "only the messages that run read or listed",
+        )
     label_ids = params.get("labelIds") or []
     if isinstance(label_ids, str):
         label_ids = [label_ids]
@@ -1001,6 +1120,7 @@ def _threads_list(state: dict[str, Any], params: dict[str, Any]) -> dict[str, An
 def _get(state: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     message = _find(state, str(params.get("id")))
     if message is None:
+        _note_never_read(state, f"message {params.get('id')}")
         return _not_found(f"message {params.get('id')}")
     fmt = str(params.get("format") or "full").lower()
     if message.get("bitfabListedOnly"):
@@ -1310,7 +1430,14 @@ def _thread(state: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     thread_id = str(params.get("id"))
     messages = _thread_messages(state, thread_id)
     if not messages:
+        _note_never_read(state, f"thread {thread_id}")
         return _not_found(f"thread {thread_id}")
+    for listed in (m for m in messages if m.get("bitfabListedOnly")):
+        _note(
+            state,
+            f"message {listed['id']} was only listed in the original run, never "
+            "opened, so only its id, thread, and labels are known",
+        )
     fmt = str(params.get("format") or "full").lower()
     ordered = sorted(messages, key=lambda m: int(m.get("internalDate") or 0))
     return {
@@ -1336,6 +1463,12 @@ def _touches_label(entry: dict[str, Any], label: str) -> bool:
 
 
 def _history(state: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    if state.get("startedFrom") == RECORDED_CALLS:
+        _note(
+            state,
+            "the mailbox's history holds only the replay's own changes, not "
+            "those from before the original run",
+        )
     start = int(params.get("startHistoryId") or 0)
     wanted = _wanted_types(params)
     label = params.get("labelId")
@@ -1544,8 +1677,56 @@ class GmailMethodRefusedError(ServiceCallHeldBackError, NotImplementedError):
     pass
 
 
+class GmailNotRecordedError(ServiceCallHeldBackError):
+    pass
+
+
 class GmailAccountError(LookupError):
     pass
+
+
+def _names_only_what_the_replay_made(
+    state: dict[str, Any], params: dict[str, Any]
+) -> bool:
+    body = params.get("body") or {}
+    asked = [
+        params.get("messageId") or params.get("id"),
+        body.get("id"),
+        *(body.get("ids") or []),
+    ]
+    named = {str(value) for value in asked if value}
+    made = {
+        str(item["id"])
+        for item in [*state["messages"], *state["drafts"], *state["labels"]]
+    }
+    return bool(named) and named <= made
+
+
+def _refuse_unrecorded_mailbox(
+    state: dict[str, Any], method: str, params: dict[str, Any]
+) -> None:
+    if (
+        not fails_unrecorded(state)
+        or method in METHODS_THAT_READ_NOTHING
+        or _names_only_what_the_replay_made(state, params)
+    ):
+        return
+    raise refuse(
+        GmailNotRecordedError(
+            f"The original trace has no Gmail recording, so the Gmail sandbox "
+            f"has no mailbox to answer {method} from. The trace was probably "
+            "recorded before Gmail recording was turned on. To replay it, do one of these: build the "
+            "mailbox from what your own functions returned, with "
+            'gmail_sandbox(start=...) and ctx.recorded_spans("your_function"); '
+            "read the real mailbox as it stood when the trace started, with "
+            'gmail_sandbox(mode="read-real-write-fake", credentials=...); '
+            "mock the function that reads the mail, so it returns its recorded "
+            "output; or start from an empty mailbox, with "
+            'sandboxes={"gmail": {"mode": "recorded", "when_no_recording": '
+            '"empty"}}. Traces recorded with '
+            'Bitfab(sandboxes={"gmail": "recorded"}) replay without this.'
+        )
+    )
 
 
 def _same_address(left: Any, right: Any) -> bool:
@@ -1633,7 +1814,9 @@ def answer_gmail_call(
             )
         )
     params = dict(call.kwargs)
-    return handler(choose_mailbox(state, params, account), params)
+    mailbox = choose_mailbox(state, params, account)
+    _refuse_unrecorded_mailbox(mailbox, method, params)
+    return handler(mailbox, params)
 
 
 def is_gmail_call(node: SpanNodeMeta) -> bool:

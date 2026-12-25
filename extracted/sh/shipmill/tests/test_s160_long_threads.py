@@ -7,34 +7,34 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
 from collections.abc import Mapping
-from types import ModuleType
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from shipmill import item_list, pool, walk
+from shipmill import item_list, walk
+from shipmill.domain.items import pool_findings
+from shipmill.domain.items.pool_findings import Serves
 from shipmill.errors import ReleaseError
+from shipmill.forge import item_facts, pool_reads
 from shipmill.item_list import Blocker, Listed, Source
 from shipmill.model import ItemRef, Kind, Labels
 from shipmill.state import triage
 
+from . import chains_out, threads
 from . import test_gate_walk as gate
 from . import test_pool as pools
 from . import test_s160_issue_depends as waits
-from . import threads
-from .test_chains import Forge
-from .test_chains import ch as ch  # noqa: F401  (the fixture)
 from .test_s160_slim_model import noise, older_answer
-
-OLDER = re.compile(r'issueOrPullRequest\(number: (\d+)\) .*before: "([^"]+)"')
+from .test_s171_link import long_thread
+from .write_world import BOT, REPO
 
 
 def windowed(nodes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """A thread whose own comments THREAD_WINDOW+1 newer ones bury, as a bulk read gives it (its
     newest window, with where older ones start), and the older page complete_thread reads back"""
-    newest = {"pageInfo": {"hasPreviousPage": True, "startCursor": "c2"}, "nodes": noise(triage.THREAD_WINDOW + 1)}
+    newest = {"pageInfo": {"hasPreviousPage": True, "startCursor": "c2"}, "nodes": noise(item_facts.THREAD_WINDOW + 1)}
     older = {"pageInfo": {"hasPreviousPage": False, "startCursor": "c1"}, "nodes": nodes}
     return newest, older
 
@@ -89,11 +89,11 @@ def test_3041_pool_reads_a_long_thread_back() -> None:
         page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
         return {"data": {"repository": {name: page}}}
 
-    assert triage.WINDOW_INFO in pool.ISSUE_FIELDS
-    found, cut = pool.read_full(pools.REPO, graphql)
+    assert triage.WINDOW_INFO in pool_reads.ISSUE_FIELDS
+    found, cut = pool_reads.read_full(pools.REPO, graphql)
     assert not cut and [i.ref.number for i in found] == [4]
-    assert len(found[0].comments) == triage.THREAD_WINDOW + 2
-    assert pool.verdict_serves(found[0], pools.BOT) == pool.Serves(("G-1",))
+    assert len(found[0].comments) == item_facts.THREAD_WINDOW + 2
+    assert pool_findings.verdict_serves(found[0], pools.BOT) == Serves(("G-1",))
     assert len(queries) == 3  # the issues, the pull requests, #4's older page
 
 
@@ -157,55 +157,10 @@ def test_3041_s126_11_with_lines_reads_a_long_thread_back() -> None:
 # -- chains.py's reads: resolve (link, unlink) and the walk's items (show)
 
 
-class LongForge(Forge):
-    """The forge whose reads give a thread longer than THREAD_WINDOW as its newest window, with
-    where older ones start, and answer the older page complete_thread asks for"""
-
-    def pull(self, found: dict[str, str]) -> dict[str, Any]:
-        node = super().pull(found)
-        nodes = node["comments"]["nodes"]
-        more = len(nodes) > triage.THREAD_WINDOW
-        info = {"hasPreviousPage": more, "startCursor": f"c-{found['ref']}" if more else None}
-        return node | {"comments": {"pageInfo": info, "nodes": nodes[-triage.THREAD_WINDOW :]}}
-
-    def __call__(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        asked = OLDER.search(query)
-        if asked is None:
-            return super().__call__(query, variables)
-        self.calls.append((query, variables))
-        ref = f"{variables['owner']}/{variables['name']}#{asked[1]}"
-        assert asked[2] == f"c-{ref}"
-        nodes = self.threads[ref][: -triage.THREAD_WINDOW]
-        assert len(nodes) <= triage.THREAD_PAGE
-        return older_answer({"pageInfo": {"hasPreviousPage": False, "startCursor": "c0"}, "nodes": nodes})
-
-    def older_reads(self) -> int:
-        return sum(1 for query, _ in self.calls if OLDER.search(query))
-
-
-def long_thread(forge: LongForge) -> None:
-    """o/r#5 held on o/r#4 by the App's waits-on comment, buried under THREAD_WINDOW+1 of eve's"""
-    forge.add("o/r#5", "Needs the parser.", labels=(waits.TEXT_WAIT,))
-    forge.add("o/r#4")
-    forge.wait("o/r#5", "o/r#4")
-    for n in range(triage.THREAD_WINDOW + 1):
-        forge.said("o/r#5", f"+1 ({n})", login="eve", association="OWNER")
-
-
-def test_3041_s160_23_chains_show_reads_a_long_thread_back(ch: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    forge = LongForge(ch)
-    long_thread(forge)
-    ch.main(["show", "o/r#5", "--json", "--bot-login", "shipmill[bot]"], run=forge, contents=lambda _repo: None)
+def test_3041_s160_23_chains_show_reads_a_long_thread_back(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """#7 held on #9 by the App's waits-on comment, under THREAD_WINDOW+1 of eve's"""
+    world = long_thread(tmp_path)
+    chains_out.main(["show", f"{REPO}#7", "--json", "--bot-login", BOT], run=world.query, contents=lambda _repo: None)
     rows = {row["ref"]: row for row in json.loads(capsys.readouterr().out)["rows"]}
-    assert rows["o/r#5"]["holds"] == ["o/r#4"]
-    assert forge.older_reads() == 1
-
-
-def test_3041_s160_23_chains_unlink_reads_a_long_thread_back(ch: ModuleType) -> None:
-    forge = LongForge(ch)
-    long_thread(forge)
-    argv = ["unlink", "o/r#5", "--blocked-by", "o/r#4", "--bot-login", "shipmill[bot]"]
-    assert ch.main(argv, **waits.writers(forge)) == 0
-    assert forge.writes() == ["delete", "comment", "-text-wait"]  # the buried waits-on comment found
-    assert len(forge.threads["o/r#5"]) == triage.THREAD_WINDOW + 1
-    assert forge.older_reads() >= 1
+    assert rows[f"{REPO}#7"]["holds"] == [f"{REPO}#9"]
+    assert world.older_reads == 1

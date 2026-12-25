@@ -22,6 +22,7 @@
 #include "doppler/lockdet/lockdet_core.h"
 #include "doppler/ratesync/ratesync_core.h"
 #include "doppler/ratesync/ratesync_private.h"
+#include "dp_rng_test.h"
 #include "dp_test.h"
 
 #include "dp_sym_test.h" /* EVM / M2M4 / settling — the shared primitives */
@@ -1267,6 +1268,36 @@ test_configure_semantics (void)
       DP_CHECK (s->loop.lock_count == 0);
       /* but not the timing estimate */
       DP_CHECK (dp_ratesync_get_rate (s) == rate);
+
+      /* The lock's configuration travels in the blob (doppler#2083): a loop
+         left at its defaults takes all of it. The control is that the two
+         differ before. A block length of 0, which the setter never leaves,
+         is refused with nothing changed. */
+      dp_ratesync_loop_configure_lock_raw (&s->loop, 7, 0.5, 0.4, 2, 4);
+      DP_CHECK (dp_lockdet_set_rates (&s->loop.lock, 700.0, 0.01, 1e-3)
+                == DP_OK);
+      dp_ratesync_state_t *t
+          = dp_ratesync_create (4.0, RATESYNC_PULSE_RRC, _BETA, _SPAN, 2, 1024,
+                                0.01, 0.707, RATESYNC_TED_GARDNER);
+      const size_t   lb   = dp_ratesync_loop_state_bytes (&s->loop);
+      unsigned char *blob = malloc (lb);
+      DP_CHECK (t && blob);
+      if (!t || !blob)
+        abort ();
+      DP_CHECK (memcmp (&t->loop.lock, &s->loop.lock, sizeof t->loop.lock) != 0
+                && t->loop.avgs != 7);
+      dp_ratesync_loop_get_state (&s->loop, blob);
+      DP_CHECK (dp_ratesync_loop_set_state (&t->loop, blob) == DP_OK);
+      DP_CHECK (memcmp (&t->loop.lock, &s->loop.lock, sizeof t->loop.lock) == 0
+                && t->loop.avgs == 7);
+      ratesync_loop_t was;
+      memcpy (&was, &t->loop, sizeof was);
+      /* ted, five doubles, then nine counts come before it. */
+      memset (blob + sizeof (dp_state_hdr_t) + 15 * 8, 0, 8);
+      DP_CHECK (dp_ratesync_loop_set_state (&t->loop, blob) == DP_ERR_INVALID);
+      DP_CHECK (memcmp (&t->loop, &was, sizeof was) == 0);
+      free (blob);
+      dp_ratesync_destroy (t);
       dp_ratesync_destroy (s);
     }
   free (x);
@@ -2516,6 +2547,145 @@ test_dttl_zero_on_equal_decisions (void)
   DP_CHECK (fabs (d_t - 2.0 * (double)mid_re) < 1e-6);
 }
 
+/* ── §22 — the in-phase DTTL takes nothing from the other rail (#3598) ──
+ *
+ * - Exact: with no transition on the real rail its error is 0 whatever the
+ *   imaginary rail does, where dttl_ted()'s is not; with one it is the real
+ *   rail's own term.
+ * - In the loop: BPSK at Es/N0 4 dB on the matched rectangle, each detector
+ *   closed at bn 0.005 and read once settled. The imaginary rail's sign
+ *   changes on half the symbols, the data's on half: so on data about half
+ *   the DTTL's error is that rail's, and with no transitions nearly all of
+ *   it, what is left being the real rail's decision errors (1.25 % of
+ *   symbols, two sign changes each, a twentieth of the imaginary rail's
+ *   count). Held at under 0.75 and under 0.2. Sabotage: dispatch the
+ *   in-phase detector to dttl_ted() and both ratios read 1.
+ * - Its scale is the DTTL's: the slope is the same. */
+static int
+test_dttl_inphase (void)
+{
+  const float _Complex mid = 0.37f - 0.21f * I;
+  DP_CHECK (dttl_inphase_ted (mid, 0.9f + 0.6f * I, 0.2f - 0.1f * I) == 0.0);
+  DP_CHECK (dttl_ted (mid, 0.9f + 0.6f * I, 0.2f - 0.1f * I) != 0.0);
+  DP_CHECK (fabs (dttl_inphase_ted (mid, 0.8f - 0.5f * I, -0.6f + 0.5f * I)
+                  - 2.0 * (double)crealf (mid))
+            < 1e-6);
+
+  enum
+  {
+    SPS  = 8,
+    NSYM = 60000
+  };
+  const size_t    n = (size_t)SPS * NSYM;
+  float _Complex *x = malloc (n * sizeof *x), *y = malloc (n * sizeof *y);
+  DP_REQUIRE (x && y);
+  for (int data = 0; data < 2; data++)
+    {
+      double var[2];
+      for (int t = 0; t < 2; t++)
+        {
+          uint32_t     st = 3598u;
+          const double sg = sqrt ((double)SPS / pow (10.0, 0.4));
+          float        a  = 1.0f;
+          for (size_t i = 0; i < n; i++)
+            {
+              if (i % SPS == 0 && data)
+                a = dp_uni (&st) < 0.5 ? -1.0f : 1.0f;
+              x[i] = a + (float)sg * dp_cgauss (&st);
+            }
+          dp_ratesync_state_t *s = dp_ratesync_create (
+              SPS, RATESYNC_PULSE_IANDD, _BETA, _SPAN, SPS, 1024, 0.005, 0.707,
+              t ? RATESYNC_TED_DTTL_INPHASE : RATESYNC_TED_DTTL);
+          DP_REQUIRE (s != NULL);
+          DP_CHECK (fabs (s->loop.ted_scale
+                              * dp_symsync_ted_slope (SYMSYNC_TED_DTTL,
+                                                      SYMSYNC_PULSE_IANDD,
+                                                      _BETA, _SPAN)
+                          - 1.0)
+                    < 1e-9);
+          double sum = 0.0;
+          size_t k   = 0;
+          for (size_t i = 0; i < n; i += SPS)
+            if (dp_ratesync_steps (s, x + i, SPS, y, SPS) && i > 4000u * SPS)
+              {
+                const double e = dp_ratesync_get_timing_error (s);
+                sum += e * e;
+                k++;
+              }
+          var[t] = sum / (double)k;
+          dp_ratesync_destroy (s);
+        }
+      const double r = var[1] / var[0];
+      printf ("  in-phase DTTL, %s: error variance %.4f against %.4f, "
+              "ratio %.3f\n",
+              data ? "data" : "no transitions", var[1], var[0], r);
+      DP_CHECK (r < (data ? 0.75 : 0.2));
+    }
+  free (x);
+  free (y);
+  return 0;
+}
+
+/* ── §23 — the in-phase DTTL's lock looks at sign changes only (#4040) ──
+ *
+ * BPSK at Es/N0 4 dB: data, then 2,000 symbols of one sign, then noise. The
+ * lock holds its answer and its statistic through the run, and falls once the
+ * signal is gone. Control: "dttl", whose lock looks at every symbol, falls
+ * inside the run on the same samples. Its rule is the header's: 66 looks a
+ * decision against 0.88. */
+static int
+test_dttl_inphase_lock (void)
+{
+  enum
+  {
+    SPS   = 8,
+    LEAD  = 3000,
+    FLAT  = 2000,
+    NOISE = 6000
+  };
+  const double sg = sqrt ((double)SPS / pow (10.0, 0.4));
+  for (int t = 0; t < 2; t++)
+    {
+      dp_ratesync_state_t *s = dp_ratesync_create (
+          SPS, RATESYNC_PULSE_IANDD, _BETA, _SPAN, SPS, 1024, 0.005, 0.707,
+          t ? RATESYNC_TED_DTTL_INPHASE : RATESYNC_TED_DTTL);
+      DP_REQUIRE (s != NULL);
+      DP_CHECK (s->loop.avgs == (t ? 66u : 133u));
+      DP_CHECK (fabs (s->loop.lock.up_thresh - (t ? 0.88 : 0.311)) < 1e-3);
+      uint32_t st   = 4040u;
+      int      fell = 0;
+      double   stat = 0.0;
+      for (int k = 0; k < LEAD + FLAT + NOISE; k++)
+        {
+          const int   flat = k >= LEAD && k < LEAD + FLAT;
+          const float a    = k >= LEAD + FLAT             ? 0.0f
+                             : flat || dp_uni (&st) < 0.5 ? 1.0f
+                                                          : -1.0f;
+          float _Complex x[SPS], y[SPS];
+          for (int i = 0; i < SPS; i++)
+            x[i] = a + (float)sg * dp_cgauss (&st);
+          (void)dp_ratesync_steps (s, x, SPS, y, SPS);
+          const int up = dp_ratesync_get_locked (s);
+          if (k == LEAD - 1)
+            DP_REQUIRE_MSG (up, "the data brought the lock up");
+          fell |= flat && !up;
+          if (flat && k == LEAD + FLAT / 2)
+            stat = dp_ratesync_get_lock_stat (s);
+        }
+      if (t)
+        {
+          DP_CHECK_MSG (!fell, "it holds where no symbol changes sign");
+          DP_CHECK_MSG (stat > 0.88, "and so does its statistic");
+          DP_CHECK_MSG (!dp_ratesync_get_locked (s),
+                        "it falls when the signal is gone");
+        }
+      else
+        DP_CHECK_MSG (fell, "control: looking at every symbol, it falls");
+      dp_ratesync_destroy (s);
+    }
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2546,6 +2716,8 @@ main (int argc, char **argv)
   test_sps_equals_m_boundary ();
   test_amplitude_law ();
   test_dttl_zero_on_equal_decisions ();
+  DP_REQUIRE (test_dttl_inphase () == 0);
+  DP_REQUIRE (test_dttl_inphase_lock () == 0);
   test_lock_time_hysteresis ();
   test_settle_time ();
   test_settle_time_from_an_offset ();

@@ -23,13 +23,14 @@ import os
 import re
 import textwrap
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse, urlunparse
 import uuid
 
 from kubeflow_spark_api import models
 from kubernetes import client
 
 from kubeflow.common import constants as common_constants
+from kubeflow.common.utils import validate_python_function
 from kubeflow.spark.backends.kubernetes import constants
 from kubeflow.spark.types.types import (
     Driver,
@@ -103,40 +104,41 @@ def read_pod_logs(
 
 def _resolve_driver_resources(
     driver: Driver | None = None,
-) -> tuple[int, str]:
+) -> tuple[str, str]:
     """Resolve driver resource configuration.
 
     Args:
         driver: Driver configuration.
 
     Returns:
-        Tuple of (cores, memory).
+        Tuple of (cpu, memory).
 
     Raises:
         ValueError:
             If the configured CPU or memory values are invalid.
     """
 
-    cores = constants.DEFAULT_DRIVER_CPU
+    cpu = str(constants.DEFAULT_DRIVER_CPU)
     memory = _memory_kubernetes_to_spark(constants.DEFAULT_DRIVER_MEMORY)
 
     if driver and driver.resources:
         if "cpu" in driver.resources:
-            cores = _validate_cpu_value(driver.resources["cpu"])
+            _validate_cpu_value(driver.resources["cpu"])
+            cpu = str(driver.resources["cpu"]).strip()
 
         if "memory" in driver.resources:
             memory = _memory_kubernetes_to_spark(
                 driver.resources["memory"],
             )
 
-    return cores, memory
+    return cpu, memory
 
 
 def _resolve_executor_resources(
     executor: Executor | None = None,
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
-) -> tuple[int, int, str]:
+    resources_per_executor: dict | None = None,
+) -> tuple[int, str, str]:
     """Resolve executor configuration.
 
     Args:
@@ -150,7 +152,7 @@ def _resolve_executor_resources(
             Resource requirements.
 
     Returns:
-        Tuple containing ``(instances, cores, memory)``.
+        Tuple containing ``(instances, cpu, memory)``.
 
     Raises:
         ValueError:
@@ -171,29 +173,34 @@ def _resolve_executor_resources(
     elif resources_per_executor:
         resource_dict = resources_per_executor
 
-    cores = constants.DEFAULT_EXECUTOR_CPU
+    cpu = str(constants.DEFAULT_EXECUTOR_CPU)
     memory = _memory_kubernetes_to_spark(
         constants.DEFAULT_EXECUTOR_MEMORY,
     )
 
     if resource_dict:
         if "cpu" in resource_dict:
-            cores = _validate_cpu_value(resource_dict["cpu"])
+            _validate_cpu_value(resource_dict["cpu"])
+            cpu = str(resource_dict["cpu"]).strip()
 
         if "memory" in resource_dict:
             memory = _memory_kubernetes_to_spark(
                 resource_dict["memory"],
             )
 
-    return instances, cores, memory
+    return instances, cpu, memory
 
 
 def _memory_kubernetes_to_spark(memory: str) -> str:
     """Convert Kubernetes-style memory to Spark-compatible memory.
 
-    Spark accepts integer memory values with JVM suffixes (k, m, g, t).
-    Kubernetes quantities may contain fractional values (e.g. 1.5Gi), so
-    these are converted to an absolute MiB value.
+    Kubernetes quantities use two unit families: binary (``Ki``..``Ei``, powers
+    of 1024) and decimal SI (``k``, ``M``, ``G``, ``T``, ``P``, ``E``, powers of
+    1000). Spark has no decimal units -- ``JavaUtils`` reads ``k``/``m``/``g``/
+    ``t``/``p`` as powers of 1024 regardless of case -- so decimal quantities are
+    resolved to an absolute MiB value rather than passed through. Fractional
+    quantities (e.g. ``1.5Gi``) are also resolved to MiB, since Spark rejects
+    fractional byte strings.
 
     Args:
         memory: Memory value using Kubernetes or Spark notation.
@@ -212,7 +219,9 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
     if not match:
         return memory
 
-    coefficient, suffix = match.group(1), (match.group(2) or "").lower()
+    # Keep the original case: Kubernetes decimal kilo is "k", while "K" is not a
+    # valid Kubernetes suffix and is treated as Spark's binary "k".
+    coefficient, suffix = match.group(1), match.group(2)
 
     exponent_by_suffix = {
         "ki": 10,
@@ -231,19 +240,32 @@ def _memory_kubernetes_to_spark(memory: str) -> str:
         "p": 50,
         "pb": 50,
         "ei": 60,
+        "e": 60,
     }
 
-    if suffix not in exponent_by_suffix:
+    if suffix.lower() not in exponent_by_suffix:
         return memory
 
-    exponent = exponent_by_suffix[suffix]
+    exponent = exponent_by_suffix[suffix.lower()]
+
+    # Kubernetes quantities are fixed-point, so scale the coefficient into an
+    # integer and keep all arithmetic exact.
+    whole, _, fraction = coefficient.partition(".")
+    scaled_coefficient = int(whole + fraction)
+    scale = 10 ** len(fraction)
+
+    # Kubernetes decimal SI units (case-sensitive) -> absolute MiB.
+    if suffix in {"k", "M", "G", "T", "P", "E"}:
+        multiplier = 1000 ** (exponent // 10)
+        mebibytes = scaled_coefficient * multiplier // (scale * 2**20)
+        return f"{max(mebibytes, 1)}m"
 
     spark_suffix = {10: "k", 20: "m", 30: "g", 40: "t", 50: "p"}.get(exponent)
-    if "." not in coefficient and spark_suffix is not None:
+    if scale == 1 and spark_suffix is not None:
         return coefficient + spark_suffix
 
-    total_bytes = math.ceil(float(coefficient) * (2**exponent))
-    return f"{math.ceil(total_bytes / (2**20))}m"
+    mebibytes = scaled_coefficient * (2**exponent) // (scale * 2**20)
+    return f"{max(mebibytes, 1)}m"
 
 
 def _validate_cpu_value(cpu: str | int | None) -> int:
@@ -260,6 +282,9 @@ def _validate_cpu_value(cpu: str | int | None) -> int:
     """
     if cpu is None:
         raise ValueError("CPU value cannot be None")
+
+    if isinstance(cpu, bool):
+        raise ValueError("Invalid CPU type 'bool'. Expected str or int.")
 
     if isinstance(cpu, int):
         cores = float(cpu)
@@ -278,7 +303,10 @@ def _validate_cpu_value(cpu: str | int | None) -> int:
                     f"Invalid CPU value '{cpu}'. Decimal milli-CPU values are not supported."
                 )
 
-            cores = int(milli_cpu) / 1000
+            try:
+                cores = int(milli_cpu) / 1000
+            except ValueError as e:
+                raise ValueError(f"Invalid CPU value '{cpu}'.") from e
 
         else:
             cores = float(cpu)
@@ -401,6 +429,31 @@ def validate_spark_connect_url(url: str) -> bool:
     return True
 
 
+def add_spark_connect_token(url: str, token: str) -> str:
+    """Add an authentication token to a Spark Connect URL.
+
+    PySpark sends the token in the authorization header of its requests only when the token
+    comes from the URL, not from the session config.
+
+    Args:
+        url: Spark Connect URL (e.g., "sc://host:15002").
+        token: Authentication token.
+
+    Returns:
+        The URL with the token parameter, e.g. "sc://host:15002/;token=<token>".
+
+    Raises:
+        ValueError: If the URL already has a token parameter.
+    """
+    parsed = urlparse(url)
+    params = [param for param in parsed.path.lstrip("/").split(";") if param]
+    if any(param.partition("=")[0] == "token" for param in params):
+        raise ValueError("base_url already has a token parameter")
+
+    params.append(f"token={quote(token, safe='')}")
+    return urlunparse(parsed._replace(path="/;" + ";".join(params)))
+
+
 def build_service_url(info: SparkConnectInfo) -> str:
     """Build the in-cluster Spark Connect URL from session info.
 
@@ -415,8 +468,7 @@ def build_service_url(info: SparkConnectInfo) -> str:
         info: SparkConnectInfo with service details.
 
     Returns:
-        Spark Connect URL
-        (e.g., "sc://my-session-server.default.svc.cluster.local:15002").
+        Spark Connect URL (e.g., "sc://my-session-server.default.svc:15002").
 
     Raises:
         RuntimeError: If ``info.service_name`` is not populated. An empty value
@@ -429,10 +481,7 @@ def build_service_url(info: SparkConnectInfo) -> str:
             "status.server.serviceName is not populated yet. The session is not "
             "ready to accept in-cluster connections."
         )
-    return (
-        f"sc://{info.service_name}.{info.namespace}.svc.cluster.local"
-        f":{constants.SPARK_CONNECT_PORT}"
-    )
+    return f"sc://{info.service_name}.{info.namespace}.svc:{constants.SPARK_CONNECT_PORT}"
 
 
 def get_spark_connect_driver_spec(
@@ -450,7 +499,7 @@ def get_spark_connect_driver_spec(
         ValueError:
             If the configured driver resources are invalid.
     """
-    cores, memory = _resolve_driver_resources(driver)
+    cpu, memory = _resolve_driver_resources(driver)
 
     template = None
 
@@ -462,8 +511,11 @@ def get_spark_connect_driver_spec(
             )
         )
 
+    quantity = models.IoK8sApimachineryPkgApiResourceQuantity(cpu)
+
     return models.SparkV1alpha1ServerSpec(
-        cores=cores,
+        core_request=quantity,
+        core_limit=quantity,
         memory=memory,
         template=template,
     )
@@ -472,7 +524,7 @@ def get_spark_connect_driver_spec(
 def get_spark_connect_executor_spec(
     executor: Executor | None = None,
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
+    resources_per_executor: dict | None = None,
 ) -> models.SparkV1alpha1ExecutorSpec:
     """Convert SDK Executor to API ExecutorSpec.
 
@@ -492,15 +544,19 @@ def get_spark_connect_executor_spec(
         ValueError:
             If the configured executor resources are invalid.
     """
-    instances, cores, memory = _resolve_executor_resources(
+    instances, cpu, memory = _resolve_executor_resources(
         executor,
         num_executors,
         resources_per_executor,
     )
 
+    quantity = models.IoK8sApimachineryPkgApiResourceQuantity(cpu)
+
     return models.SparkV1alpha1ExecutorSpec(
         instances=instances,
-        cores=cores,
+        cores=_validate_cpu_value(cpu),
+        core_request=quantity,
+        core_limit=quantity,
         memory=memory,
     )
 
@@ -508,9 +564,8 @@ def get_spark_connect_executor_spec(
 def build_spark_connect_cr(
     name: str,
     namespace: str,
-    spark_version: str | None = None,
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
+    resources_per_executor: dict | None = None,
     spark_conf: dict[str, str] | None = None,
     driver: Driver | None = None,
     executor: Executor | None = None,
@@ -528,7 +583,6 @@ def build_spark_connect_cr(
     Args:
         name: Session name.
         namespace: Kubernetes namespace.
-        spark_version: Spark version (default: `constants.DEFAULT_SPARK_VERSION`).
         num_executors: Number of executor instances (simple mode).
         resources_per_executor: Resource requirements per executor (simple mode).
         spark_conf: Spark configuration properties.
@@ -546,7 +600,7 @@ def build_spark_connect_cr(
     """
     _validate_spark_conf(spark_conf)
 
-    spark_version = spark_version or constants.DEFAULT_SPARK_VERSION
+    spark_version = constants.DEFAULT_SPARK_VERSION
 
     # Build server spec using conversion function
     server_spec = get_spark_connect_driver_spec(driver)
@@ -562,24 +616,13 @@ def build_spark_connect_cr(
 
     image = driver.image if driver and driver.image else default_image
 
-    # Use direct JAR URL to avoid Ivy cache (container may not have writable ~/.ivy2)
-    connect_jar_url = (
-        f"https://repo1.maven.org/maven2/org/apache/spark/"
-        f"spark-connect_{constants.SPARK_CONNECT_PACKAGE_SCALA_VERSION}/{spark_version}/"
-        f"spark-connect_{constants.SPARK_CONNECT_PACKAGE_SCALA_VERSION}-{spark_version}.jar"
-    )
     # Server listens on all interfaces so port-forward and in-cluster access work (Spark Connect config)
     base_conf: dict[str, str] = {
-        "spark.jars": connect_jar_url,
         "spark.connect.grpc.binding.address": "0.0.0.0",
     }
+
     if spark_conf:
-        existing_jars = spark_conf.get("spark.jars", "").strip()
-        if existing_jars:
-            base_conf["spark.jars"] = f"{connect_jar_url},{existing_jars}"
-        for k, v in spark_conf.items():
-            if k != "spark.jars":
-                base_conf[k] = v
+        base_conf.update(spark_conf)
 
     # Build the typed SparkConnect model
     spark_connect = models.SparkV1alpha1SparkConnect(
@@ -631,7 +674,7 @@ def get_spark_connect_info_from_cr(
         try:
             state = SparkConnectState(spark_connect_cr.status.state)
         except ValueError:
-            state = SparkConnectState.PROVISIONING
+            state = common_constants.UNKNOWN
 
     # Extract server status
     server_status = None
@@ -674,20 +717,20 @@ def get_spark_job_driver_spec(
 
     Raises:
         ValueError:
-            If the default driver resource configuration is invalid.
+            If the configured driver resources are invalid.
     """
-    cores, memory = _resolve_driver_resources(driver)
+    cpu, memory = _resolve_driver_resources(driver)
 
     return models.SparkV1beta2DriverSpec(
-        cores=cores,
+        core_request=cpu,
+        core_limit=cpu,
         memory=memory,
-        service_account=constants.DEFAULT_SERVICE_ACCOUNT,
     )
 
 
 def get_spark_job_executor_spec(
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
+    resources_per_executor: dict | None = None,
 ) -> models.SparkV1beta2ExecutorSpec:
     """Build ExecutorSpec for SparkApplication.
 
@@ -702,14 +745,16 @@ def get_spark_job_executor_spec(
         ValueError:
             If the configured executor resources are invalid.
     """
-    instances, cores, memory = _resolve_executor_resources(
+    instances, cpu, memory = _resolve_executor_resources(
         num_executors=num_executors,
         resources_per_executor=resources_per_executor,
     )
 
     return models.SparkV1beta2ExecutorSpec(
         instances=instances,
-        cores=cores,
+        cores=_validate_cpu_value(cpu),
+        core_request=cpu,
+        core_limit=cpu,
         memory=memory,
     )
 
@@ -771,10 +816,9 @@ def get_command_using_spark_func(
 
     Raises:
         ValueError:
-            If ``func`` is not callable.
+            If ``func`` is not a supported Python function.
     """
-    if not callable(func):
-        raise ValueError(f"Expected a callable function, got {type(func)}.")
+    validate_python_function(func)
 
     func_code = textwrap.dedent(
         inspect.getsource(func),
@@ -802,7 +846,7 @@ def get_spark_application_cr_from_file_job(
     main_file: str,
     arguments: list[str] | None = None,
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
+    resources_per_executor: dict | None = None,
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,
@@ -865,7 +909,7 @@ def get_spark_application_cr_from_func_job(
     func: Callable,
     func_args: dict[str, Any] | None = None,
     num_executors: int | None = None,
-    resources_per_executor: dict[str, str] | None = None,
+    resources_per_executor: dict | None = None,
     options: list | None = None,
     backend: Any | None = None,
     spark_conf: dict[str, str] | None = None,

@@ -6,13 +6,14 @@ exchange in a conversation. Uses a lightweight model for fast generation.
 """
 
 import asyncio
-import logging
+from praisonaiagents._logging import get_logger
+import sys
 from typing import Optional
 from ..llm.model_providers import default_auxiliary_model
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
-__all__ = ["generate_title", "generate_title_async"]
+__all__ = ["generate_title", "generate_title_async", "resolve_title_model"]
 
 
 def _resolve_small_model(llm_model: Optional[str], primary_model: Optional[str]) -> str:
@@ -20,8 +21,7 @@ def _resolve_small_model(llm_model: Optional[str], primary_model: Optional[str])
 
     An explicit ``llm_model`` always wins. Otherwise the configured
     ``defaults.small_model`` is used, falling back to the primary model and
-    finally to the historical ``gpt-4o-mini`` default so existing behaviour is
-    preserved when nothing is configured. The default is resolved at call time
+    finally to the SDK default (``gpt-6-luna``). The default is resolved at call time
     so ``PRAISONAI_AUXILIARY_MODEL`` / ``OPENAI_MODEL_NAME`` set after import
     still take effect.
     """
@@ -37,6 +37,42 @@ def _resolve_small_model(llm_model: Optional[str], primary_model: Optional[str])
         logger.debug("Could not read small_model from config; using %s",
                      primary_model or default_small_model, exc_info=True)
     return primary_model or default_small_model
+
+
+resolve_title_model = _resolve_small_model  # public name for other PraisonAI packages (G-22); the private name stays
+
+
+def _builtin_client(model: str):
+    """The built-in OpenAI client for ``model``, or None when it needs litellm.
+
+    ``import litellm`` takes seconds, and a short CLI run would pay it only for
+    the title. The client serves the chat models that litellm's own data lists
+    under OpenAI; every other name (``provider/model``, a bare Claude or Gemini
+    name, a name litellm does not know) keeps the ``LLM`` route. So does a
+    process that has litellm loaded, where there is nothing to save.
+    """
+    if "/" in model or "litellm" in sys.modules:
+        return None
+    from ..context.budgeter import litellm_model_info
+    info = litellm_model_info(model) or {}
+    if info.get("litellm_provider") != "openai" or info.get("mode") != "chat":
+        return None
+    from ..llm.openai_client import OpenAIClient
+    try:
+        return OpenAIClient()
+    except ValueError:  # no key or base URL in the environment
+        return None
+
+
+async def _ask_client(client, model: str, prompt: str) -> Optional[str]:
+    """One request through the built-in client; its usage is counted like any other."""
+    try:
+        response = await client.acreate_completion(
+            [{"role": "user", "content": prompt}], model=model, temperature=None)
+        client._track_token_usage(response, getattr(response, "model", None) or model)
+        return response.choices[0].message.content
+    finally:
+        await client.async_client.close()
 
 
 def generate_title(
@@ -84,8 +120,7 @@ def generate_title(
             primary_model=primary_model,
         ), timeout=None)
     except Exception:
-        import logging
-        logging.getLogger(__name__).debug("Title generation failed", exc_info=True)
+        logger.debug("Title generation failed", exc_info=True)
         return fallback_title
 
 
@@ -119,9 +154,6 @@ async def generate_title_async(
     fallback_title = _create_fallback_title(user_msg, max_length)
     
     try:
-        # Lazy import to avoid circular dependencies
-        from ..llm import LLM
-        
         # Create prompt for title generation
         prompt = f"""Generate a concise, descriptive title (3-8 words) for this conversation.
 
@@ -133,15 +165,18 @@ Return ONLY the title text, no quotes, no explanation."""
         # Resolve the auxiliary/small model (config small_model -> primary -> default)
         resolved_model = _resolve_small_model(llm_model, primary_model)
 
-        # Use lightweight model for fast, cheap generation
-        llm = LLM(model=resolved_model)
+        # Built before the timeout starts: importing litellm can take seconds
+        client = _builtin_client(resolved_model)
+        if client is not None:
+            request = _ask_client(client, resolved_model, prompt)
+        else:
+            from ..llm import LLM
+            request = LLM(model=resolved_model).get_response_async(
+                prompt=prompt, verbose=False, stream=False)
         
         # Generate with timeout
         try:
-            response = await asyncio.wait_for(
-                llm.get_response_async(prompt=prompt, verbose=False, stream=False),
-                timeout=timeout
-            )
+            response = await asyncio.wait_for(request, timeout=timeout)
             
             if response and isinstance(response, str):
                 # Clean up the response

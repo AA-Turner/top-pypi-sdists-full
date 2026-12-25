@@ -14,6 +14,7 @@ import pytest
 
 from shipmill import requires, status
 from shipmill.doctor import Check, PluginRow, doctor, plugin_checks
+from shipmill.domain.gate.watch_row import ACTION
 from shipmill.gate import Action, tick_record
 from shipmill.gitrepo import Git
 from shipmill.plugin import USER_INSTALL, USER_UPDATE
@@ -21,6 +22,8 @@ from shipmill.requires import Requires
 from tests.conftest import Repo
 from tests.test_gate_plugin import READS, FakeRunner, agents, plugin_host, plugin_lines, report_tick
 from tests.test_status_picture import facts, lines
+
+from . import watch_out
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -40,7 +43,7 @@ def load(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def ws() -> ModuleType:
-    return load("watch_state", SKILLS / "github-ship-watch" / "scripts" / "watch_state.py")
+    return watch_out
 
 
 @pytest.fixture(scope="module")
@@ -130,7 +133,6 @@ def test_s039_2_a_lagging_user_installs_fix_is_the_single_command_everywhere(
 def test_s039_2_requires_names_the_user_scope(ws: ModuleType) -> None:
     said = requires.unmet(">=0.90", "0.82.0")
     assert f"update the plugin: {USER_FIX}\n" in said and "<scope>" not in said
-    assert ws.requires_unmet(">=0.90", "0.82.0") == said
     rows = ws.plugin_rows([install("project", "0.31.0", REPO)], None, "v0.32.1", [REPO], [GATE], REPO)
     checks = plugin_checks(lambda: [PluginRow(r.state, r.subject, r.detail) for r in rows], bound=Requires(0, 32))
     (warn,) = [c for c in checks if c.name == "requires"]
@@ -233,19 +235,13 @@ def test_s039_4_a_repos_folders_are_its_main_checkout_worktrees_and_gates(ws: Mo
 
 
 def test_s039_4_only_shipmill_factory_reads_the_host_wide_row(ws: ModuleType) -> None:
-    from shipmill import factory
-
     parsed = ws.arguments().parse_args(["o/r", "--host", "shipmill", "--host-wide"])
     assert parsed.host_wide and not ws.arguments().parse_args(["o/r", "--host", "shipmill"]).host_wide
-    wide = factory.host_command("o/r", REPO, "shipmill", wide=True)
-    assert "--host-wide" in wide and wide[-3:] == ["--host", "shipmill", "--json"]
-    assert "--host-wide" not in factory.host_command("o/r", REPO, "shipmill", wide=False)  # status's read
-    assert "--host-wide" not in factory.host_command("o/r", REPO, "sessions", wide=True)
     script = SKILLS / "github-ship-watch" / "scripts" / "watch_state.py"
     for alone in (["o/r", "--host-wide"], ["o/r", "--host", "sessions", "--host-wide"]):
         proc = subprocess.run([sys.executable, str(script), *alone], capture_output=True, text=True, check=False)
-        assert proc.returncode == 2 and "--host-wide goes with --host shipmill" in proc.stderr
-    source = (ROOT / "src" / "shipmill" / "state" / "watch.py").read_text(encoding="utf-8")  # its logic (S-148-7)
+        assert proc.returncode == 2 and "--host-wide goes with --host shipmill" in proc.stdout
+    source = (ROOT / "src" / "shipmill" / "commands" / "state_watch.py").read_text(encoding="utf-8")
     calls = re.findall(r"shipmill_rows\(([^)]*)\)", source)  # its definition and every call name the scope
     assert len(calls) >= 3 and all("host_wide" in c for c in calls)
     # setup_state.py's logic is src/shipmill/state/setup.py since spec 148
@@ -281,13 +277,13 @@ def test_s039_6_doctor_warns_under_plugin_and_keeps_its_exit_code(ws: ModuleType
 def test_s039_6_status_lists_it_as_waiting_on_you_with_its_fix(ws: ModuleType) -> None:
     plugins = [install("user", "0.82.0"), install("project", "0.25.0", REPO)]
     (row,) = [r for r in ws.plugin_rows(plugins, None, "v0.82.0", [REPO], [GATE]) if r.state == "PLUGIN_SHADOWING"]
-    found = facts(status.Row(row.state, row.subject, row.detail, False, row.fix))
+    found = facts(status.Row(row.state, row.subject, row.detail, False, fix=row.fix))
     done = status.report(found)
     assert done.verdict is status.Verdict.WAITS
     assert any(r.fix == clean(ws) for r in done.reasons)
     assert "PLUGIN_SHADOWING" in status.YOURS_ROWS
     assert any(clean(ws) in line for line in lines(found))
-    assert "PLUGIN_SHADOWING" in load("fleet", SKILLS / "github-ship-watch" / "scripts" / "fleet.py").ACTION
+    assert "PLUGIN_SHADOWING" in ACTION  # what the fleet's report counts as an action
 
 
 def test_s039_6_setup_state_shows_it_not_done_and_fix_runs_no_plugin_command(ws: ModuleType, ss: ModuleType) -> None:

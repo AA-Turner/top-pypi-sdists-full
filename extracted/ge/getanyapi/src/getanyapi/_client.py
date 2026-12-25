@@ -73,10 +73,19 @@ def lookup_namespace(name: str) -> tuple[str, str, str] | None:
     return registry.get(name)
 
 
-def _resolve_api_key(api_key: str | None) -> str:
+def resolve_api_key(api_key: str | None, keyless: bool) -> str | None:
+    """The key to send, or None for a client that asked to run without one."""
+    if keyless:
+        if api_key is not None:
+            raise ValueError("pass either api_key or keyless, not both")
+        return None
     key = api_key if api_key is not None else os.environ.get("ANYAPI_API_KEY")
     if not key:
-        raise AnyAPIError("no API key: pass api_key= or set ANYAPI_API_KEY", status=0)
+        raise AnyAPIError(
+            "no API key: pass api_key= or set ANYAPI_API_KEY, "
+            "or pass keyless=True to try a few runs free",
+            status=0,
+        )
     return key
 
 
@@ -121,6 +130,7 @@ class AnyAPI:
         self,
         *,
         api_key: str | None = None,
+        keyless: bool = False,
         base_url: str = _DEFAULT_BASE_URL,
         timeout: float = 300.0,
         max_retries: int = 2,
@@ -128,7 +138,7 @@ class AnyAPI:
         max_in_progress_wait: float = DEFAULT_MAX_IN_PROGRESS_WAIT,
         http_client: httpx.Client | None = None,
     ) -> None:
-        self._api_key = _resolve_api_key(api_key)
+        self._api_key = resolve_api_key(api_key, keyless)
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._max_retries = max_retries
@@ -347,7 +357,7 @@ class AnyAPI:
     ) -> object:
         url = f"{self._base_url}{path}"
         headers = {
-            "Authorization": f"Bearer {self._api_key}",
+            **_transport.credential_headers(self._api_key),
             "Accept": "application/json",
             "User-Agent": self._user_agent,
         }

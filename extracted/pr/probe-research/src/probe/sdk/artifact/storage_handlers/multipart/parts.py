@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -22,9 +23,25 @@ _PART_URL_BATCH = 100
 
 #: True inside `upload_now` before a kill (`KILL_AT_ENV`): a part in flight stops at the deadline, mid-body.
 should_cut_mid_part: ContextVar[bool] = ContextVar("probe_multipart_cut_mid_part", default=False)
+#: When (`time.monotonic()`) a slice of this thread stops starting parts, whatever its own time: `stop_starting_parts`.
+_last_start: ContextVar[float] = ContextVar("probe_multipart_last_start", default=float("inf"))
 
 _HASHING: dict[str, dict] = {}
 _HASHING_LOCK = threading.Lock()
+
+
+@contextmanager
+def stop_starting_parts(at: float):
+    """No slice run in this block starts a part after ``at`` (`probe outbox drain`'s deadline); one in flight ends."""
+    token = _last_start.set(at)
+    try:
+        yield
+    finally:
+        _last_start.reset(token)
+
+
+def get_last_start() -> float:
+    return _last_start.get()
 
 
 def _hash_staged(state: dict) -> tuple[str, int]:

@@ -12,6 +12,7 @@ for _piece in (
     "probe.sdk.delivery.transport.deadlines",
     "probe.sdk.delivery.transport.failures",
     "probe.sdk.delivery.transport.headers",
+    "probe.sdk.delivery.transport.metrics_post.metrics_post",
     "probe.sdk.delivery.transport.notices",
     "probe.sdk.delivery.transport.pages",
     "probe.sdk.delivery.transport.streams",
@@ -29,6 +30,8 @@ _HOMES = {
     "_iter_file": "probe.sdk.delivery.transport.blobs",
     "_blob_label": "probe.sdk.delivery.transport.blobs",
     "_instrumented": "probe.sdk.delivery.transport.blobs",
+    # probe.sdk.delivery.transport.metrics_post.metrics_post
+    "wait_until_stored": "probe.sdk.delivery.transport.metrics_post.metrics_post",
     # probe.sdk.delivery.transport.deadlines
     "_TRANSPORT_BACKOFF": "probe.sdk.delivery.transport.deadlines",
     "_INLINE_RETRY_AFTER_MAX": "probe.sdk.delivery.transport.deadlines",

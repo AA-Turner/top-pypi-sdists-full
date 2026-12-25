@@ -28,6 +28,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from . import clickhouse
+from .credfiles import CredentialFileError
+
 if TYPE_CHECKING:
     from .executor import ExecRequest, ExecResult
 
@@ -37,6 +40,7 @@ _WARM_IMPORTS = (
     "adbc_driver_postgresql",
     "adbc_driver_manager",
     "oracledb",
+    "clickhouse_connect",
 )
 
 SESSION_IDLE_S = 60.0
@@ -179,11 +183,24 @@ class SourcePool:
                 del self._sessions[key]
         return drop
 
+    def _drop_others(self, connection: tuple[str, str], keep: tuple[str, str, str] | None) -> list[subprocess.Popen[bytes]]:
+        """Take out the idle sessions of a project's connection that logged in
+        with anything but the login it has now (``keep``)."""
+        with self._lock:
+            old = [k for k in self._sessions if k[:2] == connection and k != keep]
+            return [s.proc for k in old for s in self._sessions.pop(k)]
+
+    def drop_connection(self, project: str, name: str) -> None:
+        """Its login can't be read any more: end the sessions that used it."""
+        for proc in self._drop_others((project, name), None):
+            _kill_proc(proc)
+
     def take_session(self, key: tuple[str, str, str]) -> tuple[_PooledSession | None, tuple[int, int]]:
         """Take an idle verified session for ``(project, resource_name, value_hash)``."""
         now = time.monotonic()
+        drop = self._drop_others(key[:2], key)
         with self._lock:
-            drop = self._prune_locked(now)
+            drop += self._prune_locked(now)
             gen = self._gen(key[0])
             bucket = self._sessions.get(key)
             session = bucket.pop() if bucket else None
@@ -334,7 +351,12 @@ def read_source(
         sql = _query(text)
         if not sql:
             return ExecResult(False, "Use one SELECT or WITH query. Only a final semicolon is supported.")
-        source = resolve(name)
+        try:
+            source = resolve(name)
+        except CredentialFileError as e:
+            if pool is not None and project:
+                pool.drop_connection(project, name)
+            return ExecResult(False, f"The credential file for connection {name} {e}. Ask the hub's operator to check it.")
         if not source:
             return ExecResult(False, f"Request access to connection {name} in Settings → Environment.")
         if req.is_cancelled():
@@ -676,18 +698,20 @@ def _oracle(value: str, sql: str, dest: Path) -> dict:
 
 def _error_result(kind: str, exc: Exception) -> dict:
     if isinstance(exc, ImportError):
-        return {"ok": False, "error": "Install exuvia[sources] on the hub for PostgreSQL and Oracle reads."}
-    if isinstance(exc, SourceError):
+        return {"ok": False, "error": "Install exuvia[sources] on the hub for database reads."}
+    if isinstance(exc, (SourceError, clickhouse.ReadError)):
         return {"ok": False, "error": str(exc)}
     # Only pass a vendor code, never the driver's message (which can include credentials).
     code = getattr(exc, "sqlstate", "") or getattr(exc.args[0] if exc.args else None, "full_code", "")
-    detail = f" ({code})" if re.fullmatch(r"[A-Z0-9]{5}|[A-Z]{3}-[0-9]{4,5}", str(code)) else ""
+    if not re.fullmatch(r"[A-Z0-9]{5}|[A-Z]{3}-[0-9]{4,5}", str(code)):
+        code = clickhouse.error_code(exc) if kind == "clickhouse" else ""
+    detail = f" ({code})" if code else ""
     return {"ok": False, "error": f"{kind} read failed{detail}. Check the query, column types and connection."}
 
 
 def _run_once(kind: str, value: str, sql: str, tmp: str) -> dict:
     try:
-        read = {"postgres": _postgres, "oracle": _oracle}[kind]
+        read = {"postgres": _postgres, "oracle": _oracle, "clickhouse": clickhouse.read}[kind]
         return {"ok": True, **read(value, sql, Path(tmp))}
     except Exception as exc:  # noqa: BLE001 - sanitized in _error_result
         return _error_result(kind, exc)

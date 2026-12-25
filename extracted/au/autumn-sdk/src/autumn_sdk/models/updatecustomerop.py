@@ -2413,6 +2413,8 @@ class UpdateCustomerLicenseTypedDict(TypedDict):
     r"""Seats still available to assign."""
     paid_quantity: float
     r"""Paid seats purchased on top of the plan's included amount."""
+    unlimited: NotRequired[bool]
+    r"""Whether this license allows unlimited assignments."""
     upcoming_quantity: NotRequired[Nullable[float]]
     r"""Total seats (included plus paid) the customer will have from the next renewal, when a seat decrease is scheduled. Null when no change is scheduled. Seats expiring at renewal = granted - upcoming_quantity."""
 
@@ -2439,12 +2441,15 @@ class UpdateCustomerLicense(BaseModel):
     paid_quantity: float
     r"""Paid seats purchased on top of the plan's included amount."""
 
+    unlimited: Optional[bool] = False
+    r"""Whether this license allows unlimited assignments."""
+
     upcoming_quantity: OptionalNullable[float] = UNSET
     r"""Total seats (included plus paid) the customer will have from the next renewal, when a seat decrease is scheduled. Null when no change is scheduled. Seats expiring at renewal = granted - upcoming_quantity."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["upcoming_quantity"])
+        optional_fields = set(["unlimited", "upcoming_quantity"])
         nullable_fields = set(["upcoming_quantity"])
         serialized = handler(self)
         m = {}

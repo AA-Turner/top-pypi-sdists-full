@@ -68,7 +68,7 @@ class TechnographicsTheirstackInput(TypedDict, total=False):
     offset: NotRequired[int]
     """Number of results to skip. Required for offset-based pagination."""
     orderBy: NotRequired[list[str]]
-    """List of column objects. You can pass several columns to order by, in order of priority. Only `field` is required, `desc` is True by default."""
+    """Fields to sort by, in order of priority. Each sorts from high to low; add `:asc` for low to high, such as `jobs:asc`. Fields: `jobs`, `jobs_last_7_days`, `jobs_last_30_days`, `jobs_last_180_days`, `first_date_found`, `last_date_found`, `relative_occurrence_within_category`, `theirstack_score`, `confidence`."""
     page: NotRequired[int]
     """Page number. Required when using page-based pagination."""
     preferLatencyUnderMs: NotRequired[int]

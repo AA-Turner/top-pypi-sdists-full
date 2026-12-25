@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: postmarker
-Version: 4.0.2
+Version: 4.0.3
 Summary: Python client library for Postmark API
 Project-URL: Documentation, https://postmarker.readthedocs.io/en/stable/
 Project-URL: Changelog, https://github.com/Stranger6667/postmarker/blob/master/CHANGELOG.md
@@ -38,7 +38,7 @@ Requires-Dist: requests>=2.20.0
 Provides-Extra: async
 Requires-Dist: httpx2>=2.16; extra == 'async'
 Provides-Extra: css-inline
-Requires-Dist: css-inline>=0.24; extra == 'css-inline'
+Requires-Dist: css-inline>=1.0; extra == 'css-inline'
 Provides-Extra: docs
 Requires-Dist: mkdocstrings[python]; extra == 'docs'
 Requires-Dist: pymdown-extensions; extra == 'docs'
@@ -46,7 +46,7 @@ Requires-Dist: ruff; extra == 'docs'
 Requires-Dist: zensical<0.2,>=0.1.1; extra == 'docs'
 Provides-Extra: tests
 Requires-Dist: coverage[toml]>=7.2; extra == 'tests'
-Requires-Dist: css-inline>=0.24; extra == 'tests'
+Requires-Dist: css-inline>=1.0; extra == 'tests'
 Requires-Dist: httpx2>=2.16; extra == 'tests'
 Requires-Dist: pytest-django; extra == 'tests'
 Requires-Dist: pytest-recording>=0.14; extra == 'tests'

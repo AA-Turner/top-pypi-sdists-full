@@ -33,18 +33,25 @@ default_state = "unknown"
 # Its input box: its bottom edge ("╹▀▀▀…"), under the agent and model line. While it shows, no dialog is up. On
 # the start screen it sits mid-screen (with the logo above it), after a turn at the bottom.
 prompt = '╹▀{20,}'
-prompt_last_lines = 16
 
 [layout]
 # Its input box: lines with an edge at their left ("┃"), as a message of the owner's has, down to its own lower edge.
 bottom = '[ \t]*┃'
 under = '.|$'
-closing = '[ \t]*╹▀'
+# In a short pane the folder and version are drawn over that edge's ends: what is left of it is still one.
+closing = '[ \t]*╹▀|(?![ \t]*┃)[^\n▀]*▀{8,}'
 above = '(?![ \t]*┃)'
 draft = '[ \t]*┃'
 composer = '[ \t]*┃'
 not_composer = 'Permission\s+required'
 item = '[ \t]*[┃▣]'
+# Between its edges: the draft, then the agent and model ("Build · …"), or in shell mode "Shell".
+framed = true
+typed = '((?:[^\n]*\n)++)(?:[ \t]*+Shell[ \t]*+|(?:(?! · )[^\n])++ · [^\n]*+)\Z'
+shell = '(?:[^\n]*\n)++[ \t]*+Shell[ \t]*+\Z'
+# Shown before the first message, the example another each time. Told by its words, as the whole draft: the same words
+# typed by the owner read as an empty box too.
+hint = 'Ask anything…(?: "[^"]*")?\Z'
 
 # The API its TUI serves: port 0 is 4096, or a free one when that is taken; found through /proc, never guessed.
 [server]
@@ -63,36 +70,53 @@ escalate = true
 # screens. Tried in order, first match wins.
 
 [[rules]]
-# Its permission box at the bottom ("△ Permission required", what it would run, then "Allow once   Allow
-# always   Reject"). Only in the lines that box takes: the conversation may say the words (a 403 explained).
-# Its choices are one row whose selection shows only in colour, so none are read off the screen: approving it
-# away from the terminal goes through the link.
+# Its permission box: lines with an edge at their left ("┃") down to the end of the screen, however many, where its input
+# box would have an edge under it. Its title and what it would run, then "Allow once   Allow always   Reject"; in a short
+# pane its first or last lines are not drawn, in a wide one the sidebar is beside them. What the conversation says has no
+# such edge, or lines without one under it. The choice picked shows only in colour, so none are read off the screen:
+# approving it away from the terminal goes through the link. An Enter typed here approves it.
 name = "permission"
 state = "needs_permission"
-pattern = 'Permission\s+required'
-last_lines = 12
+pattern = '(?m)(?:\A|^(?![ \t]*┃)[^\n]*\n)(?=(?>(?:[ \t]*┃[^\n]*(?:\n|\Z))+)\s*\Z)(?:[ \t]*┃[^\n]*\n)*?[ \t]*┃[ \t]+(?:△[ \t]+Permission[ \t]+required(?:[ \t]{2,}[^\n]*)?$|Allow[ \t]+once[ \t]+Allow[ \t]+always[ \t]+Reject\b)'
+# Its own command, or what else it names: the same edge is beside each command that ran, further up.
+detail = [
+  '(?m)(?:\A|^(?![ \t]*┃)[^\n]*\n)(?=(?>(?:[ \t]*┃[^\n]*(?:\n|\Z))+)\s*\Z)(?:[ \t]*┃[^\n]*\n)*?[ \t]*┃[ \t]+△[ \t]+Permission[ \t]+required(?:[ \t]{2,}[^\n]*)?$(?:\n[ \t]*┃[^\n]*)*?\n[ \t]*┃[ \t]+(\$[ \t][^\n]+)',
+  '(?m)(?:\A|^(?![ \t]*┃)[^\n]*\n)(?=(?>(?:[ \t]*┃[^\n]*(?:\n|\Z))+)\s*\Z)(?:[ \t]*┃[^\n]*\n)*?[ \t]*┃[ \t]+△[ \t]+Permission[ \t]+required(?:[ \t]{2,}[^\n]*)?$\n[ \t]*┃[ \t]+(?:#[ \t]+)?(\S[^\n]*)',
+]
 
 [[rules]]
-# "esc interrupt" in its status line, under the box, while a turn runs (beside "ctrl+p commands").
+# The step after "Allow always" (Enter confirms the patterns it lists, until OpenCode is restarted) and after "Reject"
+# (what to do instead, for a subagent's): the owner's.
+name = "permission-step"
+state = "needs_answer"
+pattern = '(?m)(?:\A|^(?![ \t]*┃)[^\n]*\n)(?=(?>(?:[ \t]*┃[^\n]*(?:\n|\Z))+)\s*\Z)(?:[ \t]*┃[^\n]*\n)*?[ \t]*┃[ \t]+(?:△[ \t]+(?:Always[ \t]+allow|Reject[ \t]+permission)(?:[ \t]{2,}[^\n]*)?$|Confirm[ \t]+Cancel\b)'
+detail = []
+
+[[rules]]
+# A question of the agent's, in such a box: its keys on the last line, or, those not drawn in a short pane, its numbered
+# choices. An Enter typed here answers it.
+name = "question"
+state = "needs_answer"
+pattern = '(?m)(?:\A|^(?![ \t]*┃)[^\n]*\n)(?=(?>(?:[ \t]*┃[^\n]*(?:\n|\Z))+)\s*\Z)(?:[ \t]*┃[^\n]*\n)*?[ \t]*┃[ \t]+(?:[^\n]*\besc[ \t]+dismiss\b|\d+\.[ \t]+\S)'
+detail = []
+
+[[rules]]
+# The line under the box while a turn runs starts with blocks that move ("■■⬝⬝⬝⬝⬝⬝  esc interrupt"), or "[⋯]" with its
+# animations off. In a narrow pane its words are broken over lines, and the error of a request made again is drawn over
+# all but the first block.
 name = "working"
 state = "busy"
 status_bar = true
-pattern = 'esc\s+interrupt'
+pattern = '(?m)^[ \t]*(?:[■⬝]|\[⋯\])|\besc\s+(?:again\s+to\s+)?interrupt'
 
 [[rules]]
-# "ctrl+p commands" ends its status line: with nothing at work (the rule above did not match), it waits for the
-# owner. On the start screen that line sits under the box mid-screen, with a tip and the folder below it.
+# The keys on that line with nothing at work (the rule above did not match): it waits for the owner. "ctrl+p commands",
+# its second word on the next line in a narrow pane; in shell mode "esc exit shell mode", its end covered by the version
+# in a short one.
 name = "idle"
 state = "idle"
-pattern = 'ctrl\+p\s+commands'
-last_lines = 16
-
-[context]
-# What its permission box asks about: the command ("$ ls"), else its heading ("# Shell command").
-detail = [
-  '(?m)^[ \t]*┃[ \t]+(\$[ \t][^\n]+)',
-  '(?m)^[ \t]*┃[ \t]+#[ \t]+([^\n]+)',
-]
+status_bar = true
+pattern = 'ctrl\+p|\besc[ \t]+exit[ \t]+she'
 
 [mcp_env]
 OPENCODE_CONFIG_CONTENT = """

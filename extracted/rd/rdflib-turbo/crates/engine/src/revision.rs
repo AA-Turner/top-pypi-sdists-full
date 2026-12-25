@@ -61,6 +61,10 @@ pub const SOURCES: &[(&str, &[u8])] = &[
         include_bytes!("execute/data_list.rs"),
     ),
     (
+        "execute/description_log.rs",
+        include_bytes!("execute/description_log.rs"),
+    ),
+    (
         "execute/evaluation.rs",
         include_bytes!("execute/evaluation.rs"),
     ),
@@ -189,6 +193,7 @@ pub const SOURCES: &[(&str, &[u8])] = &[
         include_bytes!("selected_focus_frame.rs"),
     ),
     ("selected_values.rs", include_bytes!("selected_values.rs")),
+    ("shape_selection.rs", include_bytes!("shape_selection.rs")),
     ("shapes_policy.rs", include_bytes!("shapes_policy.rs")),
     ("shapes_source.rs", include_bytes!("shapes_source.rs")),
     ("sparql.rs", include_bytes!("sparql.rs")),

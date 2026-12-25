@@ -240,6 +240,15 @@ class WorkspacesMixin:
         body = {"icon": None if icon is None else icon.model_dump(mode="json", exclude_none=True)}
         return self.transport.patch(f"/v1/workspaces/{workspace_id}", body)
 
+    def set_workspace_generation(self, workspace_id: str, is_enabled: bool) -> dict:
+        """PATCH /v1/workspaces/{id}: turn AI-written text on or off for the work whose home is this workspace.
+
+        Off: no titles, descriptions, daily digests, search words or crash explanations. Text already
+        written stays; turning it back on covers new work only. Read `generation_enabled` in the answer:
+        a server older than the setting sends none.
+        """
+        return self.transport.patch(f"/v1/workspaces/{workspace_id}", {"generation_enabled": is_enabled})
+
     def delete_workspace(self, workspace_id: str) -> None:
         """DELETE /v1/workspaces/{id}. Any workspace, only while empty.
 

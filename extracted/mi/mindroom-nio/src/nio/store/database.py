@@ -17,7 +17,7 @@ import sqlite3
 import threading
 import weakref
 from collections.abc import Iterable
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
@@ -102,12 +102,11 @@ def use_database_atomic(fn):
 
     @wraps(fn)
     def inner(self, *args, **kwargs):
-        with self.database.bind_ctx(self.models, bind_refs=False, bind_backrefs=False):
-            if isinstance(self.database, SqliteQueueDatabase):
-                return fn(self, *args, **kwargs)
-            # Reserve the writer before reads can conflict with the sync worker.
-            with self.database.atomic("IMMEDIATE"):
-                return fn(self, *args, **kwargs)
+        with (
+            self.database.bind_ctx(self.models, bind_refs=False, bind_backrefs=False),
+            self._write_transaction(),
+        ):
+            return fn(self, *args, **kwargs)
 
     return inner
 
@@ -140,7 +139,7 @@ class MatrixStore:
         Keys,
         SyncTokens,
     ]
-    store_version = 10
+    store_version = 11
     user_id: str = field()
     device_id: str = field()
     store_path: str = field()
@@ -148,6 +147,12 @@ class MatrixStore:
     database_name: str = ""
     database_path: str = field(init=False)
     database: SqliteDatabase = field(init=False)
+
+    def _write_transaction(self) -> AbstractContextManager[object]:
+        if isinstance(self.database, SqliteQueueDatabase):
+            return nullcontext()
+        # Reserve the writer before reads can conflict with another connection.
+        return self.database.atomic("IMMEDIATE")
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -219,8 +224,21 @@ class MatrixStore:
         # Update the store if it's an old version here.
         if store_version == 1:
             self.upgrade_to_v2()
-            store_version = 2
-        if store_version < self.store_version:
+        if store_version < 11:
+            with self.database.atomic("IMMEDIATE"):
+                columns = {
+                    c.name for c in self.database.get_columns("megolminboundsessions")
+                }
+                for name, sql_type in (
+                    ("shared_history", "INTEGER NOT NULL DEFAULT 0"),
+                    ("shared_by", "TEXT"),
+                ):
+                    if columns and name not in columns:
+                        self.database.execute_sql(
+                            f"ALTER TABLE megolminboundsessions ADD COLUMN {name} {sql_type}"
+                        )
+                self._update_version(max(11, self.store_version))
+        elif store_version < self.store_version:
             self._update_version(self.store_version)
 
         with self.database.bind_ctx(self.models):
@@ -367,7 +385,12 @@ class MatrixStore:
                 s.sender_key,
                 s.room_id,
                 self.pickle_key,
-                [chain.sender_key for chain in s.forwarded_chains],
+                [
+                    chain.sender_key
+                    for chain in s.forwarded_chains.order_by(ForwardedChains.id)
+                ],
+                shared_history=s.shared_history,
+                shared_by=s.shared_by,
             )
             store.add(session)
         return store
@@ -400,20 +423,34 @@ class MatrixStore:
         account = self._get_account()
         assert account
 
-        MegolmInboundSessions.insert(
+        row = MegolmInboundSessions.get_or_none(
+            MegolmInboundSessions.session_id == session.id
+        )
+        if row and (row.account_id, row.room_id, row.sender_key) != (
+            account.id,
+            session.room_id,
+            session.sender_key,
+        ):
+            # This table has only one slot per session id, unlike the in-memory store.
+            trust = (
+                0
+                if row.shared_by is not None
+                else 1 if row.forwarded_chains.exists() else 2
+            )
+            if session.origin_trust <= trust:
+                return
+
+        # REPLACE deletes the old row; ON DELETE CASCADE clears its old chain.
+        MegolmInboundSessions.replace(
             sender_key=session.sender_key,
             account=account,
             fp_key=session.ed25519,
             room_id=session.room_id,
             session=session.pickle(self.pickle_key),
             session_id=session.id,
-        ).on_conflict_ignore().execute()
-
-        MegolmInboundSessions.update(
-            {MegolmInboundSessions.session: session.pickle(self.pickle_key)}
-        ).where(MegolmInboundSessions.session_id == session.id).execute()
-
-        # TODO, use replace many here
+            shared_history=session.shared_history,
+            shared_by=session.shared_by,
+        ).execute()
         for chain in session.forwarding_chain:
             ForwardedChains.replace(sender_key=chain, session=session.id).execute()
 
@@ -568,11 +605,8 @@ class MatrixStore:
                     fields=[EncryptedRooms.room_id, EncryptedRooms.account],
                 ).on_conflict_ignore().execute(self.database)
 
-        if isinstance(self.database, SqliteQueueDatabase):
+        with self._write_transaction():
             save()
-        else:
-            with self.database.atomic("IMMEDIATE"):
-                save()
 
     @use_database_atomic
     def save_sync_token(self, token: str) -> None:

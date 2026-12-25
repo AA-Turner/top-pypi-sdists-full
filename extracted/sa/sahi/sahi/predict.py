@@ -9,12 +9,12 @@ from typing import Any
 
 import numpy as np
 from PIL import Image
-from tqdm import tqdm
 
 from sahi.annotation import ObjectAnnotation
 from sahi.auto_model import AutoDetectionModel
 from sahi.logger import logger
 from sahi.models.base import DetectionModel, predict_slice_batches
+from sahi.postprocess.backends import postprocess_device
 from sahi.postprocess.combine import (
     GreedyNMMPostprocess,
     LSNMSPostprocess,
@@ -36,6 +36,7 @@ from sahi.utils.cv import (
 )
 from sahi.utils.file import Path, increment_path, list_files, save_json, save_pickle
 from sahi.utils.import_utils import check_requirements
+from sahi.utils.progress import progress, write
 
 POSTPROCESS_NAME_TO_CLASS: dict[str, Callable[..., PostprocessPredictions]] = {
     "GREEDYNMM": GreedyNMMPostprocess,
@@ -172,7 +173,8 @@ def get_prediction(
         )
 
         if postprocess is not None:
-            object_prediction_list = postprocess(object_prediction_list)
+            with postprocess_device(detection_model.device):
+                object_prediction_list = postprocess(object_prediction_list)
 
         durations_in_seconds["postprocess"] = time.perf_counter() - time_start
 
@@ -370,10 +372,10 @@ def get_sliced_prediction(
         time_start = time.perf_counter()
         num_batches = (num_slices + batch_size - 1) // batch_size
         if verbose == 1 or verbose == 2:
-            tqdm.write(f"Performing prediction on {num_slices} slices.")
+            write(f"Performing prediction on {num_slices} slices.")
 
         if progress_bar:
-            slice_iterator = tqdm(range(num_batches), desc="Processing slices", total=num_batches)
+            slice_iterator = progress(range(num_batches), "Processing slices")
         else:
             slice_iterator = range(num_batches)
 
@@ -403,7 +405,8 @@ def get_sliced_prediction(
 
             if merge_buffer_length is not None and len(object_prediction_list) > merge_buffer_length:
                 postprocess_time_start = time.time()
-                object_prediction_list = postprocess(object_prediction_list)
+                with postprocess_device(detection_model.device):
+                    object_prediction_list = postprocess(object_prediction_list)
                 postprocess_time += time.time() - postprocess_time_start
 
             if progress_callback is not None:
@@ -427,7 +430,8 @@ def get_sliced_prediction(
 
         if len(object_prediction_list) > 1:
             postprocess_time_start = time.time()
-            object_prediction_list = postprocess(object_prediction_list)
+            with postprocess_device(detection_model.device):
+                object_prediction_list = postprocess(object_prediction_list)
             postprocess_time += time.time() - postprocess_time_start
 
         time_end = time.perf_counter() - time_start
@@ -745,12 +749,13 @@ def predict(
     durations_in_seconds["export_files"] = 0
 
     input_type_str = "video frames" if source_is_video else "images"
+    export_names: set[tuple[Path, str]] = set()
     # read the next image from disk while the current one is predicted
     prefetched_images = None
     if isinstance(image_iterator, list) and len(image_iterator) > 1:
         prefetched_images = _prefetch_images(image_iterator)
     for ind, image_path in enumerate(
-        tqdm(image_iterator, f"Performing inference on {input_type_str}", total=num_frames)
+        progress(image_iterator, f"Performing inference on {input_type_str}", total=num_frames)
     ):
         # Source is an image: Iterating over Image objects
         if source and source_is_video:
@@ -768,7 +773,19 @@ def predict(
         else:  # no process if source is single file
             relative_filepath = Path(image_path).name
 
-        filename_without_extension = Path(relative_filepath).stem
+        # images that differ only in their suffix would overwrite each other's exports
+        export_dir = Path(relative_filepath).parent
+        image_stem = Path(relative_filepath).name if source_is_video else Path(relative_filepath).stem
+        filename_without_extension = image_stem
+        name_increment = 2
+        while (export_dir, filename_without_extension) in export_names:
+            filename_without_extension = f"{image_stem}_{name_increment}"
+            name_increment += 1
+        export_names.add((export_dir, filename_without_extension))
+        if filename_without_extension != image_stem:
+            logger.warning(
+                f"'{image_stem}' is taken, exporting '{relative_filepath}' as '{filename_without_extension}'"
+            )
 
         # load image as an array once, slicing and the exports below all use it
         if prefetched_images is not None:
@@ -818,9 +835,7 @@ def predict(
         durations_in_seconds["prediction"] += prediction_result.durations_in_seconds["prediction"]
         # Show prediction time
         if verbose:
-            tqdm.write(
-                "Prediction time is: {:.2f} ms".format(prediction_result.durations_in_seconds["prediction"] * 1000)
-            )
+            write("Prediction time is: {:.2f} ms".format(prediction_result.durations_in_seconds["prediction"] * 1000))
 
         if dataset_json_path:
             if source_is_video is True:
@@ -841,6 +856,8 @@ def predict(
                 object_prediction_gt_list: list[ObjectAnnotation] = []
                 for coco_annotation in coco_image.annotations:
                     coco_annotation_dict = coco_annotation.json
+                    if not coco_annotation_dict["bbox"]:
+                        continue
                     category_name = coco_annotation.category_name
                     full_shape = [coco_image.height, coco_image.width]
                     object_prediction_gt = ObjectPrediction.from_coco_annotation_dict(
@@ -921,6 +938,10 @@ def predict(
 
         durations_in_seconds["export_files"] += time.time() - time_start
 
+    # the exported video is only complete once its writer is closed
+    if source_is_video and output_video_writer is not None:
+        output_video_writer.release()
+
     # export coco results
     if dataset_json_path:
         save_path = str(save_dir / "result.json")
@@ -958,7 +979,7 @@ def predict(
     return None
 
 
-def predict_fiftyone(
+def predict_fiftyone(  # pragma: no cover, needs a local FiftyOne app and MongoDB, test by hand
     model_type: str = "mmdet",
     model_path: str | None = None,
     model_config_path: str | None = None,
@@ -1152,13 +1173,13 @@ def predict_fiftyone(
     # Evaluate the predictions
     results = dataset.evaluate_detections(
         model_type,
-        gt_field="ground_truth",
+        gt_field="gt_detections",
         eval_key="eval",
         iou=postprocess_match_threshold,
         compute_mAP=True,
     )
     # Get the 10 most common classes in the dataset
-    counts = dataset.count_values("ground_truth.detections.label")
+    counts = dataset.count_values("gt_detections.detections.label")
     classes_top10 = sorted(counts, key=counts.get, reverse=True)[:10]
     # Print a classification report for the top-10 classes
     results.print_report(classes=classes_top10)

@@ -45,6 +45,20 @@ _HOOK_DISPATCH_HINT = (
 )
 
 
+def _resolve_model_layer_identities(model) -> None:
+    "Resolve deferred per-layer indices and bit layouts from each Attention's layer_name."
+    modules = getattr(model, "modules", None)
+    if not callable(modules):
+        return
+    for module in modules():
+        impl = getattr(module, "impl", None)
+        if not isinstance(impl, TkvAttentionImpl) or getattr(impl, "_bypass", None) is not None:
+            continue
+        layer_name = getattr(module, "layer_name", None)
+        if layer_name:
+            impl._resolve_layer_identity(layer_name)
+
+
 class TkvAttentionBackend(AttentionBackend):
     "Provides vLLM's attention backend for the TKV compressed KV cache."
 
@@ -91,6 +105,7 @@ class TkvAttentionBackend(AttentionBackend):
 
         plan = boot_plan()
         plan.adapter.attach(worker.vllm_config, model)
+        _resolve_model_layer_identities(model)
         plan.enter(Phase.MODEL_LOADED)
         validate_hybrid_block_size(model, worker.vllm_config)
         validate_mla_kv_dtype(model, worker.vllm_config)
@@ -117,6 +132,7 @@ class TkvAttentionBackend(AttentionBackend):
         "Store the draft model and resolve pending attention folds."
         plan = boot_plan()
         plan.adapter.attach_draft(draft_model)
+        _resolve_model_layer_identities(draft_model)
         logger.info(
             "TKV o_proj-fold: captured draft model (type=%s)",
             type(draft_model).__name__,

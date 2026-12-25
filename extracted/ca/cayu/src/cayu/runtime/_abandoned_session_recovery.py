@@ -6,8 +6,11 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
 from cayu.events import Event
+from cayu.runtime._interruption_coordinator import _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY
 from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
 )
@@ -22,15 +25,31 @@ from cayu.sessions.recovery import (
 from cayu.sessions.store import SessionStore
 from cayu.tasks.records import Task, TaskStatus
 
+# Why a takeover interrupted the session of a lost owner, until its continuation settles it.
+ABANDONED_EXECUTION_RECOVERED = "continuation_recovered_abandoned_execution"
+
+
+def takeover_interrupts(checkpoint: dict[str, Any] | None) -> bool:
+    """Whether the stop a checkpoint still holds is one a takeover began."""
+
+    pending = (checkpoint or {}).get(_PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY)
+    return type(pending) is dict and pending.get("reason") == ABANDONED_EXECUTION_RECOVERED
+
 
 @dataclass(frozen=True)
 class _ExpiredAttachedTaskAuthority:
     """Private proof that the worker validated its native expired claim.
 
-    The exact claim remains owned by the task store and is checked again when
-    the worker settles it. This token grants only the typed recovery entrance;
-    the enclosing scope separately binds the session incarnation and epoch.
+    Retain the scanned lease as well as the generation: a heartbeat can move
+    the deadline without changing the generation. The enclosing scope binds
+    the session incarnation and epoch; settlement still checks the store fence.
     """
+
+    task_id: str
+    worker_id: str
+    claim_generation: int
+    lease_expires_at: datetime
+    status_reason: str | None
 
     @classmethod
     def from_claim(cls, task: Task, session: Session) -> _ExpiredAttachedTaskAuthority:
@@ -46,7 +65,13 @@ class _ExpiredAttachedTaskAuthority:
             or task.session_instance_id != session.instance_id
         ):
             raise SessionRunFenced("Expired task recovery lost its exact attached claim.")
-        return cls()
+        return cls(
+            task.id,
+            task.worker_id,
+            task.claim_generation,
+            task.lease_expires_at,
+            task.status_reason,
+        )
 
 
 @dataclass(frozen=True)
@@ -57,6 +82,8 @@ class AbandonedExecution:
     status: SessionStatus
     # Whether the continuation that follows the takeover replays elected calls.
     replays_tool_calls: bool = False
+    # Whether a takeover that died too began the stop of an ``INTERRUPTING`` session.
+    finishes_takeover: bool = False
     retain_recovery_run_epoch: Callable[[int], None] | None = None
     expired_attached_task: _ExpiredAttachedTaskAuthority | None = None
 
@@ -79,6 +106,7 @@ def _abandoned_execution(
     session: Session,
     *,
     replays_tool_calls: bool = False,
+    finishes_takeover: bool = False,
     retain_recovery_run_epoch: Callable[[int], None] | None = None,
     expired_attached_task: Task | None = None,
 ) -> Iterator[None]:
@@ -96,6 +124,7 @@ def _abandoned_execution(
             session.run_epoch,
             session.status,
             replays_tool_calls,
+            finishes_takeover,
             retain_recovery_run_epoch,
             task_authority,
         )
@@ -142,13 +171,22 @@ def abandoned_attached_task_takeover(session: Session) -> bool:
     )
 
 
+def expired_attached_task_matches(session: Session, task: Task) -> bool:
+    """Check the worker's store-expiry evidence before reserving the original session run."""
+    current = _ABANDONED_EXECUTION.get()
+    if current is None or current.expired_attached_task is None:
+        return False
+    current.require_matches(session)
+    return current.expired_attached_task == _ExpiredAttachedTaskAuthority.from_claim(task, session)
+
+
 def abandoned_running_execution(session: Session) -> bool:
     """Whether recovering ``session`` takes over its dead running execution to replay.
 
     Only the session incarnation that was taken over qualifies; its epoch was
     checked when the recovery reserved it, and that recovery has since fenced it.
     An execution that was already being interrupted when its owner died is not one,
-    and neither is a takeover by a continuation that can't replay tool calls (an
+    unless an earlier takeover began that interruption, and neither is a takeover by a continuation that can't replay tool calls (an
     answer, approval or provider-operation resolution): it closes the round instead.
     """
 
@@ -156,7 +194,7 @@ def abandoned_running_execution(session: Session) -> bool:
     return (
         current is not None
         and (session.id, session.instance_id) == (current.session_id, current.session_instance_id)
-        and current.status is SessionStatus.RUNNING
+        and (current.status is SessionStatus.RUNNING or current.finishes_takeover)
         and current.replays_tool_calls
     )
 
@@ -253,6 +291,8 @@ async def recover_abandoned_execution(
     with _abandoned_execution(
         session,
         replays_tool_calls=replays_tool_calls,
+        finishes_takeover=session.status is SessionStatus.INTERRUPTING
+        and takeover_interrupts(await store.load_checkpoint(session.id)),
         retain_recovery_run_epoch=retain_claim,
     ):
         # The lost owner may have died with a provider call in flight. Its outcome is
@@ -268,7 +308,7 @@ async def recover_abandoned_execution(
             IncompleteSessionRecoveryRequest(
                 session_id=session.id,
                 inactive_for_seconds=0,
-                reason="continuation_recovered_abandoned_execution",
+                reason=ABANDONED_EXECUTION_RECOVERED,
                 metadata={"previous_run_epoch": session.run_epoch},
             )
         )
